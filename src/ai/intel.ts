@@ -249,3 +249,155 @@ export class ObservationBoard {
 export function threatScore(lethal: number, aiming: number, dist: number, vulnerable: number): number {
   return lethal * (1 + 0.8 * aiming) * (1 / (1 + dist / 120)) * vulnerable;
 }
+
+// ------------------------------------------------------------------ Milestone 4: recon intel reports
+
+/** Composition bits of a report (q2). */
+export const Comp = { INFANTRY: 1, ARMOR: 2, AT_THREAT: 4, AA_THREAT: 8, ARTILLERY: 16, LOGISTICS: 32 } as const;
+/** Posture of the reported force (q3). */
+export const RPosture = { ADVANCING: 0, DEFENDING: 1, AMBUSH_HIDDEN: 2, RETREATING: 3, ROUTED: 4, RESUPPLYING: 5 } as const;
+export const RPOSTURE_NAMES = ['advancing', 'defending', 'ambush (hidden)', 'retreating', 'routed', 'resupplying'];
+/** Flags (word 15). */
+export const RFlag = { HAS_MUZZLE_FLASH: 1, HAS_TRACER_ORIGIN: 2, IS_SNIPER_GLINT: 4, IS_DECEPTION: 8 } as const;
+
+/** Words per report (see ReconIntelPool). */
+export const RW = {
+  REPORTER: 0, TIME: 1, X: 2, Z: 3, UNC: 4, CONF: 5, DECAY: 6, STRENGTH: 7, COMP: 8, POSTURE: 9, HEADING: 10,
+  THREAT: 11, VULN: 12, TARGET: 13, VERIFIED: 14, FLAGS: 15,
+} as const;
+export const REPORT_WORDS = 16;
+/** Pre-allocated reports per side (MM1 capacity). */
+export const MAX_OBSERVATIONS_PER_SIDE = 128;
+
+/**
+ * Epistemic recon reports (Milestone 4): what scouts, snipers, marksmen and SF recon specialists actually
+ * established about an enemy force, answering the six tactical questions (how many, what, doing what, going
+ * where, how dangerous, how exposed) with a confidence that decays and a spatial uncertainty radius. Sixteen
+ * Float32 words per report, 128 per side, allocated once. Independent observers of the same force corroborate one
+ * report (verifiedCount, higher confidence) instead of opening another; the commander and special operations
+ * read them (minimum confidence on an objective, intel deep-scan), and the reputation system reads which enemy a
+ * report names (targetEntityId, only when visual identification resolved).
+ */
+export class ReconIntelPool {
+  readonly cap: number;
+  readonly d: Float32Array;
+  readonly stats = { reports: 0, corroborated: 0, created: 0, identified: 0, expired: 0 };
+
+  constructor(capPerSide = MAX_OBSERVATIONS_PER_SIDE) {
+    this.cap = capPerSide;
+    this.d = new Float32Array(2 * capPerSide * REPORT_WORDS);
+    for (let i = 0; i < 2 * capPerSide; i++) this.d[i * REPORT_WORDS + RW.CONF] = 0;
+  }
+
+  /** Base word of report i of side `team`. */
+  base(team: number, i: number): number { return (team * this.cap + i) * REPORT_WORDS; }
+
+  /**
+   * Files (or corroborates) a report. Merges with the side's live report of overlapping composition whose
+   * uncertainty circle holds the new position; a different reporter raises verifiedCount and confidence.
+   * @returns report index (0..cap-1) or -1
+   */
+  report(team: number, reporter: number, time: number, x: number, z: number, unc: number, conf: number, decay: number,
+    strength: number, comp: number, posture: number, heading: number, threat: number, vuln: number, target: number, flags: number): number {
+    this.stats.reports++;
+    const d = this.d, W = REPORT_WORDS;
+    let free = -1, weakest = -1, wc = 2;
+    for (let i = 0; i < this.cap; i++) {
+      const b = (team * this.cap + i) * W, c = d[b + RW.CONF];
+      if (c <= 0.02) { if (free < 0) free = i; continue; }
+      if (c < wc) { wc = c; weakest = i; }
+      if ((d[b + RW.COMP] & comp) === 0) continue;
+      const r = Math.max(d[b + RW.UNC], unc) + 10;
+      if ((d[b + RW.X] - x) ** 2 + (d[b + RW.Z] - z) ** 2 > r * r) continue;
+      // Corroboration: a second pair of eyes counts more than the same observer looking again.
+      const fresh = d[b + RW.REPORTER] !== reporter;
+      if (fresh) d[b + RW.VERIFIED] = Math.min(9, d[b + RW.VERIFIED] + 1);
+      const w = conf / (conf + c);
+      d[b + RW.X] += (x - d[b + RW.X]) * w; d[b + RW.Z] += (z - d[b + RW.Z]) * w;
+      d[b + RW.UNC] = Math.min(d[b + RW.UNC], unc) * (fresh ? 0.85 : 1);
+      d[b + RW.CONF] = Math.min(1, Math.max(c, conf) + (fresh ? 0.08 : 0.02));
+      d[b + RW.DECAY] = Math.min(d[b + RW.DECAY], decay);
+      d[b + RW.STRENGTH] = Math.max(d[b + RW.STRENGTH] * 0.8, strength);
+      d[b + RW.COMP] = (d[b + RW.COMP] as number) | comp;
+      d[b + RW.POSTURE] = posture; d[b + RW.HEADING] = heading;
+      d[b + RW.THREAT] = Math.max(d[b + RW.THREAT] * 0.9, threat); d[b + RW.VULN] = vuln;
+      if (target >= 0) { d[b + RW.TARGET] = target; this.stats.identified++; }
+      d[b + RW.FLAGS] = (d[b + RW.FLAGS] as number) | flags;
+      d[b + RW.TIME] = time; d[b + RW.REPORTER] = reporter;
+      this.stats.corroborated++;
+      return i;
+    }
+    const i = free >= 0 ? free : weakest;
+    if (i < 0) return -1;
+    const b = (team * this.cap + i) * W;
+    d[b + RW.REPORTER] = reporter; d[b + RW.TIME] = time; d[b + RW.X] = x; d[b + RW.Z] = z; d[b + RW.UNC] = unc;
+    d[b + RW.CONF] = conf; d[b + RW.DECAY] = decay; d[b + RW.STRENGTH] = strength; d[b + RW.COMP] = comp; d[b + RW.POSTURE] = posture;
+    d[b + RW.HEADING] = heading; d[b + RW.THREAT] = threat; d[b + RW.VULN] = vuln; d[b + RW.TARGET] = target; d[b + RW.VERIFIED] = 1; d[b + RW.FLAGS] = flags;
+    if (target >= 0) this.stats.identified++;
+    this.stats.created++;
+    return i;
+  }
+
+  /** Confidence decays every tick (fast for mobile armour / helicopters, slow for bunkers and checkpoints). */
+  decay(dt: number): void {
+    const d = this.d, W = REPORT_WORDS;
+    for (let i = 0; i < 2 * this.cap; i++) {
+      const b = i * W;
+      if (d[b + RW.CONF] <= 0) continue;
+      d[b + RW.CONF] -= d[b + RW.DECAY] * dt;
+      // The force moves on: the circle of where it could be grows while nobody looks.
+      d[b + RW.UNC] = Math.min(160, d[b + RW.UNC] + dt * (d[b + RW.POSTURE] === RPosture.DEFENDING ? 0.1 : 0.8));
+      if (d[b + RW.CONF] <= 0.02) { d[b + RW.CONF] = 0; this.stats.expired++; }
+    }
+  }
+
+  /** Highest confidence side `team` holds on any force within r of (x, z) (0 when nothing is known). */
+  confidenceAt(team: number, x: number, z: number, r: number): number {
+    const d = this.d, W = REPORT_WORDS;
+    let best = 0;
+    for (let i = 0; i < this.cap; i++) {
+      const b = (team * this.cap + i) * W, c = d[b + RW.CONF];
+      if (c <= best) continue;
+      const rr = r + d[b + RW.UNC];
+      if ((d[b + RW.X] - x) ** 2 + (d[b + RW.Z] - z) ** 2 < rr * rr) best = c;
+    }
+    return best;
+  }
+
+  /** Confidence of the freshest report naming enemy `target` (0: nobody has identified him). */
+  naming(team: number, target: number, time: number, maxAge = 10): number {
+    const d = this.d, W = REPORT_WORDS;
+    let best = 0;
+    for (let i = 0; i < this.cap; i++) {
+      const b = (team * this.cap + i) * W;
+      if (d[b + RW.CONF] > best && d[b + RW.TARGET] === target && time - d[b + RW.TIME] <= maxAge) best = d[b + RW.CONF];
+    }
+    return best;
+  }
+
+  /** Live reports of a side (count). */
+  live(team: number): number {
+    let n = 0;
+    for (let i = 0; i < this.cap; i++) if (this.d[(team * this.cap + i) * REPORT_WORDS + RW.CONF] > 0) n++;
+    return n;
+  }
+
+  clear(): void { this.d.fill(0); }
+}
+
+/**
+ * Report quality by reporter: [base confidence, optics] — scouts 0.6, snipers 0.72, SF recon 0.85 (deep
+ * infiltration, 0.85–1.0), marksmen 0.55; everyone else does not file recon reports.
+ */
+export function reporterQuality(role: number, profile: number, out: Float32Array): boolean {
+  if (profile === 21) { out[0] = 0.85; out[1] = 1; return true; }
+  if (role === 12) { out[0] = 0.72; out[1] = 0.9; return true; }
+  if (role === 6) { out[0] = 0.6; out[1] = 0.7; return true; }
+  if (role === 9) { out[0] = 0.55; out[1] = 0.6; return true; }
+  return false;
+}
+
+/** Spatial uncertainty of a sighting: 4 m close in, up to 45 m far away or half hidden. */
+export function sightingUncertainty(dist: number, obscured: number, optics: number): number {
+  return Math.min(45, 4 + 41 * Math.min(1, dist / 600) * (1 + obscured) * (1 - 0.35 * optics));
+}

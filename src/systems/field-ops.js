@@ -17,6 +17,8 @@ const SquadKindInfantry = 0;
 import { WeaponState, ballisticPitch } from '../entities/weapons.js';
 import { SiteTier } from '../ai/logistics.ts';
 import { DutyBoard, Duty, DUTY_NAMES, Overwatch } from './field-duty.js';
+import { Social } from './social.js';
+import { Signals } from './signals.js';
 import { MAX_SOLDIERS } from '../ai/roles.ts';
 
 /**
@@ -111,6 +113,9 @@ export class FieldOps {
     // Milestone 4: field duties (one slot per soldier, MM1 capacity) and their providers.
     this.duty = new DutyBoard(Math.max(MAX_SOLDIERS, S));
     this.overwatch = new Overwatch(this);
+    this.signals = new Signals(game);
+    this.social = new Social(this);
+    this._socT = 0;
     this._m4T = 0;
     /** Per duty kind: what doing it for dt seconds does (set by the providers). */
     this.dutyHandlers = new Array(DUTY_NAMES.length).fill(null);
@@ -171,6 +176,12 @@ export class FieldOps {
     if (this._t <= 0) { this._t = 1; this._siteTick(time); this._flagsTick(time); this._sfTick(time); this._mortarTick(time); }
     this._m4T -= dt;
     if (this._m4T <= 0) { this._m4T = 0.5; this.overwatch.tick(time); }
+    this._socT -= dt;
+    if (this._socT <= 0) {
+      this._socT = 1; this.social.tick(time);
+      // A vengeance push ends with its duty.
+      for (const s of g.soldiers) if (s.vengeTarget >= 0 && this.duty.kind[s.id] !== Duty.VENGEANCE) s.vengeTarget = -1;
+    }
   }
 
   // ================================================================= Milestone 4: field duties (Action.DUTY)
@@ -184,6 +195,12 @@ export class FieldOps {
   }
 
   dutyScore(o) { return this.duty.util[o]; }
+
+  /**
+   * Health a treatment can bring a soldier up to: Tier-1 field care (bandages, tourniquets) stops at 45 %;
+   * Tier-2 surgery (a medic's or SF medic's kit, the ZSA-T Linza, a Medical Tent) restores up to 90 %.
+   */
+  healCap(patient, medic) { return this.medical ? this.medical.healCap(patient, medic) : 100; }
 
   /** Q1–Q5 answers the duty's provider gave for this soldier. */
   dutyAnswers(o, out) {
@@ -201,6 +218,22 @@ export class FieldOps {
     D.work[o] += dt; D.stats.worked[kind]++;
     const h = this.dutyHandlers[kind];
     if (h) h(o, dt);
+  }
+
+  /** Milestone 4 summary for tools/m4-report.mjs and the battle report. */
+  m4Report() {
+    const g = this.game, R = g.ai.recon;
+    const out = { social: this.social.report(), signals: this.signals.stats,
+      recon: R ? { ...R.stats, liveP: R.live(0), liveT: R.live(1) } : null };
+    if (this.medical) out.medical = this.medical.report();
+    return out;
+  }
+
+  /** Squad has a fresh known enemy within r of its centre. */
+  _closeContactQ(q, r) {
+    const t = this.game.time;
+    for (let i = 0; i < q.cTarget.length; i++) if (q.cTarget[i] >= 0 && t - q.cT[i] < 8 && (q.cX[i] - q.cx) ** 2 + (q.cZ[i] - q.cz) ** 2 < r * r) return true;
+    return false;
   }
 
   /** Squad has a known enemy within r of soldier s (fresh contact). */
@@ -1052,6 +1085,7 @@ export class FieldOps {
         const cp = v.dragCover;
         if (cp && Math.hypot(cp.x - v.pos.x, cp.z - v.pos.z) < 2.5) {
           this.dragOf[o] = -1; this.dragBy[c] = -1; this.stats.dragsDone++;
+          this.social.event(c, o, 3, 1); // DRAGGED_ME: a life debt to the man who pulled him out
           this.downT[c] = Math.min(this.downT[c] + 15, time); // pressure on the wound: more time for the medic
         }
       }
@@ -1079,7 +1113,8 @@ export class FieldOps {
     if (this.dragOf[victim.id] >= 0) { this.dragBy[this.dragOf[victim.id]] = -1; this.dragOf[victim.id] = -1; }
     if (this.escortOf[victim.id] >= 0) { this.escortBy[this.escortOf[victim.id]] = -1; this.escortOf[victim.id] = -1; }
     this.job[victim.id] = -1;
-    void attacker;
+    this.duty.clear(victim.id); victim.vengeTarget = -1;
+    this.social.onKill(attacker, victim);
   }
 
   // ================================================================= POWs
@@ -1087,6 +1122,8 @@ export class FieldOps {
   _weighSurrender(s, q, time) {
     if (time < (s.surrT || 0)) return;
     s.surrT = time + 3;
+    // Sworn brothers within 20 m are each other's morale anchor: neither gives up while the other fights on.
+    if (this.social.anchored(s)) return;
     const g = this.game, grid = g.ai.grid, ids = this._sids || (this._sids = new Int32Array(96));
     const n = grid.queryRadius(s.pos.x, s.pos.z, 60, ids, 0, g.soldiers.length);
     let mine = 0, theirs = 0, near = 1e9;

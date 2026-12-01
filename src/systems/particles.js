@@ -252,6 +252,12 @@ export class ParticleSystem {
     this.emit(x, y, z, (Math.random() - 0.5) * 0.8, 1.2 + Math.random(), (Math.random() - 0.5) * 0.8, 1.4 + Math.random(), size, size * 3, c, c, c, alpha, 0, -0.5, 0.8);
   }
 
+  /** Coloured signal / screening smoke (white screen, green LZ, red target mark). */
+  smokeRGB(x, y, z, size, alpha, r, g, b) {
+    const k = 0.9 + Math.random() * 0.15;
+    this.emit(x, y, z, (Math.random() - 0.5) * 0.8, 1.2 + Math.random(), (Math.random() - 0.5) * 0.8, 1.6 + Math.random(), size, size * 3, r * k, g * k, b * k, alpha, 0, -0.5, 0.8);
+  }
+
   /** Flare salvo: bright decoys ejected sideways and down from an aircraft. */
   flares(x, y, z, vx, vy, vz) {
     for (let i = 0; i < 8; i++) {

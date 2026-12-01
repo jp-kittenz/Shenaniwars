@@ -131,7 +131,7 @@ export class CombatSystem {
     }
     const exclude = vehicle ? vehicle.body : undefined;
     shooter.spotted = 2.5;
-    shooter.muzzleFlash = 0.05;
+    shooter.muzzleFlash = 0.05; shooter.lastShotT = g.time;
     g.bus.emit('sound', def.sound, origin.x, origin.y, origin.z);
     g.bus.emit('noise', origin.x, origin.z, (def.type === 'hitscan' ? CONFIG.ai.hearRange : CONFIG.ai.hearRange * 1.6) * (def.quiet || 1), shooter.team, shooter.id);
     const big = def.type === 'projectile' ? (def.size || 1) * 2.2 : def.splash ? 1.6 : 1;
@@ -550,6 +550,7 @@ export class CombatSystem {
     victim.lastDamageTime = g.time;
     if (attacker) victim.lastAttacker = attacker;
     if (g.ai && victim.ai && attacker !== victim) g.ai.onDamaged(victim, attacker);
+    if (F && F.social && attacker && attacker !== victim) F.social.onHit(victim, attacker);
     if (victim.isPlayer) g.bus.emit('player:damaged', amount, attacker);
     const killed = victim.health <= 0;
     if (attacker && attacker.isPlayer && attacker !== victim) g.bus.emit('hit', killed, head);

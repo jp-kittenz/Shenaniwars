@@ -477,6 +477,50 @@ function fakeVehicle(id, type, seats, team = 0) {
   check('vehicles: a 125 mm gun runs dry and is restocked in full by a resupply', Math.abs(frac - 9 / 40) < 1e-6 && w.ammo === 40 && w.stockFrac === 1);
 }
 
+// ---------------------------------------------------------------- Milestone 4: bonds, attribution, recon reports
+{
+  const S = await import('../src/ai/social.ts');
+  const { bondTier, BondTier, bondDelta, BondEvent, attribution, Attrib, repGain, RepEvent, bereavement, bondSteadiness, NEMESIS_REP } = S;
+  check('bonds: tiers emerge from the tracks (stranger → comrade → battle buddy → sworn; strain overrides)',
+    bondTier(5, 35, 0, 0) === BondTier.STRANGER && bondTier(10, 55, 0, 25) === BondTier.COMRADE && bondTier(60, 75, 0, 70) === BondTier.BATTLE_BUDDY &&
+    bondTier(10, 50, 70, 5) === BondTier.SWORN && bondTier(-40, 90, 0, 200) === BondTier.STRAINED && bondTier(50, 15, 0, 100) === BondTier.STRAINED);
+  const d = new Float32Array(4);
+  let aff = 5, trust = 35, grat = 0, expo = 0;
+  for (let t = 0; t < 120; t++) { bondDelta(BondEvent.SHARED_FIRE, 1, d); aff += d[0]; trust += d[1]; expo += d[3]; bondDelta(BondEvent.COVERED_ME, 0.5, d); trust += d[1]; aff += d[0]; }
+  const t120 = bondTier(aff, Math.min(100, trust), grat, Math.min(255, expo));
+  bondDelta(BondEvent.DRAGGED_ME, 1, d); grat += d[2];
+  check('bonds: two minutes side by side under fire with covering fire make comrades; a drag out of the fire lane makes a life debt',
+    t120 >= BondTier.COMRADE && bondTier(aff, 60, grat, 30) === BondTier.SWORN && bondDelta(BondEvent.MATE_FLED, 1, d)[1] < 0);
+  const a = new Float32Array(2);
+  check('attribution: unobserved (behind cover, no flash) → nothing; flash in the 15° cone → 0.45–0.75; sighting → ≥ 0.85; smoke cuts it',
+    attribution(false, 0, false, 1, 0, 0, a)[1] === Attrib.NONE && repGain(RepEvent.ALLY_KILL, a[0]) === 0 &&
+    attribution(false, 0, true, 0.99, 0, 0, a)[1] === Attrib.SIGNATURE && a[0] >= 0.45 && a[0] <= 0.75 &&
+    attribution(false, 0, true, 0.9, 0, 0, a)[1] === Attrib.NONE &&
+    attribution(true, 0.5, false, 0, 0, 0, a)[1] === Attrib.VISUAL && a[0] >= 0.85 &&
+    attribution(true, 0, false, 0, 0, 1, a)[0] < 0.3);
+  check('reputation: observed kills weigh by confidence; three observed buddy kills make a Nemesis, three glimpsed flashes do not',
+    3 * repGain(RepEvent.BUDDY_KILL, 0.9) >= NEMESIS_REP && 3 * repGain(RepEvent.ALLY_KILL, 0.5) < NEMESIS_REP);
+  const b = new Float32Array(2);
+  check('bereavement: a bold friend with the killer known seeks vengeance (18–25 s); a shaken one grieves (10–15 s); a stranger neither',
+    bereavement(BondTier.BATTLE_BUDDY, 0.9, 0.8, 1, true, 0.5, b)[0] === 1 && b[1] >= 18 && b[1] <= 25 &&
+    bereavement(BondTier.SWORN, 0.2, 0.2, 0.5, true, 0.5, b)[0] === 2 && b[1] >= 10 && b[1] <= 15 &&
+    bereavement(BondTier.STRANGER, 0.9, 0.9, 1, true, 0.5, b)[0] === 0 &&
+    bondSteadiness(BondTier.COMRADE, 10) === 0.06 && bondSteadiness(BondTier.COMRADE, 20) === 0);
+  const I = await import('../src/ai/intel.ts');
+  const P = new I.ReconIntelPool(128);
+  const r1 = P.report(0, 5, 10, 100, 100, 20, 0.6, 0.01, 4, I.Comp.INFANTRY, I.RPosture.DEFENDING, 0, 0.3, 0.4, -1, 0);
+  const r2 = P.report(0, 9, 11, 110, 104, 15, 0.7, 0.01, 5, I.Comp.INFANTRY | I.Comp.AT_THREAT, I.RPosture.DEFENDING, 0, 0.5, 0.4, 42, 0);
+  const b0 = P.base(0, r1);
+  const corroborated = r1 === r2 && P.d[b0 + I.RW.VERIFIED] === 2 && P.d[b0 + I.RW.CONF] > 0.7 && (P.d[b0 + I.RW.COMP] & I.Comp.AT_THREAT) !== 0 && P.d[b0 + I.RW.TARGET] === 42;
+  const other = P.report(1, 3, 11, 110, 104, 15, 0.7, 0.01, 5, I.Comp.ARMOR, I.RPosture.ADVANCING, 0, 0.8, 0.2, -1, 0) >= 0 && P.confidenceAt(0, 600, 600, 30) === 0;
+  const named = P.naming(0, 42, 20, 30) > 0;
+  for (let k = 0; k < 120; k++) P.decay(1);
+  check('recon reports: 16 words × 128 per side; a second observer corroborates (verifiedCount, confidence, composition, identity); sides separate; confidence decays',
+    P.d.length === 2 * 128 * 16 && corroborated && other && named && P.confidenceAt(0, 105, 102, 10) === 0);
+  check('role kit: ghillie hides the sniper (visibility × 0.4, pick-up range shrinks), scope extends his sight; a lit target stays lit',
+    I.ROLE_CONCEAL[12] < 0.5 && I.ROLE_OPTICS[12] > 1.4 && I.roleConcealment(12, 1, new Float32Array([0.8]), true) === 1 && I.roleConcealment(12, 1, new Float32Array([0.8]), false) < 0.5);
+}
+
 // ---------------------------------------------------------------- Milestone 4: 24 sub-role profiles
 {
   const R = await import('../src/ai/roles.ts');

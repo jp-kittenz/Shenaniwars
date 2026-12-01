@@ -8,7 +8,7 @@ import { SpatialGrid } from './spatial-grid.ts';
 import { SquadBlackboard, SquadKind, squadGoal } from './squad-convoy.ts';
 import { CoverField, FoliageField, ThreatSet } from './terrain-analysis.ts';
 import { Cap, Role, can, repairCeiling, repairRate } from './roles.ts';
-import { ObservationBoard, ObsCat, UrbanField, concealment, roleConcealment, ROLE_OPTICS } from './intel.ts';
+import { ObservationBoard, ObsCat, UrbanField, concealment, roleConcealment, ROLE_OPTICS, ReconIntelPool, Comp, RPosture, RFlag, reporterQuality, sightingUncertainty } from './intel.ts';
 import {
   ACTION_COMMIT, ACTION_COUNT, ACTION_NAMES, AI_TUNING, Action, Archetype, ARCHETYPE_OF, Logistics, Order, PF, Posture,
   RadioType, SoldierClass, Stance, clamp, clamp01, hash01, rand,
@@ -126,6 +126,7 @@ const SCORES = new Float32Array(ACTION_COUNT);
 /** Field duty scratch: [x, z, building (-1 ground), stance, may fire, sprint, arrive radius, look yaw]; Q1–Q5 answers. */
 const DUTY_POS = new Float32Array(8);
 const DUTY_ANS = new Float32Array(5);
+const RQ = new Float32Array(2);
 const C2 = new Float32Array(2);
 const GOAL = new Float32Array(2);
 const SCREEN_X = new Float32Array([4.5, -4.5, 7, -7, 0, 3, -3, 0]);
@@ -149,10 +150,12 @@ export class PerceptionAndUtilityEngine {
   private readonly delib = new Deliberation(Domain.SOLDIER);
   /** Last deliberation per soldier: up to 4 (action, failed question) pairs, 0xff = end. For the debug overlay. */
   readonly traceBuf = new Uint8Array(4096 * 4);
-  readonly stats = { rays: 0, raysQueued: 0, perceptions: 0, tactical: 0, cohesionWaits: 0, circleHolds: 0, aheadWaits: 0, dropRegrouped: 0, upperMoves: 0, gateHeld: 0, feintSmoke: 0, fireLaneSteps: 0, roofAssaults: 0, concealedSkips: 0, crateUses: 0, repairs: 0, panicSmoke: 0, fragPrep: 0, predictions: 0, cautionChecks: 0, cautionBounds: 0, threatAiming: 0, reportsDeduped: 0 };
+  readonly stats = { rays: 0, raysQueued: 0, perceptions: 0, tactical: 0, cohesionWaits: 0, circleHolds: 0, aheadWaits: 0, dropRegrouped: 0, upperMoves: 0, gateHeld: 0, feintSmoke: 0, fireLaneSteps: 0, roofAssaults: 0, concealedSkips: 0, crateUses: 0, repairs: 0, panicSmoke: 0, fragPrep: 0, predictions: 0, cautionChecks: 0, cautionBounds: 0, threatAiming: 0, reportsDeduped: 0, reconReports: 0 };
   /** Sensory backbone (intel.ts): built-up / ruin field with per-side cleared cells, side-wide observations. */
   urban: UrbanField | null = null;
   board: ObservationBoard | null = null;
+  /** Milestone 4: epistemic recon reports filed by scouts, snipers, marksmen and SF recon (set by the director). */
+  recon: ReconIntelPool | null = null;
   /** Caution bias at the soldier's goal for the deliberation in progress (set per tactical tick). */
   private caution = 0;
   /** Last acquisition / tactical-tick time per target for radio throttling. */
@@ -318,6 +321,7 @@ export class PerceptionAndUtilityEngine {
           this.st.nextShareAt[o] = time + 1;
           // Side-wide situational awareness: merged into one observation per ~35 m cluster and category.
           if (this.board) this.board.observe(s.team, t, this.obsCat(t), tx, tz, mem.vx[slot], mem.vz[slot], o, time);
+          if (this.recon) this.fileRecon(s, t, tx, tz, mem.vx[slot], mem.vz[slot], CONC[0], time);
           const q = s.squad as SquadBlackboard | null;
           if (q) q.addContact(t, tx, ty, tz, time, t < this.S ? 1 : 2);
         }
@@ -345,6 +349,52 @@ export class PerceptionAndUtilityEngine {
   }
 
   /** Observation category of perceived entity t. */
+  /**
+   * Milestone 4: a scout / sniper / marksman / SF recon specialist turns a sighting into a recon report — strength
+   * (enemies of the same kind around the target), composition, posture from the target's motion relative to our
+   * base, heading, threat to our side, exposure, identity when close enough for the optics to resolve it.
+   */
+  private fileRecon(s: SoldierLike, t: number, tx: number, tz: number, vx: number, vz: number, hidden: number, time: number): void {
+    if (!reporterQuality((s as any).role | 0, (s as any).profile | 0, RQ)) return;
+    const g = this.game, dist = Math.hypot(tx - s.pos.x, tz - s.pos.z), optics = RQ[1];
+    let comp = 0, strength = 1, threat = 0.3, decay = 0.012, flags = 0;
+    if (t < this.S) {
+      const e = g.soldiers[t];
+      comp = Comp.INFANTRY | (e.launcher ? Comp.AT_THREAT : 0);
+      if (e.muzzleFlash > 0) flags |= RFlag.HAS_MUZZLE_FLASH;
+      if ((e as any).role === 12 && e.muzzleFlash > 0) flags |= RFlag.IS_SNIPER_GLINT;
+      const q = e.squad as SquadBlackboard | null;
+      if (q) { strength = 0; for (let i = 0; i < q.count; i++) { const m = g.soldiers[q.members[i]]; if (m.alive && !m.vehicle && (m.pos.x - tx) ** 2 + (m.pos.z - tz) ** 2 < 40 * 40) strength++; } }
+      threat = e.launcher ? 0.55 : 0.3;
+    } else {
+      const ev = g.vehicles.list[t - this.S], A = ARCHETYPE_OF[ev.def.type];
+      if (ev.isAircraft) return;
+      comp = Comp.ARMOR;
+      if (A === Archetype.SAM || A === Archetype.SPAAG) comp |= Comp.AA_THREAT;
+      if (A === Archetype.MLRS || A === Archetype.HOWITZER) comp |= Comp.ARTILLERY;
+      if (A === Archetype.SUPPLY || A === Archetype.MEDEVAC) comp = Comp.LOGISTICS;
+      threat = ev.def.armor === 'heavy' ? 0.9 : ev.def.armor === 'medium' ? 0.7 : 0.45;
+      decay = 0.03;
+    }
+    const sp = Math.hypot(vx, vz), base = (g.map as any).bases ? (g.map as any).bases[s.team] : null;
+    let posture: number = RPosture.DEFENDING;
+    if (sp < 0.6) posture = hidden < 0.35 ? RPosture.AMBUSH_HIDDEN : RPosture.DEFENDING;
+    else if (base) {
+      const bf = g.capture.flags[base.flag], toX = bf.x - tx, toZ = bf.z - tz, d = Math.hypot(toX, toZ) || 1;
+      const cos = (vx * toX + vz * toZ) / (sp * d);
+      posture = cos > 0.3 ? RPosture.ADVANCING : cos < -0.3 ? (sp > 4 ? RPosture.ROUTED : RPosture.RETREATING) : RPosture.DEFENDING;
+      decay = Math.max(decay, 0.02);
+    }
+    if (posture === RPosture.DEFENDING) decay *= 0.5;
+    const fol = this.foliage.at(tx, tz);
+    const vuln = Math.max(0, Math.min(1, (1 - fol) * 0.5 + (strength <= 2 ? 0.3 : 0) + (posture === RPosture.RETREATING || posture === RPosture.ROUTED ? 0.3 : 0)));
+    const unc = sightingUncertainty(dist, 1 - hidden, optics);
+    const conf = Math.min(1, RQ[0] + 0.15 * optics * (1 - Math.min(1, dist / 700)));
+    const id = dist < 120 + 220 * optics ? t : -1;
+    this.recon!.report(s.team, s.id, time, tx, tz, unc, conf, decay, strength, comp, posture, Math.atan2(vx, vz), Math.min(1, threat + (posture === RPosture.ADVANCING ? 0.2 : 0)), vuln, id, flags);
+    this.stats.reconReports++;
+  }
+
   private obsCat(t: number): number {
     if (t < this.S) return this.game.soldiers[t].launcher ? ObsCat.AT_INFANTRY : ObsCat.INFANTRY;
     const ev = this.game.vehicles.list[t - this.S];
@@ -505,7 +555,10 @@ export class PerceptionAndUtilityEngine {
       if (p <= 0) continue;
       const d = Math.hypot(mem.lkpX[i] - s.pos.x, mem.lkpZ[i] - s.pos.z);
       // Threat assessment: lethal against what I am × aiming at me × my vulnerability (proximity in the 1/(1+d)).
-      const score = p * (visible ? 1 : 0.3) / (1 + d / 90) * (t === cur ? 1.3 : 1) * this.threatFactor(s, e, visible);
+      let score = p * (visible ? 1 : 0.3) / (1 + d / 90) * (t === cur ? 1.3 : 1) * this.threatFactor(s, e, visible);
+      // Milestone 4: the squad's observed Nemesis, and a grieving man's killer, are fired on first whenever they
+      // are actually in sight (no tracking through walls: the bonus needs a live sighting).
+      if (visible) { const sq = s.squad as any; if (sq && sq.nemesis === t) score *= 1.8; if ((s as any).vengeTarget === t) score *= 2.5; }
       if (score > bestScore) { bestScore = score; best = i; bestVisible = visible; }
     }
     if (best < 0) {
@@ -1240,7 +1293,10 @@ export class PerceptionAndUtilityEngine {
         if (mid >= 0) {
           const m = g.soldiers[mid];
           this.go(a, m.pos.x + 0.8, m.pos.z, true);
-          if ((m.pos.x - s.pos.x) ** 2 + (m.pos.z - s.pos.z) ** 2 < 9) m.health = Math.min(100, m.health + 12 * dtT);
+          if ((m.pos.x - s.pos.x) ** 2 + (m.pos.z - s.pos.z) ** 2 < 9) {
+            m.health = Math.min((g as any).fieldOps ? (g as any).fieldOps.healCap(m, s) : 100, m.health + 12 * dtT);
+            if ((g as any).fieldOps) (g as any).fieldOps.social.event(mid, o, 5, dtT * 0.08); // HEALED_ME
+          }
         }
         a.fireMode = visible ? 1 : 0;
         stance = Stance.CROUCH;

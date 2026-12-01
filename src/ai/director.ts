@@ -8,7 +8,7 @@ import { SpatialGrid } from './spatial-grid.ts';
 import { SquadAndConvoyManager, SquadKind } from './squad-convoy.ts';
 import { CoverField, FoliageField } from './terrain-analysis.ts';
 import { FloorRoutes } from './floors.ts';
-import { ObservationBoard, ObsCat, UrbanField } from './intel.ts';
+import { ObservationBoard, ObsCat, UrbanField, ReconIntelPool, MAX_OBSERVATIONS_PER_SIDE } from './intel.ts';
 import { FRONT_PENALTY } from './logistics.ts';
 import { ROLE_NAMES, SQUAD_CLASS_TAGS } from './roles.ts';
 import { MORALE_NAMES, moraleBand } from './emergent.ts';
@@ -72,6 +72,9 @@ export class AIDirector {
   readonly grid: SpatialGrid;
   readonly cover: CoverField;
   readonly floors: FloorRoutes;
+  /** Milestone 4: recon intel reports (128 per side). */
+  readonly recon: ReconIntelPool;
+  private reconTimer = 1;
   readonly foliage: FoliageField;
   readonly smoke: SmokeField;
   readonly radio: TacticalRadioBus;
@@ -121,8 +124,10 @@ export class AIDirector {
     this.squads = new SquadAndConvoyManager(game, this.st, this.radio, this.cover, this.foliage);
     this.engine = new PerceptionAndUtilityEngine(game, this.st, this.grid, this.cover, this.foliage, this.smoke, this.radio);
     this.urban = new UrbanField((game.map as any).buildings || [], terrain.size);
-    this.board = new ObservationBoard(64, 35);
-    this.engine.urban = this.urban; this.engine.board = this.board;
+    // Milestone 4: observation records at MM1 capacity (128 per side) and the epistemic recon reports.
+    this.board = new ObservationBoard(MAX_OBSERVATIONS_PER_SIDE, 35);
+    this.recon = new ReconIntelPool(MAX_OBSERVATIONS_PER_SIDE);
+    this.engine.urban = this.urban; this.engine.board = this.board; this.engine.recon = this.recon;
     const T = terrain as any, nav = game.nav as any, fol = this.foliage;
     this.frontline = new FrontlineGrid({
       size: terrain.size,
@@ -387,6 +392,7 @@ export class AIDirector {
     // Territory: the frontline grid every 1.5 s; the vehicles' danger layers (verified killzones) every 2 s.
     if ((this.frontTimer -= dt) <= 0) { this.frontTimer = 1.5; this.updateFrontline(time); }
     if ((this.dangerTimer -= dt) <= 0) { this.dangerTimer = 2; this.updateDanger(time); }
+    if ((this.reconTimer -= dt) <= 0) { this.reconTimer = 1; this.recon.decay(1); }
 
     // Strategy: each commander thinks once a second, the two sides half a second apart.
     this.commanderTimer -= dt;
