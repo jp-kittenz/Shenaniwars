@@ -155,3 +155,24 @@ export function resetDeliberationStats(): void {
   const S = deliberationStats;
   for (let d = 0; d < 4; d++) { S.decisions[d] = 0; S.checked[d] = 0; S.fallback[d] = 0; S.none[d] = 0; S.rejected[d].fill(0); }
 }
+
+// ---------------------------------------------------------------- Milestone 4 additions
+
+/**
+ * Stagnation penalty: an option kept for a long time without progress loses utility, so Q6 finds another way
+ * instead of the actor repeating what is not working (a soldier pressing on toward a goal he cannot reach, a
+ * squad holding an assault that has stalled). 0 while making progress; grows after 8 s of none, capped at 0.35.
+ * @param heldSeconds how long the option has been kept @param progress 0..1 progress made over that time
+ */
+export function stagnationPenalty(heldSeconds: number, progress: number): number {
+  if (progress > 0.05 || heldSeconds < 8) return 0;
+  return Math.min(0.35, (heldSeconds - 8) * 0.012);
+}
+
+/**
+ * The five-axis checkpoint trait evaluator and the other Milestone-4 utility inputs are pure modules of their own;
+ * they are re-exported here so every Q1–Q6 input is reachable from the gate's module.
+ */
+export { pairUtility as checkpointPairUtility, primaryUtility as checkpointPrimaryUtility, TRAITS as CHECKPOINT_TRAITS } from './checkpoint.ts';
+export { squadAffinity as battalionAffinity } from './battalion.ts';
+export { bondTier, bereavement } from './social.ts';

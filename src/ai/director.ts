@@ -10,7 +10,7 @@ import { CoverField, FoliageField } from './terrain-analysis.ts';
 import { FloorRoutes } from './floors.ts';
 import { ObservationBoard, ObsCat, UrbanField, ReconIntelPool, MAX_OBSERVATIONS_PER_SIDE } from './intel.ts';
 import { FRONT_PENALTY } from './logistics.ts';
-import { ROLE_NAMES, SQUAD_CLASS_TAGS } from './roles.ts';
+import { ROLE_NAMES, SQUAD_CLASS_TAGS, MAX_SOLDIERS } from './roles.ts';
 import { MORALE_NAMES, moraleBand } from './emergent.ts';
 import { FrontlineGrid } from './frontline.ts';
 import { BattalionManager } from './battalion.ts';
@@ -126,7 +126,8 @@ export class AIDirector {
     this.makeAgent = makeAgent;
     const S = (this.S = game.soldiers.length), V = (this.V = game.vehicles.list.length);
     const terrain = game.map.terrain;
-    this.st = new AgentStateBuffers(S, opts.seed);
+    // Pre-allocated at MM1 capacity (500 soldiers): moving to 250 v 250 flips head counts, not buffer sizes.
+    this.st = new AgentStateBuffers(Math.max(S, MAX_SOLDIERS), opts.seed);
     this.grid = new SpatialGrid(terrain.size, GRID_CELL, S + V);
     // Upper floors: stair routes and posts on the upper level of buildings (read by the agents' movement).
     this.floors = new FloorRoutes(game, (game.map as any).buildings || []);

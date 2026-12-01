@@ -1,13 +1,13 @@
 // @ts-ignore -- plain JS module
 import { inCaptureVolume } from '../world/flag-volume.js';
-import { Deliberation, Domain, Q_NAMES } from './deliberation.ts';
+import { Deliberation, Domain, Q_NAMES, stagnationPenalty } from './deliberation.ts';
 import { AgentStateBuffers } from './agent-state.ts';
 import { TacticalRadioBus } from './radio-bus.ts';
 import { SmokeField } from './smoke.ts';
 import { SpatialGrid } from './spatial-grid.ts';
 import { SquadBlackboard, SquadKind, squadGoal } from './squad-convoy.ts';
 import { CoverField, FoliageField, ThreatSet } from './terrain-analysis.ts';
-import { Cap, Role, can, repairCeiling, repairRate } from './roles.ts';
+import { Cap, Role, can, repairCeiling, repairRate, MAX_SOLDIERS } from './roles.ts';
 import { ObservationBoard, ObsCat, UrbanField, concealment, roleConcealment, ROLE_OPTICS, ReconIntelPool, Comp, RPosture, RFlag, reporterQuality, sightingUncertainty } from './intel.ts';
 import {
   ACTION_COMMIT, ACTION_COUNT, ACTION_NAMES, AI_TUNING, Action, Archetype, ARCHETYPE_OF, Logistics, Order, PF, Posture,
@@ -177,7 +177,7 @@ export class PerceptionAndUtilityEngine {
     this.S = game.soldiers.length;
     this.acuteAt = new Float32Array(game.soldiers.length).fill(-1e3);
     this.V = game.vehicles.list.length;
-    this.memory = new PerceptionMemory(this.S, AI_TUNING.memorySlots);
+    this.memory = new PerceptionMemory(Math.max(this.S, MAX_SOLDIERS), AI_TUNING.memorySlots);
     this.nextNoise = new Float32Array(this.S);
   }
 
@@ -882,7 +882,9 @@ export class PerceptionAndUtilityEngine {
     // Urban caution bias where he is heading: un-cleared doorways, stairwells and upper floors of a built-up area.
     const cgx = a.hasGoal ? a.goalX : s.pos.x, cgz = a.hasGoal ? a.goalZ : s.pos.z;
     this.caution = this.urban ? Math.max(this.urban.caution(s.team, cgx, cgz, time), 0.6 * this.urban.caution(s.team, s.pos.x, s.pos.z, time)) : 0;
-    for (let i = 0; i < ACTION_COUNT; i++) if (sc[i] > 0) D.propose(i, sc[i] + (i === cur ? AI_TUNING.hysteresis : 0));
+    // Hysteresis keeps the current action — unless it has stagnated (stuck / unreachable goal: Milestone 4 stagnation penalty).
+    const stag = stagnationPenalty(time - st.actionStart[o], a.navStatus === 'unreachable' || a.stuckRepeat > 1 ? 0 : 1);
+    for (let i = 0; i < ACTION_COUNT; i++) if (sc[i] > 0) D.propose(i, sc[i] + (i === cur ? AI_TUNING.hysteresis - stag : 0));
     let best = -1;
     for (let act = D.next(); act >= 0; act = D.next()) {
       if (this.answerAction(D, o, act, cur, s, a, q, t, visible, tdist, sup, hp, bold, ammo, morale, threatened, protection, inCover,

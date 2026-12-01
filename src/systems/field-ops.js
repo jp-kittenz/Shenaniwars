@@ -22,6 +22,7 @@ import { Social } from './social.js';
 import { Signals } from './signals.js';
 import { Medical } from './medical.js';
 import { SpecialOps } from './special-ops.js';
+import { Checkpoints } from './checkpoints.js';
 import { MAX_SOLDIERS } from '../ai/roles.ts';
 
 /**
@@ -123,6 +124,8 @@ export class FieldOps {
     this.social = new Social(this);
     this.medical = new Medical(this);
     this.special = new SpecialOps(this);
+    this.cps = new Checkpoints(this);
+    this._cpSeeded = false;
     this._socT = 0;
     this._m4T = 0;
     const bus = game.bus;
@@ -180,6 +183,8 @@ export class FieldOps {
     for (let k = 0; k < per; k++) { const q = sq[this._sqI++ % n]; if (q) this._squadTick(q, time); }
     this._t -= dt;
     if (this._t <= 0) { this._t = 1; this._siteTick(time); this._flagsTick(time); this._sfTick(time); this._mortarTick(time); }
+    if (!this._cpSeeded && time > 1) { this._cpSeeded = true; this.cps.seed(); }
+    this.cps.update(dt);
     this._m4T -= dt;
     if (this._m4T <= 0) { this._m4T = 0.5; this.overwatch.tick(time); this.medical.update(time); }
     // Freed prisoners recover their pace on friendly ground (or after two minutes).
@@ -206,6 +211,11 @@ export class FieldOps {
   }
 
   dutyScore(o) { return this.duty.util[o]; }
+
+  /** Milestone 4 checkpoints (src/systems/checkpoints.js). */
+  get checkpoints() { return this.cps.list; }
+  demolishCheckpoint(c, why) { this.cps.demolish(c, why); }
+  medicalTents(team) { return this.cps ? this.cps.medicalTents(team) : []; }
 
   /**
    * Health a treatment can bring a soldier up to: Tier-1 field care (bandages, tourniquets) stops at 45 %;
@@ -234,7 +244,7 @@ export class FieldOps {
   /** Milestone 4 summary for tools/m4-report.mjs and the battle report. */
   m4Report() {
     const g = this.game, R = g.ai.recon;
-    const out = { social: this.social.report(), signals: this.signals.stats,
+    const out = { social: this.social.report(), signals: this.signals.stats, checkpoints: this.cps.report(),
       recon: R ? { ...R.stats, liveP: R.live(0), liveT: R.live(1) } : null };
     if (this.medical) out.medical = this.medical.report();
     out.special = this.special.report();
@@ -710,7 +720,7 @@ export class FieldOps {
       }
       this.note(`${CONFIG.teams[s.team].name} sappers log ${at ? 'a mixed AT/AP' : 'an AP/AT'} minefield (${n} mines) on the predicted approach corridor — friendly routes now avoid it`);
     } else if (s.kind === Build.MG_NEST || s.kind === Build.CHECKPOINT) {
-      const v = this._pooledMg(s.team);
+      const v = s.kind === Build.MG_NEST ? this._pooledMg(s.team) : null;
       if (v) {
         const off = s.kind === Build.CHECKPOINT ? 6 : 0;
         v.spawn.x = s.x + Math.sin(s.yaw) * off; v.spawn.z = s.z + Math.cos(s.yaw) * off; v.spawn.yaw = s.yaw; v.spawn.team = s.team;
@@ -721,8 +731,10 @@ export class FieldOps {
       }
       if (s.kind === Build.CHECKPOINT) {
         this.stats.checkpoints++;
-        if (g.logistics) g.logistics.addCheckpoint(s.x - Math.sin(s.yaw) * 10, s.z - Math.cos(s.yaw) * 10, s.team, `CP-${s.id}`);
-        this.note(`${CONFIG.teams[s.team].name} engineers complete a checkpoint: guard booth, barrier, HMG post and a two-bay supply zone (smallest forward stash)`);
+        // Milestone 4: the finished site becomes a terrain-adaptive procedural checkpoint (functions from the trait
+        // evaluator; its own supply zone / HMG / tents replace the construction booth).
+        if (s.mesh && this.scene) { this.scene.remove(s.mesh); s.mesh.geometry.dispose(); s.mesh = null; }
+        this.cps.create(s.team, s.x, s.z, s.yaw, 'engineers');
       }
     } else if (s.kind === Build.BARRACKS) {
       this.stats.barracks++;
@@ -1203,6 +1215,8 @@ export class FieldOps {
     const g = this.game, team = this.capTeam[p.id];
     if (p._dst && g.time - p._dstT < 10) return p._dst;
     let best = null, bd = 1e12;
+    // Milestone 4: a POW camp of the captors comes first (within reach).
+    for (const c of this.cps.powCamps(team)) { const d = (c.x - p.pos.x) ** 2 + (c.z - p.pos.z) ** 2 - 400 * 400; if (d < bd) { bd = d; best = { x: c.x, z: c.z, name: `${c.name} POW camp` }; } }
     if (g.logistics) for (const L of g.logistics.locations) {
       if (g.logistics.owner(L) !== team || (L.tier !== SiteTier.CHECKPOINT && L.tier !== SiteTier.HQ)) continue;
       const d = (L.x - p.pos.x) ** 2 + (L.z - p.pos.z) ** 2;

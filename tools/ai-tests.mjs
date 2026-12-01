@@ -521,6 +521,30 @@ function fakeVehicle(id, type, seats, team = 0) {
     I.ROLE_CONCEAL[12] < 0.5 && I.ROLE_OPTICS[12] > 1.4 && I.roleConcealment(12, 1, new Float32Array([0.8]), true) === 1 && I.roleConcealment(12, 1, new Float32Array([0.8]), false) < 0.5);
 }
 
+// ---------------------------------------------------------------- Milestone 4: checkpoints
+{
+  const C = await import('../src/ai/checkpoint.ts');
+  const { CpFn, pairUtility, chooseFunctions, assetsFor, ASSET_COUNT, ASSET_NAMES, Asset, lootAnswers, repurposeOrDemolish, fenceFor } = C;
+  check('checkpoints: no hardcoded bans — BLOCKADE + POW_CAMP fails on its traits, but not in a collapsing pocket; MEDICAL + SUPPLY at depth pairs well',
+    pairUtility(CpFn.BLOCKADE, CpFn.POW_CAMP, 0.1, 0.8, 0) < 0.5 && pairUtility(CpFn.BLOCKADE, CpFn.POW_CAMP, 0.1, 0.8, 0.9) > pairUtility(CpFn.BLOCKADE, CpFn.POW_CAMP, 0.1, 0.8, 0) + 0.5 &&
+    pairUtility(CpFn.MEDICAL_CENTER, CpFn.SUPPLY_DEPOT, 0.65, 0.6, 0) > 0.5);
+  const need = new Float32Array(11), fn = new Int8Array(3);
+  need[CpFn.BLOCKADE] = 0.9; need[CpFn.POW_CAMP] = 0.9;
+  chooseFunctions(0.1, need, 0, fn);
+  const front = fn[0] === CpFn.BLOCKADE && fn[1] !== CpFn.POW_CAMP && fn[2] !== CpFn.POW_CAMP;
+  need.fill(0); need[CpFn.MEDICAL_CENTER] = 0.9; need[CpFn.SUPPLY_DEPOT] = 0.6;
+  chooseFunctions(0.7, need, 0, fn);
+  check('checkpoints: functions from need and depth (a front-line blockade keeps the camp away; a rear site becomes a medical centre with supply)',
+    front && fn[0] === CpFn.MEDICAL_CENTER && (fn[1] === CpFn.SUPPLY_DEPOT || fn[2] === CpFn.SUPPLY_DEPOT));
+  const as = assetsFor(CpFn.POW_CAMP, [CpFn.INTELLIGENCE_GATHERING], 0.5);
+  check('checkpoints: 31-asset catalogue (4 tents, 4 fences, 14 functionals, 9 decors); a POW camp gets anti-climb fences, a watchtower and a flagpole',
+    ASSET_COUNT === 31 && ASSET_NAMES.length === 31 && as.includes(Asset.ANTI_CLIMB_FENCE) && as.includes(Asset.WATCHTOWER) && as.includes(Asset.FLAGPOLE) &&
+    fenceFor(CpFn.BLOCKADE, []) === Asset.HVM_FENCE);
+  const a = new Float32Array(5), ok = (x) => x.every((v) => v >= 0.5);
+  check('LOOT_CHECKPOINT: defenders gone, something left, no counter-attack coming → loot; then hold it on our side of the front, demolish it on theirs',
+    ok(lootAnswers(0, 5, 0.4, 120, 3, a)) && !ok(lootAnswers(1, 5, 0.4, 120, 3, a)) && !ok(lootAnswers(0, 5, 0.4, 30, 3, a)) && repurposeOrDemolish(0.6, 4) && !repurposeOrDemolish(0.1, 4));
+}
+
 // ---------------------------------------------------------------- Milestone 4: battalions, operations
 {
   const Bn = await import('../src/ai/battalion.ts');

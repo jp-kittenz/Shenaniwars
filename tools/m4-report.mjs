@@ -16,7 +16,7 @@ await page.goto(`http://localhost:4186/?q=low${process.argv[3] ? '&seed=' + proc
 await page.waitForFunction(() => window.__game && window.__game.mode === 'menu', null, { timeout: 120000 }).catch((e) => { console.log('LOAD FAILED', errors.slice(0, 3).join('\n')); throw e; });
 await page.evaluate(() => {
   const g = window.__game;
-  g.stop(); g.render.render = () => {};
+  g.stop(); window.__render = g.render.render.bind(g.render); g.render.render = () => {};
   window.__aiT = []; window.__log = [];
   const upd = g.ai.update.bind(g.ai);
   g.ai.update = (dt) => { const t0 = performance.now(); upd(dt); window.__aiT.push(performance.now() - t0); };
@@ -68,6 +68,21 @@ const r = await page.evaluate(() => {
 });
 console.log(JSON.stringify(r, null, 1));
 if (process.env.M4_OUT) (await import('node:fs')).writeFileSync(process.env.M4_OUT, JSON.stringify(r));
+if (process.env.M4_SHOT) {
+  // M4_SHOT="x,z,yaw,dist,height,file": render one frame from a chase position (visual review).
+  const [x, z, yaw, dist, h, file] = process.env.M4_SHOT.split(',');
+  await page.setViewportSize({ width: 1200, height: 700 });
+  await page.evaluate(([x, z, yaw, dist, h]) => {
+    const g = window.__game, cam = g.render.camera, T = g.map.terrain;
+    for (const e of document.querySelectorAll('.overlay, #hud')) e.style.display = 'none';
+    const X = +x, Z = +z, y = T.height(X, Z);
+    cam.position.set(X + Math.sin(+yaw) * +dist, y + +h, Z + Math.cos(+yaw) * +dist); cam.lookAt(X, y + 1, Z);
+    g.render.resize && g.render.resize();
+    g.chunks.update(0, cam.position, true);
+    for (let i = 0; i < 3; i++) window.__render(1 / 30);
+  }, [x, z, yaw, dist, h]);
+  await page.screenshot({ path: file });
+}
 if (process.env.M4_EVAL) console.log('EVAL', await page.evaluate(process.env.M4_EVAL));
 console.log(`wall ${((Date.now() - t0) / 1000).toFixed(0)} s, errors ${errors.length}`);
 for (const e of errors.slice(0, 5)) console.log('ERROR', e.slice(0, 900));
