@@ -19,6 +19,24 @@
  * shaded undersides); sparks and small chunks are ParticleSystem points.
  */
 
+
+import * as THREE from 'three';
+import { CONFIG } from '../core/config.js';
+import { SURF } from '../world/terrain.js';
+
+/** Q4 — how it went off. */
+export const How = { DIRECT_IMPACT_FUZE: 0, PROXIMITY_AIRBURST: 1, PENETRATION_BURST: 2, AMMO_COOKOFF: 3, FUEL_IGNITION: 4, ENGINEER_BREACH: 5 };
+export const HOW_NAMES = ['DIRECT_IMPACT_FUZE', 'PROXIMITY_AIRBURST', 'PENETRATION_BURST', 'AMMO_COOKOFF', 'FUEL_IGNITION', 'ENGINEER_BREACH'];
+/** Q6 — the surface it went off on (MIDAIR skips this question). */
+export const Surface = { DRY_BEACH_SAND: 0, WET_SURF_WATER: 1, DEEP_SEA: 2, GRASS_SOIL: 3, MUD_TRENCH: 4, CONCRETE_ASPHALT: 5, BRICK_BUILDING: 6, TIMBER_FOREST: 7, RHA_VEHICLE_ARMOR: 8 };
+export const SURFACE_NAMES = ['DRY_BEACH_SAND', 'WET_SURF_WATER', 'DEEP_SEA', 'GRASS_SOIL', 'MUD_TRENCH', 'CONCRETE_ASPHALT', 'BRICK_BUILDING', 'TIMBER_FOREST', 'RHA_VEHICLE_ARMOR'];
+/** Q7 — what kind of charge. */
+export const Charge = { HE_FRAG: 0, SHAPED_HEAT: 1, THERMOBARIC: 2, INCENDIARY_WP: 3, SMOKE_SCREEN: 4 };
+export const CHARGE_NAMES = ['HE_FRAG', 'SHAPED_HEAT', 'THERMOBARIC', 'INCENDIARY_WP', 'SMOKE_SCREEN'];
+/** Unexploded ordnance ring (fixed). */
+const MAX_UXO = 64;
+const _m4 = new THREE.Matrix4(), _q4 = new THREE.Quaternion(), _s4 = new THREE.Vector3(), _p4 = new THREE.Vector3(), _e4 = new THREE.Euler();
+
 const R = Math.random;
 const MAX_STREAKS = 96, MAX_PLUMES = 48;
 
@@ -30,7 +48,256 @@ export class ExplosionSystem {
     this.streaks = [];
     /** Smoke columns still welling up. */
     this.plumes = [];
-    this.stats = { blasts: 0 };
+    this.stats = { blasts: 0, evaluated: 0, midair: 0, interior: 0, trench: 0, sympathetic: 0, minesCleared: 0, supplyCookoffs: 0, ostCookoffs: 0, uxo: 0, uxoDisarmed: 0, uxoTriggered: 0, wilson: 0 };
+    /**
+     * The seven causal answers of the last evaluated detonation (one shared record, no allocation):
+     * Q1 where (point, slope normal, interior / trench channelling), Q2 origin (incoming vector), Q3 mass (TNT kg →
+     * R_blast, crater), Q4 how, Q5 surface or midair, Q6 surface material, Q7 charge properties.
+     */
+    this.facts = {
+      x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, slope: 0, interior: false, trench: false, channel: 1,
+      dx: 0, dy: -1, dz: 0, plunging: false, shallow: false,
+      tnt: 1, rBlast: 2.4, rCrater: 0.65, shake: 1,
+      how: How.DIRECT_IMPACT_FUZE, midair: false, surface: Surface.GRASS_SOIL,
+      charge: Charge.HE_FRAG, incendiary: 0.1, smoke: 0.5,
+    };
+    /** Live unexploded shells: position, the weapon, laid time, sapper working on it. */
+    this.uxoX = new Float32Array(MAX_UXO); this.uxoZ = new Float32Array(MAX_UXO); this.uxoY = new Float32Array(MAX_UXO);
+    this.uxoDef = new Array(MAX_UXO).fill(null); this.uxoT = new Float32Array(MAX_UXO); this.uxoWork = new Float32Array(MAX_UXO);
+    this.uxoN = 0;
+    this._uxoAcc = 0;
+    this.uxoMesh = null;
+    const scene = game.render && game.render.scene;
+    if (scene) {
+      // A half-buried shell body: dull olive cylinder with a darker nose.
+      const geo = new THREE.CylinderGeometry(0.09, 0.09, 0.62, 8);
+      geo.translate(0, 0.15, 0);
+      this.uxoMesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0x4f5536 }), MAX_UXO);
+      this.uxoMesh.count = 0; this.uxoMesh.frustumCulled = false;
+      scene.add(this.uxoMesh);
+    }
+  }
+
+  /**
+   * The 7-question causal evaluator. Fills and returns `this.facts`.
+   * @param {number} x @param {number} y @param {number} z
+   * @param {{x:number,y:number,z:number}|null} dir  incoming direction (unit) or null
+   * @param {number} tnt  explosive mass (kg TNT equivalent)
+   * @param {number} how  How.* @param {number} charge  Charge.* @param {any} [direct] struck vehicle
+   */
+  evaluate(x, y, z, dir, tnt, how, charge, direct = null) {
+    const g = this.game, F = this.facts, T = g.map.terrain, wl = CONFIG.world.waterLevel;
+    this.stats.evaluated++;
+    // Q1 — where: slope normal, enclosed rooms, trenches.
+    const gy = T.height(x, z), e = 1.5;
+    const hx = T.height(x + e, z) - T.height(x - e, z), hz = T.height(x, z + e) - T.height(x, z - e);
+    let nx = -hx / (2 * e), ny = 1, nz = -hz / (2 * e);
+    const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
+    F.x = x; F.y = y; F.z = z; F.nx = nx; F.ny = ny; F.nz = nz; F.slope = Math.acos(Math.min(1, ny));
+    F.interior = this._inside(x, y, z);
+    F.trench = !F.interior && this._inTrench(x, z);
+    F.channel = F.interior ? 1.6 : F.trench ? 1.4 : 1;
+    if (F.interior) this.stats.interior++; else if (F.trench) this.stats.trench++;
+    // Q2 — where it came from.
+    if (dir) { F.dx = dir.x; F.dy = dir.y; F.dz = dir.z; } else { F.dx = 0; F.dy = -1; F.dz = 0; }
+    F.plunging = F.dy < -0.7; F.shallow = F.dy > -0.3;
+    // Q3 — mass.
+    F.tnt = Math.max(0.01, tnt);
+    F.rBlast = 2.4 * Math.pow(F.tnt, 0.38);
+    F.rCrater = 0.65 * Math.pow(F.tnt, 0.33);
+    F.shake = F.rBlast;
+    // Q4 — how.
+    F.how = how;
+    // Q5 — surface or midair (an airburst, or well clear of ground, water and buildings).
+    F.midair = how === How.PROXIMITY_AIRBURST || (!direct && !F.interior && y - Math.max(gy, wl) > 3.5);
+    if (F.midair) this.stats.midair++;
+    // Q6 — surface material (skipped midair).
+    if (F.midair) F.surface = -1;
+    else if (direct) F.surface = Surface.RHA_VEHICLE_ARMOR;
+    else if (gy < wl - 0.3 && y < wl + 1.5) F.surface = wl - gy < 3.5 ? Surface.WET_SURF_WATER : Surface.DEEP_SEA;
+    else if (F.interior || y - gy > 1.2) F.surface = Surface.BRICK_BUILDING;
+    else if (F.trench) F.surface = Surface.MUD_TRENCH;
+    else {
+      const sf = T.surfAt(x, z);
+      if (sf === SURF.CONCRETE || sf === SURF.STREET || sf === SURF.GRAVEL || T.pavedAt(x, z) > 0) F.surface = Surface.CONCRETE_ASPHALT;
+      else if (sf === SURF.FOREST) F.surface = Surface.TIMBER_FOREST;
+      else if (sf === SURF.MUD || sf === SURF.DITCH) F.surface = Surface.MUD_TRENCH;
+      else if (gy < wl + 2.5 && sf === SURF.NONE) F.surface = Surface.DRY_BEACH_SAND;
+      else F.surface = Surface.GRASS_SOIL;
+    }
+    // Q7 — properties.
+    F.charge = charge;
+    F.incendiary = charge === Charge.INCENDIARY_WP ? 1 : charge === Charge.THERMOBARIC ? 0.8 : how === How.FUEL_IGNITION ? 0.9 : how === How.AMMO_COOKOFF ? 0.7 : charge === Charge.SHAPED_HEAT ? 0.25 : 0.12;
+    F.smoke = charge === Charge.SMOKE_SCREEN ? 1 : charge === Charge.INCENDIARY_WP ? 0.9 : Math.min(1, 0.3 + 0.05 * F.tnt);
+    return F;
+  }
+
+  /** Inside a standing building, below its roof? */
+  _inside(x, y, z) {
+    const g = this.game;
+    if (!g.structures || !g.map.buildings) return false;
+    const near = g.structures.near(x, z);
+    for (let i = 0; i < near.length; i++) {
+      const b = g.map.buildings[near[i]];
+      if (!b || b.state === 2 || b.roof === 'open') continue;
+      const dx = x - b.x, dz = z - b.z, c = Math.cos(b.rot), s = Math.sin(b.rot);
+      const lx = dx * c - dz * s, lz = dx * s + dz * c;
+      if (Math.abs(lx) < b.w / 2 - 0.2 && Math.abs(lz) < b.d / 2 - 0.2 && y > b.y - 0.5 && y < b.y + b.floors * b.fh) return true;
+    }
+    return false;
+  }
+
+  _inTrench(x, z) {
+    const F = this.game.fieldOps;
+    if (!F || !F.sites) return false;
+    for (const t of F.sites) if (t.kind === 0 && !t.dead && t.stage > 0 && (t.x - x) ** 2 + (t.z - z) ** 2 < 36) return true;
+    if (this.game.trenches && this.game.trenches.at && this.game.trenches.at(x, z)) return true;
+    return false;
+  }
+
+  /**
+   * Sympathetic detonation: overpressure inside R reaches Sapper mines (clearing mine lanes), stocked checkpoint /
+   * field supply zones and loaded OST trucks. @param {any} [source] vehicle that went up (not re-triggered)
+   */
+  sympathetic(x, z, R, source = null) {
+    const g = this.game, FO = g.fieldOps, t = g.time;
+    // Mines.
+    if (FO && FO.mineN) {
+      for (let i = 0; i < FO.mineN; i++) {
+        if (FO.mteam[i] < 0) continue;
+        const d2 = (FO.mx[i] - x) ** 2 + (FO.mz[i] - z) ** 2, r = R * (FO.mtype[i] ? 0.8 : 1);
+        if (d2 > r * r) continue;
+        const at = FO.mtype[i] === 1;
+        if (g.nav.stampMine) g.nav.stampMine(FO.mteam[i], FO.mx[i], FO.mz[i], at ? 4 : 2, -1);
+        FO.mteam[i] = -1;
+        this.stats.minesCleared++; this.stats.sympathetic++;
+        const y = g.map.terrain.height(FO.mx[i], FO.mz[i]);
+        g.combat.blast(FO.mx[i], y + 0.2, FO.mz[i], at ? 4 : 2.5, 60, null, at ? 'AT MINE' : 'AP MINE', true);
+      }
+      if (FO._mineVisual) FO._mineVisual();
+    }
+    // Supply zones (not the HQ aprons): a stocked dump goes up once in a while.
+    const L = g.logistics;
+    if (L && L.locations && R > 6) {
+      for (const loc of L.locations) {
+        if (loc.hq >= 0 || !loc.current || !loc.bay1) continue;
+        if ((loc.bay1.x - x) ** 2 + (loc.bay1.z - z) ** 2 > (R * 0.7) ** 2 || t - (loc._boomAt || -1e9) < 45) continue;
+        loc._boomAt = t;
+        const frac = loc.current / Math.max(1, loc.max), lost = Math.ceil(loc.current * 0.6);
+        loc.current -= lost;
+        this.stats.supplyCookoffs++; this.stats.sympathetic++;
+        const y = g.map.terrain.height(loc.bay1.x, loc.bay1.z);
+        g.combat.blast(loc.bay1.x, y + 0.5, loc.bay1.z, 6 + 10 * frac, 120 + 200 * frac, null, 'SUPPLY DUMP', true);
+        if (g.fires) g.fires.ignite(loc.bay1.x, y, loc.bay1.z, 2 + frac, 40 + 40 * frac, 0.9);
+        if (L.note) L.note(`supply zone ${loc.name} goes up in a sympathetic detonation (${lost} lost)`);
+      }
+    }
+    // Loaded OST vaults.
+    if (g.vdmg) {
+      const list = g.vehicles.list;
+      for (let i = 0; i < list.length; i++) {
+        const v = list[i];
+        if (v === source || !v.alive || v.def.type !== 'ost' || (v.pos.x - x) ** 2 + (v.pos.z - z) ** 2 > R * R) continue;
+        const S = g.vdmg.state(v);
+        if (S.cookAt > 0) continue;
+        for (let k = 0; k < S.table.n; k++) if (S.table.type[k] === 5) g.vdmg.damageModule(v, S, k, 160, null);
+        this.stats.ostCookoffs++; this.stats.sympathetic++;
+      }
+    }
+  }
+
+  /** ~3–5 % of grazing or wet / muddy shell impacts are duds: they lie live until a sapper deals with them. */
+  maybeDud(x, y, z, def, F) {
+    if (!def || !def.artillery || def.vls) return false;
+    const wet = F.surface === Surface.MUD_TRENCH || F.surface === Surface.WET_SURF_WATER;
+    const grazing = F.shallow && !F.plunging;
+    if (!wet && !grazing) return false;
+    if (R() > (wet ? 0.05 : 0.03)) return false;
+    let i = this.uxoN < MAX_UXO ? this.uxoN++ : -1;
+    if (i < 0) { let o = 0; for (let k = 1; k < MAX_UXO; k++) if (this.uxoT[k] < this.uxoT[o]) o = k; i = o; }
+    this.uxoX[i] = x; this.uxoY[i] = this.game.map.terrain.height(x, z); this.uxoZ[i] = z; this.uxoDef[i] = def; this.uxoT[i] = this.game.time; this.uxoWork[i] = 0;
+    this.stats.uxo++;
+    this._uxoVisual();
+    return true;
+  }
+
+  _uxoVisual() {
+    const m = this.uxoMesh;
+    if (!m) return;
+    let n = 0;
+    for (let i = 0; i < this.uxoN; i++) {
+      if (!this.uxoDef[i]) continue;
+      _e4.set(1.1 + (i % 3) * 0.2, i * 1.7, 0.2);
+      _m4.compose(_p4.set(this.uxoX[i], this.uxoY[i], this.uxoZ[i]), _q4.setFromEuler(_e4), _s4.set(1, 1, 1));
+      m.setMatrixAt(n++, _m4);
+    }
+    m.count = n; m.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * UXO at 2 Hz: a sapper (role 3) within 2.5 m for 8 s disarms it; anyone else stepping on it, or a vehicle rolling
+   * over it, may set it off.
+   */
+  _uxoTick(dt) {
+    this._uxoAcc += dt;
+    if (this._uxoAcc < 0.5 || this.uxoN === 0) return;
+    const step = this._uxoAcc; this._uxoAcc = 0;
+    const g = this.game, ai = g.ai;
+    if (!ai || !ai.grid) return;
+    const ids = this._uxoIds || (this._uxoIds = new Int32Array(32)), S = g.soldiers.length;
+    let changed = false;
+    for (let i = 0; i < this.uxoN; i++) {
+      const def = this.uxoDef[i];
+      if (!def) continue;
+      const n = ai.grid.queryRadius(this.uxoX[i], this.uxoZ[i], 3, ids);
+      let sapper = false, trigger = false;
+      for (let k = 0; k < n; k++) {
+        const id = ids[k];
+        if (id < S) {
+          const s = g.soldiers[id];
+          if (!s.alive || s.vehicle) continue;
+          const d2 = (s.pos.x - this.uxoX[i]) ** 2 + (s.pos.z - this.uxoZ[i]) ** 2;
+          if (s.role === 3 && d2 < 2.5 * 2.5) sapper = true;
+          else if (d2 < 0.8 * 0.8 && R() < 0.15 * step) trigger = true;
+        } else {
+          const v = g.vehicles.list[id - S];
+          if (v && v.alive && !v.isAircraft && Math.abs(v.speed) > 1 && R() < 0.5 * step) trigger = true;
+        }
+      }
+      if (trigger) {
+        this.uxoDef[i] = null; changed = true; this.stats.uxoTriggered++;
+        g.combat.explode(this.uxoX[i], this.uxoY[i] + 0.2, this.uxoZ[i], def, null, null);
+      } else if (sapper) {
+        this.uxoWork[i] += step;
+        if (this.uxoWork[i] >= 8) { this.uxoDef[i] = null; changed = true; this.stats.uxoDisarmed++; }
+      }
+    }
+    if (changed) {
+      let w = 0;
+      for (let i = 0; i < this.uxoN; i++) if (this.uxoDef[i]) { this.uxoX[w] = this.uxoX[i]; this.uxoY[w] = this.uxoY[i]; this.uxoZ[w] = this.uxoZ[i]; this.uxoDef[w] = this.uxoDef[i]; this.uxoT[w] = this.uxoT[i]; this.uxoWork[w] = this.uxoWork[i]; w++; }
+      for (let i = w; i < this.uxoN; i++) this.uxoDef[i] = null;
+      this.uxoN = w;
+      this._uxoVisual();
+    }
+  }
+
+  /** Nearest live UXO within r of (x, z) for the sappers' clearing duty (index or -1). */
+  nearestUxo(x, z, r) {
+    let best = -1, bd = r * r;
+    for (let i = 0; i < this.uxoN; i++) { if (!this.uxoDef[i]) continue; const d = (this.uxoX[i] - x) ** 2 + (this.uxoZ[i] - z) ** 2; if (d < bd) { bd = d; best = i; } }
+    return best;
+  }
+
+  /** Midair burst: an unoccluded spherical fireball and a Wilson condensation ring. */
+  wilsonRing(x, y, z, radius) {
+    const fx = this.game.rocketFX;
+    if (!fx) return;
+    this.stats.wilson++;
+    const n = Math.round(24 * Math.min(1.5, fx.detail + 0.3));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2, v = 10 + radius * 1.4;
+      fx._emit(x, y, z, Math.cos(a) * v, (R() - 0.5) * 1.5, Math.sin(a) * v, 0.9 + R() * 0.5, radius * 0.25, radius * 0.9, 0.6, 0.35, 0.92, 0.94, 0.96, 0, 2.6, 0, 0);
+    }
   }
 
   /**
@@ -74,11 +341,12 @@ export class ExplosionSystem {
     // ---- 1. Impact -----------------------------------------------------------------------------------------
     fx.flashAt(x, y + 1, z, s * (huge ? 3 : 1.2));
     if (kind === 'water') {
-      // A column of white spray and a ring of mist; no fireball on the water.
-      const n = Math.round(22 * det * s) + 6;
+      // A column of white spray and a ring of mist; no fireball on the water. Shallow surf throws a 2.2× column.
+      const surf = this.facts.surface === Surface.WET_SURF_WATER ? 2.2 : 1, sk = Math.sqrt(surf);
+      const n = Math.round(22 * det * s * sk) + 6;
       for (let i = 0; i < n; i++) {
         const a = R() * Math.PI * 2, h = R(), w = (0.8 + R() * 1.6) * s;
-        fx._emit(x + Math.cos(a) * R() * s, y + 0.3, z + Math.sin(a) * R() * s, Math.cos(a) * w, (7 + h * 15) * s, Math.sin(a) * w,
+        fx._emit(x + Math.cos(a) * R() * s, y + 0.3, z + Math.sin(a) * R() * s, Math.cos(a) * w, (7 + h * 15) * s * sk, Math.sin(a) * w,
           1.8 + R() * 1.4, 0.8 * s, (2.5 + R() * 2) * s, 1.3, 0.75, 0.82, 0.86, 0.9, 0, 1.1, -7, 0);
       }
       for (let i = 0; i < Math.round(14 * det) + 4; i++) {
@@ -159,12 +427,15 @@ export class ExplosionSystem {
     // ---- 3. Plume -----------------------------------------------------------------------------------------
     if (this.plumes.length >= MAX_PLUMES) this.plumes.shift();
     const dur = (huge ? 60 : kind === 'vehicle' ? 22 : (10 + 8 * s) * linger) * (0.75 + R() * 0.5);
-    this.plumes.push({ x, y: y + 0.5, z, t: 0, dur, rate: (huge ? 3 : 1.4) * vSmoke, acc: 0, s, linger,
+    // Q1: the plume leans down the slope it sits on.
+    const F = this.facts, tilt = F && !F.midair ? 3 : 0;
+    this.plumes.push({ x, y: y + 0.5, z, t: 0, dur, rate: (huge ? 3 : 1.4) * vSmoke, acc: 0, s, linger, tx: F ? F.nx * tilt : 0, tz: F ? F.nz * tilt : 0,
       dark: (kind === 'vehicle' ? 0.05 : kind === 'building' ? 0.15 : 0.11) * vDark, dust: kind === 'dirt' || kind === 'vegetation' || kind === 'hard' });
   }
 
   /** Smoke streaks and plumes. @param {number} dt */
   update(dt) {
+    this._uxoTick(dt);
     const fx = this.game.rocketFX, P = this.game.particles;
     if (!fx) return;
     const det = fx.detail;
@@ -199,7 +470,7 @@ export class ExplosionSystem {
         p.acc -= 1;
         const s = p.s, d = p.dark * (0.85 + R() * 0.3), dusty = p.dust && R() < 0.35;
         const c = dusty ? 0.26 + R() * 0.06 : d;
-        fx._emit(p.x + (R() - 0.5) * 2 * s, p.y + R() * s, p.z + (R() - 0.5) * 2 * s, (R() - 0.5) * 1.2, 1.2 + R() * 1.4, (R() - 0.5) * 1.2,
+        fx._emit(p.x + (R() - 0.5) * 2 * s, p.y + R() * s, p.z + (R() - 0.5) * 2 * s, (R() - 0.5) * 1.2 + (p.tx || 0), 1.2 + R() * 1.4, (R() - 0.5) * 1.2 + (p.tz || 0),
           (12 + R() * 10) * Math.sqrt(p.linger || 1), (1.2 + R()) * s, (6 + R() * 5) * s * Math.sqrt(p.linger || 1), 0.45, (0.28 + 0.3 * k) * (dusty ? 0.7 : 1),
           c * 1.12, c * (dusty ? 0.95 : 1), c * (dusty ? 0.8 : 0.85), 0, 0.8, 0.9 + R() * 0.6, k > 0.7 ? 0.6 : 0);
       }

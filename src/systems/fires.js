@@ -1,48 +1,164 @@
+import * as THREE from 'three';
+import { tierOf } from '../core/quality.js';
+
 /**
- * Fires left by explosions: burning grass and scrub, a building on fire, a burning wreck. Each burns for a while
- * (flames licking up, a column of smoke drifting with the wind) and dies down; a glow is added at night by the
- * atmosphere. Fires spread no further and do no damage: they are the scene, not a hazard.
+ * Fires left by explosions: burning grass and scrub, a building on fire, a burning wreck, a supply dump. Each burns
+ * for a while (flames licking up, a column of smoke drifting with the wind) and dies down; a glow is added at night
+ * by the atmosphere. Fires spread no further and do no damage: they are the scene, not a hazard.
+ *
+ * Milestone 5:
+ *  - flames and embers are coloured as a 2,100 K blackbody (deep orange), embers are pooled THREE.Points;
+ *  - big fires (wrecks, buildings, dumps, anything incendiary) become sky-reaching smoke sites: a dark column rising
+ *    220 / 300 / 400 m (LOW / MEDIUM / HIGH tier) and sheared by the wind, at most 10 / 18 / 32 sites at once;
+ *  - rain puts fires out 2.5× faster;
+ *  - every burning fire stamps its smoke into the AI's 8 m SmokeDensityGrid (smoke.ts).
  */
 const MAX = 48;
+const EMBERS = 256;
+/** sRGB of a 2,100 K blackbody (normalised), the colour of wood / fuel fire. */
+export const FIRE_RGB_2100K = [1.0, 0.56, 0.17];
 
 export class FireSystem {
   /** @param {any} game */
   constructor(game) {
     this.game = game;
-    /** @type {{x:number, y:number, z:number, size:number, until:number, t0:number, acc:number}[]} */
+    /** @type {{x:number, y:number, z:number, size:number, until:number, t0:number, acc:number, inc:number, plume:boolean, pAcc:number}[]} */
     this.list = [];
     /** Positions of the burning fires this frame (for the night glow). */
     this.glow = new Float32Array(MAX * 4);
     this.nGlow = 0;
-    this.stats = { lit: 0 };
+    this.stats = { lit: 0, plumeSites: 0, plumePuffs: 0, rainOut: 0, embers: 0 };
+    this.tier = tierOf(game);
+    // Ember pool (one draw call).
+    this.ePos = new Float32Array(EMBERS * 3);
+    this.eVel = new Float32Array(EMBERS * 3);
+    this.eLife = new Float32Array(EMBERS);
+    this.eCol = new Float32Array(EMBERS * 3);
+    this._eNext = 0;
+    this.points = null;
+    const scene = game.render && game.render.scene;
+    if (scene) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(this.ePos, 3).setUsage(THREE.DynamicDrawUsage));
+      geo.setAttribute('color', new THREE.BufferAttribute(this.eCol, 3).setUsage(THREE.DynamicDrawUsage));
+      const mat = new THREE.PointsMaterial({ size: 0.22, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
+      this.points = new THREE.Points(geo, mat);
+      this.points.frustumCulled = false;
+      for (let i = 0; i < EMBERS; i++) this.ePos[i * 3 + 1] = -1e4;
+      scene.add(this.points);
+    }
   }
 
-  /** Starts a fire (merged into one already burning close by). */
-  ignite(x, y, z, size, seconds) {
+  /**
+   * Starts a fire (merged into one already burning close by).
+   * @param {number} [incendiary] 0..1 (Q7 of the explosion evaluator); ≥ 0.7 or a large fire makes a smoke site.
+   */
+  ignite(x, y, z, size, seconds, incendiary = 0.2) {
     const t = this.game.time;
-    for (const f of this.list) if ((f.x - x) ** 2 + (f.z - z) ** 2 < (f.size + size) ** 2) { f.until = Math.max(f.until, t + seconds); f.size = Math.min(4, Math.max(f.size, size)); return f; }
+    for (const f of this.list) if ((f.x - x) ** 2 + (f.z - z) ** 2 < (f.size + size) ** 2) {
+      f.until = Math.max(f.until, t + seconds); f.size = Math.min(4, Math.max(f.size, size)); f.inc = Math.max(f.inc, incendiary);
+      return f;
+    }
     if (this.list.length >= MAX) this.list.shift();
-    const f = { x, y, z, size, until: t + seconds, t0: t, acc: 0 };
+    const f = { x, y, z, size, until: t + seconds, t0: t, acc: 0, inc: incendiary, plume: false, pAcc: 0 };
     this.list.push(f);
     this.stats.lit++;
+    this._assignPlumes();
     return f;
+  }
+
+  /** The biggest fires (up to the tier's site count) carry a sky-reaching smoke column. */
+  _assignPlumes() {
+    const cap = this.tier.plumeSites;
+    let n = 0;
+    for (const f of this.list) f.plume = false;
+    // Largest first, without allocating: repeated max picks (≤ 48 fires).
+    for (let k = 0; k < cap; k++) {
+      let best = null, bs = 0;
+      for (const f of this.list) {
+        if (f.plume) continue;
+        const s = f.size + f.inc * 1.5;
+        if ((f.size >= 1.4 || f.inc >= 0.7) && s > bs) { bs = s; best = f; }
+      }
+      if (!best) break;
+      best.plume = true; n++;
+    }
+    this.stats.plumeSites = Math.max(this.stats.plumeSites, n);
   }
 
   /** @param {number} dt @param {{x:number, z:number}} cam */
   update(dt, cam) {
-    const g = this.game, t = g.time, P = g.particles;
+    const g = this.game, t = g.time, P = g.particles, fx = g.rocketFX, tier = this.tier;
+    const w = g.atmosphere && g.atmosphere.weather;
+    const rain = w === 'light_rain' || w === 'storm' || w === 'rain';
+    const grid = g.ai && g.ai.smokeGrid;
     this.nGlow = 0;
+    let removed = false;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const f = this.list[i];
-      if (t > f.until) { this.list.splice(i, 1); continue; }
+      // Rain: burns down 2.5× faster.
+      if (rain) f.until -= dt * 1.5;
+      if (t > f.until) { if (rain) this.stats.rainOut++; this.list.splice(i, 1); removed = true; continue; }
       // Grows for the first seconds, dies down over the last quarter.
       const life = f.until - f.t0, age = t - f.t0;
       const k = Math.min(1, age / 4) * Math.min(1, (f.until - t) / (life * 0.25));
       const far = (f.x - cam.x) ** 2 + (f.z - cam.z) ** 2 > 900 * 900;
       f.acc += dt;
       const every = far ? 0.5 : 0.12;
-      if (f.acc >= every && k > 0.05) { f.acc = 0; P.fire(f.x, f.y, f.z, f.size * (0.4 + 0.6 * k)); }
+      if (f.acc >= every && k > 0.05) {
+        f.acc = 0; P.fire(f.x, f.y, f.z, f.size * (0.4 + 0.6 * k));
+        if (!far) this._ember(f);
+      }
       if (this.nGlow < MAX) { const o = this.nGlow * 4; this.glow[o] = f.x; this.glow[o + 1] = f.y + f.size * 0.8; this.glow[o + 2] = f.z; this.glow[o + 3] = f.size * k; this.nGlow++; }
+      // Sky-reaching column: dark puffs rising at a steady 6 m/s to the tier's ceiling, sheared by the wind.
+      if (f.plume && fx && k > 0.1) {
+        f.pAcc += dt * tier.plumeQuads;
+        const period = 1.1;
+        while (f.pAcc > period) {
+          f.pAcc -= period;
+          const vy = 6, lifeP = tier.plumeHeight / vy, d = 0.06 + Math.random() * 0.05, sz = 2 + f.size * 2;
+          fx._emit(f.x + (Math.random() - 0.5) * f.size, f.y + 2, f.z + (Math.random() - 0.5) * f.size, 0, vy, 0, lifeP, sz, sz + tier.plumeHeight * 0.16,
+            0.35, 0.55 * k, d * 1.1, d, d * 0.9, 0, 0, 0, 0.4);
+          this.stats.plumePuffs++;
+        }
+      }
+      // AI smoke: the column hides what is behind it near the ground (8 m grid, 5 Hz rasterisation reads this list).
+      if (grid && k > 0.2) grid.mark(f.x + (fx ? fx.wind.x : 1) * 3, f.z + (fx ? fx.wind.z : 0.5) * 3, 4 + f.size * 3, 0.35 + 0.4 * f.inc);
     }
+    if (removed) this._assignPlumes();
+    this._embersStep(dt);
+  }
+
+  _ember(f) {
+    const i = this._eNext;
+    this._eNext = (i + 1) % EMBERS;
+    const i3 = i * 3;
+    this.ePos[i3] = f.x + (Math.random() - 0.5) * f.size; this.ePos[i3 + 1] = f.y + 0.4 + Math.random() * f.size; this.ePos[i3 + 2] = f.z + (Math.random() - 0.5) * f.size;
+    this.eVel[i3] = (Math.random() - 0.5) * 1.5; this.eVel[i3 + 1] = 2 + Math.random() * 3.5; this.eVel[i3 + 2] = (Math.random() - 0.5) * 1.5;
+    this.eLife[i] = 1.2 + Math.random() * 1.6;
+    this.stats.embers++;
+  }
+
+  _embersStep(dt) {
+    if (!this.points) return;
+    const p = this.ePos, v = this.eVel, c = this.eCol, wind = this.game.rocketFX ? this.game.rocketFX.wind : null;
+    for (let i = 0; i < EMBERS; i++) {
+      const i3 = i * 3;
+      if (this.eLife[i] <= 0) { if (p[i3 + 1] > -1e3) p[i3 + 1] = -1e4; continue; }
+      this.eLife[i] -= dt;
+      v[i3 + 1] -= 0.8 * dt;
+      p[i3] += (v[i3] + (wind ? wind.x * 0.6 : 0)) * dt; p[i3 + 1] += v[i3 + 1] * dt; p[i3 + 2] += (v[i3 + 2] + (wind ? wind.z * 0.6 : 0)) * dt;
+      const k = Math.max(0, Math.min(1, this.eLife[i] / 2));
+      c[i3] = FIRE_RGB_2100K[0] * (0.4 + 0.6 * k); c[i3 + 1] = FIRE_RGB_2100K[1] * k; c[i3 + 2] = FIRE_RGB_2100K[2] * k * k;
+    }
+    const geo = this.points.geometry;
+    geo.attributes.position.needsUpdate = true; geo.attributes.color.needsUpdate = true;
+  }
+
+  /** WebGL context restored: the ember buffers are re-uploaded on the next frame. */
+  rebuild() {
+    if (!this.points) return;
+    const geo = this.points.geometry;
+    geo.attributes.position.needsUpdate = true; geo.attributes.color.needsUpdate = true;
   }
 }

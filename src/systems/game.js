@@ -1,4 +1,6 @@
 import { VehicleDamageSystem } from '../entities/vehicle-damage.ts';
+import { IndirectFire } from './ballistics.ts';
+import { tierKey } from '../core/quality.js';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { EventBus } from '../core/event-bus.js';
@@ -78,6 +80,8 @@ export class Game {
   async _init(canvas, touchLayer, quality, onProgress) {
     this.bus = new EventBus();
     this.state = new StateStore(this.bus);
+    /** Milestone 5 visual tier ('LOW' | 'MEDIUM' | 'HIGH', src/core/quality.js): never changes ballistics or AI. */
+    this.qualityTier = tierKey(quality);
 
     onProgress(0.05, 'Generating terrain…');
     await nextFrame();
@@ -161,6 +165,8 @@ export class Game {
     this.combat = new CombatSystem(this);
     /** Milestone 5: module damage, crew seats, cook-offs, fires, flooding, smoke launchers, tows (vehicle-damage.ts). */
     this.vdmg = new VehicleDamageSystem(this);
+    /** Milestone 5 indirect fire: CEP, forward-observer correction, 96L6E counter-battery (ballistics.ts). */
+    this.indirect = new IndirectFire(this);
     this.vehicles.ctx.vdmg = this.vdmg;
     this.capture = new CaptureSystem(this);
     /** Autonomous base SAM sites, bridge repairs by engineers. */

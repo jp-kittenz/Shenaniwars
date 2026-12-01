@@ -70,3 +70,84 @@ export class SmokeField {
 
   reset(): void { this.until.fill(0); }
 }
+
+/**
+ * Milestone 5: coarse 8 m × 8 m smoke density grid (Uint8, 0..255) over the whole map, rasterised at 5 Hz from the
+ * smoke screens (SmokeField, incl. 81 mm vehicle smoke), the explosion plumes still welling up and every burning
+ * fire. Line-of-sight occlusion is three array lookups (¼, ½, ¾ of the way) instead of a 3D particle raycast.
+ * Thermal sights see through it.
+ */
+export class SmokeDensityGrid {
+  readonly cell = 8;
+  readonly n: number;
+  readonly half: number;
+  /** Current (read) and staging (write) layers, swapped at each rasterisation. */
+  private cur: Uint8Array;
+  private next: Uint8Array;
+  private acc = 0;
+  readonly stats = { rasters: 0, stamps: 0, samples: 0, occluded: 0 };
+
+  constructor(worldSize: number) {
+    this.n = Math.ceil(worldSize / this.cell);
+    this.half = worldSize / 2;
+    this.cur = new Uint8Array(this.n * this.n);
+    this.next = new Uint8Array(this.n * this.n);
+  }
+
+  /** Stamps a disc of density 0..1 into the staging layer (max-blend). */
+  mark(x: number, z: number, r: number, density: number): void {
+    const n = this.n, inv = 1 / this.cell, v = Math.max(0, Math.min(255, Math.round(density * 255)));
+    if (v === 0) return;
+    const c0x = Math.max(0, Math.floor((x - r + this.half) * inv)), c1x = Math.min(n - 1, Math.floor((x + r + this.half) * inv));
+    const c0z = Math.max(0, Math.floor((z - r + this.half) * inv)), c1z = Math.min(n - 1, Math.floor((z + r + this.half) * inv));
+    const r2 = (r + this.cell * 0.5) * (r + this.cell * 0.5);
+    for (let cz = c0z; cz <= c1z; cz++) {
+      const wz = -this.half + (cz + 0.5) * this.cell - z;
+      for (let cx = c0x; cx <= c1x; cx++) {
+        const wx = -this.half + (cx + 0.5) * this.cell - x;
+        if (wx * wx + wz * wz > r2) continue;
+        const i = cz * n + cx;
+        if (this.next[i] < v) this.next[i] = v;
+      }
+    }
+    this.stats.stamps++;
+  }
+
+  /** 5 Hz: stamps the screens and plumes, then publishes the staging layer. */
+  update(dt: number, time: number, field: SmokeField, game: any): void {
+    this.acc += dt;
+    if (this.acc < 0.2) return;
+    this.acc = 0;
+    for (let i = 0; i < field.capacity; i++) {
+      if (field.until[i] < time) continue;
+      const k = Math.min(1, (field.until[i] - time) / 2);
+      this.mark(field.x[i], field.z[i], field.r[i] * k, 0.95);
+    }
+    const ex = game && game.explosions;
+    if (ex && ex.plumes) for (const p of ex.plumes) { const k = 1 - p.t / p.dur; if (k > 0.15) this.mark(p.x, p.z, 3 + p.s * 4, 0.6 * k); }
+    const t = this.cur; this.cur = this.next; this.next = t; this.next.fill(0);
+    this.stats.rasters++;
+  }
+
+  /** Density 0..1 at (x, z): one lookup. */
+  sample(x: number, z: number): number {
+    let cx = Math.floor((x + this.half) / this.cell), cz = Math.floor((z + this.half) / this.cell);
+    if (cx < 0 || cz < 0 || cx >= this.n || cz >= this.n) return 0;
+    this.stats.samples++;
+    return this.cur[cz * this.n + cx] / 255;
+  }
+
+  /** Optical occlusion 0..1 between two ground points: the densest of three samples along the line. */
+  lineOcclusion(ax: number, az: number, bx: number, bz: number): number {
+    const dx = bx - ax, dz = bz - az;
+    const a = this.sample(ax + dx * 0.25, az + dz * 0.25), b = this.sample(ax + dx * 0.5, az + dz * 0.5), c = this.sample(ax + dx * 0.75, az + dz * 0.75);
+    const m = a > b ? (a > c ? a : c) : (b > c ? b : c);
+    if (m > 0.55) this.stats.occluded++;
+    return m;
+  }
+
+  reset(): void { this.cur.fill(0); this.next.fill(0); }
+}
+
+/** Vehicle types whose sights see through smoke and darkness (thermal), until their OPTICS_RADAR is destroyed. */
+export const THERMAL_TYPES = new Set(['mbt', 'ht', 'tank', 'ifv2', 'attackheli', 'gunship', 'heli', 'strikejet']);

@@ -3,8 +3,12 @@
 import { VEHICLE_DEFS } from '../src/entities/vehicle-defs.js';
 import {
   ammoOf, AmmoKind, resolveImpact, Outcome, penetrationAt, waterLethality, fSpall, ricochetChance, Mat, propArmour, wallResidual,
-  suppressionSpread, AmmoPools, allyInCone, MM1_CAPACITY,
+  suppressionSpread, AmmoPools, allyInCone, MM1_CAPACITY, cepFor, IndirectFire,
 } from '../src/systems/ballistics.ts';
+import { WEAPONS } from '../src/entities/weapons.js';
+import { ExplosionSystem, How, Charge, Surface } from '../src/systems/explosions.js';
+import { SmokeDensityGrid, SmokeField } from '../src/ai/smoke.ts';
+import { QUALITY_TIERS, tierKey } from '../src/core/quality.js';
 import { VehicleDamageSystem, ARMOUR, moduleTable, Mod, modState, ModState, EXIT } from '../src/entities/vehicle-damage.ts';
 
 let failures = 0;
@@ -149,6 +153,48 @@ const fakeVehicle = (type, crew = true) => {
     D.damageModule(j, J, J.table.type.lastIndexOf(Mod.JET_TURBINE), 1e4, null);
     check('Su-25 twin spaced turbines: one lost = 55 % thrust, both = MAYDAY', !one && Math.abs(thr - 0.55) < 1e-6 && j.flightCritical);
   }
+}
+
+// ---------------------------------------------------------------- indirect fire
+{
+  const h = WEAPONS.howitzer, r = WEAPONS.grad;
+  check('CEP grows with range; rockets scatter more than tubes', cepFor(h, 900, false, false) > cepFor(h, 300, false, false) && cepFor(r, 800, false, false) > cepFor(h, 800, false, false));
+  check('a forward observer tightens CEP by 60 %', Math.abs(cepFor(h, 800, true, false) / cepFor(h, 800, false, false) - 0.4) < 1e-6);
+  // Counter-battery: an enemy 96L6E within range back-traces a launch into a fire mission + CAS request.
+  const posted = [];
+  const radar = { alive: true, occupied: true, team: 0, def: { type: 'radar', radarRange: 2400 }, pos: { x: 0, z: 0 }, driver: { id: 3 }, opticsDead: false };
+  const gun = { id: 5, alive: true, team: 1, def: { type: 'howitzer' }, pos: { x: 1500, z: 300 } };
+  const g = { time: 100, vehicles: { list: [radar, gun] }, map: { terrain: { height: () => 2 } }, bus: { emit() {} },
+    ai: { recon: { report: (...a) => posted.push(['recon', a[0]]) }, board: { observe: () => posted.push(['board']) }, radio: { publish: (t, team) => { posted.push(['radio', t, team]); return {}; } } } };
+  const IF = new IndirectFire(g);
+  IF.onLaunch(gun);
+  check('96L6E back-traces a launch: intel report, counter-battery fire mission and CAS for its side',
+    posted.some((p) => p[0] === 'recon' && p[1] === 0) && posted.some((p) => p[0] === 'radio' && p[1] === 2 && p[2] === 0) && posted.some((p) => p[0] === 'radio' && p[1] === 1));
+  radar.opticsDead = true; posted.length = 0; g.time = 200; IF.onLaunch(gun);
+  check('a radar with its array shot out tracks nothing', posted.length === 0);
+}
+
+// ---------------------------------------------------------------- explosions, smoke grid, tiers
+{
+  const terrainH = (x) => (x > 100 ? -5 : x > 50 ? -1 : 4);
+  const g = { time: 0, render: null, rocketFX: null, map: { terrain: { height: terrainH, surfAt: () => 4, pavedAt: () => 0 }, buildings: [] }, structures: null, fieldOps: null };
+  const E = new ExplosionSystem(g);
+  const a = E.evaluate(0, 4.2, 0, { x: 0, y: -0.9, z: 0.43 }, 6, How.DIRECT_IMPACT_FUZE, Charge.HE_FRAG, null);
+  check('7 questions: grass impact, plunging, R_blast = 2.4·W^0.38, crater = 0.65·W^0.33',
+    a.surface === Surface.GRASS_SOIL && a.plunging && Math.abs(a.rBlast - 2.4 * Math.pow(6, 0.38)) < 1e-6 && Math.abs(a.rCrater - 0.65 * Math.pow(6, 0.33)) < 1e-6);
+  check('7 questions: shallow surf vs deep sea', E.evaluate(70, -0.9, 0, null, 6, 0, 0, null).surface === Surface.WET_SURF_WATER && E.evaluate(150, -0.9, 0, null, 6, 0, 0, null).surface === Surface.DEEP_SEA);
+  const mid = E.evaluate(0, 40, 0, null, 7, How.PROXIMITY_AIRBURST, Charge.HE_FRAG, null);
+  check('7 questions: an airburst is MIDAIR and skips the surface question', mid.midair && mid.surface === -1);
+  check('7 questions: cook-offs are highly incendiary', E.evaluate(0, 4.5, 0, null, 40, How.AMMO_COOKOFF, 0, null).incendiary >= 0.7);
+  let duds = 0;
+  for (let i = 0; i < 2000; i++) { E.evaluate(70, -0.5, 0, null, 6, 0, 0, null); if (E.maybeDud(70, -0.5, 0, WEAPONS.howitzer, E.facts)) duds++; }
+  check('UXO: ~3–5 % of wet impacts are duds', duds > 40 && duds < 160, `${duds}/2000`);
+  const SG = new SmokeDensityGrid(2048), SF = new SmokeField();
+  SF.deploy(100, 0, 100, 12, 20, 0);
+  SG.update(0.25, 0, SF, null);
+  check('smoke grid: a screen occludes the line through it (three lookups), not one beside it',
+    SG.lineOcclusion(60, 100, 140, 100) > 0.55 && SG.lineOcclusion(60, 200, 140, 200) === 0);
+  check('quality tiers: plume sites 10/18/32 and heights 220/300/400 m', QUALITY_TIERS.LOW.plumeSites === 10 && QUALITY_TIERS.MEDIUM.plumeHeight === 300 && QUALITY_TIERS.HIGH.plumeSites === 32 && QUALITY_TIERS.HIGH.plumeHeight === 400 && tierKey('low') === 'LOW');
 }
 
 if (failures) { console.log(`\n${failures} M5 test(s) FAILED`); process.exit(1); }

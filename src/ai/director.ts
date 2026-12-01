@@ -3,7 +3,7 @@ import { AgentStateBuffers } from './agent-state.ts';
 import { TheaterCommander } from './commander.ts';
 import { PerceptionAndUtilityEngine } from './perception-utility.ts';
 import { TacticalRadioBus } from './radio-bus.ts';
-import { SmokeField } from './smoke.ts';
+import { SmokeField, SmokeDensityGrid } from './smoke.ts';
 import { SpatialGrid } from './spatial-grid.ts';
 import { SquadAndConvoyManager, SquadKind } from './squad-convoy.ts';
 import { CoverField, FoliageField } from './terrain-analysis.ts';
@@ -122,6 +122,8 @@ export class AIDirector {
   private reconTimer = 1;
   readonly foliage: FoliageField;
   readonly smoke: SmokeField;
+  /** Milestone 5: 8 m smoke density grid (screens, plumes, fires) for O(1) optical occlusion. */
+  readonly smokeGrid: SmokeDensityGrid;
   readonly radio: TacticalRadioBus;
   readonly squads: SquadAndConvoyManager;
   readonly engine: PerceptionAndUtilityEngine;
@@ -166,6 +168,7 @@ export class AIDirector {
     this.cover = new CoverField(coverProps(game), terrain, (x, z) => game.nav.blocked(x, z), opts.waterLevel, (game.map as any).buildings || [], this.floors);
     this.foliage = new FoliageField(game.map.props, terrain.size);
     this.smoke = new SmokeField();
+    this.smokeGrid = new SmokeDensityGrid(terrain.size);
     this.radio = new TacticalRadioBus(64, S);
     this.squads = new SquadAndConvoyManager(game, this.st, this.radio, this.cover, this.foliage);
     this.engine = new PerceptionAndUtilityEngine(game, this.st, this.grid, this.cover, this.foliage, this.smoke, this.radio);
@@ -291,7 +294,7 @@ export class AIDirector {
     this.squads.reset();
     this.orchestrator.reset();
     this.radio.reset();
-    this.smoke.reset();
+    this.smoke.reset(); this.smokeGrid.reset();
     const time = this.game.time;
     for (let i = 0; i < this.S; i++) {
       this.st.resetSoldier(i, time);
@@ -432,6 +435,7 @@ export class AIDirector {
     this.rebuildGrid();
     this.radio.update(time);
     this.smoke.update(dt, time, g);
+    this.smokeGrid.update(dt, time, this.smoke, g);
 
     // Fixed AI clock: perception and tactics as id-modulo slices.
     this.acc = Math.min(this.acc + dt * AI_TUNING.clockHz, MAX_STEPS);

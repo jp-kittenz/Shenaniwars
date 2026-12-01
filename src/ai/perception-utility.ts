@@ -1,4 +1,5 @@
 import { SUPPRESSION } from '../systems/ballistics.ts';
+import { THERMAL_TYPES } from './smoke.ts';
 // @ts-ignore -- plain JS module
 import { inCaptureVolume } from '../world/flag-volume.js';
 import { Deliberation, Domain, Q_NAMES, stagnationPenalty } from './deliberation.ts';
@@ -457,7 +458,13 @@ export class PerceptionAndUtilityEngine {
       let by: number;
       if (e.kind === 'soldier') by = e.pos.y + (e.stance === Stance.PRONE ? 0.3 : e.stance === Stance.CROUCH ? 0.95 : 1.3);
       else by = e.pos.y + 0.3;
+      // Smoke screens (multispectral, incl. 81 mm vehicle smoke) blind every sight.
       let clear = !this.smoke.blocks(s.pos.x, ay, s.pos.z, e.pos.x, by, e.pos.z, time);
+      // Milestone 5: plumes and burning wrecks hide what is behind them (8 m grid, three lookups) — except from thermal
+      // sights (T-90, T-80U, Kurganets, Ka-52, Mi-17, Su-25 …) until their optics are shot out.
+      const sv = s.vehicle as any, thermal = sv !== null && sv !== undefined && THERMAL_TYPES.has(sv.def.type) && !sv.opticsDead;
+      const SG = (g as any).ai && (g as any).ai.smokeGrid;
+      if (clear && !thermal && SG && SG.lineOcclusion(s.pos.x, s.pos.z, e.pos.x, e.pos.z) > 0.55) clear = false;
       if (clear) clear = g.physics.losClear(s.pos.x, ay, s.pos.z, e.pos.x, by, e.pos.z);
       mem.losT[slot] = time;
       if (clear) mem.flags[slot] |= PF.VISIBLE; else mem.flags[slot] &= ~PF.VISIBLE;

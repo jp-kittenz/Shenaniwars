@@ -642,7 +642,10 @@ export class VehicleDamageSystem {
     v.coldWreck = true;
     if (g.combat) {
       g.combat._lastDir = null;
+      // Q4 AMMO_COOKOFF: high incendiary factor, a burning hulk.
+      if (g.explosions && g.explosions.evaluate) g.combat._facts = g.explosions.evaluate(v.pos.x, v.pos.y + 0.5, v.pos.z, null, W, 3, 0, null);
       g.combat.blast(v.pos.x, v.pos.y + 0.5, v.pos.z, R, Math.min(600, 80 + W * 8), v.lastAttacker || null, 'AMMO COOK-OFF', true);
+      g.combat._facts = null;
     }
     // Sympathetic detonation of neighbouring racks.
     if (g.explosions && g.explosions.sympathetic) g.explosions.sympathetic(v.pos.x, v.pos.z, R, v);

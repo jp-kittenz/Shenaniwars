@@ -6,6 +6,7 @@ import { MASK_SHOT } from './physics.js';
 import { impactPoint, telQueue, telState } from '../entities/tel-launch.js';
 import { ammoOf, AmmoKind, penetrationAt, waterLethality, reflect, propArmour, buildingArmour, wallResidual, wallThickness, SUPPRESSION } from './ballistics.ts';
 import { EXIT } from '../entities/vehicle-damage.ts';
+import { How, Charge } from './explosions.js';
 
 const _d = new THREE.Vector3();
 const _m = new THREE.Matrix4();
@@ -345,6 +346,8 @@ export class CombatSystem {
     p.fxAcc = 0;
     p.vls = null;
     p.energy = 1; p.flown = 0;
+    // Milestone 5: gun and rocket launches are back-traced by enemy 96L6E radars (counter-battery).
+    if (def.artillery && vehicle && this.game.indirect) this.game.indirect.onLaunch(vehicle);
     if (def.trail) {
       const fx = this.game.rocketFX, gy = Math.max(this.game.map.terrain.height(o.x, o.z), 0);
       if (def.artillery) fx.launch(p.pos, d, (def.size || 1) * 0.8, gy);
@@ -491,7 +494,9 @@ export class CombatSystem {
       this._lastDirect = null; this._lastDef = null;
       if (g.explosions) g.explosions.blast(x, y, z, radius, kind, this._lastDir || null); else g.particles.explosionCtx(x, y, z, radius, kind);
       this._lastDir = null;
-      const F = g.fires, R = Math.random();
+      const F = g.fires, R = Math.random(), fx = this._facts;
+      // High incendiary factor (cook-offs, fuel, thermobaric, white phosphorus) always starts a fire.
+      if (F && fx && fx.incendiary >= 0.7 && !fx.midair) F.ignite(x, g.map.terrain.height(x, z), z, 1.2 + radius * 0.08, 40 + 30 * fx.incendiary, fx.incendiary);
       if (F) {
         const gy = g.map.terrain.height(x, z);
         if (kind === 'huge') { for (let i = 0; i < 4; i++) { const a = R * 6.3 + i * 1.6, d = 4 + i * 5; F.ignite(x + Math.cos(a) * d, gy, z + Math.sin(a) * d, 2.5, 50 + i * 10); } }
@@ -510,7 +515,11 @@ export class CombatSystem {
       const dist = Math.hypot(dx, dy, dz) * (s.stance === 2 ? 1.35 : 1);
       if (dist > radius || !g.physics.losClear(x, y + 0.6, z, s.pos.x, cy + 0.2, s.pos.z)) continue;
       const k = 1 - dist / radius, inv = 1 / (dist || 1);
-      this.damageSoldier(s, Math.min(damage, 260) * k * (s === shooter ? 0.5 : 1), shooter, dx * inv * 2.5, 1.2, dz * inv * 2.5, false, cause);
+      // Channelled overpressure: 1.6× for someone in the same room, 1.4× along the same trench.
+      const F = this._facts;
+      let ch = 1;
+      if (F && F.channel > 1 && dist < radius * 0.7 && g.explosions) ch = F.interior ? (g.explosions._inside(s.pos.x, s.pos.y + 1, s.pos.z) ? 1.6 : 1) : (g.explosions._inTrench(s.pos.x, s.pos.z) ? 1.4 : 1);
+      this.damageSoldier(s, Math.min(damage, 260) * k * ch * (s === shooter ? 0.5 : 1), shooter, dx * inv * 2.5, 1.2, dz * inv * 2.5, false, cause);
     }
     const props = g.physics.propsNear(x, z);
     for (let i = 0; i < props.length; i++) {
@@ -601,6 +610,13 @@ export class CombatSystem {
       this._lastDir = null;
       return;
     }
+    // The seven causal questions (explosions.js): where, from where, how much, how, surface or midair, what surface,
+    // what charge. A dud (grazing / wet impact) lies as live UXO instead of exploding.
+    const EX = g.explosions, A = ammoOf(def.id);
+    const F = EX && EX.evaluate ? EX.evaluate(x, y, z, this._lastDir || null, A.tnt || Math.max(0.2, radius * 0.15), A.kind === AmmoKind.PROX ? How.PROXIMITY_AIRBURST : How.DIRECT_IMPACT_FUZE,
+      A.kind === AmmoKind.HEAT ? Charge.SHAPED_HEAT : Charge.HE_FRAG, direct) : null;
+    if (F && !F.midair && !direct && EX.maybeDud(x, y, z, def, F)) { g.particles.sparks(x, y, z, 3); this._lastDir = null; return; }
+    this._facts = F;
     if (g.ai) {
       // Blast suppression: everyone within 2.2 × R_blast ducks, regardless of side.
       const r3 = radius * SUPPRESSION.blastMul;
@@ -617,7 +633,11 @@ export class CombatSystem {
     this.blast(x, y, z, radius, def.damage * energy, shooter, def.name, true);
     // Heavy rockets: extra structural damage (collapses bunkers and buildings faster) and a crater.
     if (def.structureMul && g.structures) g.structures.blast(x, y, z, radius * 0.7, def.damage * (def.structureMul - 1));
-    if (def.crater && y - g.map.terrain.height(x, z) < 2.5) this._crater(x, z, def.crater, 0.9);
+    if (def.crater && y - g.map.terrain.height(x, z) < 2.5 && !(F && F.midair)) this._crater(x, z, def.crater, 0.9);
+    if (F && F.midair && EX.wilsonRing) EX.wilsonRing(x, y, z, radius);
+    // Overpressure sets off mines, stocked supply dumps and loaded OST vaults nearby.
+    if (F && EX.sympathetic && radius >= 5) EX.sympathetic(x, z, Math.max(F.rBlast * 1.5, radius * 0.6), null);
+    this._facts = null;
     const vehicles = g.vehicles.list;
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];

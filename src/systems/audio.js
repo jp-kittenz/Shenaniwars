@@ -149,7 +149,7 @@ export class AudioSystem {
   play(kind, x, y, z) {
     const ctx = this.ctx;
     if (!ctx || this.muted || ctx.state !== 'running') return;
-    let gain = 1, pan = 0;
+    let gain = 1, pan = 0, delay = 0;
     if (x !== undefined) {
       const l = this.listener;
       const dx = x - l.x, dy = /** @type {number} */ (y) - l.y, dz = /** @type {number} */ (z) - l.z;
@@ -158,10 +158,12 @@ export class AudioSystem {
       gain = 1 / (1 + (d / ref) * (d / ref));
       if (gain < 0.012) return;
       pan = d > 0.5 ? clamp((dx * l.rx + dz * l.rz) / d, -1, 1) * 0.8 : 0;
+      // Milestone 5: sound travels at 343 m/s — a distant blast is seen before it is heard.
+      if (d > 40) delay = d / 343;
     }
     if (this._voices >= MAX_VOICES && gain < 0.5) return;
 
-    const t = ctx.currentTime;
+    const t = ctx.currentTime + delay;
     const out = ctx.createGain();
     const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
     if (panner) { panner.pan.value = pan; out.connect(panner).connect(this.master); } else out.connect(this.master);

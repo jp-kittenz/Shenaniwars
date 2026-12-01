@@ -1,3 +1,4 @@
+import { cepFor, DANGER_CLOSE_MUL } from '../systems/ballistics.ts';
 // @ts-ignore -- plain JS module
 import { CrewState, crewBB, crewState, setCrewState } from './vehicle-crew.js';
 import { AgentStateBuffers } from './agent-state.ts';
@@ -98,6 +99,8 @@ export class VehicleManifest {
   planeJob = ''; cargoV = -1; runIn = false; runUX = 0; runUZ = 1;
   shotsAtMove = 0;
   missionErr = 25;
+  /** Milestone 5: a forward observer has eyes on the current fire mission's target zone (re-checked every 6 s). */
+  spotted = false; spotAt = -100;
   missionShots = 0;
   missions = 0;
   smokeReadyAt = 0;
@@ -2813,7 +2816,13 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       else if (w.ammo <= 0 && w.reloading) man.fireWhy = 'reloading';
       else {
         man.msg = this.take(v, man, RadioType.FIRE_MISSION, w.def.range * 0.95, time, minR);
-        if (man.msg) { man.msgId = man.msg.id; man.missionErr = man.msg.lased ? 10 : 25; man.missionShots = 0; man.setMode(VMode.FIRE, time); man.fireTurnT = 0; }
+        if (man.msg) {
+          man.msgId = man.msg.id; man.missionShots = 0; man.setMode(VMode.FIRE, time); man.fireTurnT = 0;
+          // Milestone 5: range-scaled CEP, tightened 60 % when a friendly observer has eyes on the target zone.
+          const IF = (this.game as any).indirect, rng = Math.hypot(man.msg.x - v.pos.x, man.msg.z - v.pos.z);
+          man.spotted = IF ? IF.spotted(v.team, man.msg.x, man.msg.z) : false; man.spotAt = time;
+          man.missionErr = cepFor(w.def, rng, man.spotted, man.msg.lased);
+        }
         else man.fireWhy = minR > 0 ? `no fire mission open between ${minR.toFixed(0)} and ${(w.def.range * 0.95).toFixed(0)} m` : 'no fire mission open in range';
       }
     }
@@ -2864,7 +2873,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     man.fireWhy = 'firing';
     this.radio.extend(m, time, 90, 'battery firing');
     // Danger close: abort if friendlies are inside the beaten zone.
-    const radius = (w.def.radius || 10) * 1.6;
+    const radius = (w.def.radius || 10) * DANGER_CLOSE_MUL;
     // Danger close: friendlies (usually the squad that called it) are inside the beaten zone. Walk the aim point
     // beyond the enemy, away from them (up to 40 m); only if that is still unsafe is the mission turned down.
     let ax = m.x, az = m.z;
@@ -2873,7 +2882,11 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     // Fortification mask (Milestone 3): never onto our own trenches, supply crates or occupied buildings.
     const FOm = (this.game as any).fieldOps;
     if (FOm && FOm.masked(v.team, ax, az, radius)) { FOm.stats.masked++; this.friendlyMaskT = time; }
-    if (this.friendliesNear(v.team, ax, az, safe) > 0 || (FOm && FOm.masked(v.team, ax, az, radius))) {
+    // Q2 override (Milestone 5): a last stand — the calling squad is being overrun (3:1 or worse within 60 m of the aim
+    // point) — takes the rounds danger close rather than be overrun.
+    const lastStand = m.priority >= 2 && this.enemiesNear(v.team, ax, az, 60) >= 3 * Math.max(1, this.friendliesNear(v.team, ax, az, 60));
+    if (lastStand && this.friendliesNear(v.team, ax, az, safe) > 0) { const IF = (this.game as any).indirect; if (IF) IF.stats.dangerCloseOverrides++; }
+    if (!lastStand && (this.friendliesNear(v.team, ax, az, safe) > 0 || (FOm && FOm.masked(v.team, ax, az, radius)))) {
       let fx = 0, fz = 0, n = 0;
       const k = this.grid.queryRadius(ax, az, safe + 30, IDS, 0, this.S);
       for (let i = 0; i < k; i++) { const s = this.game.soldiers[IDS[i]]; if (s.alive && s.team === v.team) { fx += s.pos.x; fz += s.pos.z; n++; } }
@@ -2894,7 +2907,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     const shots = w.shot;
     if (shots !== man.shotsAtMove) {
       man.shotsAtMove = shots; man.missionShots++;
-      if (!mlrs && time - m.time < 6 && m.expires - time > 20) man.missionErr = Math.max(4, man.missionErr * 0.65);
+      // Walking the rounds in needs someone watching the fall of shot (the requester refreshing, or an observer).
+      if (time - man.spotAt > 6) { const IF = (this.game as any).indirect; man.spotted = IF ? IF.spotted(v.team, m.x, m.z) : false; man.spotAt = time; }
+      if (!mlrs && ((time - m.time < 6 && m.expires - time > 20) || man.spotted)) man.missionErr = Math.max(4, man.missionErr * 0.65);
     }
     const ang = hash01(m.id, man.missionShots) * Math.PI * 2, r = man.missionErr * hash01(man.missionShots, m.id);
     gunner.artyX = ax + Math.cos(ang) * r; gunner.artyZ = az + Math.sin(ang) * r; gunner.artyY = this.game.map.terrain.height(ax, az);

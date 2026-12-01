@@ -114,6 +114,12 @@ export function operateMount(a, v, dt) {
       let p = ballisticPitch(flat, dy, speed, g, false);
       // Below the launcher's minimum elevation: lob it (high arc) if that is within its maximum.
       if (!Number.isNaN(p) && p < m.pitchMin) { const hp = ballisticPitch(flat, dy, speed, g, true); if (!Number.isNaN(hp) && hp <= m.pitchMax) p = hp; }
+      // Milestone 5: fire missions (no direct sight of the target) go in on the plunging high arc (45°–75°
+      // elevation, a steep terminal angle onto roofs and into trenches) wherever the mount can elevate that far.
+      else if (!visible && !Number.isNaN(p)) {
+        const hp = ballisticPitch(flat, dy, speed, g, true);
+        if (!Number.isNaN(hp) && hp >= 0.785 && hp <= Math.min(1.31, m.pitchMax)) { p = hp; const IF = a.game.indirect; if (IF) IF.stats.plunging++; }
+      }
       pitch = Number.isNaN(p) ? 0.78 : p;
     } else if (!def.drop) {
       const tof = dist / speed;

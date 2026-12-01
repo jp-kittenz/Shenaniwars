@@ -365,3 +365,77 @@ export function allyInCone(ox: number, oy: number, oz: number, dx: number, dy: n
   }
   return false;
 }
+
+// ------------------------------------------------------------------ indirect fire (2.3)
+
+/**
+ * Circular error probable (m) of an indirect-fire round at `range` m: tube artillery ≈ 0.6 % of range + 6 m,
+ * rockets ≈ 1.2 % + 10 m, ballistic missiles ≈ 0.3 % + 5 m. A forward observer with eyes on the target zone tightens
+ * it by 60 %; a laser designation halves it again.
+ */
+export function cepFor(def: any, range: number, spotted: boolean, lased: boolean): number {
+  let cep = def.vls ? 0.003 * range + 5 : def.trail ? 0.012 * range + 10 : 0.006 * range + 6;
+  if (spotted) cep *= 0.4;
+  if (lased) cep *= 0.5;
+  return Math.max(3, cep);
+}
+
+/** Roles that call and adjust fire (Scout, Sniper, SF recon); vehicle types with observer optics (BRDM-2, Mi-2). */
+export const SPOTTER_ROLES = new Uint8Array([0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 1]);
+
+/** DANGER_CLOSE: friendlies inside R_blast × 1.35 of the aim point. */
+export const DANGER_CLOSE_MUL = 1.35;
+
+/**
+ * Counter-battery (96L6E): a launch from an enemy gun or rocket battery is back-traced by any healthy 96L6E radar
+ * within range of it; the radar's side gets a high-priority ReconIntelReport on the launcher, a fire mission on it
+ * for its own MSTA-S / Uragan batteries and a CAS request for TAC-AIR.
+ */
+export class IndirectFire {
+  game: any;
+  readonly stats = { launches: 0, tracked: 0, counterMissions: 0, casRequests: 0, spotted: 0, unspotted: 0, plunging: 0, dangerCloseOverrides: 0 };
+  /** Per-vehicle last time a track was posted on it (rate limit). */
+  private readonly lastTrack = new Float32Array(256).fill(-1e9);
+  constructor(game: any) { this.game = game; }
+
+  /** combat.js: an artillery round left vehicle `v`. */
+  onLaunch(v: any): void {
+    const g = this.game, time = g.time;
+    this.stats.launches++;
+    if (!v || v.id >= 256 || time - this.lastTrack[v.id] < 20) return;
+    const list = g.vehicles.list;
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      if (!r.alive || r.def.type !== 'radar' || !r.occupied || r.team === v.team || r.opticsDead) continue;
+      const range = r.def.radarRange || 2400;
+      if ((r.pos.x - v.pos.x) ** 2 + (r.pos.z - v.pos.z) ** 2 > range * range) continue;
+      this.lastTrack[v.id] = time;
+      this.stats.tracked++;
+      const ai = g.ai, team = r.team, y = g.map.terrain.height(v.pos.x, v.pos.z);
+      // Back-traced point of origin: a 25 m uncertainty circle, artillery composition, high threat.
+      if (ai && ai.recon) ai.recon.report(team, r.driver ? r.driver.id : -1, time, v.pos.x, v.pos.z, 25, 0.9, 0.02, 1, 16, 1, 0, 1, 0.6, v.id, 0);
+      if (ai && ai.board) ai.board.observe(team, v.id + 10000, 3, v.pos.x, v.pos.z, 0, 0, r.driver ? r.driver.id : -1, time);
+      if (ai && ai.radio) {
+        if (ai.radio.publish(2, team, -1, -1, v.pos.x, y, v.pos.z, -1, 3, time, 0, false)) this.stats.counterMissions++;
+        if (ai.radio.publish(1, team, -1, -1, v.pos.x, y, v.pos.z, -1, 3, time, 0, false)) this.stats.casRequests++;
+      }
+      g.bus.emit('counterbattery', team, v);
+      break;
+    }
+  }
+
+  /** Is a friendly spotter (Scout / Sniper / SF, BRDM-2, Mi-2) watching the target zone? */
+  spotted(team: number, x: number, z: number): boolean {
+    const g = this.game, ai = g.ai, y = g.map.terrain.height(x, z) + 1.5;
+    if (!ai || !ai.grid) return false;
+    const n = ai.grid.queryRadius(x, z, 650, SPOT_IDS, 0, g.soldiers.length);
+    for (let k = 0; k < n; k++) {
+      const s = g.soldiers[SPOT_IDS[k]];
+      if (!s || !s.alive || s.team !== team || !(SPOTTER_ROLES[s.role | 0] || (s.vehicle && (s.vehicle.def.observer)))) continue;
+      if (g.physics.losClear(s.pos.x, s.pos.y + 1.6, s.pos.z, x, y, z)) { this.stats.spotted++; return true; }
+    }
+    this.stats.unspotted++;
+    return false;
+  }
+}
+const SPOT_IDS = new Int32Array(64);
