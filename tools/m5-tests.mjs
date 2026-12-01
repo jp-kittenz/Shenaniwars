@@ -1,0 +1,155 @@
+// Milestone 5 unit tests: ballistics maths, armour / module damage, and (later sections) the M5 grids and systems.
+// Run with `npm test` or `node tools/m5-tests.mjs`.
+import { VEHICLE_DEFS } from '../src/entities/vehicle-defs.js';
+import {
+  ammoOf, AmmoKind, resolveImpact, Outcome, penetrationAt, waterLethality, fSpall, ricochetChance, Mat, propArmour, wallResidual,
+  suppressionSpread, AmmoPools, allyInCone, MM1_CAPACITY,
+} from '../src/systems/ballistics.ts';
+import { VehicleDamageSystem, ARMOUR, moduleTable, Mod, modState, ModState, EXIT } from '../src/entities/vehicle-damage.ts';
+
+let failures = 0;
+const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${info}`); if (!ok) failures++; };
+
+// ---------------------------------------------------------------- ballistics maths
+{
+  const rifle = ammoOf('ak47'), apfsds = ammoOf('cannon125hv'), heat = ammoOf('rpg7');
+  check('kinetic penetration decays with range, chemical does not',
+    penetrationAt(apfsds, 2000) < penetrationAt(apfsds, 0) && penetrationAt(heat, 2000) === penetrationAt(heat, 0));
+  const pr = penetrationAt(rifle, 600) / penetrationAt(rifle, 0);
+  check('P(d) = P0·(v/v0)^1.45', Math.abs(pr - Math.exp(-1.45 * rifle.kdrag * 600)) < 1e-6, pr.toFixed(3));
+  check('a rifle round is spent within 1.8 m of water', waterLethality(rifle, 1.8) < 0.06 && waterLethality(rifle, 0.2) > 0.5, waterLethality(rifle, 1.8).toFixed(3));
+  let peak = 0, at = 0;
+  for (let r = 0.08; r <= 1; r += 0.01) { const f = fSpall(r); if (f > peak) { peak = f; at = r; } }
+  check('spall peaks near r ≈ 0.45', at > 0.35 && at < 0.55 && peak === 1, `r=${at.toFixed(2)}`);
+  check('ricochet probability clamps to [0.15, 0.96]', ricochetChance(70, 68) === 0.15 && ricochetChance(89.9, 68) <= 0.96 && ricochetChance(60, 68) === 0);
+  // Over-penetration of a thin skin: almost no spall, full core.
+  const R1 = resolveImpact(apfsds, 650, 14, Mat.RHA, 1, 0, 0, 0, 0.99);
+  check('clean over-penetration (r < 0.08): 1–3 fragments, full core', R1.outcome === Outcome.OVERPEN && R1.nSpall >= 1 && R1.nSpall <= 3 && R1.coreMul === 1, `n=${R1.nSpall}`);
+  const R2 = resolveImpact(apfsds, 650, 300, Mat.RHA, 1, 0, 0, 0, 0.99);
+  check('optimal shear (r ≈ 0.46): a full spall cone', R2.outcome === Outcome.PEN && R2.nSpall >= 16, `n=${R2.nSpall}`);
+  const R3 = resolveImpact(heat, 500, 690, Mat.COMPOSITE, 1, 110, 380, 0, 0.99);
+  check('RPG against T-90 frontal composite + ERA: no penetration, ERA used', R3.outcome === Outcome.NON_PEN && R3.era);
+  const R4 = resolveImpact(apfsds, 650, 100, Mat.RHA, Math.cos(85 / 57.3), 0, 0, 0, 0.0);
+  check('grazing APFSDS (85°) ricochets with 45 % energy', R4.outcome === Outcome.RICOCHET && R4.ricochetEnergy === 0.45);
+  const ac = ammoOf('ac30');
+  const b5 = resolveImpact(ac, 60, 4, Mat.RHA, 1, 0, 0, 0, 0.99).burst;
+  const R6 = resolveImpact(ac, 60, 18, Mat.RHA, 1, 0, 0, 0, 0.99);
+  check('fuze arming: 30 mm HE-I passes a 4 mm skin as a slug, bursts behind 18 mm', !b5 && R6.burst && R6.outcome >= Outcome.PEN);
+  const cageHit = resolveImpact(heat, 500, 30, Mat.RHA, 1, 0, 0, 140, 0.99);
+  check('cope cage adds 140 mm against top-attack HEAT', cageHit.cage && cageHit.teff >= 170);
+  check('rifle punches a fence, not sandbags', wallResidual(propArmour('fence'), 7, 1, false) > 0 && wallResidual(propArmour('sandbag'), 7, 1, false) < 0);
+  check('30 mm punches brick masonry, 7.62 does not', wallResidual((Mat.BRICK << 16) | 25, 60, 1, false) > 0 && wallResidual((Mat.BRICK << 16) | 25, 9, 1, false) < 0);
+  check('suppression widens dispersion 1.5×–3.5×', suppressionSpread(0) === 1 && Math.abs(suppressionSpread(0.55) - 1.5) < 1e-6 && Math.abs(suppressionSpread(1) - 3.5) < 1e-6);
+  const pools = new AmmoPools();
+  const rifleW = { def: { mag: 30, reserve: 150 }, ammo: 0, reserve: 0 };
+  check('ammo pools: 500 slots, dry rifle = scarcity 1', pools.mags.length === MM1_CAPACITY && pools.sync(7, rifleW, null, 0, 0) === 1);
+  const pos = [{ x: 0, y: 0, z: 10 }, { x: 3, y: 0, z: 30 }];
+  const ids = new Int32Array([0, 1]);
+  check('friendly-fire cone: ally on the line blocks, ally 3 m off at 30 m does not',
+    allyInCone(0, 1.1, 0, 0, 0, 1, 50, ids, 1, (i) => pos[i], 9, 0, () => 0) && !allyInCone(0, 1.1, 0, 0, 0, 1, 50, ids.subarray(1), 1, (i) => pos[i + 1], 9, 0, () => 0));
+}
+
+// ---------------------------------------------------------------- armour and modules
+const fakeGame = () => {
+  const g = {
+    time: 0, bus: { on() {}, emit() {} }, vehicles: { list: [] }, particles: null, fires: null, explosions: null, ai: null,
+    map: { terrain: { height: () => 5 } },
+    combat: { damageSoldier(s, d) { s.health -= d; if (s.health <= 0) s.alive = false; }, blast() {} },
+  };
+  return g;
+};
+const fakeVehicle = (type, crew = true) => {
+  const def = VEHICLE_DEFS[type];
+  const v = {
+    def, id: 1, alive: true, team: 1, health: def.health, pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, yaw: 0, isAircraft: def.kind !== 'ground',
+    occupied: crew, lastAttacker: null, weapons: def.mounts.map((m) => ({ def: { type: 'projectile', mag: 1, reserve: 30 }, ammo: 1, reserve: 30, jammed: false })),
+    seats: def.seats.map((sd) => (crew && !sd.exterior ? { alive: true, health: 100, team: 1 } : null)),
+    damage(a) { this.health -= a; if (this.health <= 0) this.alive = false; },
+  };
+  return v;
+};
+{
+  const missing = Object.keys(VEHICLE_DEFS).filter((k) => !ARMOUR[k]);
+  check('every vehicle type has an armour profile', missing.length === 0, missing.join(','));
+  let ok = true;
+  for (const k in VEHICLE_DEFS) { const t = moduleTable(VEHICLE_DEFS[k]); if (!t.n || !t.type.includes(Mod.TRACKS_OR_WHEELS)) ok = false; }
+  check('every vehicle type builds a module table', ok, `${Object.keys(VEHICLE_DEFS).length} types`);
+  check('module states GREEN > 75 % > YELLOW ≥ 40 % > ORANGE > 0 = RED', modState(0.8) === ModState.GREEN && modState(0.5) === ModState.YELLOW && modState(0.2) === ModState.ORANGE && modState(0) === ModState.RED);
+  check('Ka-52 coaxial rotors: no tail rotor module', !moduleTable(VEHICLE_DEFS.attackheli).type.includes(Mod.TAIL_ROTOR) && moduleTable(VEHICLE_DEFS.transportheli).type.includes(Mod.TAIL_ROTOR));
+
+  const g = fakeGame(), D = new VehicleDamageSystem(g);
+  const apfsds = VEHICLE_DEFS.mbt.mounts[0] ? { id: 'cannon125hv', damage: 1150 } : null;
+  // T-90 side shot at 400 m by a 125 mm APFSDS: penetrates, kills or wounds crew through core + spall.
+  let crewDown = 0, pens = 0;
+  for (let k = 0; k < 20; k++) {
+    const v = fakeVehicle('mbt');
+    const h = v.def.half;
+    const out = D.hit(v, apfsds, 1150 * 1, null, h[0], 0.2, 0.3, -1, 0, 0, 1, 0, 0, 400, 0, null);
+    if (out >= Outcome.PEN) pens++;
+    crewDown += v.seats.filter((s) => s && s.health < 100).length;
+  }
+  check('125 mm APFSDS through a T-90 side: penetrates and hurts crew', pens >= 18 && crewDown >= 10, `pens ${pens}/20, crew hit ${crewDown}`);
+  // RPG into a T-90 front: stopped.
+  {
+    const v = fakeVehicle('mbt'), h = v.def.half;
+    const out = D.hit(v, { id: 'rpg7', damage: 620 }, 620 * 0.6, null, 0, 0, h[2], 0, 0, -1, 0, 0, 1, 80, 0, null);
+    check('RPG-7 into a T-90 front hull: no penetration, an ERA brick gone', out === Outcome.NON_PEN && v.dmgState.era[0] === 2, `out ${out}`);
+  }
+  // 7.62 into a BMP-2 side: stopped; into a UAZ: through.
+  {
+    const v = fakeVehicle('ifv'), u = fakeVehicle('uaz');
+    const o1 = D.hit(v, { id: 'ak47', damage: 34 }, 3.4, null, v.def.half[0], 0, 0, -1, 0, 0, 1, 0, 0, 100, 0, null);
+    const o2 = D.hit(u, { id: 'ak47', damage: 34 }, 37, null, u.def.half[0], 0, 0, -1, 0, 0, 1, 0, 0, 100, 0, null);
+    check('7.62 bounces off a BMP-2 side, goes through a UAZ door', o1 <= Outcome.NON_PEN && o2 >= Outcome.PEN, `${o1} ${o2}`);
+  }
+  // Kord 12.7 vs BTR-90 side: through at 50 m, not at 700 m.
+  {
+    const v = fakeVehicle('apc');
+    const o1 = D.hit(v, { id: 'kord', damage: 48 }, 17, null, v.def.half[0], 0, 0, -1, 0, 0, 1, 0, 0, 50, 0, null);
+    const o2 = D.hit(v, { id: 'kord', damage: 48 }, 17, null, v.def.half[0], 0, 0, -1, 0, 0, 1, 0, 0, 700, 0, null);
+    check('12.7 mm vs BTR-90 side: through at 50 m, stopped at 700 m', o1 >= Outcome.PEN && o2 === Outcome.NON_PEN, `${o1} ${o2}`);
+  }
+  // Far-side exit through a light vehicle.
+  {
+    const v = fakeVehicle('brdm', false);
+    D.hit(v, { id: 'cannon125', damage: 950 }, 1, null, v.def.half[0], 0, 0, -1, 0, 0, 1, 0, 0, 100, 0, null);
+    check('APFSDS leaves the far side of a BRDM-2 (exit ray hand-off)', EXIT.ok && EXIT.frac > 0.9, `frac ${EXIT.frac.toFixed(2)}`);
+  }
+  // Ammo rack: full → 3 s cook-off; empty → inert scorch.
+  {
+    const v = fakeVehicle('mbt'), S = D.state(v);
+    const i = S.table.type.indexOf(Mod.AMMO_RACK);
+    D.damageModule(v, S, i, 1e4, null);
+    const w = fakeVehicle('mbt'); w.weapons.forEach((x) => { x.ammo = 0; x.reserve = 0; }); const S2 = D.state(w);
+    D.damageModule(w, S2, S2.table.type.indexOf(Mod.AMMO_RACK), 1e4, null);
+    check('AMMO_RACK red: 3 s cook-off when loaded, inert when empty', Math.abs(S.cookAt - 3) < 1e-6 && S.cookTnt > 0 && S2.cookAt === 0);
+  }
+  // Mobility kill and repair.
+  {
+    const v = fakeVehicle('ifv'), S = D.state(v);
+    D.damageModule(v, S, S.table.type.indexOf(Mod.TRANSMISSION), 1e4, null);
+    const mk = v.mobility === 0;
+    for (let k = 0; k < 40; k++) D.repairModules(v, 60);
+    check('TRANSMISSION red = mobility kill; mechanics bring it back', mk && v.mobility === 1);
+  }
+  // Fuel fire with two extinguisher charges.
+  {
+    const v = fakeVehicle('ifv'), S = D.state(v);
+    D.damageModule(v, S, S.table.type.indexOf(Mod.FUEL_TANK), 1e4, null);
+    check('FUEL_TANK red: internal fire with 2 extinguisher charges', S.fireUntil > 0 && S.fireCharges === 2);
+  }
+  // Helicopter tail rotor → flight critical.
+  {
+    const v = fakeVehicle('transportheli'), S = D.state(v);
+    D.damageModule(v, S, S.table.type.indexOf(Mod.TAIL_ROTOR), 1e4, null);
+    check('TAIL_ROTOR red forces MAYDAY (flight critical)', v.flightCritical === true);
+    const j = fakeVehicle('strikejet'), J = D.state(j);
+    D.damageModule(j, J, J.table.type.indexOf(Mod.JET_TURBINE), 1e4, null);
+    const one = j.flightCritical, thr = j.thrustMul;
+    D.damageModule(j, J, J.table.type.lastIndexOf(Mod.JET_TURBINE), 1e4, null);
+    check('Su-25 twin spaced turbines: one lost = 55 % thrust, both = MAYDAY', !one && Math.abs(thr - 0.55) < 1e-6 && j.flightCritical);
+  }
+}
+
+if (failures) { console.log(`\n${failures} M5 test(s) FAILED`); process.exit(1); }
+console.log('\nall M5 tests passed');

@@ -1,3 +1,4 @@
+import { SUPPRESSION } from '../systems/ballistics.ts';
 // @ts-ignore -- plain JS module
 import { inCaptureVolume } from '../world/flag-volume.js';
 import { Deliberation, Domain, Q_NAMES, stagnationPenalty } from './deliberation.ts';
@@ -121,6 +122,13 @@ export interface InfantryVehicleHooks {
 // ---------------------------------------------------------------- scratch (module-level, reused)
 
 const CAND = new Int32Array(256);
+/** Milestone 5: a module at ORANGE or worse (vehicle-damage.ts). */
+function modulesDamaged(v: any): boolean {
+  const S = v.dmgState;
+  if (!S) return false;
+  const i = S.mostDamaged();
+  return i >= 0 && S.integ[i] < 0.4;
+}
 const IDS = new Int32Array(128);
 const SCORES = new Float32Array(ACTION_COUNT);
 /** Field duty scratch: [x, z, building (-1 ground), stance, may fire, sprint, arrive radius, look yaw]; Q1–Q5 answers. */
@@ -718,13 +726,14 @@ export class PerceptionAndUtilityEngine {
     st.lastTactical[o] = time;
 
     // --- Self-preservation state ------------------------------------------------
-    st.suppression[o] *= Math.exp(-0.45 * dtT);
     st.threatX[o] *= Math.exp(-0.3 * dtT); st.threatZ[o] *= Math.exp(-0.3 * dtT);
-    const sup = st.suppression[o];
     const q = s.squad as SquadBlackboard | null;
     const leader = q && q.leader >= 0 ? g.soldiers[q.leader] : null;
     const nearLeader = leader && leader !== s && leader.alive && !leader.vehicle && (leader.pos.x - s.pos.x) ** 2 + (leader.pos.z - s.pos.z) ** 2 < 30 * 30;
     const inCover = st.coverNode[o] >= 0 && (this.cover.x[st.coverNode[o]] - s.pos.x) ** 2 + (this.cover.z[st.coverNode[o]] - s.pos.z) ** 2 < 4;
+    // Milestone 5 ballistic suppression (suppressionPct): decays 0.14/s in cover, 0.06/s in the open.
+    st.suppression[o] = Math.max(0, st.suppression[o] - dtT * (inCover || s.stance === 2 ? SUPPRESSION.decayCover : SUPPRESSION.decayOpen));
+    const sup = st.suppression[o];
     st.morale[o] = clamp01(st.morale[o] + dtT * ((nearLeader ? 0.05 : 0.02) + (inCover ? 0.04 : 0) - sup * 0.08));
     const morale = st.morale[o];
     const hp = s.health / 100;
@@ -1291,8 +1300,9 @@ export class PerceptionAndUtilityEngine {
           this.go(a, v.pos.x + v.def.half[0] + 1.5, v.pos.z, false);
           const role = (s as any).role ?? 0;
           const ceil = repairCeiling(role, (v.def as any).maxSteer === 0);
-          if ((v.pos.x - s.pos.x) ** 2 + (v.pos.z - s.pos.z) ** 2 < 49 && v.health < v.def.health * ceil) {
-            v.repair(Math.min(v.def.health * ceil - v.health, v.def.health * repairRate(role) * dtT));
+          const mods = modulesDamaged(v);
+          if ((v.pos.x - s.pos.x) ** 2 + (v.pos.z - s.pos.z) ** 2 < 49 && (v.health < v.def.health * ceil || mods)) {
+            v.repair(mods ? v.def.health * repairRate(role) * dtT : Math.min(v.def.health * ceil - v.health, v.def.health * repairRate(role) * dtT));
             this.stats.repairs++;
           }
         }
@@ -1451,6 +1461,8 @@ export class PerceptionAndUtilityEngine {
     }
     // Prone under heavy suppression when holding still (any action), crouch when firing from range.
     if (!a.hasGoal && st.suppression[o] > 0.8 && act !== Action.ENGAGE) stance = Stance.PRONE;
+    // Milestone 5: above 0.55 suppression the stance target is forced down (crouch, prone when still and pinned).
+    if (st.suppression[o] > SUPPRESSION.heavy && stance === Stance.STAND && act !== Action.ADVANCE && act !== Action.RETREAT) stance = Stance.CROUCH;
     s.stance = a.hasGoal && !this.arrivedAt(s, a.goalX, a.goalZ, 1.5) && stance === Stance.PRONE ? Stance.CROUCH : stance;
   }
 
@@ -1721,7 +1733,8 @@ export class PerceptionAndUtilityEngine {
       if (!v.alive || (v.occupied && v.team !== s.team) || v.speed > 2 || v.isAircraft && v.altitude > 1) continue;
       // What this role may repair: sappers only wheels on wheeled vehicles, up to 60 %; mechanics anything.
       const ceil = repairCeiling(role, (v.def as any).maxSteer === 0);
-      const f = v.health / v.def.health;
+      // Milestone 5: a knocked-out module (immobilised, jammed gun, blind sights) needs a mechanic whatever the hull.
+      const f = Math.min(v.health / v.def.health, modulesDamaged(v) ? 0.45 : 1);
       if (f < Math.min(worst, ceil)) { worst = f; best = v.id; }
     }
     return best;

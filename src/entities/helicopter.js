@@ -65,6 +65,8 @@ export function stepHelicopter(v, dt) {
   let climb = c.collective * CLIMB_RATE;
   if (t.y > CEILING) climb = Math.min(climb, (CEILING - t.y) * 0.5);
   if (!piloted) climb = -CLIMB_RATE;
+  // Milestone 5: a shot-out main rotor or engine cannot hold the aircraft up (autorotation).
+  if (v.thrustMul < 1) climb = Math.min(climb * v.thrustMul, -CLIMB_RATE * (1 - v.thrustMul) * 0.6);
   const accel = (9.81 + clamp((climb - lv.y) * 3, -8.5, 9)) / Math.max(0.55, _up.y);
   const j = mass * accel * dt * v.rotorSpeed;
   _imp.x = _up.x * j; _imp.y = _up.y * j; _imp.z = _up.z * j;

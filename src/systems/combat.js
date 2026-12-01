@@ -4,6 +4,8 @@ import { CONFIG } from '../core/config.js';
 import { Pool } from '../core/pool.js';
 import { MASK_SHOT } from './physics.js';
 import { impactPoint, telQueue, telState } from '../entities/tel-launch.js';
+import { ammoOf, AmmoKind, penetrationAt, waterLethality, reflect, propArmour, buildingArmour, wallResidual, wallThickness, SUPPRESSION } from './ballistics.ts';
+import { EXIT } from '../entities/vehicle-damage.ts';
 
 const _d = new THREE.Vector3();
 const _m = new THREE.Matrix4();
@@ -97,9 +99,11 @@ export class CombatSystem {
     /** @type {Pool<Projectile>} */
     this.projectiles = new Pool(PROJECTILES, (i) => ({
       slot: i, pos: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0, age: 0, def: /** @type {any} */ (null),
-      shooter: null, excludeBody: null, target: null, guide: null, mount: 0, flareChecked: false, proxHit: null, vls: null,
+      shooter: null, excludeBody: null, target: null, guide: null, mount: 0, flareChecked: false, proxHit: null, vls: null, energy: 1, flown: 0,
     }));
     game.bus.on('vehicle:destroyed', (v, attacker) => this._onVehicleDestroyed(v, attacker));
+    /** Milestone 5 ballistics counters: vehicle hit outcomes (index = Outcome), exit rays, walls punched. */
+    this.stats = { hitsSoldier: 0, vehHits: [0, 0, 0, 0, 0], exitRays: 0, wallPunch: 0, shellExits: 0, shellRicochets: 0, ffHolds: 0 };
   }
 
   /**
@@ -143,66 +147,124 @@ export class CombatSystem {
     return true;
   }
 
+  /**
+   * Hitscan round (Milestone 5 ballistics): up to four segments. A segment ends at a soldier, a vehicle (armour is
+   * resolved by vehicle-damage.ts: ricochets bounce on with 45 % energy, over-penetrations leave the far side), a
+   * thin obstacle the round can punch through (timber, tents, sheet metal, brick for heavy rounds), or anything
+   * else. Penetration and lethality fall with range, and 45× faster under water.
+   */
   _hitscan(shooter, def, o, d, exclude, weapon = null) {
-    const g = this.game;
-    const res = g.physics.castRay(o.x, o.y, o.z, d.x, d.y, d.z, def.range, MASK_SHOT, exclude);
-    let best = res.toi;
-    const target = res.target, nx = res.nx, ny = res.ny, nz = res.nz, worldHit = res.hit;
-    /** @type {import('../entities/soldier.js').Soldier|null} */
-    let victim = null;
-    let head = false;
-    let nNear = 0;
-    const list = g.soldiers;
-    for (let i = 0; i < list.length; i++) {
-      const s = list[i];
-      if (s.team === shooter.team || !exposed(s)) continue;
-      const p = s.pos;
-      // Near-miss bookkeeping (suppression): rounds passing within 3 m of the chest.
-      const lx = p.x - o.x, ly = p.y + 1 - o.y, lz = p.z - o.z, along = lx * d.x + ly * d.y + lz * d.z;
-      if (along > 0 && along < def.range && nNear < NEAR.length) {
-        const miss2 = lx * lx + ly * ly + lz * lz - along * along;
-        if (miss2 < 9) { NEAR[nNear] = i; NEAR_T[nNear] = along; NEAR_D[nNear] = Math.sqrt(Math.max(0, miss2)); nNear++; }
+    const g = this.game, A = ammoOf(def.id), wl = CONFIG.world.waterLevel, V = g.vdmg;
+    const chem = A.kind === AmmoKind.HEAT;
+    let ox = o.x, oy = o.y, oz = o.z, dx = d.x, dy = d.y, dz = d.z, flown = 0, energy = 1, water = 0;
+    /** @type {any} */
+    let excl = exclude;
+    /** @type {any} */
+    let lastHit = null;
+    for (let seg = 0; seg < 4; seg++) {
+      const range = def.range - flown;
+      if (range < 1 || energy < 0.08) break;
+      const res = g.physics.castRay(ox, oy, oz, dx, dy, dz, range, MASK_SHOT, excl);
+      let best = res.toi;
+      const target = res.target, nx = res.nx, ny = res.ny, nz = res.nz, worldHit = res.hit;
+      /** @type {import('../entities/soldier.js').Soldier|null} */
+      let victim = null;
+      let head = false;
+      let nNear = 0;
+      const list = g.soldiers;
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i];
+        if (s.team === shooter.team || !exposed(s) || s === lastHit) continue;
+        const p = s.pos;
+        // Near-miss bookkeeping (suppression): the supersonic crack within 2.5 m of the chest.
+        const lx = p.x - ox, ly = p.y + 1 - oy, lz = p.z - oz, along = lx * dx + ly * dy + lz * dz;
+        if (along > 0 && along < range && nNear < NEAR.length) {
+          const miss2 = lx * lx + ly * ly + lz * lz - along * along;
+          if (miss2 < SUPPRESSION.crackR * SUPPRESSION.crackR) { NEAR[nNear] = i; NEAR_T[nNear] = along; NEAR_D[nNear] = Math.sqrt(Math.max(0, miss2)); nNear++; }
+        }
+        const h = hitLayout(s);
+        // Cheap bounding test before the three hit spheres.
+        if (raySphere(ox, oy, oz, dx, dy, dz, p.x, h[9], p.z, 1.15) < 0) continue;
+        let t = raySphere(ox, oy, oz, dx, dy, dz, h[0], h[1], h[2], 0.23);
+        const isHead = t >= 0;
+        if (t < 0) t = raySphere(ox, oy, oz, dx, dy, dz, h[3], h[4], h[5], 0.42);
+        if (t < 0) t = raySphere(ox, oy, oz, dx, dy, dz, h[6], h[7], h[8], 0.36);
+        if (t >= 0 && t < best) { best = t; victim = s; head = isHead; }
       }
-      const h = hitLayout(s);
-      // Cheap bounding test before the three hit spheres.
-      if (raySphere(o.x, o.y, o.z, d.x, d.y, d.z, p.x, h[9], p.z, 1.15) < 0) continue;
-      let t = raySphere(o.x, o.y, o.z, d.x, d.y, d.z, h[0], h[1], h[2], 0.23);
-      const isHead = t >= 0;
-      if (t < 0) t = raySphere(o.x, o.y, o.z, d.x, d.y, d.z, h[3], h[4], h[5], 0.42);
-      if (t < 0) t = raySphere(o.x, o.y, o.z, d.x, d.y, d.z, h[6], h[7], h[8], 0.36);
-      if (t >= 0 && t < best) { best = t; victim = s; head = isHead; }
-    }
-    if (g.ai) {
-      for (let k = 0; k < nNear; k++) {
-        const s = list[NEAR[k]];
-        if (s === victim || NEAR_T[k] > best + 2) continue;
-        g.ai.onSuppress(s.id, (0.06 + def.damage * 0.004) * (1.4 - NEAR_D[k] / 3), o.x, o.z);
+      if (g.ai) {
+        for (let k = 0; k < nNear; k++) {
+          const s = list[NEAR[k]];
+          if (s === victim || NEAR_T[k] > best + 2) continue;
+          g.ai.onSuppress(s.id, (0.06 + def.damage * 0.004) * (1.4 - NEAR_D[k] / SUPPRESSION.crackR) * Math.max(0.3, energy), ox, oz);
+        }
       }
-    }
-    const hx = o.x + d.x * best, hy = o.y + d.y * best, hz = o.z + d.z * best;
-    // Offset the streak slightly so the player's own tracers do not start inside the camera.
-    // Tracer every fifth round of an automatic weapon (belts and magazines loaded 1-in-5); single-shot rifles fire
-    // ball (the player's own shots always streak, as aiming feedback).
-    if (shooter.isPlayer || (def.auto && weapon && ((weapon.shot | 0) % 5) === 0)) g.particles.tracer(o.x + d.x * 1.2, o.y + d.y * 1.2 - (shooter.isPlayer && !shooter.vehicle ? 0.12 : 0), o.z + d.z * 1.2, d.x, d.y, d.z, best - 1.2);
-    if (victim) {
-      g.particles.impact(hx, hy, hz, -d.x, 0.4, -d.z, 0.45, 0.06, 0.05);
-      this.damageSoldier(victim, def.damage * (head ? def.headMul : 1), shooter, d.x, d.y, d.z, head, def.name);
-    } else if (worldHit && target) {
+      const hx = ox + dx * best, hy = oy + dy * best, hz = oz + dz * best;
+      // Water on this segment: the part of the path below the surface.
+      if (oy < wl || hy < wl) {
+        if (oy < wl && hy < wl) water += best;
+        else { const tw = (wl - oy) / (hy - oy || 1e-6); water += oy < wl ? best * tw : best * (1 - tw); }
+      }
+      // Tracer every fifth round of an automatic weapon (belts and magazines loaded 1-in-5); single-shot rifles fire
+      // ball (the player's own shots always streak, as aiming feedback). Offset so the player's own tracers do not
+      // start inside the camera.
+      if (seg === 0 && (shooter.isPlayer || (def.auto && weapon && ((weapon.shot | 0) % 5) === 0))) g.particles.tracer(ox + dx * 1.2, oy + dy * 1.2 - (shooter.isPlayer && !shooter.vehicle ? 0.12 : 0), oz + dz * 1.2, dx, dy, dz, best - 1.2);
+      flown += best;
+      const leth = energy * waterLethality(A, water);
+      if (victim) {
+        g.particles.impact(hx, hy, hz, -dx, 0.4, -dz, 0.45, 0.06, 0.05);
+        this.damageSoldier(victim, def.damage * (head ? def.headMul : 1) * leth, shooter, dx, dy, dz, head, def.name);
+        this.stats.hitsSoldier++;
+        // High-powered rounds pass through a body (a low-penetration bullet stops).
+        const pLeft = penetrationAt(A, flown, water) * energy - 8;
+        if (pLeft > 6 && def.damage >= 45 && !def.splash) { energy *= 0.5; lastHit = victim; ox = hx + dx * 0.6; oy = hy + dy * 0.6; oz = hz + dz * 0.6; continue; }
+        if (def.splash) this.blast(hx, hy, hz, def.splash, def.damage * 0.6 * leth, shooter, def.name, false);
+        return;
+      }
+      if (!worldHit || !target) return;
       if (target.kind === 'vehicle') {
         g.particles.sparks(hx, hy, hz, 3);
         const v = target.ref, mul = def.vsVehicle[v.def.armor];
-        if (v.alive && mul > 0 && !(v.occupied && v.team === shooter.team)) {
-          v.damage(def.damage * mul, shooter);
-          if (shooter.isPlayer) g.bus.emit('hit', false, false);
+        if (!v.alive || (v.occupied && v.team === shooter.team)) { if (def.splash) this.blast(hx, hy, hz, def.splash, def.damage * 0.6 * leth, shooter, def.name, false); return; }
+        if (shooter.isPlayer && mul > 0) g.bus.emit('hit', false, false);
+        const out = V ? V.hit(v, def, def.damage * mul * leth, shooter, hx, hy, hz, dx, dy, dz, nx, ny, nz, flown, water, null) : (v.damage(def.damage * mul * leth, shooter), 3);
+        this.stats.vehHits[out] = (this.stats.vehHits[out] || 0) + 1;
+        if (out === 1) {
+          // Ricochet: off along the reflected path with 45 % of the energy.
+          const r = reflect(dx, dy, dz, nx, ny, nz);
+          dx = r[0]; dy = r[1]; dz = r[2]; energy *= 0.45; ox = hx + dx * 0.2; oy = hy + dy * 0.2; oz = hz + dz * 0.2; excl = v.body; lastHit = null;
+          g.particles.sparks(hx, hy, hz, 6);
+          continue;
         }
-      } else {
-        const prop = target.kind === 'prop', bld = target.kind === 'building';
-        if (!def.splash) g.particles.impact(hx, hy, hz, nx, ny, nz, prop || bld ? 0.35 : 0.3, prop || bld ? 0.33 : 0.24, prop || bld ? 0.3 : 0.14);
-        if (prop && target.ref.destructible) this.damageProp(target.ref, def.damage * (def.splash ? 1 : 0.3));
-        if (bld && g.structures) g.structures.onBulletHit(target.ref, hx, hy, hz);
+        if (V && EXIT.ok) {
+          ox = EXIT.x; oy = EXIT.y; oz = EXIT.z; dx = EXIT.dx; dy = EXIT.dy; dz = EXIT.dz; energy *= EXIT.frac; excl = v.body; lastHit = null;
+          this.stats.exitRays++;
+          continue;
+        }
+        if (def.splash) this.blast(hx, hy, hz, def.splash, def.damage * 0.6 * leth, shooter, def.name, false);
+        return;
       }
+      const prop = target.kind === 'prop', bld = target.kind === 'building';
+      if (!def.splash) g.particles.impact(hx, hy, hz, nx, ny, nz, prop || bld ? 0.35 : 0.3, prop || bld ? 0.33 : 0.24, prop || bld ? 0.3 : 0.14);
+      if (prop && target.ref.destructible) this.damageProp(target.ref, def.damage * leth * (def.splash ? 1 : 0.3));
+      if (bld && g.structures) g.structures.onBulletHit(target.ref, hx, hy, hz);
+      if (g.voxels && bld) g.voxels.impact(target.ref, hx, hy, hz, dx, dy, dz, def.damage * leth * (def.splash ? 2 : 0.25), 0);
+      // Thin obstacles: punch through and carry on with what is left.
+      const packed = prop ? propArmour(target.ref.type) : bld ? buildingArmour(target.ref.type) : 0;
+      if (packed && !def.splash) {
+        const cosT = -(dx * nx + dy * ny + dz * nz);
+        const p = penetrationAt(A, flown, water) * energy;
+        const left = wallResidual(packed, p, cosT, chem);
+        if (left > 0) {
+          const th = wallThickness(packed) / Math.max(0.25, Math.abs(cosT)) + 0.04;
+          energy *= Math.max(0.15, left / Math.max(1, p));
+          ox = hx + dx * th; oy = hy + dy * th; oz = hz + dz * th; excl = undefined; lastHit = null;
+          this.stats.wallPunch++;
+          continue;
+        }
+      }
+      if (def.splash) this.blast(hx, hy, hz, def.splash, def.damage * 0.6 * leth, shooter, def.name, false);
+      return;
     }
-    if (def.splash && (victim || worldHit)) this.blast(hx, hy, hz, def.splash, def.damage * 0.6, shooter, def.name, false);
   }
 
   /**
@@ -282,12 +344,27 @@ export class CombatSystem {
     p.mount = opts && opts.mount !== undefined ? opts.mount : 0;
     p.fxAcc = 0;
     p.vls = null;
+    p.energy = 1; p.flown = 0;
     if (def.trail) {
       const fx = this.game.rocketFX, gy = Math.max(this.game.map.terrain.height(o.x, o.z), 0);
       if (def.artillery) fx.launch(p.pos, d, (def.size || 1) * 0.8, gy);
       else if (!vehicle || !vehicle.isAircraft) fx.launch(p.pos, d, 0.3, gy);
     }
     if (p.target) this.game.bus.emit('missile:launch', p.target, shooter);
+    // Milestone 5: a command-guided ATGM rides the gunner's laser / sight line: the armour it is laid on knows.
+    if (def.homing === 'guided') {
+      const list = this.game.vehicles.list, team = shooter ? shooter.team : -1;
+      let best = null, bc = Math.cos(0.12);
+      for (let i = 0; i < list.length; i++) {
+        const v = list[i];
+        if (!v.alive || !v.occupied || v.team === team || v.def.kind !== 'ground') continue;
+        const vx = v.pos.x - o.x, vy = v.pos.y - o.y, vz = v.pos.z - o.z, dist = Math.hypot(vx, vy, vz);
+        if (dist > (def.range || 700) || dist < 20) continue;
+        const c = (vx * d.x + vy * d.y + vz * d.z) / dist;
+        if (c > bc) { bc = c; best = v; }
+      }
+      if (best) this.game.bus.emit('vehicle:painted', best, o.x, o.z);
+    }
   }
 
   /** Steers a guided or homing projectile. */
@@ -297,10 +374,13 @@ export class CombatSystem {
     if (p.target) {
       const t = p.target;
       if (!t.alive) { p.target = null; return; }
-      // Flares: each missile rolls once against a live salvo.
-      if (t.flareUntil > this.game.time && !p.flareChecked) {
+      // Countermeasures: each missile rolls once against a live salvo. Radar-guided SAMs are spoofed by chaff,
+      // infrared missiles by flares (one dispenser throws both).
+      const radarGuided = def.id === 'sam' || def.id === 'basesam';
+      const cm = radarGuided ? t.chaffUntil || 0 : t.flareUntil;
+      if (cm > this.game.time && !p.flareChecked) {
         p.flareChecked = true;
-        if (Math.random() < 0.72) { p.target = null; return; }
+        if (Math.random() < (radarGuided ? 0.6 : 0.72)) { p.target = null; return; }
       }
       const dist = p.pos.distanceTo(t.pos);
       const tof = dist / Math.max(40, p.vel.length());
@@ -358,13 +438,18 @@ export class CombatSystem {
         if (t >= 0) p.pos.addScaledVector(_d, Math.max(0, t - 0.15));
         // where it came from shapes the blast (ejecta skew away from the incoming direction)
         this._lastDir = { x: _d.x, y: _d.y, z: _d.z };
-        this.explode(p.pos.x, p.pos.y, p.pos.z, p.def, p.shooter, direct);
+        // Struck surface (M5 ballistics: face and impact angle on armour).
+        this._hasN = !!(direct && res.hit && res.target && res.target.ref === direct);
+        if (this._hasN) { this._nx = res.nx; this._ny = res.ny; this._nz = res.nz; }
+        this._flown = p.flown + Math.max(0, t);
+        this.explode(p.pos.x, p.pos.y, p.pos.z, p.def, p.shooter, direct, p.energy);
         this.projMesh.setMatrixAt(p.slot, _zero);
         pool.releaseAt(i);
         continue;
       }
       const px = p.pos.x, py = p.pos.y, pz = p.pos.z;
       p.pos.addScaledVector(_d, step);
+      p.flown += step;
       if (p.vls && p.vls.phase === 0) {
         // Cold-launch pop: the missile itself, thrown out of the launcher before its motor lights.
         _m.compose(p.pos, _q.setFromUnitVectors(Z, _d), _s.set(6, 6, 5.5));
@@ -479,31 +564,57 @@ export class CombatSystem {
     return 'dirt';
   }
 
-  explode(x, y, z, def, shooter, direct = null) {
+  explode(x, y, z, def, shooter, direct = null, energy = 1) {
     this._lastDirect = direct && direct.kind === 'vehicle' ? direct : null;
     this._lastDef = def;
     const g = this.game, radius = /** @type {number} */ (def.radius);
     const team = shooter ? shooter.team : -1;
-    g.bus.emit('sound', 'explosion', x, y, z);
-    g.bus.emit('noise', x, z, 160, team, shooter ? shooter.id : -1);
+    // Milestone 5: a direct hit on armour is resolved as a penetration problem first (vehicle-damage.ts). Tank guns
+    // fire APFSDS at armour (a dart: no blast) and HE-FRAG at anything soft.
+    let dart = false;
+    if (direct && direct.alive && !(direct.occupied && direct.team === team)) {
+      const base = def.damage * def.vsVehicle[direct.def.armor] * energy;
+      const A = g.vdmg ? g.vdmg.ammoFor(def, direct) : null;
+      if (g.vdmg && A && A.kind !== AmmoKind.PROX && this._hasN) {
+        const d = this._lastDir || _up;
+        const out = g.vdmg.hit(direct, def, base, shooter, x, y, z, d.x, d.y, d.z, this._nx, this._ny, this._nz, this._flown || 0, 0, A);
+        dart = A.kind === AmmoKind.APFSDS;
+        if (dart && out === 1) {
+          // Ricochet: the rod skips off with 45 % of its energy.
+          const r = reflect(d.x, d.y, d.z, this._nx, this._ny, this._nz);
+          this._relaunch(def, shooter, x + r[0] * 0.4, y + r[1] * 0.4, z + r[2] * 0.4, r[0], r[1], r[2], energy * 0.45, direct.body, (this._flown || 0));
+          this.stats.shellRicochets++;
+        } else if (EXIT.ok) {
+          this._relaunch(def, shooter, EXIT.x, EXIT.y, EXIT.z, EXIT.dx, EXIT.dy, EXIT.dz, energy * EXIT.frac, direct.body, (this._flown || 0));
+          this.stats.shellExits++;
+        }
+      } else direct.damage(base, shooter);
+      if (shooter && shooter.isPlayer) g.bus.emit('hit', false, false);
+    }
+    this._hasN = false;
+    g.bus.emit('sound', dart ? 'cannon' : 'explosion', x, y, z);
+    g.bus.emit('noise', x, z, dart ? 90 : 160, team, shooter ? shooter.id : -1);
+    if (dart) {
+      // A kinetic hit: sparks, a puff of spall, no fireball.
+      g.particles.sparks(x, y, z, 14);
+      g.particles.smoke(x, y, z, 0.8);
+      this._lastDir = null;
+      return;
+    }
     if (g.ai) {
-      // Blast suppression: everyone nearby ducks, regardless of side.
-      const r3 = radius * 3 + 6;
+      // Blast suppression: everyone within 2.2 × R_blast ducks, regardless of side.
+      const r3 = radius * SUPPRESSION.blastMul;
       for (let i = 0; i < g.soldiers.length; i++) {
         const s = g.soldiers[i];
         if (!s.alive || s.vehicle) continue;
         const dx = s.pos.x - x, dz = s.pos.z - z;
         if (Math.abs(dx) > r3 || Math.abs(dz) > r3) continue;
         const dist = Math.hypot(dx, dz);
-        if (dist < r3) g.ai.onSuppress(s.id, 0.65 * (1 - dist / r3), x, z);
+        if (dist < r3) g.ai.onSuppress(s.id, 0.75 * (1 - dist / r3) * Math.min(1, energy + 0.3), x, z);
       }
     }
     g.bus.emit('shake', x, y, z, radius);
-    if (direct && direct.alive && !(direct.occupied && direct.team === team)) {
-      direct.damage(def.damage * def.vsVehicle[direct.def.armor], shooter);
-      if (shooter && shooter.isPlayer) g.bus.emit('hit', false, false);
-    }
-    this.blast(x, y, z, radius, def.damage, shooter, def.name, true);
+    this.blast(x, y, z, radius, def.damage * energy, shooter, def.name, true);
     // Heavy rockets: extra structural damage (collapses bunkers and buildings faster) and a crater.
     if (def.structureMul && g.structures) g.structures.blast(x, y, z, radius * 0.7, def.damage * (def.structureMul - 1));
     if (def.crater && y - g.map.terrain.height(x, z) < 2.5) this._crater(x, z, def.crater, 0.9);
@@ -512,8 +623,24 @@ export class CombatSystem {
       const v = vehicles[i];
       if (v === direct || !v.alive || (v.occupied && v.team === team)) continue;
       const dist = v.pos.distanceTo(_p.set(x, y, z)) - v.def.half[0];
-      if (dist < radius) v.damage(def.damage * 0.3 * (1 - Math.max(0, dist) / radius) * def.vsVehicle[v.def.armor], shooter);
+      if (dist < radius) {
+        v.damage(def.damage * energy * 0.3 * (1 - Math.max(0, dist) / radius) * def.vsVehicle[v.def.armor], shooter);
+        // Fragments and overpressure strip running gear, sights and rotors.
+        if (g.vdmg) g.vdmg.blastNear(v, x, y, z, radius, def.damage * energy * 0.35);
+      }
     }
+  }
+
+  /** Continues a projectile (over-penetration exit or ricochet) with a fraction of its energy. */
+  _relaunch(def, shooter, x, y, z, dx, dy, dz, energy, exclude, flown) {
+    if (energy < 0.08) return;
+    const p = this.projectiles.acquire(true);
+    if (!p) return;
+    p.pos.set(x, y, z);
+    p.vel.set(dx, dy, dz).multiplyScalar(/** @type {number} */ (def.speed) * Math.sqrt(energy));
+    p.life = 1.5; p.age = 0; p.def = def; p.shooter = shooter; p.excludeBody = exclude || null;
+    p.target = null; p.guide = null; p.flareChecked = false; p.mount = 0; p.fxAcc = 0; p.vls = null;
+    p.energy = energy; p.flown = flown;
   }
 
   /** @param {import('../world/map-generator.js').Prop} p */

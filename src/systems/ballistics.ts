@@ -1,0 +1,367 @@
+/**
+ * Milestone 5 ballistics (src/systems/ballistics.ts).
+ *
+ * Pure, allocation-free maths for what a round does when it meets armour, a wall or water:
+ *   - velocity / penetration decay with range (kinetic rounds) or none (chemical rounds),
+ *   - 45× drag under water plus tumbling, so a rifle round is spent within ~1.8 m of water,
+ *   - effective line-of-sight armour from the impact angle, the material and add-ons (ERA, cope cage),
+ *   - oblique ricochets (APFSDS ≥ 72°, AP / rifle ≥ 68°, HEAT ≥ 78°),
+ *   - resistance-coupled spall (clean over-penetration r < 0.08 throws almost no spall, peak near r ≈ 0.45),
+ *   - fuze arming (`minFuzeRhaMm`): bursting rounds pass through thin skins as kinetic slugs,
+ *   - far-side exit: what is left after the far wall carries on as a new ray.
+ *
+ * Also the M5 per-soldier typed arrays, allocated once at MM1 capacity (500 soldiers):
+ * `suppressionPct` is the AI's own suppression buffer (no shadow copy), `ammoPools` the tracked rounds.
+ *
+ * Nothing here allocates per call: results go into the shared `PEN` record and the `SPALL` scratch pool.
+ */
+
+/** Pre-allocated headroom for the MM1 scale (250 v 250); M5 uses indices 0..199 (+ 200..239 reserves). */
+export const MM1_CAPACITY = 500;
+
+// ------------------------------------------------------------------ materials
+
+export const Mat = {
+  COMPOSITE: 0, RHA: 1, ALUMINUM: 2, GLASS: 3, AIRFRAME: 4, CONCRETE: 5, EARTH: 6, BRICK: 7, TIMBER: 8, TENT: 9, TITANIUM: 10,
+} as const;
+export const MAT_NAMES = ['COMPOSITE_ARMOR', 'RHA_STEEL', 'ALUMINUM_ARMOR', 'BULLETPROOF_GLASS', 'AIRFRAME_ALLOY', 'HVM_FENCE / CONCRETE',
+  'COMPACTED_EARTH / SANDBAGS', 'BRICK_MASONRY', 'TIMBER_PLANKS', 'SOFT_TENT', 'TITANIUM'];
+/**
+ * Material multipliers (M_material) against kinetic and chemical rounds, and the spall factor S_mat.
+ * Composite figures in the armour table are already KE-equivalent millimetres, so composite is applied as the ratio
+ * of the blueprint's multipliers (KE 1.85 → 1.00, CE 2.40 → 1.30) with its 0.35 spall factor.
+ */
+export const MAT_KE = new Float32Array([1.0, 1.0, 0.42, 0.18, 0.12, 0.28, 0.16, 0.14, 0.04, 0.01, 0.6]);
+export const MAT_CE = new Float32Array([1.3, 1.0, 0.42, 0.18, 0.12, 0.28, 0.16, 0.14, 0.04, 0.01, 0.6]);
+export const MAT_SPALL = new Float32Array([0.35, 1.0, 0.85, 0.25, 0.4, 1.25, 0.05, 1.1, 0.1, 0.1, 0.6]);
+
+// ------------------------------------------------------------------ ammunition
+
+export const AmmoKind = { BALL: 0, AP: 1, APFSDS: 2, APHE: 3, HEAT: 4, HE: 5, PROX: 6 } as const;
+export const AMMO_KIND_NAMES = ['ball', 'AP', 'APFSDS', 'APHE', 'HEAT', 'HE', 'proximity'];
+/** Ricochet threshold (degrees from the surface normal) per kind; HE and proximity rounds burst, never skip. */
+const RICOCHET_DEG = new Float32Array([68, 68, 72, 68, 78, 90, 90]);
+
+export interface AmmoProfile {
+  kind: number;
+  /** Penetration at the muzzle (mm RHA) for kinetic rounds; constant for chemical ones. */
+  p0: number;
+  /** Air drag constant k (1/m): v(d) = v0·e^(−k·d). */
+  kdrag: number;
+  /** Bursting rounds: thinnest armour (mm RHA equivalent) that arms the fuze on entry (0 = always bursts). */
+  minFuze: number;
+  /** Maximum spall rays and the spall cone half-angle (degrees). */
+  maxSpall: number;
+  cone: number;
+  /** Explosive filler (kg TNT) for bursting rounds (drives the penetration-burst overpressure). */
+  tnt: number;
+}
+
+const P = (kind: number, p0: number, kdrag: number, minFuze = 0, tnt = 0): AmmoProfile => ({
+  kind, p0, kdrag, minFuze,
+  maxSpall: kind === AmmoKind.HEAT ? 24 : kind === AmmoKind.APFSDS ? 18 : kind === AmmoKind.APHE || kind === AmmoKind.HE ? 16 : kind === AmmoKind.AP ? 6 : 3,
+  cone: kind === AmmoKind.HEAT ? 42 : kind === AmmoKind.APFSDS ? 22 : kind === AmmoKind.HE || kind === AmmoKind.APHE ? 35 : 15,
+  tnt,
+});
+
+/** Per weapon id (weapons.js). Rifle drag ≈ 7.62×39 losing ~half its velocity by 600 m. */
+export const AMMO: Record<string, AmmoProfile> = {
+  rifle: P(AmmoKind.BALL, 6, 0.0013), ak47: P(AmmoKind.BALL, 7, 0.0015), ak12: P(AmmoKind.BALL, 6, 0.0013),
+  rpk16: P(AmmoKind.BALL, 6, 0.0013), vss: P(AmmoKind.BALL, 5, 0.0022), pdw: P(AmmoKind.BALL, 4, 0.002),
+  saiga12: P(AmmoKind.BALL, 2, 0.006), svd: P(AmmoKind.BALL, 10, 0.0011), sv98: P(AmmoKind.BALL, 11, 0.001),
+  pkt: P(AmmoKind.BALL, 9, 0.0012), mountedMG: P(AmmoKind.BALL, 9, 0.0012),
+  kord: P(AmmoKind.AP, 24, 0.0016),
+  // 30 mm / 23 mm belts: AP-T mixed with HE-I, modelled as one bursting round with a sensitive-but-not-instant fuze.
+  ac30: P(AmmoKind.APHE, 60, 0.0009, 14, 0.05), gsh30: P(AmmoKind.APHE, 62, 0.0009, 14, 0.05),
+  aa30: P(AmmoKind.APHE, 55, 0.001, 14, 0.05), aa23: P(AmmoKind.APHE, 30, 0.0012, 14, 0.02),
+  cannon: P(AmmoKind.APFSDS, 450, 0.00012), cannon125: P(AmmoKind.APFSDS, 560, 0.00011), cannon125hv: P(AmmoKind.APFSDS, 650, 0.0001),
+  launcher: P(AmmoKind.HEAT, 500, 0), rpg7: P(AmmoKind.HEAT, 500, 0), atgm: P(AmmoKind.HEAT, 650, 0), vikhr: P(AmmoKind.HEAT, 900, 0),
+  rockets80: P(AmmoKind.HEAT, 400, 0), rockets: P(AmmoKind.HE, 35, 0, 0, 2.0),
+  mortar82: P(AmmoKind.HE, 18, 0, 0, 0.4), howitzer: P(AmmoKind.HE, 60, 0, 25, 6.0), mlrs: P(AmmoKind.HE, 70, 0, 25, 30),
+  grad: P(AmmoKind.HE, 45, 0, 20, 6.4), smerch: P(AmmoKind.HE, 75, 0, 25, 40), tbm: P(AmmoKind.HE, 120, 0, 25, 480),
+  bomb500: P(AmmoKind.HE, 90, 0, 20, 200),
+  aam: P(AmmoKind.PROX, 20, 0, 0, 7), sam: P(AmmoKind.PROX, 20, 0, 0, 20), basesam: P(AmmoKind.PROX, 20, 0, 0, 20),
+};
+const FALLBACK = P(AmmoKind.BALL, 6, 0.0013);
+export function ammoOf(id: string): AmmoProfile { return AMMO[id] || FALLBACK; }
+export const isChemical = (k: number): boolean => k === AmmoKind.HEAT;
+export const isKinetic = (k: number): boolean => k === AmmoKind.BALL || k === AmmoKind.AP || k === AmmoKind.APFSDS || k === AmmoKind.APHE;
+
+/** Water is 45× draggier than air; a spinning round also tumbles on entry (stability length 0.6 m). */
+export const WATER_DRAG_MUL = 45;
+const TUMBLE_LEN = 0.6;
+
+/** Penetration (mm RHA) after `dist` m of air and `water` m of water: P = P0·(v/v0)^1.45 for kinetic rounds. */
+export function penetrationAt(a: AmmoProfile, dist: number, water = 0): number {
+  if (!isKinetic(a.kind)) return a.p0;
+  const kd = a.kdrag * (dist + WATER_DRAG_MUL * water);
+  return a.p0 * Math.exp(-1.45 * kd) * (water > 0 ? Math.exp(-water / TUMBLE_LEN) : 1);
+}
+
+/** Fraction of a round's damage left after `water` metres of water (velocity² and tumbling). */
+export function waterLethality(a: AmmoProfile, water: number): number {
+  if (water <= 0 || !isKinetic(a.kind)) return 1;
+  const v = Math.exp(-a.kdrag * WATER_DRAG_MUL * water);
+  return v * v * Math.exp(-water / TUMBLE_LEN);
+}
+
+// ------------------------------------------------------------------ penetration result
+
+export const Outcome = { NONE: 0, RICOCHET: 1, NON_PEN: 2, PEN: 3, OVERPEN: 4 } as const;
+export const OUTCOME_NAMES = ['none', 'ricochet', 'non-penetration', 'penetration', 'over-penetration'];
+
+/** Shared result record (read it immediately; the next call overwrites it). */
+export const PEN = {
+  outcome: 0 as number,
+  /** Penetration available at the impact (mm). */
+  p: 0,
+  /** Effective line-of-sight armour (mm) including add-ons. */
+  teff: 0,
+  /** Impact angle from the normal (degrees). */
+  angle: 0,
+  /** r = Teff / P. */
+  r: 0,
+  pRem: 0,
+  /** f_spall(r) (0..1), spall rays and per-fragment damage. */
+  fSpall: 0,
+  nSpall: 0,
+  fragDmg: 0,
+  /** Core damage multiplier on the base damage; core path length (m). */
+  coreMul: 0,
+  coreLen: 0,
+  /** Bursting round armed on entry (PENETRATION_BURST). */
+  burst: false,
+  /** ERA brick / cope cage that took part (consumed by the caller). */
+  era: false,
+  cage: false,
+  /** Ricochet: 45 % of the kinetic energy leaves along the reflected vector. */
+  ricochetEnergy: 0,
+};
+
+/** Smooth spall curve: peaks near r ≈ 0.45, low for both clean over-penetration and a bare penetration. */
+export function fSpall(r: number): number { return Math.min(1, 0.2 + 2.1 * r * (1.35 - r)); }
+
+/** Ricochet probability for an impact angle θ (degrees) and threshold θr. */
+export function ricochetChance(theta: number, thetaR: number): number {
+  if (theta < thetaR) return 0;
+  return Math.max(0.15, Math.min(0.96, (theta - thetaR) / (90 - thetaR)));
+}
+
+/**
+ * Resolves one impact. `t` is nominal thickness (mm), `mat` the material, `cosTheta` the cosine of the angle between
+ * the round's path and the surface normal, `eraKE` / `eraCE` the add-on armour of an intact ERA brick (0 none),
+ * `cage` the cope cage add-on (top attack only, 0 none), `roll` a 0..1 random for the ricochet roll.
+ */
+export function resolveImpact(a: AmmoProfile, p: number, t: number, mat: number, cosTheta: number,
+  eraKE: number, eraCE: number, cage: number, roll: number): typeof PEN {
+  const R = PEN;
+  const c = Math.max(0, Math.min(1, Math.abs(cosTheta)));
+  const theta = Math.acos(c) * 57.29578;
+  R.p = p; R.angle = theta; R.era = false; R.cage = false; R.burst = false;
+  R.nSpall = 0; R.fragDmg = 0; R.coreMul = 0; R.coreLen = 0; R.fSpall = 0; R.pRem = 0; R.ricochetEnergy = 0;
+  // Ricochet (HE / proximity rounds never skip).
+  const thR = RICOCHET_DEG[a.kind];
+  if (thR < 90 && roll < ricochetChance(theta, thR)) {
+    R.outcome = Outcome.RICOCHET; R.teff = 0; R.r = 0; R.ricochetEnergy = 0.45;
+    return R;
+  }
+  const chem = isChemical(a.kind);
+  const m = chem ? MAT_CE[mat] : MAT_KE[mat];
+  const cosC = Math.max(Math.cos(78 / 57.29578), c);
+  let addon = 0;
+  if (eraKE > 0 || eraCE > 0) { const e = chem ? eraCE : a.kind === AmmoKind.APFSDS ? eraKE : 0; if (e > 0) { addon += e; R.era = true; } }
+  if (cage > 0 && (chem || a.kind === AmmoKind.HE)) { addon += cage; R.cage = true; }
+  const teff = (t * m) / cosC + addon;
+  R.teff = teff;
+  R.r = p > 0 ? teff / p : 99;
+  // Bursting rounds: the fuze arms only on armour at least `minFuze` thick.
+  R.burst = (a.kind === AmmoKind.APHE || a.kind === AmmoKind.HE) && teff >= a.minFuze;
+  if (p <= teff) {
+    R.outcome = Outcome.NON_PEN;
+    // Non-penetrating HE still bursts on the outside (blast only, no spall inside).
+    return R;
+  }
+  const pRem = p - teff, r = teff / p;
+  R.pRem = pRem;
+  const f = fSpall(r);
+  R.fSpall = f;
+  const smat = MAT_SPALL[mat];
+  if (r < 0.08) {
+    // Clean over-penetration: the core keeps its full lethality along its path, but almost no spall.
+    R.outcome = Outcome.OVERPEN;
+    R.coreMul = 1;
+    R.nSpall = Math.max(1, Math.min(3, Math.round(a.maxSpall * f * 0.2)));
+    R.fragDmg = (14 + 0.12 * pRem) * smat * f * 0.2;
+  } else {
+    R.outcome = Outcome.PEN;
+    R.coreMul = 0.45 + 0.55 * Math.min(1, r + 0.35);
+    R.nSpall = Math.round(a.maxSpall * f);
+    R.fragDmg = (14 + 0.12 * pRem) * smat * f;
+  }
+  // HEAT jets and APFSDS rods carry on a fixed distance; bullets lose themselves quickly inside.
+  R.coreLen = Math.min(4.5, 0.035 * pRem);
+  if (R.burst) { R.nSpall = Math.min(24, Math.round(R.nSpall * 1.5) + 2); R.fragDmg *= 1.3; }
+  return R;
+}
+
+// ------------------------------------------------------------------ spall scratch pool
+
+/** 24-slot scratch for spall ray directions (unit x, y, z). */
+export const SPALL = new Float32Array(24 * 3);
+
+/**
+ * Fills SPALL with `n` unit directions inside a cone of half-angle `coneDeg` around (dx, dy, dz); `rnd` gives 0..1.
+ * Returns the count written (≤ 24).
+ */
+export function spallCone(dx: number, dy: number, dz: number, n: number, coneDeg: number, rnd: () => number): number {
+  n = Math.min(24, n);
+  // Orthonormal basis around d.
+  let ux = 0, uy = 1, uz = 0;
+  if (Math.abs(dy) > 0.9) { ux = 1; uy = 0; }
+  // u = normalize(up × d), w = d × u
+  let ax = uy * dz - uz * dy, ay = uz * dx - ux * dz, az = ux * dy - uy * dx;
+  const al = Math.hypot(ax, ay, az) || 1; ax /= al; ay /= al; az /= al;
+  const bx = dy * az - dz * ay, by = dz * ax - dx * az, bz = dx * ay - dy * ax;
+  const tanC = Math.tan(coneDeg / 57.29578);
+  for (let i = 0; i < n; i++) {
+    const phi = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * tanC;
+    let x = dx + (ax * Math.cos(phi) + bx * Math.sin(phi)) * rr;
+    let y = dy + (ay * Math.cos(phi) + by * Math.sin(phi)) * rr;
+    let z = dz + (az * Math.cos(phi) + bz * Math.sin(phi)) * rr;
+    const l = Math.hypot(x, y, z) || 1; x /= l; y /= l; z /= l;
+    SPALL[i * 3] = x; SPALL[i * 3 + 1] = y; SPALL[i * 3 + 2] = z;
+  }
+  return n;
+}
+
+/** Reflects (dx, dy, dz) about the unit normal n into OUT3. */
+export const OUT3 = new Float32Array(3);
+export function reflect(dx: number, dy: number, dz: number, nx: number, ny: number, nz: number): Float32Array {
+  const k = 2 * (dx * nx + dy * ny + dz * nz);
+  OUT3[0] = dx - k * nx; OUT3[1] = dy - k * ny; OUT3[2] = dz - k * nz;
+  return OUT3;
+}
+
+/** Deflects a unit direction by `deg` degrees in a random plane (exit rays: 1°–4° by r). Writes OUT3. */
+export function deflect(dx: number, dy: number, dz: number, deg: number, rnd: () => number): Float32Array {
+  spallCone(dx, dy, dz, 1, deg, rnd);
+  OUT3[0] = SPALL[0]; OUT3[1] = SPALL[1]; OUT3[2] = SPALL[2];
+  return OUT3;
+}
+
+// ------------------------------------------------------------------ walls and props
+
+/** Material and thickness (m) of world obstacles, so rounds can punch through thin ones. */
+export function propArmour(type: string): number {
+  // Packs material (high byte) and thickness in cm (low 16 bits); 0 = not penetrable (rock, terrain).
+  switch (type) {
+    case 'fence': return (Mat.TIMBER << 16) | 5;
+    case 'crate': return (Mat.TIMBER << 16) | 3;
+    case 'tent': case 'medtent': case 'vehtent': return (Mat.TENT << 16) | 1;
+    case 'sandbag': case 'sandbags': return (Mat.EARTH << 16) | 60;
+    case 'wall': return (Mat.CONCRETE << 16) | 25;
+    case 'barrier': case 'hesco': return (Mat.EARTH << 16) | 100;
+    case 'tree': return (Mat.TIMBER << 16) | 40;
+    case 'pole': case 'streetlight': return (Mat.RHA << 16) | 1;
+    case 'container': return (Mat.RHA << 16) | 1;
+    case 'fueltank': return (Mat.RHA << 16) | 1;
+    case 'bench': return (Mat.TIMBER << 16) | 5;
+    case 'debris': return (Mat.CONCRETE << 16) | 20;
+    case 'well': return (Mat.BRICK << 16) | 30;
+    case 'tankwreck': return (Mat.RHA << 16) | 30;
+    default: return 0;
+  }
+}
+/** Building walls: brick masonry 25 cm (concrete for military / industrial blocks is handled by the caller). */
+export const BRICK_WALL = (Mat.BRICK << 16) | 25;
+export const CONCRETE_WALL = (Mat.CONCRETE << 16) | 30;
+/** Wall of a building by its type: sheet-steel sheds, concrete blocks, brick everything else. */
+export function buildingArmour(type: string): number {
+  if (type === 'hangar' || type === 'warehouse' || type === 'bays') return (Mat.RHA << 16) | 1;
+  if (type === 'apartment' || type === 'office' || type === 'hq' || type === 'control' || type === 'bridge') return CONCRETE_WALL;
+  return BRICK_WALL;
+}
+/** Thickness (mm) a round of penetration `p` needs to beat a packed obstacle at cos θ; returns the residual or −1. */
+export function wallResidual(packed: number, p: number, cosT: number, chem: boolean): number {
+  if (!packed) return -1;
+  const mat = packed >>> 16, cm = packed & 0xffff;
+  const teff = (cm * 10 * (chem ? MAT_CE[mat] : MAT_KE[mat])) / Math.max(0.2, Math.abs(cosT));
+  return p > teff ? p - teff : -1;
+}
+export const wallThickness = (packed: number): number => (packed & 0xffff) / 100;
+
+// ------------------------------------------------------------------ per-soldier M5 arrays (MM1 capacity)
+
+/** Suppression levels per soldier are the AI's own `AgentStateBuffers.suppression` (allocated at MAX_SOLDIERS = 500). */
+export const SUPPRESSION = {
+  /** Supersonic crack radius (m) and blast suppression reach (× R_blast). */
+  crackR: 2.5, blastMul: 2.2,
+  /** Linear decay per second in cover / in the open. */
+  decayCover: 0.14, decayOpen: 0.06,
+  /** Above this, the stance target is forced down (crouch / prone) and dispersion widens. */
+  heavy: 0.55,
+} as const;
+
+/** Dispersion multiplier from suppression: 1× calm … 1.5× at the heavy threshold … 3.5× fully suppressed. */
+export function suppressionSpread(s: number): number {
+  if (s <= 0.2) return 1;
+  if (s < SUPPRESSION.heavy) return 1 + 0.5 * (s - 0.2) / (SUPPRESSION.heavy - 0.2);
+  return 1.5 + 2 * Math.min(1, (s - SUPPRESSION.heavy) / (1 - SUPPRESSION.heavy));
+}
+
+/** Tracked ammunition: magazines / rockets / frags / smoke per soldier, mirrored from their weapons at 4 Hz. */
+export const AmmoSlot = { MAGS: 0, ROCKETS: 1, FRAGS: 2, SMOKE: 3 } as const;
+export class AmmoPools {
+  readonly mags = new Uint16Array(MM1_CAPACITY);
+  readonly rockets = new Uint16Array(MM1_CAPACITY);
+  readonly frags = new Uint16Array(MM1_CAPACITY);
+  readonly smoke = new Uint16Array(MM1_CAPACITY);
+  /** Full loadout per soldier (for scarcity). */
+  readonly magsFull = new Uint16Array(MM1_CAPACITY);
+  readonly rocketsFull = new Uint16Array(MM1_CAPACITY);
+  /** 0..1 scarcity (1 = dry), the Micro-MLP `ammoScarcity` input. */
+  readonly scarcity = new Float32Array(MM1_CAPACITY);
+
+  /** Mirrors one soldier's weapons into the pools (called from the tactical tick; no allocation). */
+  sync(id: number, rifle: any, launcher: any, frags: number, smoke: number): number {
+    const mag = rifle && rifle.def.mag !== Infinity ? rifle.def.mag : 30;
+    const left = rifle ? rifle.ammo + (rifle.reserve === Infinity ? 999 : rifle.reserve) : 0;
+    const full = rifle ? (rifle.def.mag === Infinity ? 999 : rifle.def.mag) + (rifle.def.reserve === Infinity ? 999 : rifle.def.reserve) : 1;
+    this.mags[id] = Math.min(65535, Math.ceil(left / mag));
+    this.magsFull[id] = Math.max(1, Math.ceil(full / mag));
+    const rl = launcher ? launcher.ammo + launcher.reserve : 0;
+    this.rockets[id] = rl; this.rocketsFull[id] = launcher ? launcher.def.mag + launcher.def.reserve : 0;
+    this.frags[id] = frags; this.smoke[id] = smoke;
+    const r = this.mags[id] / this.magsFull[id];
+    const at = this.rocketsFull[id] > 0 ? this.rockets[id] / this.rocketsFull[id] : 1;
+    const sc = 1 - Math.min(r, 0.65 + 0.35 * at);
+    this.scarcity[id] = sc < 0 ? 0 : sc > 1 ? 1 : sc;
+    return this.scarcity[id];
+  }
+}
+
+// ------------------------------------------------------------------ friendly fire cone
+
+/** Half-angle of the muzzle cone checked for friendlies before a shot (3°). */
+export const FF_CONE_COS = Math.cos(3 / 57.29578);
+
+/**
+ * True when an ally stands inside a 3° cone along the aim (from the eye at (ox, oy, oz), unit dir d, out to `dist`).
+ * `ids` / `n` are the candidates from the AI spatial grid; `xs`, `ys`, `zs` their positions.
+ */
+export function allyInCone(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, dist: number,
+  ids: Int32Array, n: number, pos: (i: number) => any, selfId: number, team: number, teamOf: (i: number) => number): boolean {
+  for (let k = 0; k < n; k++) {
+    const i = ids[k];
+    if (i === selfId || teamOf(i) !== team) continue;
+    const p = pos(i);
+    if (!p) continue;
+    const lx = p.x - ox, ly = p.y + 1.1 - oy, lz = p.z - oz;
+    const along = lx * dx + ly * dy + lz * dz;
+    if (along < 1 || along > dist) continue;
+    const l = Math.hypot(lx, ly, lz) || 1;
+    // Inside the cone, or within a body width of the line at close range.
+    if (along / l > FF_CONE_COS || lx * lx + ly * ly + lz * lz - along * along < 0.45 * 0.45) return true;
+  }
+  return false;
+}

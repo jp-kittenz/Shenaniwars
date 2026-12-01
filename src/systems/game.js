@@ -1,3 +1,4 @@
+import { VehicleDamageSystem } from '../entities/vehicle-damage.ts';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { EventBus } from '../core/event-bus.js';
@@ -158,6 +159,9 @@ export class Game {
     this.environment = new EnvironmentState(this);
     this.bus.on('atmosphere', () => this.environment.syncFromAtmosphere());
     this.combat = new CombatSystem(this);
+    /** Milestone 5: module damage, crew seats, cook-offs, fires, flooding, smoke launchers, tows (vehicle-damage.ts). */
+    this.vdmg = new VehicleDamageSystem(this);
+    this.vehicles.ctx.vdmg = this.vdmg;
     this.capture = new CaptureSystem(this);
     /** Autonomous base SAM sites, bridge repairs by engineers. */
     this.baseDefence = new BaseDefenceSystem(this);
@@ -481,6 +485,7 @@ export class Game {
 
     // 4) Combat resolution and match rules.
     this.combat.update(dt);
+    this.vdmg.update(dt);
     this.baseDefence.update(dt);
     this.capture.update(dt);
     this.logistics.update(dt);

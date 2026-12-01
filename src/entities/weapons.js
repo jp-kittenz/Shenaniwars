@@ -265,6 +265,7 @@ export class WeaponState {
     this.reloadEmpty = false;
     /** Index of the next barrel / pod / rail for multi-muzzle mounts. */
     this.shot = 0;
+    this.jammed = false;
   }
   refill() {
     this.ammo = this.stockLoaded ?? this.def.mag;
@@ -301,7 +302,8 @@ export class WeaponState {
   get reloading() { return this.reloadTimer > 0; }
   /** 0 → 1 progress of the current reload (0 when not reloading). */
   get reloadProgress() { return this.reloadTimer > 0 ? 1 - this.reloadTimer / this.reloadDuration : 0; }
-  canFire() { return this.cooldown <= 0 && this.reloadTimer <= 0 && this.ammo > 0; }
+  /** Milestone 5: a destroyed breech / barrel jams the weapon (vehicle-damage.ts). */
+  canFire() { return !this.jammed && this.cooldown <= 0 && this.reloadTimer <= 0 && this.ammo > 0; }
   startReload() {
     if (this.reloadTimer > 0 || this.ammo >= this.def.mag || this.reserve <= 0) return false;
     this.reloadEmpty = this.ammo <= 0;

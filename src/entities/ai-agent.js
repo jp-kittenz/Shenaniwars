@@ -1,3 +1,5 @@
+import { suppressionSpread, allyInCone, ammoOf } from '../systems/ballistics.ts';
+const FF_IDS = new Int32Array(96);
 import { AA_SHOULDER_SLEW, aaTrack, isAircraft } from '../ai/aa-aim.js';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
@@ -345,6 +347,20 @@ export class AIAgent {
    * 12 m clear (otherwise the rounds go into the wall in front of the shooter). Three blocked bursts in a
    * row mark the position as useless for 8 s: the soldier stops firing from here and moves (perception-utility).
    */
+  /**
+   * Friendly-fire gate (Milestone 5): is an ally inside a 3° cone along the aim, short of the target? Uses the AI
+   * spatial grid (cells along the line), no allocation.
+   */
+  _allyInLine(dir, dist) {
+    const g = this.game, s = this.s, ai = g.ai;
+    if (!ai || !ai.grid || s.vehicle) return false;
+    const reach = Math.min(dist - 1.5, 120);
+    if (reach < 2) return false;
+    const mx = _eye.x + dir.x * reach * 0.5, mz = _eye.z + dir.z * reach * 0.5;
+    const n = ai.grid.queryRadius(mx, mz, reach * 0.5 + 2, FF_IDS, 0, g.soldiers.length);
+    return allyInCone(_eye.x, _eye.y, _eye.z, dir.x, dir.y, dir.z, reach, FF_IDS, n, (i) => { const o = g.soldiers[i]; return o && o.alive && !o.vehicle ? o.pos : null; }, s.id, s.team, (i) => g.soldiers[i] ? g.soldiers[i].team : -1);
+  }
+
   _lineOfFire(dx, dy, dz, dist) {
     const g = this.game, s = this.s;
     if (s.vehicle || g.time < this.lofOkUntil) return true;
@@ -387,7 +403,14 @@ export class AIAgent {
     if (!launcher || launcher.ammo + launcher.reserve <= 0 || this.fireMode !== 1) return 0;
     if (this.weaponPref === 1) return 0;
     if (this.weaponPref === 2) return s.weapons.indexOf(launcher);
-    const use = t.kind === 'vehicle' && t.def.kind !== 'jet' && (t.def.kind !== 'heli' || this._distTo(t.pos.x, t.pos.z) < 120);
+    let use = t.kind === 'vehicle' && t.def.kind !== 'jet' && (t.def.kind !== 'heli' || this._distTo(t.pos.x, t.pos.z) < 120);
+    // Milestone 5: no rocket into armour it cannot defeat from here (front of an MBT) unless it is close — wait for
+    // the flank or a closer shot (tracks and sights still take a hit up close).
+    const V = this.game.vdmg;
+    if (use && V && t.def.armor === 'heavy') {
+      const armour = V.facingArmour(t, launcher.def, s.pos.x, s.pos.z);
+      if (armour > ammoOf(launcher.def.id).p0 * 1.05 && this._distTo(t.pos.x, t.pos.z) > 60) use = false;
+    }
     return use ? s.weapons.indexOf(launcher) : 0;
   }
 
@@ -433,8 +456,18 @@ export class AIAgent {
           const inv = 1 / Math.hypot(dx, dy, dz);
           _dir.set(dx * inv, dy * inv, dz * inv);
           // Accuracy degrades with range, movement and suppressive fire; skill and a braced stance tighten it.
-          const spread = (2.6 + dist / 45 + (s.speed > 1 ? 1.6 : 0) + (this.fireMode === 2 ? 3 : 0)) * STANCE_SPREAD[s.stance | 0] / this.skill;
-          if (g.combat.fire(s, s.weapon, _eye, _dir, (def.type === 'projectile' ? 2 : spread) * spreadMul) && --this.burstLeft <= 0) {
+          // Suppression widens dispersion (1.5×–3.5× above 0.55, ballistics.ts).
+          const sup = g.ai ? g.ai.st.suppression[s.id] : 0;
+          const spread = (2.6 + dist / 45 + (s.speed > 1 ? 1.6 : 0) + (this.fireMode === 2 ? 3 : 0)) * STANCE_SPREAD[s.stance | 0] / this.skill * suppressionSpread(sup);
+          if (this._allyInLine(_dir, dist)) {
+            // Friendly-fire cone: an ally is in the muzzle line. Hold the burst and side-step to clear it.
+            this.burstPause = 0.5;
+            if (this.sidestep <= 0 && s.stance !== 2) {
+              const side = (s.id & 1) ? 1 : -1, sp = CONFIG.soldier.walkSpeed * 0.7;
+              this.sidestep = 0.7; this.sideX = -_dir.z * side * sp; this.sideZ = _dir.x * side * sp;
+            }
+            if (g.combat.stats) g.combat.stats.ffHolds++;
+          } else if (g.combat.fire(s, s.weapon, _eye, _dir, (def.type === 'projectile' ? 2 : spread) * spreadMul) && --this.burstLeft <= 0) {
             const r = (s.id * 0.618 + g.time * 1.7) % 1;
             this.burstPause = 0.3 + r * 0.75;
             this.burstLeft = 3 + ((r * 5) | 0);

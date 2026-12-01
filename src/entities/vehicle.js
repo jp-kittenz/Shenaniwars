@@ -141,6 +141,13 @@ export class Vehicle {
     this.flareReadyAt = 0;
     this.flares = def.kind === 'ground' ? 0 : 6;
     this.smokeCooldown = 0;
+    this.chaffUntil = 0;
+    /** Milestone 5 module damage (vehicle-damage.ts): drive left (0 = mobility kill), thrust left, failures. */
+    this.dmgState = null;
+    this.mobility = 1; this.thrustMul = 1; this.flightCritical = false; this.turretJam = false; this.gunDisabled = false; this.opticsDead = false;
+    this.coldWreck = false;
+    /** Towing caps speed at 0.45×; wading / fording slows to `wadeMul`. */
+    this.towSpeedMul = 1; this.wadeMul = 1;
     /** Search radar emitting (air-defence vehicles): extends air detection range, reveals the emitter. */
     this.radarOn = false;
     /** Transport aircraft carrying this vehicle in its hold (null when free), and whether it is under a parachute. */
@@ -539,6 +546,8 @@ export class Vehicle {
     if (this.flares <= 0 || time < this.flareReadyAt) return false;
     this.flares--;
     this.flareUntil = time + 2.2;
+    // The same dispenser throws chaff: radar-guided missiles are spoofed by it, infrared ones by the flares.
+    this.chaffUntil = time + 2.2;
     this.flareReadyAt = time + 4;
     this.ctx.bus.emit('flares', this);
     return true;
@@ -583,7 +592,9 @@ export class Vehicle {
   /** @param {number} amount hit points restored */
   repair(amount) {
     if (!this.alive) return false;
-    if (this.health >= this.def.health) return false;
+    // Milestone 5: damaged modules are mended (worst first) alongside the hull.
+    const V = this.ctx.vdmg, mods = V && this.dmgState ? V.repairModules(this, amount) : false;
+    if (this.health >= this.def.health) return mods;
     this.health = Math.min(this.def.health, this.health + amount);
     return true;
   }
@@ -619,7 +630,12 @@ export class Vehicle {
     this.controls.throttle = 0;
     this.mountYaw.fill(0); this.mountPitch.fill(0); this.seatWeapon.fill(0);
     this.flareUntil = 0; this.flareReadyAt = 0; this.flares = this.def.kind === 'ground' ? 0 : 6; this.smokeCooldown = 0; this.radarOn = false; this.ropes = false;
+    this.chaffUntil = 0;
     this.airdropped = false;
+    // Milestone 5 module damage: whole again.
+    if (this.dmgState) this.dmgState.reset(this.def);
+    this.mobility = 1; this.thrustMul = 1; this.flightCritical = false; this.turretJam = false; this.gunDisabled = false; this.opticsDead = false;
+    this.coldWreck = false; this.towSpeedMul = 1;
     if (this.cargoOf || this.chute) { this.cargoOf = null; this.chute = false; this.visual.root.visible = true; if (this._chuteMesh) { this.visual.root.remove(this._chuteMesh); this._chuteMesh = null; } }
     for (const w of this.weapons) w.refill();
     this.fuel = 1; this.kits = this.kitsMax;
@@ -730,8 +746,9 @@ export class Vehicle {
         else if (thr !== 0 && w.driven) {
           const dir = Math.sign(thr);
           const along = vF * dir;
-          const topSpeed = dir > 0 ? def.maxSpeed : def.reverseSpeed;
-          force = along < -0.6 ? dir * def.brakeForce : thr * def.engineForce * clamp(1.15 - along / topSpeed, 0, 1);
+          // Milestone 5: a damaged engine / transmission / running gear loses drive (0 = mobility kill); towing caps speed.
+          const topSpeed = (dir > 0 ? def.maxSpeed : def.reverseSpeed) * this.towSpeedMul * this.wadeMul;
+          force = along < -0.6 ? dir * def.brakeForce : thr * def.engineForce * this.mobility * clamp(1.15 - along / topSpeed, 0, 1);
         } else force = clamp(-vF * this.mass * def.rolling, -def.brakeForce * 0.35, def.brakeForce * 0.35);
         let jF = (force / nW) * dt;
         let jS = -vS * (this.mass / nW) * def.lateralGrip;
@@ -807,6 +824,8 @@ export class Vehicle {
       // Vertical-launch erector: driven by the launch sequence, not by the aim (the missile steers itself).
       if (this.tel && i === this.tel.mount) { this.mountYaw[i] = 0; this.mountPitch[i] = telPitch(this); continue; }
       if (m.turnRate === 0) continue;
+      // Milestone 5: a jammed turret ring stops the traverse (hull-fixed mounts and elevation still work).
+      if (this.turretJam && m.yawMin === undefined && this.def.kind === 'ground') { const op0 = this.operatorSeat(i); if (this.seats[op0]) { const cp0 = Math.cos(this.aimPitch[op0]); _v.set(Math.sin(this.aimYaw[op0]) * cp0, Math.sin(this.aimPitch[op0]), Math.cos(this.aimYaw[op0]) * cp0).applyQuaternion(_qi); this.mountPitch[i] += clamp(clamp(Math.asin(clamp(_v.y, -1, 1)), m.pitchMin, m.pitchMax) - this.mountPitch[i], -m.turnRate * dt, m.turnRate * dt); } continue; }
       const op = this.operatorSeat(i);
       if (!this.seats[op]) continue;
       const yaw = this.aimYaw[op], pitch = this.aimPitch[op];

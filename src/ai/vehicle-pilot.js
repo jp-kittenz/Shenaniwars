@@ -161,10 +161,21 @@ export function operateMount(a, v, dt) {
     let inCone = true;
     if (m.turnRate === 0) { const inv = 1 / Math.max(1e-3, Math.hypot(dx, dy, dz)); inCone = (dx * _dir.x + dy * _dir.y + dz * _dir.z) * inv > 0.866; }
     lock = visible && isAir(t) && dist < (def.lockRange || def.range) && inCone ? t : null;
+    // Milestone 5 radar horizon: a radar-guided SAM cannot hold a target flying nap-of-the-earth (< 22 m above the
+    // ground) behind a ridge or the treeline; a shot-out radar locks nothing.
+    if (lock && (def.id === 'sam' || def.id === 'basesam')) {
+      if (v.opticsDead) lock = null;
+      else if (t.altitude < 22 && !a.game.physics.losClear(_pos.x, _pos.y + 1, _pos.z, t.pos.x, t.pos.y, t.pos.z)) {
+        lock = null;
+        const O = a.game.ai && a.game.ai.orchestrator; if (O) O.stats.radarMasked++;
+      }
+    }
     ready = ready && lock !== null;
   }
   v.locks[idx] = lock;
   if (!ready) return;
+  // Milestone 5: smashed sights / thermal: the gunner cannot engage beyond 120 m (indirect fire uses the plot).
+  if (v.opticsDead && !def.artillery && !def.vls && dist > 120) { const O = a.game.ai && a.game.ai.orchestrator; if (O) O.stats.opticsBlind++; return; }
   if (a.burstPause > 0) { a.burstPause -= dt; return; }
   // Fire-mission dispersion shrinks as spotters walk the rounds in.
   const spread = isAir(t) ? 1.4 * aaMul : def.artillery ? 3 * (a.artySpread > 0 ? clamp(a.artySpread / 18, 0.4, 1.4) : 1) : 2.2;

@@ -228,6 +228,10 @@ export class AIDirector {
     bus.on('shake', (x: number, _y: number, z: number, k: number) => { this.commanders[0].onBlast(x, z, k); this.commanders[1].onBlast(x, z, k); });
     bus.on('vehicle:destroyed', (v: VehicleLike) => this.orchestrator.onVehicleDestroyed(v));
     bus.on('vehicle:enter', (v: VehicleLike, s: SoldierLike, seat: number) => this.orchestrator.onEnter(v, s, seat));
+    // Milestone 5 damage reactions (vehicle-damage.ts / combat.js).
+    bus.on('vehicle:mkill', (v: VehicleLike) => this.orchestrator.onMobilityKill(v));
+    bus.on('vehicle:holdCritical', (v: VehicleLike) => this.orchestrator.onHoldCritical(v));
+    bus.on('vehicle:painted', (v: VehicleLike, x: number, z: number) => this.orchestrator.onPainted(v, x, z));
     bus.on('missile:launch', (target: SoldierLike | VehicleLike, shooter?: SoldierLike) => {
       if (target && target.kind === 'vehicle') this.orchestrator.onMissileLaunch(target, shooter);
     });

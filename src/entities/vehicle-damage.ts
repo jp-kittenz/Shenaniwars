@@ -1,0 +1,745 @@
+/**
+ * Milestone 5: simplified War Thunder-style module damage (src/entities/vehicle-damage.ts).
+ *
+ * Every vehicle type gets an armour profile (hull and turret front / side / rear / roof in mm, material, ERA bricks,
+ * glass) and a set of internal modules (12 types) laid out as spheres in body-local space, plus its crew seats.
+ * A round that strikes a vehicle is resolved by ballistics.ts against the struck face; if it gets through, its core
+ * travels on through the interior and spall fans out in a cone: whatever module or crewman lies on those paths is
+ * hit. Modules go GREEN (>75 %) → YELLOW (40–75 %) → ORANGE (1–39 %) → RED (0 %), with physical consequences:
+ *   ENGINE / JET_TURBINE red: no propulsion (aircraft declare MAYDAY);  TRACKS_OR_WHEELS / TRANSMISSION red: mobility
+ *   kill (the turret still fights);  AMMO_RACK red: a 3 s flame cook-off, the crew bails out, then a detonation scaled
+ *   by the rounds actually left (an empty rack only scorches);  FUEL_TANK red: an internal fire at 12 hp/s with two
+ *   automatic extinguisher charges;  OPTICS_RADAR red: the gunner is blind beyond 120 m and radars go dark;
+ *   TAIL_ROTOR red: yaw spin → MAYDAY (coaxial rotors are immune);  MAIN_ROTOR / CONTROL_SURFACES red: MAYDAY.
+ * Also: embarked troops and cargo vehicles take spall, 81 mm smoke when painted or immobilised, flooding in water,
+ * and a 6 m tow tether. Mechanics restore modules worst-first through Vehicle.repair.
+ *
+ * No allocation per hit: module tables are built once per vehicle type, per-vehicle state is fixed typed arrays.
+ */
+import { CONFIG } from '../core/config.js';
+import { ammoOf, resolveImpact, Outcome, spallCone, SPALL, AmmoKind, Mat, isKinetic, deflect, OUT3, type AmmoProfile } from '../systems/ballistics.ts';
+
+export const Mod = {
+  ENGINE: 0, TRANSMISSION: 1, TRACKS_OR_WHEELS: 2, TURRET_RING: 3, GUN_BREECH_BARREL: 4, AMMO_RACK: 5, FUEL_TANK: 6,
+  OPTICS_RADAR: 7, MAIN_ROTOR: 8, TAIL_ROTOR: 9, JET_TURBINE: 10, CONTROL_SURFACES: 11,
+} as const;
+export const MOD_NAMES = ['ENGINE', 'TRANSMISSION', 'TRACKS_OR_WHEELS', 'TURRET_RING', 'GUN_BREECH_BARREL', 'AMMO_RACK', 'FUEL_TANK',
+  'OPTICS_RADAR', 'MAIN_ROTOR', 'TAIL_ROTOR', 'JET_TURBINE', 'CONTROL_SURFACES'];
+/** Damage points that take a module from 100 % to 0 %. */
+const MOD_HP = new Float32Array([400, 300, 300, 350, 280, 240, 260, 120, 420, 200, 360, 260]);
+
+export const ModState = { GREEN: 0, YELLOW: 1, ORANGE: 2, RED: 3 } as const;
+export const MOD_STATE_NAMES = ['GREEN', 'YELLOW', 'ORANGE', 'RED'];
+export function modState(integrity: number): number {
+  return integrity > 0.75 ? ModState.GREEN : integrity >= 0.4 ? ModState.YELLOW : integrity > 0 ? ModState.ORANGE : ModState.RED;
+}
+
+// ------------------------------------------------------------------ armour profiles
+
+/** Zones: 0..3 hull front / side / rear / roof, 4..7 turret front / side / rear / roof. */
+export const ZONE_NAMES = ['hull front', 'hull side', 'hull rear', 'hull roof', 'turret front', 'turret side', 'turret rear', 'turret roof'];
+
+export interface ArmourProfile {
+  name: string;
+  /** mm, [front, side, rear, roof]. */
+  hull: number[];
+  turret: number[] | null;
+  /** Material of the frontal zones and of the rest. */
+  matFront: number;
+  mat: number;
+  /** ERA bricks per zone (hull F/S, turret F/S) and their add-on (mm vs APFSDS / vs HEAT). */
+  era: number[];
+  /** Layout family for the module table. */
+  layout: 'tank' | 'ifv' | 'truck' | 'car' | 'heli' | 'jet' | 'static';
+  /** Bustle ammunition (turret rear) instead of a hull carousel. */
+  bustle?: boolean;
+  engineFront?: boolean;
+  /** Turret starts at this fraction of the hull half-height above the centre. */
+  turretY?: number;
+  coaxial?: boolean;
+  twinEngine?: boolean;
+  /** Unmanned turret: crew sit in the hull, turret hits never reach them. */
+  unmanned?: boolean;
+  /** Carries rounds / rockets / missiles / cargo that can go up (sympathetic detonation). */
+  ammo?: boolean;
+  optics?: boolean;
+  /** Deepest water (m) it can ford before the engine floods (amphibious: swims). */
+  ford: number;
+  /** 81 mm smoke launchers. */
+  smoke?: boolean;
+  /** Can tow an immobilised friendly vehicle. */
+  tow?: boolean;
+  /** Cargo hold (embarked troops / vehicles take spall). */
+  hold?: boolean;
+}
+
+const A = (name: string, hull: number[], turret: number[] | null, layout: ArmourProfile['layout'], o: Partial<ArmourProfile> = {}): ArmourProfile =>
+  ({ name, hull, turret, layout, matFront: o.matFront ?? o.mat ?? Mat.RHA, mat: o.mat ?? Mat.RHA, era: o.era ?? [0, 0, 0, 0], ford: o.ford ?? 1.0, ...o } as ArmourProfile);
+
+/** Per vehicle type (vehicle-defs.js). Figures from the M5 roster; types it does not list are given close analogues. */
+export const ARMOUR: Record<string, ArmourProfile> = {
+  // Pampalona (placeholders): an MBT, a scout car, a gunship.
+  tank: A('MBT', [640, 105, 50, 28], [720, 210, 65, 35], 'tank', { matFront: Mat.COMPOSITE, era: [3, 2, 3, 0], bustle: true, ammo: true, optics: true, ford: 2.5, smoke: true }),
+  jeep: A('scout car', [4, 4, 4, 2], null, 'car', { ford: 0.8 }),
+  heli: A('gunship', [24, 14, 14, 14], null, 'heli', { matFront: Mat.TITANIUM, mat: Mat.AIRFRAME, ammo: true, optics: true, hold: true }),
+  // Torsa.
+  mbt: A('T-90', [690, 115, 55, 30], [780, 240, 70, 38], 'tank', { matFront: Mat.COMPOSITE, era: [3, 2, 3, 0], ammo: true, optics: true, ford: 2.5, smoke: true }),
+  ht: A('T-80U', [640, 105, 50, 28], [720, 210, 65, 35], 'tank', { matFront: Mat.COMPOSITE, era: [3, 2, 3, 0], ammo: true, optics: true, ford: 2.5, smoke: true }),
+  lt: A('Sprut-SD', [40, 18, 15, 10], [45, 25, 15, 12], 'tank', { mat: Mat.ALUMINUM, ammo: true, optics: true, ford: 1.5, smoke: true }),
+  apc: A('BTR-90', [32, 18, 14, 10], [35, 20, 14, 10], 'ifv', { ammo: true, optics: true, ford: 1.5, smoke: true, tow: false, hold: true }),
+  ifv: A('BMP-2', [33, 19, 16, 10], [38, 22, 16, 12], 'ifv', { engineFront: true, ammo: true, optics: true, ford: 1.5, smoke: true, tow: true, hold: true }),
+  ifv2: A('Kurganets-25', [95, 55, 35, 22], [95, 55, 35, 22], 'ifv', { matFront: Mat.COMPOSITE, era: [2, 1, 0, 0], engineFront: true, unmanned: true, ammo: true, optics: true, ford: 1.5, smoke: true, hold: true }),
+  brdm: A('BRDM-2', [24, 14, 12, 8], [14, 10, 8, 8], 'ifv', { ammo: true, optics: true, ford: 1.5 }),
+  spaag: A('ZSU-23-4 Shilka', [18, 14, 10, 9], [18, 14, 10, 9], 'ifv', { ammo: true, optics: true, ford: 1.0 }),
+  howitzer: A('MSTA-S', [32, 20, 16, 14], [32, 20, 16, 14], 'ifv', { bustle: true, ammo: true, optics: true, ford: 1.2 }),
+  cev: A('IMR-2', [580, 105, 50, 28], [80, 40, 30, 20], 'tank', { matFront: Mat.COMPOSITE, ford: 1.8, tow: true, optics: true }),
+  truck: A('Kamaz', [8, 4, 4, 4], null, 'truck', { ford: 1.2, tow: true, hold: true }),
+  supply: A('CST Kamaz', [26, 20, 16, 12], [26, 20, 16, 12], 'truck', { ammo: true, ford: 1.2 }),
+  atcst: A('AT-CST Kamaz', [26, 20, 16, 12], [26, 20, 16, 12], 'truck', { ammo: true, ford: 1.2 }),
+  ost: A('OST', [24, 18, 16, 12], null, 'truck', { ammo: true, ford: 1.2, tow: true }),
+  mlrs: A('Uragan', [12, 6, 6, 6], null, 'truck', { ammo: true, ford: 1.2 }),
+  grad: A('BM-21 Grad', [8, 5, 5, 5], null, 'truck', { ammo: true, ford: 1.2 }),
+  smerch: A('BM-30 Smerch', [14, 8, 8, 8], null, 'truck', { ammo: true, optics: true, ford: 1.2 }),
+  tel: A('Iskander-M', [18, 12, 10, 8], null, 'truck', { ammo: true, ford: 1.2 }),
+  radar: A('96L6E', [12, 6, 6, 6], null, 'truck', { optics: true, ford: 1.2 }),
+  sam: A('Pantsir-S1', [16, 14, 14, 10], [14, 14, 14, 10], 'truck', { ammo: true, optics: true, ford: 1.2 }),
+  uaz: A('UAZ-469', [4, 4, 4, 2], null, 'car', { ford: 0.7 }),
+  tigr: A('GAZ Tigr', [22, 16, 14, 10], null, 'car', { ford: 1.0, hold: true }),
+  linza: A('ZSA-T Linza', [26, 18, 16, 12], null, 'car', { ford: 1.0, hold: true }),
+  attackheli: A('Ka-52', [28, 12, 12, 12], null, 'heli', { matFront: Mat.TITANIUM, mat: Mat.AIRFRAME, coaxial: true, ammo: true, optics: true }),
+  transportheli: A('Mi-8', [10, 6, 6, 6], null, 'heli', { mat: Mat.AIRFRAME, hold: true }),
+  gunship: A('Mi-17', [14, 7, 7, 7], null, 'heli', { mat: Mat.AIRFRAME, ammo: true, hold: true }),
+  reconheli: A('Mi-2', [6, 4, 4, 4], null, 'heli', { mat: Mat.AIRFRAME, optics: true }),
+  heavyheli: A('Mi-26', [16, 8, 8, 8], null, 'heli', { mat: Mat.AIRFRAME, hold: true }),
+  strikejet: A('Su-25', [34, 14, 14, 14], null, 'jet', { matFront: Mat.TITANIUM, mat: Mat.AIRFRAME, twinEngine: true, ammo: true, optics: true }),
+  lightattack: A('Yak-130', [12, 7, 7, 7], null, 'jet', { mat: Mat.AIRFRAME, twinEngine: true, ammo: true }),
+  fighter: A('Su-30', [14, 8, 8, 8], null, 'jet', { mat: Mat.AIRFRAME, twinEngine: true, ammo: true, optics: true }),
+  fighter2: A('Su-27', [14, 8, 8, 8], null, 'jet', { mat: Mat.AIRFRAME, twinEngine: true, ammo: true, optics: true }),
+  fighter3: A('MiG-31', [14, 8, 8, 8], null, 'jet', { mat: Mat.AIRFRAME, twinEngine: true, ammo: true, optics: true }),
+  transportplane: A('Il-212', [14, 8, 8, 8], null, 'jet', { mat: Mat.AIRFRAME, twinEngine: true, hold: true }),
+  hmgturret: A('HMG emplacement', [10, 2, 2, 2], null, 'static', { ammo: true }),
+  aaturret: A('ZU-23', [10, 2, 2, 2], null, 'static', { ammo: true }),
+  searchlight: A('searchlight', [3, 2, 2, 2], null, 'static', { optics: true }),
+};
+const GENERIC = A('vehicle', [10, 8, 8, 6], null, 'truck');
+export function armourOf(type: string): ArmourProfile { return ARMOUR[type] || GENERIC; }
+/** ERA add-on per intact brick (mm vs APFSDS, vs HEAT / ATGM). */
+export const ERA_KE = 110, ERA_CE = 380;
+/** Sapper cope cage: +140 mm against top-attack HEAT / RPG / mortar. */
+export const CAGE_MM = 140;
+
+// ------------------------------------------------------------------ module layouts
+
+type Row = [number, number, number, number, number]; // module, x, y, z, r as fractions of the half extents
+const LAYOUT: Record<string, Row[]> = {
+  tank: [[Mod.ENGINE, 0, 0, -0.72, 0.3], [Mod.TRANSMISSION, 0, -0.35, -0.92, 0.22], [Mod.TURRET_RING, 0, 0.55, 0.05, 0.28],
+    [Mod.GUN_BREECH_BARREL, 0, 0.75, 0.25, 0.18], [Mod.AMMO_RACK, 0, -0.5, 0, 0.3], [Mod.FUEL_TANK, -0.6, -0.1, 0.62, 0.2], [Mod.OPTICS_RADAR, 0.35, 1.15, 0.35, 0.14]],
+  ifv: [[Mod.ENGINE, 0, 0, -0.72, 0.28], [Mod.TRANSMISSION, 0, -0.35, -0.9, 0.2], [Mod.TURRET_RING, 0, 0.6, 0.1, 0.25],
+    [Mod.GUN_BREECH_BARREL, 0, 0.85, 0.3, 0.15], [Mod.AMMO_RACK, 0.4, -0.2, 0.15, 0.25], [Mod.FUEL_TANK, 0, -0.2, -0.55, 0.2], [Mod.OPTICS_RADAR, 0.3, 1.1, 0.3, 0.12]],
+  truck: [[Mod.ENGINE, 0, 0, 0.8, 0.22], [Mod.TRANSMISSION, 0, -0.6, 0.45, 0.18], [Mod.FUEL_TANK, 0.85, -0.5, 0.2, 0.18],
+    [Mod.AMMO_RACK, 0, 0.3, -0.4, 0.4], [Mod.TURRET_RING, 0, 0.75, -0.3, 0.22], [Mod.GUN_BREECH_BARREL, 0, 0.95, -0.15, 0.15], [Mod.OPTICS_RADAR, 0, 0.95, -0.3, 0.25]],
+  car: [[Mod.ENGINE, 0, 0, 0.75, 0.25], [Mod.TRANSMISSION, 0, -0.5, 0.3, 0.15], [Mod.FUEL_TANK, 0, -0.3, -0.8, 0.2], [Mod.GUN_BREECH_BARREL, 0, 1.0, -0.1, 0.15]],
+  heli: [[Mod.ENGINE, 0, 0.75, 0.05, 0.22], [Mod.MAIN_ROTOR, 0, 1.0, 0, 0.25], [Mod.TAIL_ROTOR, 0, 0.4, -0.95, 0.15], [Mod.FUEL_TANK, 0, -0.4, 0, 0.25],
+    [Mod.AMMO_RACK, 0, -0.5, 0.3, 0.2], [Mod.OPTICS_RADAR, 0, -0.3, 0.95, 0.12], [Mod.CONTROL_SURFACES, 0, 0.3, -0.75, 0.15], [Mod.GUN_BREECH_BARREL, 0, -0.7, 0.8, 0.12]],
+  jet: [[Mod.JET_TURBINE, 0.35, 0, -0.65, 0.2], [Mod.JET_TURBINE, -0.35, 0, -0.65, 0.2], [Mod.FUEL_TANK, 0, 0, 0, 0.3], [Mod.CONTROL_SURFACES, 0, 0.4, -0.9, 0.2],
+    [Mod.OPTICS_RADAR, 0, 0, 0.95, 0.1], [Mod.AMMO_RACK, 0, -0.4, 0.3, 0.18], [Mod.GUN_BREECH_BARREL, 0.3, -0.2, 0.55, 0.1]],
+  static: [[Mod.TURRET_RING, 0, 0, 0, 0.4], [Mod.GUN_BREECH_BARREL, 0, 0.4, 0.3, 0.3], [Mod.AMMO_RACK, 0.6, -0.4, -0.3, 0.25], [Mod.OPTICS_RADAR, 0, 0.5, 0, 0.3]],
+};
+
+/** Module table of one vehicle type (local metres), built once. */
+export interface ModuleTable { n: number; type: Uint8Array; x: Float32Array; y: Float32Array; z: Float32Array; r: Float32Array; }
+const TABLES: Record<string, ModuleTable> = {};
+export function moduleTable(def: any): ModuleTable {
+  const key = def.type;
+  if (TABLES[key]) return TABLES[key];
+  const prof = armourOf(def.type), rows = LAYOUT[prof.layout];
+  const keep: Row[] = [];
+  for (const r0 of rows) {
+    const r: Row = [r0[0], r0[1], r0[2], r0[3], r0[4]];
+    const m = r[0];
+    if ((m === Mod.AMMO_RACK) && !prof.ammo) continue;
+    if (m === Mod.OPTICS_RADAR && !prof.optics) continue;
+    if ((m === Mod.TURRET_RING) && !prof.turret && prof.layout !== 'static') continue;
+    if (m === Mod.GUN_BREECH_BARREL && !(def.mounts && def.mounts.length)) continue;
+    if (m === Mod.JET_TURBINE && !prof.twinEngine && r[1] < 0) continue;
+    if (m === Mod.JET_TURBINE && !prof.twinEngine) r[1] = 0;
+    if (m === Mod.TAIL_ROTOR && prof.coaxial) continue;
+    if (prof.layout === 'tank' && m === Mod.AMMO_RACK && prof.bustle) { r[2] = 0.8; r[3] = -0.45; r[4] = 0.22; }
+    if (prof.layout === 'ifv' && prof.engineFront && (m === Mod.ENGINE || m === Mod.TRANSMISSION)) { r[1] = -0.55; r[3] = m === Mod.ENGINE ? 0.65 : 0.85; }
+    keep.push(r);
+  }
+  // Tracks / wheels are an exterior band on both sides (tested by region, kept in the table for state).
+  keep.push([Mod.TRACKS_OR_WHEELS, 0, -0.7, 0, 0]);
+  const n = keep.length, h = def.half;
+  const t: ModuleTable = { n, type: new Uint8Array(n), x: new Float32Array(n), y: new Float32Array(n), z: new Float32Array(n), r: new Float32Array(n) };
+  for (let i = 0; i < n; i++) {
+    const r = keep[i];
+    t.type[i] = r[0]; t.x[i] = r[1] * h[0]; t.y[i] = r[2] * h[1]; t.z[i] = r[3] * h[2];
+    t.r[i] = Math.max(0.25, r[4] * Math.min(h[0] * 2, h[2]));
+  }
+  if (prof.layout === 'heli' || prof.layout === 'jet') { for (let i = 0; i < n; i++) if (t.type[i] === Mod.TRACKS_OR_WHEELS) t.r[i] = 0; }
+  TABLES[key] = t;
+  return t;
+}
+
+// ------------------------------------------------------------------ per-vehicle state
+
+export class VehicleDamageState {
+  readonly table: ModuleTable;
+  readonly integ: Float32Array;
+  readonly era: Uint8Array;
+  /** Cope cage hit points (0 = none / collapsed). */
+  cage = 0;
+  cookAt = 0; cookTnt = 0;
+  fireUntil = 0; fireCharges = 2; fireNext = 0;
+  flood = 0;
+  /** Tow: vehicle id towing this one (-1 none) and the one this tows. */
+  towedBy = -1; towing = -1;
+  smokeAt = -1e9;
+  hits = 0; pens = 0; ricochets = 0;
+  constructor(def: any) {
+    this.table = moduleTable(def);
+    this.integ = new Float32Array(this.table.n).fill(1);
+    const p = armourOf(def.type);
+    this.era = new Uint8Array(8);
+    this.era[0] = p.era[0]; this.era[1] = p.era[1]; this.era[4] = p.era[2]; this.era[5] = p.era[3];
+  }
+  reset(def: any): void {
+    this.integ.fill(1);
+    const p = armourOf(def.type);
+    this.era.fill(0); this.era[0] = p.era[0]; this.era[1] = p.era[1]; this.era[4] = p.era[2]; this.era[5] = p.era[3];
+    this.cookAt = 0; this.cookTnt = 0; this.fireUntil = 0; this.fireCharges = 2; this.fireNext = 0; this.flood = 0;
+    this.towedBy = -1; this.towing = -1; this.smokeAt = -1e9; this.cage = 0;
+  }
+  /** Lowest integrity of modules of type `m` (1 if it has none). */
+  worst(m: number): number {
+    let w = 1;
+    for (let i = 0; i < this.table.n; i++) if (this.table.type[i] === m && this.integ[i] < w) w = this.integ[i];
+    return w;
+  }
+  /** Count of modules of type `m` that are RED. */
+  redCount(m: number): number {
+    let c = 0;
+    for (let i = 0; i < this.table.n; i++) if (this.table.type[i] === m && this.integ[i] <= 0) c++;
+    return c;
+  }
+  has(m: number): boolean { for (let i = 0; i < this.table.n; i++) if (this.table.type[i] === m) return true; return false; }
+  /** Most damaged module index (−1 when all are whole). */
+  mostDamaged(): number {
+    let best = -1, w = 1;
+    for (let i = 0; i < this.table.n; i++) if (this.integ[i] < w - 1e-4) { w = this.integ[i]; best = i; }
+    return best;
+  }
+}
+
+// ------------------------------------------------------------------ geometry helpers (no allocation)
+
+const L = new Float64Array(12); // scratch
+/** World → body-local for a vector with the vehicle's unit quaternion (rotate by the conjugate). Writes L[0..2]. */
+function toLocal(q: any, x: number, y: number, z: number, o = 0): void {
+  const qx = -q.x, qy = -q.y, qz = -q.z, qw = q.w;
+  const ix = qw * x + qy * z - qz * y, iy = qw * y + qz * x - qx * z, iz = qw * z + qx * y - qy * x, iw = -qx * x - qy * y - qz * z;
+  L[o] = ix * qw + iw * -qx + iy * -qz - iz * -qy;
+  L[o + 1] = iy * qw + iw * -qy + iz * -qx - ix * -qz;
+  L[o + 2] = iz * qw + iw * -qz + ix * -qy - iy * -qx;
+}
+/** Body-local → world vector. Writes L[o..o+2]. */
+function toWorld(q: any, x: number, y: number, z: number, o = 0): void {
+  const qx = q.x, qy = q.y, qz = q.z, qw = q.w;
+  const ix = qw * x + qy * z - qz * y, iy = qw * y + qz * x - qx * z, iz = qw * z + qx * y - qy * x, iw = -qx * x - qy * y - qz * z;
+  L[o] = ix * qw + iw * -qx + iy * -qz - iz * -qy;
+  L[o + 1] = iy * qw + iw * -qy + iz * -qx - ix * -qz;
+  L[o + 2] = iz * qw + iw * -qz + ix * -qy - iy * -qx;
+}
+/** Segment (p + d·t, t ∈ [0, len]) vs sphere: entry t or −1. */
+function segSphere(px: number, py: number, pz: number, dx: number, dy: number, dz: number, len: number, cx: number, cy: number, cz: number, r: number): number {
+  const lx = cx - px, ly = cy - py, lz = cz - pz, t = lx * dx + ly * dy + lz * dz;
+  if (t < -r || t > len + r) return -1;
+  const tc = Math.max(0, Math.min(len, t));
+  const ex = px + dx * tc - cx, ey = py + dy * tc - cy, ez = pz + dz * tc - cz;
+  return ex * ex + ey * ey + ez * ez <= r * r ? tc : -1;
+}
+/** Exit distance of a ray from a point inside the box of half extents h (local). */
+function boxExit(px: number, py: number, pz: number, dx: number, dy: number, dz: number, h: number[]): number {
+  let t = 1e9;
+  if (dx > 1e-6) t = Math.min(t, (h[0] - px) / dx); else if (dx < -1e-6) t = Math.min(t, (-h[0] - px) / dx);
+  if (dy > 1e-6) t = Math.min(t, (h[1] - py) / dy); else if (dy < -1e-6) t = Math.min(t, (-h[1] - py) / dy);
+  if (dz > 1e-6) t = Math.min(t, (h[2] - pz) / dz); else if (dz < -1e-6) t = Math.min(t, (-h[2] - pz) / dz);
+  return Math.max(0, t);
+}
+
+/** Exit hand-off of the last hit (world): set when the core leaves the far side with penetration to spare. */
+export const EXIT = { ok: false, x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, frac: 0, p: 0 };
+
+const _seat = { x: 0, y: 0, z: 0 } as any;
+
+// ------------------------------------------------------------------ the system
+
+/**
+ * Owns the per-vehicle damage state, resolves hits, and runs the timed consequences (cook-offs, fires, flooding,
+ * smoke, tows). Attached as `game.vdmg`.
+ */
+export class VehicleDamageSystem {
+  game: any;
+  readonly stats = {
+    hits: 0, pens: 0, overpens: 0, nonPens: 0, ricochets: 0, eraUsed: 0, cageSaves: 0, spallRays: 0, crewHits: 0, crewKills: 0,
+    moduleRed: 0, mKills: 0, cookoffs: 0, cookoffInert: 0, fires: 0, fireOut: 0, exits: 0, cargoHits: 0, smoke: 0, floods: 0,
+    tows: 0, towDone: 0, maydays: 0, fuzeDud: 0, bursts: 0, modRepairs: 0,
+  };
+  readonly byModuleRed = new Uint16Array(12);
+  private tick = 0;
+
+  constructor(game: any) {
+    this.game = game;
+  }
+
+  state(v: any): VehicleDamageState {
+    return v.dmgState || (v.dmgState = new VehicleDamageState(v.def));
+  }
+
+  /**
+   * A round strikes vehicle `v` at world point (hx, hy, hz) travelling along unit (dx, dy, dz); (nx, ny, nz) is the
+   * outward surface normal there; `dist` the distance flown, `water` metres flown under water. `base` is the
+   * legacy hull damage of a full hit (def.damage × vsVehicle). Returns the Outcome; EXIT says whether the round
+   * carries on beyond the far side.
+   */
+  hit(v: any, wdef: any, base: number, attacker: any, hx: number, hy: number, hz: number, dx: number, dy: number, dz: number,
+    nx: number, ny: number, nz: number, dist: number, water = 0, ammo: AmmoProfile | null = null): number {
+    EXIT.ok = false;
+    if (!v.alive) return Outcome.NONE;
+    const S = this.state(v), def = v.def, prof = armourOf(def.type), h = def.half;
+    const a = ammo || this.ammoFor(wdef, v);
+    this.stats.hits++; S.hits++;
+    // Into the body frame.
+    toLocal(v.quat, hx - v.pos.x, hy - v.pos.y, hz - v.pos.z, 0);
+    const lx = L[0], ly = L[1], lz = L[2];
+    toLocal(v.quat, dx, dy, dz, 3);
+    const ldx = L[3], ldy = L[4], ldz = L[5];
+    toLocal(v.quat, nx, ny, nz, 6);
+    const lnx = L[6], lny = L[7], lnz = L[8];
+    // Which face: the dominant axis of the local normal (the hull is a box: a reliable face from the collider).
+    const ax = Math.abs(lnx), ay = Math.abs(lny), az = Math.abs(lnz);
+    let face = ay >= ax && ay >= az ? 3 : az >= ax ? (lnz > 0 ? 0 : 2) : 1;
+    // Plunging fire comes down on the roof whatever face it clipped.
+    if (ldy < -0.6) face = 3;
+    const turret = prof.turret !== null && ly > h[1] * (prof.turretY ?? 0.35);
+    const zone = (turret ? 4 : 0) + face;
+    const t = turret ? (prof.turret as number[])[face] : prof.hull[face];
+    const mat = face === 0 ? prof.matFront : prof.mat;
+    const eraN = S.era[zone];
+    const topAttack = ldy < -0.35;
+    const cage = topAttack && S.cage > 0 ? 140 : 0;
+    const cosT = -(ldx * lnx + ldy * lny + ldz * lnz) / (Math.hypot(lnx, lny, lnz) || 1);
+    const p = this.penAt(a, dist, water);
+    const R = resolveImpact(a, p, t, mat, cosT, eraN > 0 ? 110 : 0, eraN > 0 ? 380 : 0, cage, Math.random());
+    const g = this.game;
+    if (R.era) { S.era[zone] = eraN - 1; this.stats.eraUsed++; g.particles && g.particles.sparks(hx, hy, hz, 8); }
+    if (R.cage) {
+      if (R.outcome === Outcome.NON_PEN) this.stats.cageSaves++;
+      if (a.kind === AmmoKind.HE || a.kind === AmmoKind.APHE || a.kind === AmmoKind.APFSDS) S.cage = 0;
+    }
+    // Exterior modules: tracks / wheels on the lower sides, optics on the roof, rotors on top — any hit can hurt them.
+    this.exterior(v, S, lx, ly, lz, a, base, R.outcome);
+    if (R.outcome === Outcome.RICOCHET) {
+      this.stats.ricochets++; S.ricochets++;
+      v.damage(base * 0.02, attacker);
+      return R.outcome;
+    }
+    if (R.outcome === Outcome.NON_PEN) {
+      this.stats.nonPens++;
+      // Shock only; a heavy kinetic round still rattles the crew and the hull.
+      v.damage(base * (a.kind === AmmoKind.APFSDS ? 0.1 : a.kind === AmmoKind.HE ? 0.15 : 0.05), attacker);
+      return R.outcome;
+    }
+    // Through the armour.
+    this.stats.pens++; S.pens++;
+    if (R.outcome === Outcome.OVERPEN) this.stats.overpens++;
+    if (R.burst) this.stats.bursts++;
+    else if ((a.kind === AmmoKind.APHE || a.kind === AmmoKind.HE) && a.minFuze > 0) this.stats.fuzeDud++;
+    v.damage(base * R.coreMul, attacker);
+    if (!v.alive) return R.outcome;
+    // Core path: kinetic rounds travel the whole interior unless spent; HEAT jets reach coreLen.
+    const inside = boxExit(lx, ly, lz, ldx, ldy, ldz, h);
+    const kin = isKinetic(a.kind);
+    const pathLen = kin ? Math.min(inside, Math.max(R.coreLen, R.pRem > 2 ? inside : R.coreLen)) : Math.min(inside, R.coreLen);
+    const crewCore = Math.max(wdef ? wdef.damage : 30, R.pRem * 0.8) * R.coreMul;
+    this.sweep(v, S, lx, ly, lz, ldx, ldy, ldz, pathLen, base * R.coreMul, crewCore, attacker, prof, 1);
+    // Spall cone.
+    if (R.nSpall > 0) {
+      const n = spallCone(ldx, ldy, ldz, R.nSpall, a.cone, Math.random);
+      this.stats.spallRays += n;
+      for (let i = 0; i < n; i++) this.sweep(v, S, lx, ly, lz, SPALL[i * 3], SPALL[i * 3 + 1], SPALL[i * 3 + 2], 2.8, R.fragDmg * 2.2, R.fragDmg, attacker, prof, 0);
+    }
+    // Penetration burst: overpressure through the whole crew compartment.
+    if (R.burst && a.tnt > 0) {
+      const op = Math.min(200, 25 + 300 * a.tnt);
+      for (let i = 0; i < v.seats.length; i++) { const s = v.seats[i]; if (s && s.alive && !(prof.unmanned && turret)) this.crewHit(v, s, op * (0.6 + 0.4 * Math.random()), attacker); }
+      this.damageType(v, S, Mod.AMMO_RACK, op * 0.8, attacker);
+    }
+    // Embarked cargo vehicles in the hold.
+    if (prof.hold) this.cargoHit(v, R.fragDmg * R.nSpall * 0.3 + base * 0.2, attacker);
+    // Far side: whatever is left after the far wall carries on.
+    if (kin && v.alive) {
+      const ex = lx + ldx * inside, ey = ly + ldy * inside, ez = lz + ldz * inside;
+      // Far face: dominant axis at the exit point.
+      const fx = Math.abs(ex) / h[0], fy = Math.abs(ey) / h[1], fz = Math.abs(ez) / h[2];
+      const f2 = fy >= fx && fy >= fz ? 3 : fz >= fx ? (ez > 0 ? 0 : 2) : 1;
+      const tExit = prof.hull[f2] * (f2 === 0 ? (prof.matFront === Mat.COMPOSITE ? 1 : 1) : 1);
+      const cosE = Math.max(0.2, f2 === 3 ? Math.abs(ldy) : f2 === 1 ? Math.abs(ldx) : Math.abs(ldz));
+      const exitMat = f2 === 0 ? prof.matFront : prof.mat;
+      const mk = exitMat === Mat.AIRFRAME ? 0.12 : exitMat === Mat.TITANIUM ? 0.6 : exitMat === Mat.ALUMINUM ? 0.42 : 1;
+      const pExit = R.pRem - (tExit * mk) / cosE;
+      if (pExit > 1 && pathLen >= inside - 0.05) {
+        toWorld(v.quat, ex, ey, ez, 0);
+        const d = deflect(dx, dy, dz, 1 + 3 * Math.min(1, R.r), Math.random);
+        EXIT.ok = true; EXIT.x = v.pos.x + L[0] + d[0] * 0.15; EXIT.y = v.pos.y + L[1] + d[1] * 0.15; EXIT.z = v.pos.z + L[2] + d[2] * 0.15;
+        EXIT.dx = d[0]; EXIT.dy = d[1]; EXIT.dz = d[2]; EXIT.p = pExit; EXIT.frac = Math.min(1, pExit / Math.max(1, p));
+        this.stats.exits++;
+      }
+    }
+    this.refresh(v);
+    return R.outcome;
+  }
+
+  /** Penetration available after flight (handles chemical rounds' invariance). */
+  private penAt(a: AmmoProfile, dist: number, water: number): number {
+    if (!isKinetic(a.kind)) return a.p0;
+    const kd = a.kdrag * (dist + 45 * water);
+    return a.p0 * Math.exp(-1.45 * kd) * (water > 0 ? Math.exp(-water / 0.6) : 1);
+  }
+
+  /** Ammunition the shooter would pick for this target: tank guns fire APFSDS at armour, HE-FRAG at anything soft. */
+  ammoFor(wdef: any, v: any): AmmoProfile {
+    const a = ammoOf(wdef ? wdef.id : '');
+    if (a.kind === AmmoKind.APFSDS && v && (v.def.armor === 'soft' || v.def.armor === 'heli')) return HE_FRAG;
+    return a;
+  }
+
+  /** Walks one ray through the interior: modules and crew on the path take damage (first hit only for spall). */
+  private sweep(v: any, S: VehicleDamageState, px: number, py: number, pz: number, dx: number, dy: number, dz: number, len: number,
+    modDmg: number, crewDmg: number, attacker: any, prof: ArmourProfile, core: number): void {
+    const T = S.table;
+    let firstT = 1e9, firstM = -1;
+    for (let i = 0; i < T.n; i++) {
+      if (T.r[i] <= 0) continue;
+      const t = segSphere(px, py, pz, dx, dy, dz, len, T.x[i], T.y[i], T.z[i], T.r[i]);
+      if (t < 0) continue;
+      if (core) this.damageModule(v, S, i, modDmg, attacker);
+      else if (t < firstT) { firstT = t; firstM = i; }
+    }
+    // Crew seats.
+    for (let k = 0; k < v.seats.length; k++) {
+      const s = v.seats[k];
+      if (!s || !s.alive) continue;
+      // Unmanned turret: the crew sit in the hull, below the turret line.
+      if (!this.seatLocal(v, k)) continue;
+      // A seated crewman: torso over the seat, legs and hips down in the hull (two spheres).
+      let t = segSphere(px, py, pz, dx, dy, dz, len, _seat.x, _seat.y, _seat.z, 0.42);
+      if (t < 0) t = segSphere(px, py, pz, dx, dy, dz, len, _seat.x, _seat.y - 0.75, _seat.z + 0.15, 0.45);
+      if (t < 0) continue;
+      if (core) this.crewHit(v, s, crewDmg, attacker);
+      else if (t < firstT) { firstT = t; firstM = 100 + k; }
+    }
+    if (!core && firstM >= 0) {
+      if (firstM >= 100) { const s = v.seats[firstM - 100]; if (s && s.alive) this.crewHit(v, s, crewDmg, attacker); }
+      else this.damageModule(v, S, firstM, modDmg, attacker);
+    }
+  }
+
+  /** Seat centre in body-local space (into _seat); false if the seat has no position. */
+  private seatLocal(v: any, k: number): boolean {
+    const sd = v.def.seats[k];
+    if (!sd || !sd.pos || sd.exterior) return false;
+    // Seat surfaces are body-local after normalize(); the torso sits ~0.5 m above the seat.
+    _seat.x = sd.pos[0]; _seat.y = sd.pos[1] + 0.45; _seat.z = sd.pos[2];
+    return true;
+  }
+
+  private crewHit(v: any, s: any, dmg: number, attacker: any): void {
+    const C = this.game.combat;
+    if (!C || dmg <= 0) return;
+    this.stats.crewHits++;
+    C.damageSoldier(s, dmg, attacker && attacker.team !== s.team ? attacker : null, 0, 1, 0, false, `${v.def.label} spall`);
+    if (!s.alive) this.stats.crewKills++;
+  }
+
+  private exterior(v: any, S: VehicleDamageState, lx: number, ly: number, lz: number, a: AmmoProfile, base: number, outcome: number): void {
+    const h = v.def.half, T = S.table, prof = armourOf(v.def.type);
+    const big = a.kind === AmmoKind.APFSDS || a.kind === AmmoKind.HEAT || a.kind === AmmoKind.HE || a.kind === AmmoKind.APHE || a.kind === AmmoKind.AP;
+    // Running gear: the lower 40 % of the sides.
+    if (prof.layout !== 'heli' && prof.layout !== 'jet' && prof.layout !== 'static' && Math.abs(lx) > h[0] * 0.72 && ly < -h[1] * 0.15 && (big || outcome >= Outcome.PEN)) {
+      for (let i = 0; i < T.n; i++) if (T.type[i] === Mod.TRACKS_OR_WHEELS) this.damageModule(v, S, i, base * (outcome >= Outcome.PEN ? 0.9 : 0.5), null);
+    }
+    for (let i = 0; i < T.n; i++) {
+      const m = T.type[i];
+      // Sights and radar arrays sit outside: even rifle fire can smash them.
+      if (m === Mod.OPTICS_RADAR) {
+        const dd = (lx - T.x[i]) ** 2 + (ly - T.y[i]) ** 2 + (lz - T.z[i]) ** 2;
+        if (dd < (T.r[i] + 0.35) ** 2) this.damageModule(v, S, i, Math.max(base, 20) * 1.2, null);
+      } else if ((m === Mod.MAIN_ROTOR && ly > h[1] * 0.8) || (m === Mod.TAIL_ROTOR && lz < -h[2] * 0.8)) this.damageModule(v, S, i, Math.max(base, 15), null);
+    }
+  }
+
+  /** Applies `dmg` points to module i and handles the state transition. */
+  damageModule(v: any, S: VehicleDamageState, i: number, dmg: number, attacker: any): void {
+    if (dmg <= 0 || S.integ[i] <= 0) return;
+    const m = S.table.type[i];
+    S.integ[i] = Math.max(0, S.integ[i] - dmg / MOD_HP[m]);
+    if (S.integ[i] > 0) return;
+    this.stats.moduleRed++; this.byModuleRed[m]++;
+    const g = this.game, time = g.time;
+    if (m === Mod.AMMO_RACK && S.cookAt === 0) {
+      const frac = this.ammoFraction(v);
+      if (frac < 0.02) {
+        this.stats.cookoffInert++;
+        if (g.fires) g.fires.ignite(v.pos.x, v.pos.y, v.pos.z, 0.8, 8);
+      } else {
+        // 3 s of vertical flame, then the rack goes: the crew bails out now.
+        S.cookAt = time + 3; S.cookTnt = this.rackTnt(v) * frac; this.stats.cookoffs++;
+        if (attacker) v.lastAttacker = attacker;
+        g.bus.emit('vehicle:cookoff', v);
+        g.bus.emit('notice', v.seats.some((s: any) => s && s.isPlayer) ? 'AMMO FIRE — BAIL OUT!' : '');
+      }
+    } else if (m === Mod.FUEL_TANK && S.fireUntil <= time) {
+      S.fireUntil = time + 30; S.fireCharges = 2; S.fireNext = time + 2; this.stats.fires++;
+      if (attacker) v.lastAttacker = attacker;
+    }
+    this.refresh(v);
+  }
+
+  private damageType(v: any, S: VehicleDamageState, m: number, dmg: number, attacker: any): void {
+    for (let i = 0; i < S.table.n; i++) if (S.table.type[i] === m) this.damageModule(v, S, i, dmg, attacker);
+  }
+
+  /** Remaining ammunition as a fraction of the full load (weapons with finite stowage; unlimited ones count full). */
+  ammoFraction(v: any): number {
+    let have = 0, full = 0;
+    for (const w of v.weapons) {
+      if (w.def.type === 'light') continue;
+      const cap = (w.stockLoaded ?? (w.def.mag === Infinity ? 0 : w.def.mag)) + (w.stockReserve ?? (w.def.reserve === Infinity ? 0 : w.def.reserve));
+      if (cap <= 0) { have += 1; full += 1; continue; }
+      have += Math.max(0, w.ammo + (w.reserve === Infinity ? 0 : w.reserve)); full += cap;
+    }
+    if (v.def.supplyUses) { have += (v.supplyLeft ?? v.def.supplyUses); full += v.def.supplyUses; }
+    return full > 0 ? have / full : 0;
+  }
+
+  /** TNT equivalent of a full ammunition load (kg). */
+  private rackTnt(v: any): number {
+    const t = v.def.type;
+    if (t === 'tel') return 400; if (t === 'smerch' || t === 'mlrs') return 160; if (t === 'grad') return 120;
+    if (t === 'ost') return 60; if (t === 'howitzer') return 70; if (t === 'mbt' || t === 'ht' || t === 'tank') return 45;
+    if (t === 'sam') return 30; return v.def.armor === 'heavy' ? 40 : 18;
+  }
+
+  /** Penetrating hits into a hold: carried vehicles take spall; a critically holed transport gets its troops out. */
+  private cargoHit(v: any, dmg: number, attacker: any): void {
+    const list = this.game.vehicles.list;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (c.cargoOf === v && c.alive) { c.damage(dmg, attacker); this.stats.cargoHits++; }
+    }
+    if (v.health < v.def.health * 0.35 && v.occupied) this.game.bus.emit('vehicle:holdCritical', v);
+  }
+
+  /** HE overpressure / fragments near a vehicle (no direct hit): running gear and exterior sights. */
+  blastNear(v: any, x: number, y: number, z: number, radius: number, dmg: number): void {
+    if (!v.alive || dmg <= 0) return;
+    const S = this.state(v), T = S.table;
+    toLocal(v.quat, x - v.pos.x, y - v.pos.y, z - v.pos.z, 0);
+    for (let i = 0; i < T.n; i++) {
+      const m = T.type[i];
+      if (m !== Mod.TRACKS_OR_WHEELS && m !== Mod.OPTICS_RADAR && m !== Mod.MAIN_ROTOR && m !== Mod.TAIL_ROTOR) continue;
+      const d = Math.hypot(L[0] - T.x[i], L[1] - T.y[i], L[2] - T.z[i]);
+      if (d < radius) this.damageModule(v, S, i, dmg * (1 - d / radius) * 0.6, null);
+    }
+    this.refresh(v);
+  }
+
+  /** Recomputes the derived vehicle flags from module states. */
+  refresh(v: any): void {
+    const S = this.state(v), prof = armourOf(v.def.type);
+    const eng = S.worst(Mod.ENGINE), tr = S.worst(Mod.TRANSMISSION), tk = S.worst(Mod.TRACKS_OR_WHEELS);
+    const f = (x: number) => x <= 0 ? 0 : x < 0.4 ? 0.6 : x <= 0.75 ? 0.85 : 1;
+    const wasMob = v.mobility ?? 1;
+    v.mobility = (prof.layout === 'heli' || prof.layout === 'jet') ? 1 : f(eng) * f(tr) * f(tk) * (S.towedBy >= 0 ? 0 : 1);
+    if (wasMob > 0 && v.mobility === 0 && prof.layout !== 'static') { this.stats.mKills++; this.game.bus.emit('vehicle:mkill', v); }
+    // Air: thrust and flight-critical failures.
+    if (prof.layout === 'jet') {
+      const n = S.redCount(Mod.JET_TURBINE), tot = prof.twinEngine ? 2 : 1;
+      v.thrustMul = n >= tot ? 0 : n > 0 ? 0.55 : f(S.worst(Mod.JET_TURBINE)) * 0.3 + 0.7;
+      v.flightCritical = n >= tot || S.worst(Mod.CONTROL_SURFACES) <= 0;
+    } else if (prof.layout === 'heli') {
+      const rotor = S.worst(Mod.MAIN_ROTOR);
+      v.thrustMul = rotor <= 0 ? 0.25 : eng <= 0 ? 0.35 : 1;
+      v.flightCritical = rotor <= 0 || eng <= 0 || (!prof.coaxial && S.worst(Mod.TAIL_ROTOR) <= 0) || S.worst(Mod.CONTROL_SURFACES) <= 0;
+    } else { v.thrustMul = 1; v.flightCritical = false; }
+    v.turretJam = S.worst(Mod.TURRET_RING) <= 0;
+    v.gunDisabled = S.worst(Mod.GUN_BREECH_BARREL) <= 0;
+    v.opticsDead = prof.optics ? S.worst(Mod.OPTICS_RADAR) <= 0 : false;
+    if (v.opticsDead && v.radarOn) v.radarOn = false;
+    // The main gun (mount 0) jams with its breech.
+    if (v.weapons && v.weapons[0]) v.weapons[0].jammed = v.gunDisabled;
+  }
+
+  /** Vehicle.repair hook: mechanics restore the worst module first. Returns true if anything was mended. */
+  repairModules(v: any, amount: number): boolean {
+    const S = v.dmgState as VehicleDamageState | undefined;
+    if (!S) return false;
+    const i = S.mostDamaged();
+    if (i < 0) return false;
+    // Fires go out and cook-offs cannot be stopped by a spanner.
+    S.integ[i] = Math.min(1, S.integ[i] + amount / MOD_HP[S.table.type[i]] * 1.5);
+    if (S.table.type[i] === Mod.FUEL_TANK && S.integ[i] > 0) S.fireUntil = 0;
+    this.stats.modRepairs++;
+    this.refresh(v);
+    return true;
+  }
+
+  /** 0..1: the vehicle this soldier rides is cooking off, burning or flooding (Micro-MLP `vehicleCriticalDanger`). */
+  criticalDanger(v: any, time: number): number {
+    const S = v && v.dmgState as VehicleDamageState | undefined;
+    if (!S) return 0;
+    if (S.cookAt > 0) return 1;
+    if (S.fireUntil > time) return 0.8;
+    if (S.flood > 0.3) return Math.min(1, S.flood);
+    return 0;
+  }
+
+  // ---------------------------------------------------------------- timed consequences
+
+  update(dt: number): void {
+    const g = this.game, time = g.time, list = g.vehicles.list;
+    this.tick++;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i], S = v.dmgState as VehicleDamageState | undefined;
+      if (!v.alive) continue;
+      // Flooding (every vehicle, checked at ~6 Hz, staggered).
+      if (((this.tick + i) & 3) === 0 && !v.isAircraft && !v.def.static) this.flooding(v, dt * 4, time);
+      if (!S) continue;
+      if (S.cookAt > 0) {
+        // Vertical flame from the hatches until the rack goes.
+        if (g.particles && (this.tick & 1)) g.particles.emit(v.pos.x, v.pos.y + v.def.half[1] + 0.4, v.pos.z, (Math.random() - 0.5) * 1.5, 9 + Math.random() * 6, (Math.random() - 0.5) * 1.5, 0.5, 0.5, 1, 0.75, 0.3, 1, true, -2, 0.4);
+        if (time >= S.cookAt) this.detonate(v, S);
+        continue;
+      }
+      if (S.fireUntil > time) {
+        v.damage(12 * dt, v.lastAttacker);
+        if (g.particles && (this.tick % 6) === 0) g.particles.smoke(v.pos.x, v.pos.y + v.def.half[1], v.pos.z, 1.2);
+        if (time >= S.fireNext && S.fireCharges > 0) {
+          S.fireCharges--; S.fireNext = time + 3;
+          if (Math.random() < 0.65) { S.fireUntil = 0; this.stats.fireOut++; }
+        }
+      }
+      if (S.towing >= 0 || S.towedBy >= 0) this.tow(v, S, dt);
+    }
+  }
+
+  private detonate(v: any, S: VehicleDamageState): void {
+    const g = this.game, W = S.cookTnt;
+    S.cookAt = 0;
+    const R = 2.4 * Math.pow(Math.max(0.1, W), 0.38);
+    v.coldWreck = true;
+    if (g.combat) {
+      g.combat._lastDir = null;
+      g.combat.blast(v.pos.x, v.pos.y + 0.5, v.pos.z, R, Math.min(600, 80 + W * 8), v.lastAttacker || null, 'AMMO COOK-OFF', true);
+    }
+    // Sympathetic detonation of neighbouring racks.
+    if (g.explosions && g.explosions.sympathetic) g.explosions.sympathetic(v.pos.x, v.pos.z, R, v);
+    v.damage(1e6, v.lastAttacker);
+  }
+
+  /** Water at the hull: non-amphibious engines flood past their fording depth; deeper still and the crew get out. */
+  private flooding(v: any, dt: number, time: number): void {
+    const g = this.game, T = g.map.terrain, wl = CONFIG.world.waterLevel;
+    const depth = wl - T.height(v.pos.x, v.pos.z);
+    if (depth <= 0.3) { if (v.dmgState) v.dmgState.flood = Math.max(0, v.dmgState.flood - dt * 0.2); return; }
+    const prof = armourOf(v.def.type);
+    if (v.def.amphibious) return;
+    const S = this.state(v);
+    if (depth > prof.ford) {
+      if (S.flood === 0) this.stats.floods++;
+      S.flood = Math.min(1, S.flood + dt * 0.35 * (depth - prof.ford + 0.3));
+      this.damageType(v, S, Mod.ENGINE, dt * 120 * (depth - prof.ford + 0.5), null);
+      if (S.flood > 0.6) g.bus.emit('vehicle:flooded', v);
+    }
+  }
+
+  // ---------------------------------------------------------------- 81 mm smoke
+
+  /** Fires the 81 mm smoke launchers (white, multispectral) if fitted and loaded; returns true if it did. */
+  smoke(v: any, fromX: number, fromZ: number): boolean {
+    const prof = armourOf(v.def.type), g = this.game;
+    if (!prof.smoke || !v.alive) return false;
+    const S = this.state(v), time = g.time;
+    if (time - S.smokeAt < 40) return false;
+    S.smokeAt = time;
+    let fx = fromX - v.pos.x, fz = fromZ - v.pos.z;
+    const l = Math.hypot(fx, fz) || 1; fx /= l; fz /= l;
+    const sm = g.ai && g.ai.smoke;
+    if (sm) for (let k = -1; k <= 1; k++) {
+      const a = Math.atan2(fx, fz) + k * 0.45, x = v.pos.x + Math.sin(a) * 26, z = v.pos.z + Math.cos(a) * 26;
+      sm.deploy(x, g.map.terrain.height(x, z) + 2, z, 9, 22, time, 0);
+    }
+    this.stats.smoke++;
+    return true;
+  }
+
+  // ---------------------------------------------------------------- tow & winch
+
+  /** IMR-2, Kamaz, OST and BMP-2 carry a tow cable / winch. */
+  canTow(v: any): boolean { return !!armourOf(v.def.type).tow && v.alive && (v.mobility ?? 1) > 0; }
+
+  /** Attaches a rigid 6 m tow tether from `tower` to the immobilised friendly `car`. */
+  attachTow(tower: any, car: any): boolean {
+    if (!armourOf(tower.def.type).tow || !tower.alive || !car.alive || tower === car) return false;
+    const A = this.state(tower), B = this.state(car);
+    if (A.towing >= 0 || B.towedBy >= 0) return false;
+    A.towing = car.id; B.towedBy = tower.id;
+    this.stats.tows++;
+    this.refresh(car);
+    return true;
+  }
+  detachTow(tower: any): void {
+    const A = tower.dmgState as VehicleDamageState | undefined;
+    if (!A || A.towing < 0) return;
+    const car = this.game.vehicles.list.find((x: any) => x.id === A.towing);
+    A.towing = -1;
+    if (car && car.dmgState) { car.dmgState.towedBy = -1; this.refresh(car); }
+    this.stats.towDone++;
+  }
+
+  /** Tether: the towed vehicle is kept 6 m behind the tower, its towing speed capped at 0.45×. */
+  private tow(v: any, S: VehicleDamageState, _dt: number): void {
+    if (S.towing < 0) return;
+    const car = this.game.vehicles.list.find((x: any) => x.id === S.towing);
+    if (!car || !car.alive) { S.towing = -1; v.towSpeedMul = 1; return; }
+    v.towSpeedMul = 0.45;
+    const yaw = v.yaw, back = v.def.half[2] + car.def.half[2] + 6;
+    const bx = v.pos.x - Math.sin(yaw) * back, bz = v.pos.z - Math.cos(yaw) * back;
+    const d = Math.hypot(car.pos.x - bx, car.pos.z - bz);
+    if (d > 0.6 && car.towTo) {
+      const y = Math.atan2(v.pos.x - car.pos.x, v.pos.z - car.pos.z);
+      car.towTo(car.pos.x + (bx - car.pos.x) * 0.25, car.pos.z + (bz - car.pos.z) * 0.25, y);
+    }
+  }
+
+  /** Armour of `v` facing a shot from (fx, fz) as RHA mm vs this weapon (for AI aspect choice). */
+  facingArmour(v: any, wdef: any, fx: number, fz: number): number {
+    const prof = armourOf(v.def.type);
+    toLocal(v.quat, fx - v.pos.x, 0, fz - v.pos.z, 0);
+    const ax = Math.abs(L[0]), az = Math.abs(L[2]);
+    const face = az >= ax ? (L[2] > 0 ? 0 : 2) : 1;
+    const a = ammoOf(wdef ? wdef.id : '');
+    const chem = a.kind === AmmoKind.HEAT;
+    const mat = face === 0 ? prof.matFront : prof.mat;
+    const m = chem ? (mat === Mat.COMPOSITE ? 1.3 : 1) : 1;
+    const S = v.dmgState as VehicleDamageState | undefined;
+    const era = S ? S.era[face] : face === 0 ? prof.era[0] : face === 1 ? prof.era[1] : 0;
+    return prof.hull[face] * m * (mat === Mat.AIRFRAME ? 0.12 : mat === Mat.TITANIUM ? 0.6 : mat === Mat.ALUMINUM ? 0.42 : 1) + (era > 0 ? (chem ? 380 : a.kind === AmmoKind.APFSDS ? 110 : 0) : 0);
+  }
+}
+
+/** HE-FRAG for tank guns firing at soft targets. */
+const HE_FRAG: AmmoProfile = { kind: AmmoKind.HE, p0: 60, kdrag: 0, minFuze: 6, maxSpall: 16, cone: 35, tnt: 3 };
+export { OUT3 };

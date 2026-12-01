@@ -31,7 +31,7 @@ function stepAssisted(v, dt) {
     const sp = Math.hypot(lv.x, lv.y, lv.z) || 1;
     A = v._assist = { on: true, heading: v.yaw, path: Math.asin(clamp(lv.y / sp, -0.9, 0.9)), bank: 0, speed: sp };
   }
-  const throttle = clamp(c.throttle, 0, 1);
+  const throttle = clamp(c.throttle, 0, 1) * (v.thrustMul ?? 1);
   const bankT = clamp(c.roll, -1, 1) * (fl.maxBank || P.bank), pathT = clamp(-c.pitch, -1, 1) * P.path;
   A.bank += clamp(bankT - A.bank, -P.bankRate * dt, P.bankRate * dt);
   A.path += clamp(pathT - A.path, -P.pathRate * dt, P.pathRate * dt);
@@ -110,7 +110,7 @@ export function stepJet(v, dt) {
   const m = v.mass;
 
   // Thrust and drag.
-  const thrust = fl.thrust * throttle;
+  const thrust = fl.thrust * throttle * (v.thrustMul ?? 1);
   const k = fl.thrust / (def.maxSpeed * def.maxSpeed);
   let ix = _f.x * thrust - lv.x * speed * k, iy = _f.y * thrust - lv.y * speed * k, iz = _f.z * thrust - lv.z * speed * k;
   // Lift along the wing's up vector.

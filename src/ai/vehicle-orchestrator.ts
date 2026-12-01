@@ -142,6 +142,8 @@ export class VehicleManifest {
   riderSquad = -1; riderWaitUntil = 0; riderStill = 0; riderT = 0;
   /** Maintenance: heading for a repair point (supply truck or service station) until patched up. */
   servicing = false; svcX = 0; svcZ = 0; svcAt = -100;
+  /** Milestone 5 tow & winch: the immobilised friendly vehicle being recovered (-1 none), phase, start time. */
+  towJob = -1; towPhase = 0; towAt = 0;
   /** Resupply run (finite stowage): heading for a Bay 1 / supply truck until rearmed, and when it last weighed one. */
   rearming = false; rearmT = -100;
   /** Supply truck logistics: 0 idle, 1 loading at HQ, 2 en route, 3 offloading, 4 returning; target location. */
@@ -249,6 +251,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   private readonly delib = new Deliberation(Domain.VEHICLE);
   readonly stats = {
     /** Milestone 4 air operations. */
+    /** Milestone 5: crews out on an ammunition cook-off or a flooding hull; 81 mm smoke on paint / mobility kill. */
+    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, holdBailouts: 0, holdParaDrops: 0,
     cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayFixedWing: 0, ejections: 0, csarBeacons: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, truckHoverSupply: 0, truckHoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
     reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
@@ -1059,11 +1063,11 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     }
     // MAYDAY (Milestone 4): a helicopter below a quarter of its hull autorotates to an emergency landing instead of
     // the crew jumping out at height (they get out once it is down).
-    if (a && v.def.kind === 'heli' && !man.mayday && man.mode !== VMode.MAYDAY && v.altitude > 4 && v.health < v.def.health * 0.25) this.declareMayday(v, man, time);
+    if (a && v.def.kind === 'heli' && !man.mayday && man.mode !== VMode.MAYDAY && v.altitude > 4 && (v.health < v.def.health * 0.25 || (v as any).flightCritical)) this.declareMayday(v, man, time);
     if (a && man.mode === VMode.MAYDAY) { this.ctlMayday(v, man, a, time); return; }
     // Fixed-wing MAYDAY: the call goes out on the air net and the tower takes it as an emergency (air-traffic.js);
     // if it is lost, the crew ejects and a CSAR beacon goes up where they land (tickEjections).
-    if (a && v.isAircraft && v.def.kind !== 'heli' && !man.mayday && v.altitude > 4 && v.health < v.def.health * 0.25) this.declareFixedWingMayday(v, man, time);
+    if (a && v.isAircraft && v.def.kind !== 'heli' && !man.mayday && v.altitude > 4 && (v.health < v.def.health * 0.25 || (v as any).flightCritical)) this.declareFixedWingMayday(v, man, time);
     if (v.occupied && v.driver !== null && v.driver.ai !== null && this.shouldBail(v, man, time)) { this.bailCrew(v); return; }
     // A ground vehicle left without a driver (killed, bailed, out to repair) with bots still aboard: after 3 s one of
     // them takes the wheel instead of the vehicle standing there indefinitely.
@@ -1095,6 +1099,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     // Escort duty for a supply run (OST): stay with the truck until it is home.
     if (man.escortOf >= 0 && this.ctlEscort(v, man, a, time)) { this.squads.applySlot(v, a); this.trackTask(v, man, time); return; }
     // Maintenance before duties: a badly damaged ground vehicle with nobody to deliver goes to be repaired.
+    if (v.def.kind === 'ground' && man.towJob >= 0) { this.ctlTow(v, man, a, time); return; }
     if (v.def.kind === 'ground' && this.needsService(v, man, time)) { this.ctlService(v, man, a, time); this.squads.applySlot(v, a); this.trackTask(v, man, time); return; }
     // A vehicle stolen by a special-forces team (Milestone 4 vehicle capture): straight back to friendly lines.
     const sfDrive = (v as any).sfDrive as { x: number; z: number } | null;
@@ -1659,6 +1664,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
    * high enough for a parachute; lower down they try to land.
    */
   private shouldBail(v: VehicleLike, man: VehicleManifest, time: number): boolean {
+    // Milestone 5: an ammunition cook-off (3 s to the blast) or a flooding hull gets everyone out at once.
+    const D = (v as any).dmgState;
+    if (D && (D.cookAt > 0 || (D.flood > 0.6 && !v.isAircraft))) { this.stats.bailCookoff++; return true; }
     const frac = v.health / v.def.health;
     if (frac > AI_TUNING.criticalBurn) return false;
     if (v.isAircraft) {
@@ -1726,6 +1734,75 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     man.squadId = -1;
     if (n) this.stats.dismounts++;
     return n;
+  }
+
+  // ================================================================= Milestone 5: damage reactions
+
+  /** A friendly vehicle has been immobilised: its crew fires 81 mm smoke, and the nearest free tow-capable vehicle is sent. */
+  onMobilityKill(v: VehicleLike): void {
+    const g: any = this.game, V = g.vdmg, time = g.time;
+    if (!V || !v.alive || v.isAircraft || (v.def as any).static) return;
+    if (v.occupied && v.driver && v.driver.ai) {
+      const t = this.crewThreat(v, P2) > 0;
+      if (V.smoke(v, t ? P2[0] : v.pos.x + Math.sin(v.yaw) * 60, t ? P2[1] : v.pos.z + Math.cos(v.yaw) * 60)) this.stats.smokeMkill++;
+    }
+    let best = -1, bd = 450 * 450;
+    const list = g.vehicles.list;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i], m = this.manifests[i];
+      if (o === v || !o.alive || o.team !== v.team || !o.driver || !o.driver.ai || !V.canTow(o)) continue;
+      if (m.towJob >= 0 || m.squadId >= 0 || m.insertSquad >= 0 || this.passengersAboard(o, m) > 0 || m.servicing) continue;
+      const d = (o.pos.x - v.pos.x) ** 2 + (o.pos.z - v.pos.z) ** 2;
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) return;
+    const m = this.manifests[best];
+    if (m.msg && this.radio.holds(m.msg, list[best].id, m.msgId)) this.radio.release(m.msg, 'tasked to tow');
+    m.msg = null; m.towJob = v.id; m.towPhase = 0; m.towAt = time; m.objective = null;
+    this.stats.towJobs++;
+  }
+
+  /** An ATGM is guided onto `v` (laser / command line): armour pops 81 mm smoke toward the launcher. */
+  onPainted(v: VehicleLike, fromX: number, fromZ: number): void {
+    const V = (this.game as any).vdmg;
+    if (!V || !v.occupied || !v.driver || !v.driver.ai) return;
+    if (V.smoke(v, fromX, fromZ)) this.stats.smokePainted++;
+  }
+
+  /** A holed transport (Il-212 / Mi-26 / carriers): troops jump while it is high enough, otherwise get out. */
+  onHoldCritical(v: VehicleLike): void {
+    const man = this.manifests[v.id], time = this.game.time;
+    if (!man || this.passengersAboard(v, man) === 0) return;
+    if (v.isAircraft && v.altitude > 60) {
+      if (man.mode === VMode.PARA) return;
+      man.tx = v.pos.x + Math.sin(v.yaw) * 400; man.tz = v.pos.z + Math.cos(v.yaw) * 400; man.nextDrop = time;
+      man.setMode(VMode.PARA, time); this.stats.holdParaDrops++;
+    } else if (!v.isAircraft || v.altitude < 2) { this.dismountPassengers(v); this.stats.holdBailouts++; }
+  }
+
+  /** Tow & winch: drive up to the immobilised vehicle, hook a 6 m tether, drag it (0.45×) to the nearest repair point. */
+  private ctlTow(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
+    const g: any = this.game, V = g.vdmg, car: any = g.vehicles.list[man.towJob];
+    const end = (ok: boolean) => {
+      if (V) V.detachTow(v);
+      man.towJob = -1; man.towPhase = 0; man.setMode(VMode.PARKED, time); man.idleSince = time;
+      if (ok) this.stats.towDelivered++; else this.stats.towAborted++;
+    };
+    if (!car || !car.alive || car.team !== v.team && car.occupied) { end(false); return; }
+    man.setMode(VMode.SERVICE, time);
+    if (man.towPhase === 0) {
+      // Already moving again (repaired where it stood): stand down.
+      if ((car.mobility ?? 1) > 0) { end(false); return; }
+      const fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), lead = car.def.half[2] + v.def.half[2] + 4;
+      const px = car.pos.x + fx * lead, pz = car.pos.z + fz * lead;
+      this.drive(a, px, pz);
+      if (Math.hypot(car.pos.x - v.pos.x, car.pos.z - v.pos.z) < lead + 6 && Math.abs(v.speed) < 2.5) {
+        if (V && V.attachTow(v, car)) { man.towPhase = 1; man.towAt = time; this.stats.towAttached++; if (!this.repairPoint(v, P2)) { P2[0] = v.spawn.x; P2[1] = v.spawn.z; } man.svcX = P2[0]; man.svcZ = P2[1]; }
+      } else if (time - man.towAt > 150) end(false);
+      return;
+    }
+    this.drive(a, man.svcX, man.svcZ);
+    if (Math.hypot(man.svcX - v.pos.x, man.svcZ - v.pos.z) < 22 || time - man.towAt > 300) end(true);
   }
 
   popSmoke(v: VehicleLike): void {
