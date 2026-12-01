@@ -596,7 +596,9 @@ export class TheaterCommander implements VehicleTasking {
     op.medium = medium >= 0 ? medium : type === OpType.STRIKE ? Medium.REMOTE : type === OpType.PRESSURE ? Medium.MIXED
       : type === OpType.ASSAULT || type === OpType.SIEGE ? (this.fireSupport() ? Medium.MIXED : Medium.ON_SITE) : Medium.ON_SITE;
     op.major = type === OpType.ASSAULT || type === OpType.SIEGE;
-    op.deadline = time + (type === OpType.PRESSURE ? 150 : type === OpType.STRIKE ? 120 : type === OpType.HUNT ? 200 : type === OpType.SECURE ? 360 : 600);
+    // First progress check 90 s in (then every minute; 75 s without progress ends it): a doomed attack no longer
+    // holds its squads for six to ten minutes before anyone asks whether it is getting anywhere.
+    op.deadline = time + 90;
     op.reviewAt = time + 30;
     op.phase = op.major ? OpPhase.ASSEMBLE : OpPhase.EXECUTE;
     const fl = this.game.capture.flags[f];
@@ -889,7 +891,16 @@ export class TheaterCommander implements VehicleTasking {
           op.pct[StdPhase.EXECUTING] = Math.max(op.pct[StdPhase.EXECUTING], Math.max(0, p) * 0.7 + Math.min(0.3, 0.3 * (this.enemyLoss[op.flag] - op.killMark) / Math.max(1, op.enemyAtStart)));
           if (p > op.bestV + 0.04 || fl.count[this.team] > fl.count[this.enemy]) { op.progressAt = time; op.bestV = Math.max(op.bestV, p); }
           // An air assault is judged from the moment its troops are on the ground.
-          if (op.type === OpType.AIR_ASSAULT && !op.airDone) { op.progressAt = time; op.phaseTime = time; break; }
+          if (op.type === OpType.AIR_ASSAULT && !op.airDone) {
+            // The lift fell through (the aircraft gave the job up, was lost, or the squad never got aboard): the
+            // operation ends instead of holding the squad.
+            const hv = op.heli >= 0 ? this.game.vehicles.list[op.heli] : null;
+            const aq = op.airSquad >= 0 ? this.squadById(op.airSquad) : null;
+            const pending = op.heli >= 0 && aq ? this.orch.insertionPending(op.heli, aq.id) : false;
+            const aboard = aq ? this.squadAboard(aq) : false;
+            if (!aq || ((!hv || !hv.alive || !pending) && !aboard && Math.hypot(aq.cx - op.dropX, aq.cz - op.dropZ) > 250)) { this.close(op, OpPhase.CANCELLED, 'the air lift fell through'); break; }
+            op.progressAt = time; op.phaseTime = time; break;
+          }
           const near = this.closestSquad(op);
           if (near < op.minDist - 8) { op.minDist = near; op.progressAt = time; op.midReviewed = false; }
           const lost = this.myLoss[op.flag] - op.lossMark;
@@ -1818,7 +1829,9 @@ export class TheaterCommander implements VehicleTasking {
     if (bestTarget >= 0) { this.lastReport(bestTarget, _p2); op.target = bestTarget; op.tx = _p2[0]; op.tz = _p2[1]; op.targetSeen = time; }
     if (bestType === OpType.PRESSURE) { op.mainYaw = Math.atan2(this.homeX(op), this.homeZ(op)); }
     if (op.major) this.releaseGarrisons(op, 1);
-    if (bestReq > 0) this.allocate(op, bestReq, time);
+    // (an operation standing by for its time window takes no squads until the window opens: they stay on their own
+    // initiative meanwhile, and the assembly allocates when it starts)
+    if (bestReq > 0 && op.waitSlot < 0) this.allocate(op, bestReq, time);
     else this.commitVehicles(op, time);
     if (bestReq > 0 && op.nsq === 0 && op.nveh === 0) {
       this.noForceUntil[bestF] = time + 45;

@@ -363,7 +363,7 @@ export class SquadAndConvoyManager {
    */
   readonly objectiveBias: Float32Array[];
   /** Convoy membership counters (evaluation). */
-  readonly stats = { genuine: 0, genuineArrived: 0, genuineBroke: {} as Record<string, number>, genuineKm: 0, genuineMembers: 0, rejoined: 0, rejoinTimedOut: 0, rerouted: 0, leaderLeft: 0, waits: 0, neverDeparted: 0, assembleWait: 0, departed: 0, brief: 0, funnel: {} as Record<string, number>, joinedEnRoute: 0, taskPaired: 0, latePaired: 0, branched: 0, opportunities: 0, finalAssaults: 0, pinned: 0, suppressBounds: 0, retaskHeld: 0, chainStops: 0, requests: {} as Record<string, number>, replans: {} as Record<string, number>, extractRequests: 0, extractAccepted: 0, extractDone: 0, extractDenied: 0, convoyJoins: 0, convoyDiverged: 0, convoyStalled: 0, leftHold: 0, leftStuck: 0, leftLag: 0, leftDead: 0, drills: 0, drillDismounts: 0, formed: 0, legHalts: 0, journeyLegs: 0, stopovers: 0 };
+  readonly stats = { genuine: 0, genuineArrived: 0, genuineBroke: {} as Record<string, number>, genuineKm: 0, genuineMembers: 0, rejoined: 0, rejoinTimedOut: 0, rerouted: 0, leaderLeft: 0, waits: 0, neverDeparted: 0, assembleWait: 0, departed: 0, brief: 0, funnel: {} as Record<string, number>, joinedEnRoute: 0, taskPaired: 0, latePaired: 0, branched: 0, opportunities: 0, finalAssaults: 0, jointAssaults: 0, pinned: 0, suppressBounds: 0, retaskHeld: 0, chainStops: 0, requests: {} as Record<string, number>, replans: {} as Record<string, number>, extractRequests: 0, extractAccepted: 0, extractDone: 0, extractDenied: 0, convoyJoins: 0, convoyDiverged: 0, convoyStalled: 0, leftHold: 0, leftStuck: 0, leftLag: 0, leftDead: 0, drills: 0, drillDismounts: 0, formed: 0, legHalts: 0, journeyLegs: 0, stopovers: 0 };
 
   constructor(game: GameLike, st: AgentStateBuffers, radio: TacticalRadioBus, cover: CoverField, foliage: FoliageField) {
     this.game = game; this.st = st; this.radio = radio; this.cover = cover; this.foliage = foliage;
@@ -561,6 +561,10 @@ export class SquadAndConvoyManager {
     if (q.order === Order.ATTACK && !q.axisDone && dismounted > 0) {
       const da = Math.hypot(q.axisX - q.cx, q.axisZ - q.cz);
       if (da < 28 || Math.hypot(q.destX - q.cx, q.destZ - q.cz) < Math.hypot(q.destX - q.axisX, q.destZ - q.axisZ) * 0.85) q.axisDone = true;
+      // Already at the objective itself (within 90 m of a flag still to take): no walking back out to the attack
+      // position first.
+      const ob = q.objective;
+      if (ob && ob.owner !== q.team && (ob.x - q.cx) ** 2 + (ob.z - q.cz) ** 2 < 90 * 90) q.axisDone = true;
     }
     if (q.order !== Order.NONE) q.heading = Math.atan2(q.destX - q.cx, q.destZ - q.cz);
     this.planPositions(q, contacts, time);
@@ -764,9 +768,10 @@ export class SquadAndConvoyManager {
     if (time < q.sbUntil) { q.capState = 'suppress-and-bound'; return; }
     if (d > ASSAULT_RING || time - q.capBestT < 15) { q.capState = 'approaching'; return; }
     // Stalled near it: decide from the defenders the squad believes are there (threat memory: those it lost sight
-    // of a moment ago still count, and the commander's estimate is a floor) — not only those in view right now.
-    // Q1–Q5 for each way forward, boldest first; Q6 falls back to the next one.
-    const own = q.dismounted;
+    // of a moment ago still count, and the commander's estimate is a floor) — not only those in view right now —
+    // against everyone of ours closing on the same flag (other squads attacking it, armour in support), not this
+    // squad alone. Q1–Q5 for each way forward, boldest first; Q6 falls back to the next one.
+    const own = this.attackersAt(q.team, f);
     const D = this.delib.begin(q.id, time, hash01(q.id, 77), q.suppressionAvg);
     D.propose(0, 3); D.propose(1, 2); D.propose(2, 1);
     let pick = 2;
@@ -778,8 +783,17 @@ export class SquadAndConvoyManager {
       if (r === 0) { pick = D.choose(k); break; }
     }
     if (pick === 0) {
-      q.assaultUntil = time + 40; q.capBestT = time; q.capState = 'final assault'; q.capWhy = `${q.dismounted} vs ~${enemies.toFixed(0)} believed at the flag`;
+      q.assaultUntil = time + 40; q.capBestT = time; q.capState = 'final assault'; q.capWhy = `${own.toFixed(0)} of ours vs ~${enemies.toFixed(0)} believed at the flag`;
       this.stats.finalAssaults++;
+      // Everyone attacking the same flag goes in together (a lone squad rushing in while the others hold back is
+      // how attacks were fed in piecemeal).
+      for (const o of this.squads) {
+        if (o === q || o.team !== q.team || o.objective !== f || o.vehicle >= 0 || time < o.assaultUntil) continue;
+        if (!((o.order === Order.ATTACK && o.axisDone) || o.order === Order.NONE)) continue;
+        if ((o.cx - f.x) ** 2 + (o.cz - f.z) ** 2 > ASSAULT_RING * ASSAULT_RING) continue;
+        o.assaultUntil = time + 40; o.capBestT = time; o.capState = 'final assault'; o.capWhy = `joining ${q.id}'s assault`;
+        this.stats.jointAssaults++;
+      }
     } else if (pick === 1) {
       // Not enough for a rush, enough to work forward: one fire team suppresses (and smokes), the other bounds to
       // closer cover; then they swap. Re-decided after 30 s.
@@ -813,6 +827,27 @@ export class SquadAndConvoyManager {
    * wall is still there), a remembered peak that fades by one every 10 s, and the commander's intel estimate
    * (x 0.8) as a floor. Never drops to zero the moment the defenders break line of sight.
    */
+  /**
+   * Our combat power closing on flag f: dismounted soldiers of every squad attacking it within the assault ring,
+   * plus crewed armour of ours within 120 m (a tank counts 3, an IFV / light tank 2, an APC 1.5).
+   */
+  attackersAt(team: number, f: FlagLike): number {
+    let n = 0;
+    const R2 = ASSAULT_RING * ASSAULT_RING;
+    for (const o of this.squads) {
+      if (o.team !== team || o.objective !== f || o.vehicle >= 0 || o.dismounted === 0) continue;
+      if (!((o.order === Order.ATTACK && o.axisDone) || o.order === Order.NONE)) continue;
+      if ((o.cx - f.x) ** 2 + (o.cz - f.z) ** 2 <= R2) n += o.dismounted;
+    }
+    const list = (this.game as any).vehicles.list;
+    for (const v of list) {
+      if (!v.alive || !v.occupied || v.team !== team || v.isAircraft || v.def.static || (v.pos.x - f.x) ** 2 + (v.pos.z - f.z) ** 2 > 120 * 120) continue;
+      const a = ARCHETYPE_OF[v.def.type];
+      n += a === Archetype.MBT || a === Archetype.HT ? 3 : a === Archetype.IFV || a === Archetype.LT ? 2 : a === Archetype.APC ? 1.5 : 0;
+    }
+    return n;
+  }
+
   perceivedDefenders(q: SquadBlackboard, f: FlagLike, time: number): number {
     let live = 0;
     for (let k = 0; k < q.cTarget.length; k++) {

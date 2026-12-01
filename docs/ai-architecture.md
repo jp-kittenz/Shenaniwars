@@ -1812,3 +1812,40 @@ Measured (10 simulated minutes, seeds 1 / 2, before the POW-escalation fix): no 
 
   Measured over 10 minutes with the player beside a fighting squad: 128 lines on his side (INF 25, VEH 14, AIR 22,
   SHARED 67). Before the rework: 75 lines, all air / shared, with the same air-strike request 13 times.
+
+## Balance review: flag deadlock and Torsa's kill deficit
+
+Measured with `tools/balance-report.mjs` (bots only, 20 minutes, seeds 1–3). The fixes are symmetric: both sides use
+the same code, and no side was buffed.
+
+**Findings before the fixes:**
+- Flags were idle about 99 % of the time. Most of the 14–21 flag changes per match happened in the first five
+  minutes (the neutral flags); afterwards, almost nothing changed hands.
+- Torsa lost on kills despite its assets. A large share of its infantry sat in squads that were held by operations
+  that were standing by, or in air lifts that never left.
+
+**Root causes and fixes:**
+
+| Cause | Fix |
+|---|---|
+| An operation standing by for its time window still allocated squads, holding them idle | Squads are allocated only once the window opens (commander.ts) |
+| An air assault waited forever when its aircraft was blocked on the ground or the lift fell through | The air assault is cancelled when the aircraft is dead or not inserting and the squad is neither aboard nor near the drop. A taxiing aircraft blocked for 45 s aborts its insertion (vehicle-orchestrator.ts) |
+| A taxiing aircraft stopped behind a helicopter parked just off the taxi line | After 3 s blocked by a parked vehicle, it steers round it through a detour point (vehicle-pilot.js) |
+| MIKE's roof objective was unreachable on foot | Duty positions use the top storey of the host building (floors.ts levels) |
+| The final assault counted only the assaulting squad's own men against the garrison | It counts every dismounted attacker on the same flag within 180 m, plus armour within 120 m. Partner squads on the same flag join the final assault (`jointAssaults`) |
+| Squads walked back to their attack position after reaching it | The axis is done within 90 m of an untaken objective |
+| A stalled operation lingered for up to 3 minutes | Every type is checked for stalling after 90 s |
+
+**Results (after the fixes, 20 minutes):**
+
+| Seed | Tickets lost P / T | Of which bleed P / T | Kills P / T | Captures after the opening |
+|---|---|---|---|---|
+| 1 | 325 / 152 | 131 / 19 | 133 / 194 | HOTEL neutralised and retaken |
+| 2 | 228 / 168 | 33 / 66 | 102 / 195 | HOTEL, MIKE |
+| 3 | 205 / 100 | 58 / 17 | 83 / 147 | BRAVO neutralised and retaken |
+
+- Torsa now wins on kills in every seed, mostly through its IFVs, APCs, marksmen and artillery.
+- **The deadlock is reduced but not gone.** Most attacks still end "stalled: no progress, diagnosis: execution".
+  Garrisons inside the 16 m capture circle keep it contested, and the contest rule needs 3:1 local power to
+  overrun. Closing that gap means changing a game rule (circle size, the overrun ratio, or bleed), which is a design
+  decision rather than a bug fix.

@@ -254,7 +254,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
     trips: 0, delivered: 0, blockedDrops: 0, interrupted: 0, retasked: 0, partialHops: 0, boardFailed: 0, splitAvoided: 0, notches: 0, flybys: 0, flybyShock: 0, waveOffs: 0, fieldPickups: 0, declinedJobs: 0, forwardLandings: 0, shadowMoves: 0, planeAborts: 0, planeTaxiHome: 0, driveAboard: 0, winched: 0, urgentDismounts: 0, calmDismounts: 0, smokeOnLock: 0, fireRepositions: 0, lzMarks: 0, craters: 0, assaultVectors: 0, reboards: 0, planeLifts: 0, planeSupplyRuns: 0, planeAirdrops: 0, planeVehicleDrops: 0, planeCargoLoads: 0, planeLandings: 0, atAwareDrops: 0, holdStable: 0, hullDown: 0, angleFront: 0, smokeExtract: 0,
     /** Milestone 3 logistics: resupply runs taken / declined, OST runs, deliveries, escorts, CST crate drops. */
-    rearmRuns: 0, rearmDeclined: 0, ostRuns: 0, ostDeclined: 0, ostDeliveries: 0, escortsAssigned: 0, armourEscorts: 0, noDestination: 0, tookWheel: 0, loadAbandoned: 0, standbyLifted: 0, escortSquads: 0, crateDrops: 0, lures: 0, lureDeclined: 0,
+    rearmRuns: 0, rearmDeclined: 0, ostRuns: 0, ostDeclined: 0, ostDeliveries: 0, escortsAssigned: 0, armourEscorts: 0, noDestination: 0, tookWheel: 0, loadAbandoned: 0, standbyLifted: 0, taxiAborts: 0, escortSquads: 0, crateDrops: 0, lures: 0, lureDeclined: 0,
     /** Tank riders: trips, and why they got off. */
     /** Transport relationships: transitions by state, pickups by the squad's own transport, extractions. */
     rel: {} as Record<string, number>, ownPickups: 0, extractClaims: 0, extractDelivered: 0, fireAborts: 0, fireShifted: 0, fireTurns: 0, fireTurnFails: 0, taskChanges: {} as Record<string, number>, taskThrash: 0, gapToNextTask: 0, nextTasks: 0,
@@ -1075,6 +1075,11 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       }
     } else man.noDriverT = -1;
     if (!a) return;
+    // An aircraft boxed in on the ground for 45 s (taxi blocked both ways): the insertion it was loading for is
+    // called off and the squad gets out, instead of sitting aboard indefinitely.
+    if (v.isAircraft && (a as any).gBlockT > 45 && man.insertSquad >= 0 && man.mode === VMode.BOARDING) {
+      this.cancelInsertion(v.id, man.insertSquad); (a as any).gBlockT = 0; this.stats.taxiAborts++;
+    }
     if (man.archetype === A.TURRET) { this.ctlTurret(v, a, time); return; }
     if (man.loadInto >= 0) { this.ctlDriveAboard(v, man, a, time); return; }
     a.speedCap = v.def.maxSpeed; a.faceYaw = NaN; a.holdVehicle = false; a.pursuit = false; a.arriveR = 6;

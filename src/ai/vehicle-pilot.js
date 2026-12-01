@@ -853,6 +853,7 @@ export function flyJet(a, v, dt) {
     const line = taxiLineFor(a, p);
     let sx = a.taxiX, sz = a.taxiZ, xte = 0;
     if (line) { xte = taxiPursuit(a, line, p, 5 + Math.abs(v.speed) * 0.8, _tl); sx = _tl[0]; sz = _tl[1]; }
+    if (detourTarget(a, v, _tl)) { sx = _tl[0]; sz = _tl[1]; xte = 0; }
     const err = angleDelta(v.yaw, Math.atan2(sx - p.x, sz - p.z));
     c.yaw = clamp(err * 2.2, -1, 1);
     // Clear the runway briskly (a landed jet crawling along the strip sent the next one round again and again);
@@ -902,7 +903,7 @@ export function flyJet(a, v, dt) {
         }
         if (!D0.q.length && !aligned && (D0.extra = (D0.extra || 0) + 1) < 400) D0.q.push(at(along + D0.dir * 40, 0));
         if (D0.q.length) {
-          const t0 = D0.q[0], err = angleDelta(v.yaw, Math.atan2(t0.x - p.x, t0.z - p.z));
+          const t0 = detourTarget(a, v, _tl) ? { x: _tl[0], z: _tl[1] } : D0.q[0], err = angleDelta(v.yaw, Math.atan2(t0.x - p.x, t0.z - p.z));
           // Hold short: another aircraft moving just ahead, or one rolling on the runway nearby.
           const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
           for (const o of g.vehicles.list) {
@@ -1278,8 +1279,11 @@ const _gy = [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8];
  */
 const _gids = new Int32Array(256);
 
+let _gObs = null, _gLat = 0;
+
 function groundCorridor(g, v, yaw, look) {
   const p = v.pos, fx = Math.sin(yaw), fz = Math.cos(yaw), own = spanOf(v.def) + 1.5, nose = v.def.half[2];
+  _gObs = null;
   const S = g.soldiers.length, list = g.vehicles.list;
   // Nearby entities from the AI's spatial grid (soldiers 0..S-1, vehicles S..), wide enough for a parked airliner.
   const n = g.ai.grid.queryRadius(p.x, p.z, look + nose + own + 16, _gids, 0, S + list.length);
@@ -1303,7 +1307,7 @@ function groundCorridor(g, v, yaw, look) {
     if (along < -r || lat > own + r) continue;
     // Within the fuselage line the nose meets it first; out on the wings, the wing's leading edge (near mid-ship).
     const gap = along - r - (lat < v.def.half[0] + r ? nose : 2);
-    if (gap < clear) clear = Math.max(0, gap);
+    if (gap < clear) { clear = Math.max(0, gap); _gObs = o; _gLat = dx * fz - dz * fx; }
   }
   return clear;
 }
@@ -1326,9 +1330,18 @@ export function aircraftGuard(a, v, dt) {
     const look = 10 + sp * sp / 6;
     const clear = groundCorridor(g, v, v.yaw, look), stop = (sp * sp) / 8 + 4;
     if (clear > stop + 3) { a.gBlockT = Math.max(0, (a.gBlockT || 0) - dt); return; }
+    const obs = _gObs, obsLat = _gLat;
     c.throttle = 0; c.brake = true; c.pitch = Math.min(c.pitch || 0, 0); a.rotateT = 0; a.landed = false;
     a.gBlockT = (a.gBlockT || 0) + dt;
     if (!a.gBlockLog) { a.gBlockLog = true; g.ai && (g.ai.stats.taxiHolds = (g.ai.stats.taxiHolds || 0) + 1); }
+    // Held for 3 s by a parked vehicle: a detour waypoint that takes the wing clear of it on the open side (the taxi
+    // steering follows it, then picks the taxi line up again past the obstacle).
+    if (a.gBlockT > 3 && sp < 1.2 && obs && !a.detour && Math.abs(obs.speed || 0) < 0.5) {
+      const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), r = obs.isAircraft ? spanOf(obs.def) : Math.max(obs.def.half[0], obs.def.half[2]);
+      const side = obsLat >= 0 ? -1 : 1, off = spanOf(v.def) + r + 4;
+      const dx = obs.pos.x + fz * side * off + fx * (r + 2), dz = obs.pos.z - fx * side * off + fz * (r + 2);
+      if (!g.nav.blocked(dx, dz)) { a.detour = { x: dx, z: dz, t: g.time }; g.ai && (g.ai.stats.taxiDetours = (g.ai.stats.taxiDetours || 0) + 1); }
+    }
     // Held for 2 s by something standing still: creep round it on the clearest heading (pivot on the brakes).
     if (a.gBlockT > 2 && sp < 1.2) {
       let best = 0, bc = clear;
@@ -1381,4 +1394,13 @@ function separate(a, v, c, worst) {
     c.pitch = clamp((c.pitch || 0) + (above ? -0.35 : 0.5), -1, 1);
     c.throttle = Math.max(c.throttle || 0, 0.8);
   }
+}
+
+/** Active taxi detour round a parked obstacle: its point into out; cleared once reached (6 m) or after 30 s. */
+function detourTarget(a, v, out) {
+  const d = a.detour;
+  if (!d) return false;
+  if (Math.hypot(d.x - v.pos.x, d.z - v.pos.z) < 6 || a.game.time - d.t > 30) { a.detour = null; return false; }
+  out[0] = d.x; out[1] = d.z;
+  return true;
 }

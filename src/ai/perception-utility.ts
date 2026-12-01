@@ -1415,7 +1415,9 @@ export class PerceptionAndUtilityEngine {
           const rushing = st.rushing[o] === 1;
           // A rooftop objective (MIKE): within 80 m, the goal is on the roof, reached by the stairs (floors.ts).
           const fl = q ? q.objective as any : null, floors = (g as any).floors;
-          const roof = fl && fl.host && fl.host.state < 2 && fl.hostIndex >= 0 && floors && floors.ok(fl.hostIndex, a) &&
+          // The capture volume of a rooftop objective is its roof: the top level of the host building (every flight).
+          const roofK = fl && fl.host && fl.hostIndex >= 0 && floors && floors.top ? Math.max(1, floors.top(fl.hostIndex)) : 1;
+          const roof = fl && fl.host && fl.host.state < 2 && fl.hostIndex >= 0 && floors && floors.ok(fl.hostIndex, a, roofK) &&
             (fl.x - s.pos.x) ** 2 + (fl.z - s.pos.z) ** 2 < 80 * 80 && fl.owner !== s.team;
           if (rushing || roof) {
             // Into the flag circle, spread around it, firing on the move (on a roof: within 3.5 m of the pole).
@@ -1423,7 +1425,7 @@ export class PerceptionAndUtilityEngine {
             gx = ox + Math.cos(ang) * r; gz = oz + Math.sin(ang) * r;
           }
           this.go(a, gx, gz, lagging || (!rushing && !trail && Math.hypot(ox - s.pos.x, oz - s.pos.z) > 30));
-          if (roof) { a.upB = fl.hostIndex; this.stats.roofAssaults++; }
+          if (roof) { a.upB = fl.hostIndex; a.upK = roofK; this.stats.roofAssaults++; }
           // Marching fire: shooting at what is in sight while still moving on.
           a.fireMode = rushing ? (visible ? 1 : a.target && time - a.lastSeenTime < 4 ? 2 : 0) : visible && tdist < 230 ? 1 : 0;
           break;
