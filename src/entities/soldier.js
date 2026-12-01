@@ -108,6 +108,10 @@ export class Soldier {
     this.cls = 1;
     /** Role (src/ai/roles.ts Role), render skin, special-forces team (-1 none) and squad kind (template). */
     this.role = 0; this.skin = 0; this.sfTeam = -1; this.squadKind = 0;
+    /** Milestone 4: sub-role profile (roles.ts Profile), callsign prefix, the vehicle an operator is mustered for. */
+    this.profile = 0; this.callsign = 'Pvt.'; this.musterVeh = '';
+    /** Strategic reserve (held at the HQ until committed), permadeath, committed by the commander, ever deployed. */
+    this.reserve = false; this.permadeath = false; this.committed = true; this.everSpawned = false;
     /** Squad morale 0..1 (mirrors the AI buffer) and POW state (0 free, 1 surrendered / escorted, 2 delivered). */
     this.pow = 0;
   }

@@ -14,6 +14,7 @@ import type { ConvoyHooks } from './squad-convoy.ts';
 import { CoverField, FoliageField } from './terrain-analysis.ts';
 import { TruckClass, escortsWanted, routeRisk, truckClassOf } from './logistics.ts';
 import { lureAnswers } from './emergent.ts';
+import { Role, profileAffinity } from './roles.ts';
 import {
   AI_TUNING, Archetype, ARCHETYPE_OF, Insert, Logistics, MsgState, Order, Posture, RADIO_TYPE_COUNT, RadioType, SeatRole, SoldierClass, TicketState,
   clamp, hash01, rand,
@@ -187,13 +188,13 @@ export class VehicleManifest {
 
 const A = Archetype;
 /** Archetypes that carry an infantry squad. */
-const CARRIER = new Uint8Array(17);
+const CARRIER = new Uint8Array(18);
 CARRIER[A.APC] = 1; CARRIER[A.IFV] = 1; CARRIER[A.TRUCK] = 1; CARRIER[A.TRANSPORT_HELI] = 1;
 /** Seat roles that carry infantry (inside the compartment or on the deck). */
 const CARGO = new Uint8Array(8);
 CARGO[SeatRole.PASSENGER] = 1; CARGO[SeatRole.RIDER] = 1;
 /** Armour that takes riders on its deck while driving where it is going anyway. */
-const RIDE_ON = new Uint8Array(17);
+const RIDE_ON = new Uint8Array(18);
 RIDE_ON[A.MBT] = 1; RIDE_ON[A.HT] = 1; RIDE_ON[A.LT] = 1;
 /** Stand-off from the objective flag (m) by archetype. */
 /** Vehicle assignment kinds (VehicleManifest.taskKind). */
@@ -202,9 +203,9 @@ export const TASK_NAMES = ['idle', 'operation', 'carrying squad', 'supporting sq
 /** Angle wrapped to [-π, π). */
 function wrapPi(a: number): number { return a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI; }
 
-const STANDOFF = new Float32Array([35, 45, 120, 70, 45, 120, 85, 420, 380, 140, 90, 0, 0, 0, 0, 0, 0]);
+const STANDOFF = new Float32Array([35, 45, 120, 70, 45, 120, 85, 420, 380, 140, 90, 0, 0, 0, 0, 0, 0, 0]);
 /** Crew assignment order by archetype (lower first). */
-const CREW_PRIORITY = new Uint8Array([0, 0, 2, 3, 1, 6, 5, 4, 4, 2, 2, 0, 1, 1, 1, 7, 1]);
+const CREW_PRIORITY = new Uint8Array([0, 0, 2, 3, 1, 6, 5, 4, 4, 2, 2, 0, 1, 1, 1, 7, 1, 3]);
 /** Armour factor in the stay-inside survival estimate. */
 const ARMOR_K: Record<string, number> = { heavy: 1.6, light: 1.1, soft: 0.7, heli: 0.8, jet: 0.8 };
 
@@ -674,7 +675,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (role === SeatRole.PASSENGER) return false;
     if (role === SeatRole.SUPPLIER) return true;
     const arch = man.archetype;
-    if (role === SeatRole.COMMANDER) return arch === A.MBT || arch === A.HT;
+    if (role === SeatRole.COMMANDER) return arch === A.MBT || arch === A.HT || arch === A.MEDEVAC;
     return v.def.seatMounts[seat].length > 0;
   }
 
@@ -737,7 +738,10 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         const s = soldiers[q.members[i]];
         if (!s.alive || s.isPlayer || !s.ai || s.vehicle || this.st.ticket[s.id] >= 0) continue;
         if (this.noSeatV[s.id] === v.id && time < this.noSeatUntil[s.id]) continue;
-        const aff = this.affinity(s.cls, role, man.archetype);
+        let aff = this.affinity(s.cls, role, man.archetype);
+        // Milestone 4: the ambulance's attendant seat is a medic's; operators prefer the family they trained on.
+        if (man.archetype === A.MEDEVAC && role === SeatRole.COMMANDER) aff = (s as any).role === Role.MEDIC ? 1 : (s as any).profile === 8 ? 0.9 : 0;
+        else if ((s as any).role === Role.OPERATOR) aff *= 0.55 + 0.45 * profileAffinity((s as any).profile, v.def.type);
         if (aff <= 0) continue;
         const d = Math.hypot(s.pos.x - v.pos.x, s.pos.z - v.pos.z);
         if (d > (turret ? 45 : q.kind === SquadKind.INFANTRY ? 60 : 900)) continue;
@@ -1069,6 +1073,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       case A.TRANSPORT_PLANE: this.ctlTransportPlane(v, man, a, time); break;
       case A.STRIKE_JET: this.ctlStrikeJet(v, man, a, time); break;
       case A.FIGHTER: this.ctlFighter(v, man, a, time); break;
+      case A.MEDEVAC: this.ctlMedevac(v, man, a, time); break;
     }
     if (man.riderSquad >= 0) this.tickRiders(v, man, a, time);
     if (v.def.kind === 'ground' && !(v.def as any).static) this.crewCoordination(v, man, a, time, bigHit);
@@ -3644,6 +3649,21 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     const f = man.objective;
     a.jetMode = 0; a.jetAlt = 300;
     a.jetX = f ? f.x : 0; a.jetZ = f ? f.z : 0;
+  }
+
+  /**
+   * ZSA-T Linza (Milestone 4): the MEDEVAC shuttle. The casualty pickups themselves are decided and executed by
+   * field operations (src/systems/field-ops.js medevac*); here the crew drives where that run wants it, or waits
+   * at the nearest owned flag / the base with the engine running.
+   */
+  private ctlMedevac(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
+    const run = (v as any).medevac as { x: number; z: number; hold: boolean; why: string } | undefined;
+    if (run) {
+      this.drive(a, run.x, run.z); a.arriveR = 5;
+      if (run.hold) { a.holdVehicle = true; a.speedCap = 0; }
+      return;
+    }
+    this.goHome(v, man, a, time);
   }
 
   private nearestOwnFlag(v: VehicleLike): FlagLike | null {

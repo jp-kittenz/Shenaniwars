@@ -16,6 +16,8 @@ import { Order, Posture } from '../ai/types.ts';
 const SquadKindInfantry = 0;
 import { WeaponState, ballisticPitch } from '../entities/weapons.js';
 import { SiteTier } from '../ai/logistics.ts';
+import { DutyBoard, Duty, DUTY_NAMES, Overwatch } from './field-duty.js';
+import { MAX_SOLDIERS } from '../ai/roles.ts';
 
 /**
  * Field operations (Milestone 3, stages 2–4): what infantry does beyond shooting, all of it decided through the
@@ -106,6 +108,12 @@ export class FieldOps {
     this._t = 0; this._mineT = 0; this._sqI = 0;
     this._buildVisualBases();
     this._initSquads();
+    // Milestone 4: field duties (one slot per soldier, MM1 capacity) and their providers.
+    this.duty = new DutyBoard(Math.max(MAX_SOLDIERS, S));
+    this.overwatch = new Overwatch(this);
+    this._m4T = 0;
+    /** Per duty kind: what doing it for dt seconds does (set by the providers). */
+    this.dutyHandlers = new Array(DUTY_NAMES.length).fill(null);
     const bus = game.bus;
     bus.on('kill', (attacker, victim) => this._onKill(attacker, victim));
     bus.on('shake', (x, y, z, k) => { if (k >= 6) { const i = this.blastK++ % 32; this.blastX[i] = x; this.blastZ[i] = z; this.blastT[i] = game.time; } });
@@ -161,6 +169,45 @@ export class FieldOps {
     for (let k = 0; k < per; k++) { const q = sq[this._sqI++ % n]; if (q) this._squadTick(q, time); }
     this._t -= dt;
     if (this._t <= 0) { this._t = 1; this._siteTick(time); this._flagsTick(time); this._sfTick(time); this._mortarTick(time); }
+    this._m4T -= dt;
+    if (this._m4T <= 0) { this._m4T = 0.5; this.overwatch.tick(time); }
+  }
+
+  // ================================================================= Milestone 4: field duties (Action.DUTY)
+
+  /** Duty kind offered to soldier o (-1 none); fills out = [x, z, building, stance, may fire, sprint, arrive r, look yaw]. */
+  dutyOf(o, out) {
+    const D = this.duty;
+    if (!D.active(o, this.game.time)) { if (D.kind[o] >= 0) D.clear(o); return -1; }
+    if (out) { out[0] = D.x[o]; out[1] = D.z[o]; out[2] = D.b[o]; out[3] = D.stance[o]; out[4] = D.fire[o]; out[5] = D.sprint[o]; out[6] = D.r[o]; out[7] = D.look[o]; }
+    return D.kind[o];
+  }
+
+  dutyScore(o) { return this.duty.util[o]; }
+
+  /** Q1–Q5 answers the duty's provider gave for this soldier. */
+  dutyAnswers(o, out) {
+    const D = this.duty;
+    if (!D.active(o, this.game.time)) return false;
+    const k = o * 5;
+    for (let i = 0; i < 5; i++) out[i] = D.ans[k + i];
+    return true;
+  }
+
+  /** The soldier is at his duty's position: he does it for dt seconds. */
+  dutyWork(o, dt) {
+    const D = this.duty, kind = D.kind[o];
+    if (kind < 0) return;
+    D.work[o] += dt; D.stats.worked[kind]++;
+    const h = this.dutyHandlers[kind];
+    if (h) h(o, dt);
+  }
+
+  /** Squad has a known enemy within r of soldier s (fresh contact). */
+  _closeContact(q, s, r) {
+    const t = this.game.time;
+    for (let i = 0; i < q.cTarget.length; i++) if (q.cTarget[i] >= 0 && t - q.cT[i] < 8 && (q.cX[i] - s.pos.x) ** 2 + (q.cZ[i] - s.pos.z) ** 2 < r * r) return true;
+    return false;
   }
 
   // ================================================================= morale, panic, classification (per squad)

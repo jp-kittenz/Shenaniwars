@@ -75,6 +75,11 @@ export const WEAPONS = {
     reload: 2.6, reloadEmpty: 3.1, spread: 0.0009, range: 650, auto: false, sound: 'shot', headMul: 2.6,
     vsVehicle: V(1, 0.1, 0, 0.6, 0.4), zoom: 18, recoil: 0.014,
   },
+  sv98: {
+    id: 'sv98', name: 'SV-98 SNIPER RIFLE', type: 'hitscan', slot: 'rifle', damage: 118, rpm: 34, mag: 10, reserve: 50,
+    reload: 3.0, reloadEmpty: 3.6, spread: 0.0004, range: 900, auto: false, sound: 'shot', headMul: 3,
+    vsVehicle: V(1.1, 0.12, 0, 0.65, 0.45), zoom: 10, recoil: 0.018,
+  },
   rpk16: {
     id: 'rpk16', name: 'RPK-16 LMG', type: 'hitscan', slot: 'rifle', damage: 27, rpm: 680, mag: 95, reserve: 380,
     reload: 4.2, reloadEmpty: 4.8, spread: 0.012, range: 360, auto: true, sound: 'shot', headMul: 2,

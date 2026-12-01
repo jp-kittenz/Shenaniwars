@@ -34,14 +34,16 @@ mat4 soldierBone() {
   return mat4(texelFetch(uBones, ivec2(x, y), 0), texelFetch(uBones, ivec2(x + 1, y), 0),
               texelFetch(uBones, ivec2(x + 2, y), 0), texelFetch(uBones, ivec2(x + 3, y), 0));
 }
-// Role skins (Milestone 3): each vertex carries the set of skins it belongs to (bits 0..12) and whether it is
-// uniform cloth (bit 13, tinted per skin); each instance carries its skin. Kit of other roles collapses to a point.
+// Role skins (Milestones 3-4): each vertex carries the set of skins it belongs to (bits 0..SKIN_COUNT-1) and whether
+// it is uniform cloth (bit SKIN_COUNT, tinted per skin); each instance carries its skin. Kit of other roles collapses to a point.
 bool soldierHidden() { int m = int(aRoles + 0.5); int k = int(aSkin + 0.5); return ((m >> k) & 1) == 0; }
 vec3 soldierTint() { int m = int(aRoles + 0.5); int k = int(aSkin + 0.5); return ((m >> ${SKIN_COUNT}) & 1) == 1 ? uTint[k] : vec3(1.0); }`;
 /** Uniform-cloth tint per skin: operators slate coveralls, mechanics grease-dark, scouts earth, SF charcoal / midnight. */
 const SKIN_TINT = [
   [1, 1, 1], [0.62, 0.66, 0.68], [1.04, 1.04, 1.02], [0.92, 0.9, 0.84], [0.86, 0.86, 0.82], [0.55, 0.54, 0.5], [0.95, 0.88, 0.72],
-  [0.6, 0.6, 0.62], [0.72, 0.72, 0.72], [0.92, 0.9, 0.82], [0.3, 0.32, 0.36], [1, 1, 1], [0.26, 0.28, 0.4], [1, 1, 1],
+  [0.6, 0.6, 0.62], [0.72, 0.72, 0.72], [0.92, 0.9, 0.82], [0.3, 0.32, 0.36], [1, 1, 1],
+  // Milestone 4: sniper (ghillie earth), SF team B, mortar bearer, aircrew (olive-grey flight suit), ambulance crew.
+  [0.82, 0.86, 0.62], [0.26, 0.28, 0.4], [1, 1, 1], [0.62, 0.66, 0.56], [0.9, 0.92, 0.86],
 ].map((c) => new THREE.Vector3(c[0], c[1], c[2]));
 
 /** Injects GPU bone skinning into a built-in material's vertex shader (chained after CSM's hook). */

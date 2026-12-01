@@ -17,11 +17,14 @@ export const Archetype = {
   TURRET: 15,
   /** Fixed-wing transport: paradrops, air-landed lifts, supply airdrops, light-vehicle drops; lands on runways. */
   TRANSPORT_PLANE: 16,
+  /** Milestone 4: armoured ambulance (ZSA-T Linza): MEDEVAC shuttle loops, four litters, stabilisation aura. */
+  MEDEVAC: 17,
 } as const;
+export const ARCHETYPE_COUNT = 18;
 export type Archetype = (typeof Archetype)[keyof typeof Archetype];
 export const ARCHETYPE_NAMES = [
   'MBT', 'HT', 'LT', 'APC', 'IFV', 'TRUCK', 'SUPPLY', 'MLRS', 'HOWITZER', 'SAM', 'SPAAG',
-  'ATTACK_HELI', 'TRANSPORT_HELI', 'STRIKE_JET', 'FIGHTER', 'TURRET', 'TRANSPORT_PLANE',
+  'ATTACK_HELI', 'TRANSPORT_HELI', 'STRIKE_JET', 'FIGHTER', 'TURRET', 'TRANSPORT_PLANE', 'MEDEVAC',
 ] as const;
 /** Vehicle type id (vehicle-defs.js) → archetype. Pampalona placeholders map onto the nearest profile. */
 export const ARCHETYPE_OF: Readonly<Record<string, Archetype>> = {
@@ -36,6 +39,7 @@ export const ARCHETYPE_OF: Readonly<Record<string, Archetype>> = {
   cev: Archetype.APC, grad: Archetype.MLRS, smerch: Archetype.MLRS, tel: Archetype.MLRS, radar: Archetype.SAM,
   gunship: Archetype.ATTACK_HELI, reconheli: Archetype.TRANSPORT_HELI, heavyheli: Archetype.TRANSPORT_HELI,
   lightattack: Archetype.STRIKE_JET, transportplane: Archetype.TRANSPORT_PLANE, fighter2: Archetype.FIGHTER, fighter3: Archetype.FIGHTER,
+  linza: Archetype.MEDEVAC,
 };
 
 export const SoldierClass = { LEADER: 0, RIFLEMAN: 1, AT: 2, SUPPORT: 3, SPOTTER: 4, CREWMAN: 5, PILOT: 6 } as const;
@@ -47,15 +51,21 @@ export const Action = {
   BOARD: 9, INVESTIGATE: 10, AMBUSH: 11, SCREEN: 12, HOLD: 13, REGROUP: 14, REPAIR: 15, HEAL: 16, CREW_WAIT: 17,
   /** Milestone 3: engineering work at a build site, dragging a downed squadmate, escorting prisoners, mortar fire. */
   BUILD: 18, DRAG: 19, ESCORT: 20, MORTAR: 21,
+  /**
+   * Milestone 4: a field duty offered by field operations (sniper overwatch post, CPR, litter carry to an
+   * ambulance, playing dead, vengeance / grief, cope-cage welding, pre-flight prep, looting, guarding...). The
+   * duty's position, stance and Q1–Q5 answers come from src/systems/field-ops.js; the gate here decides.
+   */
+  DUTY: 22,
 } as const;
 export type Action = (typeof Action)[keyof typeof Action];
-export const ACTION_COUNT = 22;
+export const ACTION_COUNT = 23;
 export const ACTION_NAMES = [
   'patrol', 'advance', 'engage', 'suppress', 'cover', 'bound', 'flank', 'retreat', 'resupply',
-  'board', 'investigate', 'ambush', 'screen', 'hold', 'regroup', 'repair', 'heal', 'crew', 'build', 'drag', 'escort', 'mortar',
+  'board', 'investigate', 'ambush', 'screen', 'hold', 'regroup', 'repair', 'heal', 'crew', 'build', 'drag', 'escort', 'mortar', 'duty',
 ] as const;
 /** Minimum seconds an action stays selected before a normal-priority switch. */
-export const ACTION_COMMIT = new Float32Array([1.5, 1.5, 1.2, 1.5, 3, 2, 4, 4, 3, 2, 2, 1.5, 2, 2, 1.5, 2, 2, 2, 4, 3, 3, 4]);
+export const ACTION_COMMIT = new Float32Array([1.5, 1.5, 1.2, 1.5, 3, 2, 4, 4, 3, 2, 2, 1.5, 2, 2, 1.5, 2, 2, 2, 4, 3, 3, 4, 2]);
 
 export const Stance = { STAND: 0, CROUCH: 1, PRONE: 2 } as const;
 export type Stance = (typeof Stance)[keyof typeof Stance];

@@ -62,6 +62,8 @@ export const FACTIONS = {
       { type: 'radar', count: 1, site: 'base' }, { type: 'tel', count: 1, site: 'base' },
       { type: 'gunship', count: 1, site: 'helipad' }, { type: 'reconheli', count: 1, site: 'helipad' },
       { type: 'heavyheli', count: 1, site: 'helipad' },
+      // Milestone 4: ZSA-T Linza armoured ambulances (MEDEVAC shuttles).
+      { type: 'linza', count: 2, site: 'base' },
       { type: 'lightattack', count: 1, site: 'runway' }, { type: 'transportplane', count: 1, site: 'runway' },
       { type: 'fighter2', count: 1, site: 'runway' }, { type: 'fighter3', count: 1, site: 'runway' },
     ],
@@ -78,7 +80,7 @@ export const CLASS = { LEADER: 0, RIFLEMAN: 1, AT: 2, SUPPORT: 3, SPOTTER: 4, CR
 const SQUAD_TEMPLATE = [CLASS.LEADER, CLASS.RIFLEMAN, CLASS.AT, CLASS.SUPPORT, CLASS.RIFLEMAN, CLASS.SPOTTER];
 const AIRCRAFT = new Set(['heli', 'attackheli', 'transportheli', 'strikejet', 'fighter', 'gunship', 'reconheli', 'heavyheli', 'lightattack', 'transportplane', 'fighter2', 'fighter3']);
 /** Ground vehicles that bring a dedicated gunner along with the driver (the scout car's gunner is its air defence). */
-const TWO_CREW = new Set(['tank', 'mbt', 'ht', 'jeep']);
+const TWO_CREW = new Set(['tank', 'mbt', 'ht', 'jeep', 'linza']);
 
 /**
  * Vehicle crews a faction musters: one pilot per aircraft, one crewman per
@@ -127,4 +129,22 @@ export function loadoutFor(f, index, isPlayer, cls = CLASS.RIFLEMAN) {
   }
   const at = isPlayer || cls === CLASS.AT;
   return at ? [rifle, f.launcher] : [rifle];
+}
+
+/**
+ * Which vehicle type each crewman and pilot is mustered for (Milestone 4 operator profiles): ground vehicles in
+ * roster order for the crewmen (two seats for the two-crew hulls), aircraft for the pilots; the crew cap can
+ * leave the tail of the list without a crew of its own.
+ * @param {Faction} f @param {number} perTeam @returns {{crew: string[], pilots: string[]}}
+ */
+export function crewPlan(f, perTeam) {
+  const { crew, pilots } = crewCounts(f, perTeam);
+  const g = [], a = [];
+  for (const r of f.roster) for (let i = 0; i < r.count; i++) {
+    if (AIRCRAFT.has(r.type)) a.push(r.type);
+    else { g.push(r.type); if (TWO_CREW.has(r.type)) g.push(r.type); }
+  }
+  // Interleave so a capped crew pool still covers every family (tanks, transports, ambulances, recon).
+  const spread = (list, n) => { const out = []; for (let i = 0; i < n; i++) out.push(list.length ? list[Math.floor(i * list.length / Math.max(1, n))] : ''); return out; };
+  return { crew: spread(g, crew), pilots: spread(a, pilots) };
 }

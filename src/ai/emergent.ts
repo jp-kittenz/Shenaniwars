@@ -221,3 +221,22 @@ export function scorchedAnswers(withdrawing: boolean, ratio: number, assets: num
   out[4] = demolishers > 0 ? 1 : 0;
   return out;
 }
+
+// ---------------------------------------------------------------- Milestone 4: sniper overwatch
+
+/**
+ * Utility of an overwatch post for a sniper (or a marksman on his own): height over the area he must watch, a
+ * shooting distance in the rifle's band (150–550 m is the sweet spot), concealment at the post, and how exposed
+ * it is to enemies we already know about near it. No post list is scripted: any upper-floor window / roof post,
+ * watchtower or ridge sample scores on the same terms.
+ * @param elevAdv metres the post stands above the watched area
+ * @param dist    metres from the post to the watched area
+ * @param conceal 0..1 foliage / building cover at the post
+ * @param exposure 0..1 known enemies within 120 m of the post
+ * @param travel  metres the sniper must walk to get there
+ */
+export function overwatchScore(elevAdv: number, dist: number, conceal: number, exposure: number, travel: number): number {
+  const height = Math.max(0, Math.min(1, elevAdv / 25));
+  const band = dist < 80 ? 0.1 : dist < 150 ? 0.5 + (dist - 80) / 140 : dist <= 550 ? 1 : Math.max(0, 1 - (dist - 550) / 300);
+  return Math.max(0, 0.45 * height + 0.35 * band + 0.2 * conceal - 0.6 * exposure - Math.min(0.3, travel / 1500));
+}

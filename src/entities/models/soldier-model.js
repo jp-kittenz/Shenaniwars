@@ -4,7 +4,7 @@ import { CONFIG } from '../../core/config.js';
 import { FACTIONS } from '../factions.js';
 import { WEAPON_MODELS } from './weapon-models.js';
 import { BONE, BONE_COUNT, RIG } from '../soldier-rig.js';
-import { Role, SKIN_COUNT, SKIN_SF_B, SKIN_MORTAR_B } from '../../ai/roles.ts';
+import { Role, SKIN_COUNT, SKIN_SF_B, SKIN_MORTAR_B, SKIN_SNIPER, SKIN_AIRCREW, SKIN_AMBULANCE } from '../../ai/roles.ts';
 
 /**
  * Soldier geometry. Every body part, weapon, magazine and accessory is a
@@ -147,7 +147,7 @@ export function buildSoldierParts(factionId, team, lod) {
     if (hi) add(BONE.HEAD, part(ball(0.035, 6, 4, 1, 0.8, 1), skin, 0, hy - 0.01, 0.165));
   }
   if (hi) for (const x of [-0.055, 0.055]) add(BONE.HEAD, part(ball(0.022, 5, 3, 1, 1.2, 0.6), 0x15171a, x, hy + 0.02, 0.152));
-  const HELMET = except(RO.SAPPER, RO.MECHANIC, RO.SCOUT, RO.MARKSMAN, RO.OPERATOR);
+  const HELMET = except(RO.SAPPER, RO.MECHANIC, RO.SCOUT, RO.MARKSMAN, RO.OPERATOR, SKIN_SNIPER, SKIN_AIRCREW, SKIN_AMBULANCE);
   add(BONE.HEAD, part(dome(0.188, R + 2, hi ? 4 : 2, 1.0, 0.95, 1.07), helmet, 0, hy + 0.03, -0.005, 0, 0, 0, 5), HELMET);
   add(BONE.HEAD, part(ring(0.193, 0.035, R + 2), teamHex, 0, hy + 0.07, 0), HELMET);
   if (hi) {
@@ -229,21 +229,21 @@ function roleKit(add0, only, hi, R, hy, c) {
   add(BONE.HEAD, part(rbox(0.22, 0.06, 0.06, 0.02, 1), 0x202224, 0, hy + 0.16, 0.12, -0.6), M(RO.OPERATOR));
   if (hi) add(BONE.HEAD, part(bx(0.15, 0.035, 0.02), 0x7fa3a8, 0, hy + 0.165, 0.15, -0.6), M(RO.OPERATOR));
   add(BONE.TORSO, part(cyl(0.135, 0.15, 0.06, seg), 0xd2a32a, 0, 0.53, 0), M(RO.OPERATOR));
-  if (hi) for (const x of [-0.12, 0.12]) add(BONE.TORSO, part(bx(0.05, 0.4, 0.02), 0x1f2124, x, 0.28, 0.19), M(RO.OPERATOR));
+  if (hi) for (const x of [-0.12, 0.12]) add(BONE.TORSO, part(bx(0.05, 0.4, 0.02), 0x1f2124, x, 0.28, 0.19), M(RO.OPERATOR, SKIN_AIRCREW));
 
   // --- 2 Medic: helmet with a white band and front cross; white brassards; oversized trauma pack.
-  add(BONE.HEAD, part(ring(0.197, 0.05, R + 2), white, 0, hy + 0.12, 0), M(RO.MEDIC));
-  add(BONE.HEAD, part(bx(0.075, 0.025, 0.012), red, 0, hy + 0.12, 0.196), M(RO.MEDIC));
-  add(BONE.HEAD, part(bx(0.025, 0.075, 0.012), red, 0, hy + 0.12, 0.197), M(RO.MEDIC));
+  add(BONE.HEAD, part(ring(0.197, 0.05, R + 2), white, 0, hy + 0.12, 0), M(RO.MEDIC, SKIN_AMBULANCE));
+  add(BONE.HEAD, part(bx(0.075, 0.025, 0.012), red, 0, hy + 0.12, 0.196), M(RO.MEDIC, SKIN_AMBULANCE));
+  add(BONE.HEAD, part(bx(0.025, 0.075, 0.012), red, 0, hy + 0.12, 0.197), M(RO.MEDIC, SKIN_AMBULANCE));
   for (const ub of [BONE.UARM_L, BONE.UARM_R]) {
-    add(ub, part(ring(0.088, 0.08, seg), white, 0, -0.07, 0), M(RO.MEDIC));
-    if (hi) add(ub, part(bx(0.012, 0.05, 0.05), red, ub === BONE.UARM_L ? 0.088 : -0.088, -0.07, 0), M(RO.MEDIC));
+    add(ub, part(ring(0.088, 0.08, seg), white, 0, -0.07, 0), M(RO.MEDIC, SKIN_AMBULANCE));
+    if (hi) add(ub, part(bx(0.012, 0.05, 0.05), red, ub === BONE.UARM_L ? 0.088 : -0.088, -0.07, 0), M(RO.MEDIC, SKIN_AMBULANCE));
   }
-  add(BONE.TORSO, part(rbox(0.42, 0.44, 0.24, 0.07, hi ? 2 : 1), 0x3c4630, 0, 0.27, -0.3), M(RO.MEDIC));
-  add(BONE.TORSO, part(bx(0.16, 0.16, 0.02), white, 0, 0.3, -0.43), M(RO.MEDIC));
-  add(BONE.TORSO, part(bx(0.1, 0.035, 0.022), red, 0, 0.3, -0.442), M(RO.MEDIC));
-  add(BONE.TORSO, part(bx(0.035, 0.1, 0.022), red, 0, 0.3, -0.443), M(RO.MEDIC));
-  if (hi) for (const x of [-0.23, 0.23]) add(BONE.TORSO, part(rbox(0.08, 0.16, 0.12, 0.03, 1), x < 0 ? red : white, x, 0.22, -0.28), M(RO.MEDIC));
+  add(BONE.TORSO, part(rbox(0.42, 0.44, 0.24, 0.07, hi ? 2 : 1), 0x3c4630, 0, 0.27, -0.3), M(RO.MEDIC, SKIN_AMBULANCE));
+  add(BONE.TORSO, part(bx(0.16, 0.16, 0.02), white, 0, 0.3, -0.43), M(RO.MEDIC, SKIN_AMBULANCE));
+  add(BONE.TORSO, part(bx(0.1, 0.035, 0.022), red, 0, 0.3, -0.442), M(RO.MEDIC, SKIN_AMBULANCE));
+  add(BONE.TORSO, part(bx(0.035, 0.1, 0.022), red, 0, 0.3, -0.443), M(RO.MEDIC, SKIN_AMBULANCE));
+  if (hi) for (const x of [-0.23, 0.23]) add(BONE.TORSO, part(rbox(0.08, 0.16, 0.12, 0.03, 1), x < 0 ? red : white, x, 0.22, -0.28), M(RO.MEDIC, SKIN_AMBULANCE));
 
   // --- 3 Sapper: boonie hat with blast goggles on the brow; bandolier of cylindrical charges; compact satchel.
   add(BONE.HEAD, part(cyl(0.165, 0.18, 0.12, R + 2), c.camo, 0, hy + 0.12, -0.005), M(RO.SAPPER));
@@ -341,6 +341,32 @@ function roleKit(add0, only, hi, R, hy, c) {
   for (const x of [-0.1, 0.1]) add(BONE.TORSO, part(cyl(0.085, 0.085, 0.5, 9), 0x4f5a34, x, 0.3, -0.29), M(SKIN_MORTAR_B));
   add(BONE.TORSO, part(bx(0.36, 0.05, 0.2), 0x2b2c26, 0, 0.08, -0.29), M(SKIN_MORTAR_B));
   add(BONE.TORSO, part(bx(0.36, 0.04, 0.2), 0x2b2c26, 0, 0.5, -0.29), M(SKIN_MORTAR_B));
+
+  // --- 12 Sniper (Milestone 4): full ghillie suit (hood, shaggy mantle, leg strips), veiled long rifle with a big
+  //     scope and suppressor-length barrel on the rifle bones, rangefinder pouch.
+  const shag = [0x4a5530, 0x37411f, 0x5f6640, 0x2b3218, 0x6b6a45];
+  add(BONE.HEAD, part(dome(0.23, R + 2, hi ? 4 : 2, 1.08, 1.2, 1.2), shag, 0, hy + 0.0, -0.035, 0, 0, 0, 31), M(SKIN_SNIPER));
+  add(BONE.TORSO, part(rbox(0.7, 0.62, 0.48, 0.12, hi ? 2 : 1), shag, 0, 0.3, -0.02, 0, 0, 0, 37), M(SKIN_SNIPER));
+  if (hi) for (const tb of [BONE.THIGH_L, BONE.THIGH_R]) add(tb, part(rbox(0.22, 0.36, 0.2, 0.06, 1), shag, 0, -0.18, 0, 0, 0, 0, 41), M(SKIN_SNIPER));
+  for (const ub of [BONE.UARM_L, BONE.UARM_R]) add(ub, part(rbox(0.18, 0.26, 0.18, 0.05, 1), shag, 0, -0.08, 0, 0, 0, 0, 43), M(SKIN_SNIPER));
+  for (const wb of [BONE.RIFLE_A, BONE.RIFLE_B]) {
+    add(wb, part(cyl(0.03, 0.03, 0.3, 8), 0x141517, 0, 0.12, 0.06, Math.PI / 2, 0, 0), M(SKIN_SNIPER));
+    add(wb, part(cyl(0.014, 0.014, 0.55, 6), 0x141517, 0, 0.04, 0.7, Math.PI / 2, 0, 0), M(SKIN_SNIPER));
+    add(wb, part(rbox(0.07, 0.05, 0.4, 0.02, 1), shag, 0, 0.06, 0.2, 0, 0, 0, 47), M(SKIN_SNIPER));
+  }
+
+  // --- 13 Aircrew (fixed-wing / attack / special-operations pilots): flight helmet with a dark visor and an
+  //     oxygen-mask hose; flight-suit cloth (per-skin tint) under the operator's harness.
+  add(BONE.HEAD, part(dome(0.2, R + 2, hi ? 4 : 2, 1.03, 1.0, 1.1), 0x5b6050, 0, hy + 0.03, -0.01), M(SKIN_AIRCREW));
+  add(BONE.HEAD, part(rbox(0.24, 0.1, 0.05, 0.03, 1), 0x0e1114, 0, hy + 0.05, 0.16, 0.1), M(SKIN_AIRCREW));
+  add(BONE.HEAD, part(rbox(0.1, 0.08, 0.07, 0.03, 1), 0x2a2c2e, 0, hy - 0.07, 0.15), M(SKIN_AIRCREW));
+  if (hi) add(BONE.HEAD, part(cyl(0.015, 0.015, 0.22, 5), 0x1a1b1c, 0.04, hy - 0.16, 0.1, 0.4, 0, 0), M(SKIN_AIRCREW));
+
+  // --- 14 Ambulance crew (ZSA-T Linza): soft cap with the medic's band, red-cross tabard over the coveralls.
+  add(BONE.HEAD, part(dome(0.178, R + 2, 2, 1, 0.6, 1.05), 0x3d4535, 0, hy + 0.05, -0.005), M(SKIN_AMBULANCE));
+  add(BONE.TORSO, part(rbox(0.5, 0.36, 0.36, 0.06, 1), white, 0, 0.28, 0), M(SKIN_AMBULANCE));
+  add(BONE.TORSO, part(bx(0.12, 0.035, 0.012), red, 0, 0.3, 0.186), M(SKIN_AMBULANCE));
+  add(BONE.TORSO, part(bx(0.035, 0.12, 0.012), red, 0, 0.3, 0.187), M(SKIN_AMBULANCE));
 }
 
 /**

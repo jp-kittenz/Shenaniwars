@@ -154,5 +154,5 @@ export const WEAPON_MODELS = {
   },
 };
 // Role weapons share the pose / hold data of a rifle model (their silhouettes are role kit on the rifle bones).
-for (const id of ['svd', 'rpk16', 'saiga12', 'vss', 'pdw']) WEAPON_MODELS[id] = WEAPON_MODELS.ak12;
+for (const id of ['svd', 'sv98', 'rpk16', 'saiga12', 'vss', 'pdw']) WEAPON_MODELS[id] = WEAPON_MODELS.ak12;
 

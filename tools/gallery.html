@@ -36,7 +36,7 @@ for (let i = 0; i < types.length; i++) {
   const box = new THREE.Box3().setFromObject(vis.root);
   const size = box.getSize(new THREE.Vector3()).length(), c = box.getCenter(new THREE.Vector3());
   const cam = new THREE.PerspectiveCamera(30, (W / cols) / (H / rows), 0.1, 300);
-  const d = size * 1.25;
+  const d = size * 1.25 / parseFloat(qs.get('zoom') || '1');
   cam.position.set(c.x + Math.sin(yaw) * d * Math.cos(elev), c.y + Math.sin(elev) * d, c.z + Math.cos(yaw) * d * Math.cos(elev));
   cam.lookAt(c);
   const cw = W / cols, ch = H / rows, x = (i % cols) * cw, y = H - (Math.floor(i / cols) + 1) * ch;

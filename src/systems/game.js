@@ -24,8 +24,8 @@ import { CaptureSystem } from './capture.js';
 import { AudioSystem } from './audio.js';
 import { InputSystem } from './input.js';
 import { Soldier } from '../entities/soldier.js';
-import { FACTIONS, loadoutFor, classFor, crewCounts } from '../entities/factions.js';
-import { roleFor, roleWeapon } from '../ai/roles.ts';
+import { FACTIONS, loadoutFor, classFor, crewCounts, crewPlan, CLASS } from '../entities/factions.js';
+import { roleFor, roleWeapon, profileFor, profileSkin, callsign, Role, STRATEGIC_RESERVE_PER_SIDE } from '../ai/roles.ts';
 import { LogisticsSystem } from './logistics.js';
 import { FieldOps } from './field-ops.js';
 import { AIAgent } from '../entities/ai-agent.js';
@@ -110,20 +110,36 @@ export class Game {
     const perTeam = Number.isFinite(override) && override > 1 ? override : CONFIG.match.soldiersPerTeam;
     for (let team = 0; team < 2; team++) {
       const faction = FACTIONS[CONFIG.teams[team].faction];
+      const cc = crewCounts(faction, perTeam), plan = crewPlan(faction, perTeam);
+      const infantry = perTeam - cc.crew - cc.pilots;
+      let linzaCrew = 0;
       for (let i = 0; i < perTeam; i++) {
         // The human takes the second slot of the first fire team (a rifleman, never squad leader).
         const isPlayer = team === 0 && i === 1;
         const cls = classFor(faction, i, perTeam);
-        const cc = crewCounts(faction, perTeam);
         // Role (Milestone 3): the job and the skin on top of the class; role weapons replace the faction rifle.
-        const [role, skin, sfTeam, squadKind] = isPlayer ? [0, 0, -1, 0] : roleFor(i, cls, perTeam - cc.crew - cc.pilots);
-        const loadout = loadoutFor(faction, i, isPlayer, cls);
-        const rw = isPlayer ? null : roleWeapon(role, cls);
-        if (rw) loadout[0] = rw;
-        const s = new Soldier(this.soldiers.length, team, isPlayer, loadout);
-        s.cls = cls;
-        s.role = role; s.skin = skin; s.sfTeam = sfTeam; s.squadKind = squadKind;
-        this.soldiers.push(s);
+        let [role, skin0, sfTeam, squadKind] = isPlayer ? [0, 0, -1, 0] : roleFor(i, cls, infantry);
+        // Profile (Milestone 4): the sub-role, from the class, the vehicle an operator is mustered for, the SF slot.
+        const veh = cls === CLASS.PILOT ? plan.pilots[i - infantry - cc.crew] || '' : cls === CLASS.CREWMAN ? plan.crew[i - infantry] || '' : '';
+        // Each ambulance musters a driver (VeOp, M.) and an attendant medic.
+        if (veh === 'linza' && (linzaCrew++ & 1)) { role = Role.MEDIC; skin0 = Role.MEDIC; }
+        const profile = profileFor(role, cls, veh, role === Role.SF ? i % 6 : -1, role === Role.MECHANIC && Math.floor(i / 6) % 2 === 1);
+        const skin = isPlayer ? 0 : profileSkin(profile, role, sfTeam, skin0 !== role && role === Role.MORTAR);
+        this._addSoldier(team, isPlayer, faction, i, cls, role, skin, sfTeam, squadKind, profile, veh, false);
+      }
+    }
+    // Strategic reserves (Milestone 4): 20 per side after the active 200 (indices 200..239), held at the HQ until
+    // the commander judges a moment worth them (IMPORTANCE >= 80 %); permadeath, never replaced.
+    const reserves = new URLSearchParams(location.search).has('noreserves') ? 0 : STRATEGIC_RESERVE_PER_SIDE;
+    for (let team = 0; team < 2; team++) {
+      const faction = FACTIONS[CONFIG.teams[team].faction];
+      for (let i = 0; i < reserves; i++) {
+        const cls = [CLASS.LEADER, CLASS.RIFLEMAN, CLASS.AT, CLASS.SUPPORT, CLASS.RIFLEMAN, CLASS.SPOTTER][i % 6];
+        // Reserve squads are line / assault / engineer squads (kind of squad 1..3: never the player's template).
+        const [role, skin0, , squadKind] = roleFor(i + 6, cls, 60);
+        const profile = profileFor(role, cls);
+        const skin = profileSkin(profile, role, -1, skin0 !== role && role === Role.MORTAR);
+        this._addSoldier(team, false, faction, i + 6, cls, role, skin, -1, squadKind, profile, '', true);
       }
     }
     this.player = /** @type {Soldier} */ (this.soldiers.find((s) => s.isPlayer));
@@ -167,6 +183,20 @@ export class Game {
     // Compile shaders up-front so the first combat frames do not hitch.
     this.render.renderer.compile(this.render.scene, this.render.camera);
     onProgress(1, 'Ready');
+  }
+
+  /** Creates one soldier with his class, role, profile and loadout (muster). */
+  _addSoldier(team, isPlayer, faction, i, cls, role, skin, sfTeam, squadKind, profile, veh, reserve) {
+    const loadout = loadoutFor(faction, i, isPlayer, cls);
+    const rw = isPlayer ? null : roleWeapon(role, cls);
+    if (rw) loadout[0] = rw;
+    const s = new Soldier(this.soldiers.length, team, isPlayer, loadout);
+    s.cls = cls;
+    s.role = role; s.skin = skin; s.sfTeam = sfTeam; s.squadKind = squadKind;
+    s.profile = profile; s.musterVeh = veh; s.callsign = callsign(profile, role, cls === CLASS.LEADER);
+    s.reserve = reserve; s.permadeath = reserve; s.committed = !reserve;
+    this.soldiers.push(s);
+    return s;
   }
 
   /** Wires every stateful system into the state store. */
@@ -245,7 +275,7 @@ export class Game {
     if (!best) best = flags[base.flag];
     // Forward barracks (engineer-built) nearer the squad's objective: reinforce from there.
     const fb = !crewFlag && this.fieldOps ? this.fieldOps.barracksFor(s, objective, objective ? Math.hypot(best.x - objective.x, best.z - objective.z) - 80 : 0) : null;
-    if (fb) { const x = fb.x + (Math.random() - 0.5) * 8, z = fb.z + (Math.random() - 0.5) * 8; s.spawn(x, this.map.terrain.baseHeight(x, z), z, fb.yaw); s.downed = false; s.pow = 0; if (s.ai) s.ai.reset(); this.bus.emit('spawn', s); return; }
+    if (fb && !s.reserve) { s.everSpawned = true; const x = fb.x + (Math.random() - 0.5) * 8, z = fb.z + (Math.random() - 0.5) * 8; s.spawn(x, this.map.terrain.baseHeight(x, z), z, fb.yaw); s.downed = false; s.pow = 0; if (s.ai) s.ai.reset(); this.bus.emit('spawn', s); return; }
     let cx = best.x, cz = best.z, spread = 13;
     if (best.base) {
       const crew = s.cls === 5, pilot = s.cls === 6;
@@ -265,7 +295,7 @@ export class Game {
     }
     const face = objective && objective !== best ? Math.atan2(objective.x - x, objective.z - z) : Math.atan2(-x, -z);
     s.spawn(x, this.map.terrain.baseHeight(x, z), z, face);
-    s.downed = false; s.pow = 0;
+    s.downed = false; s.pow = 0; s.everSpawned = true;
     if (s.ai) s.ai.reset();
     this.bus.emit('spawn', s);
   }
@@ -427,6 +457,8 @@ export class Game {
         continue;
       }
       if (s.isPlayer && !playing) continue;
+      // Strategic reserves are permadeath: a reservist who has fallen is gone for good.
+      if (s.permadeath && s.everSpawned) continue;
       s.respawnTimer -= dt;
       if (s.respawnTimer <= 0 && this.capture.tickets[s.team] > 0 && !this.capture.over) this.spawnSoldier(s);
     }

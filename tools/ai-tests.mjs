@@ -477,13 +477,36 @@ function fakeVehicle(id, type, seats, team = 0) {
   check('vehicles: a 125 mm gun runs dry and is restocked in full by a resupply', Math.abs(frac - 9 / 40) < 1e-6 && w.ammo === 40 && w.stockFrac === 1);
 }
 
+// ---------------------------------------------------------------- Milestone 4: 24 sub-role profiles
+{
+  const R = await import('../src/ai/roles.ts');
+  const { Role, Profile, PROFILE_COUNT, PROFILE_PREFIX, PROFILE_KIT, PROFILE_ROLE, Kit, profileFor, profileSkin, profileAffinity, callsign, SKIN_COUNT, SKIN_SNIPER, SKIN_AIRCREW, SKIN_AMBULANCE } = R;
+  const got = new Set();
+  const C = { LEADER: 0, RIFLEMAN: 1, AT: 2, SUPPORT: 3, SPOTTER: 4, CREWMAN: 5, PILOT: 6 };
+  for (const role of Object.values(Role)) for (const cls of Object.values(C)) for (const veh of ['', 'mbt', 'reconheli', 'fighter', 'transportheli', 'brdm', 'linza', 'ost'])
+    for (const sf of [0, 1, 3, 5]) for (const av of [false, true]) got.add(profileFor(role, cls, veh, sf, av));
+  // The naval mechanic is an MM2 stub: never mustered in M4.
+  check('profiles: 24 registered, 23 reachable from the muster (naval mechanic is a stub), each with a prefix, kit and main role',
+    PROFILE_COUNT === 24 && got.size === 23 && !got.has(Profile.MECH_NAVAL) && PROFILE_PREFIX.length === 24 && PROFILE_KIT.length === 24 && PROFILE_ROLE.length === 24 && PROFILE_KIT.every((k) => k > 0));
+  check('profiles: operators split by vehicle family (crew / SO / pilot / logistics / recon / medical)',
+    profileFor(Role.OPERATOR, C.CREWMAN, 'mbt') === Profile.VEOP_CREW && profileFor(Role.OPERATOR, C.PILOT, 'reconheli') === Profile.VEOP_SO &&
+    profileFor(Role.OPERATOR, C.PILOT, 'fighter') === Profile.VEOP_PILOT && profileFor(Role.OPERATOR, C.PILOT, 'transportheli') === Profile.VEOP_SUPPLY &&
+    profileFor(Role.OPERATOR, C.CREWMAN, 'brdm') === Profile.VEOP_RECON && profileFor(Role.OPERATOR, C.CREWMAN, 'linza') === Profile.VEOP_MEDICAL);
+  check('profiles: callsigns (Snp., Mtr. on the rifleman profile, Cpl. for fire-team leaders, SF, Ldr.)',
+    callsign(Profile.SNIPER, Role.SNIPER) === 'Snp.' && callsign(Profile.RIFLEMAN, Role.MORTAR) === 'Mtr.' && callsign(Profile.RIFLEMAN, Role.SOLDIER, true) === 'Cpl.' && callsign(Profile.SF_LEADER, Role.SF) === 'SF, Ldr.');
+  check('profiles: skins stay in one batch (17 skins), sniper ghillie, aircrew and ambulance variants; operators prefer their own family',
+    SKIN_COUNT === 17 && profileSkin(Profile.SNIPER, Role.SNIPER) === SKIN_SNIPER && profileSkin(Profile.VEOP_PILOT, Role.OPERATOR) === SKIN_AIRCREW &&
+    profileSkin(Profile.VEOP_MEDICAL, Role.OPERATOR) === SKIN_AMBULANCE && (PROFILE_KIT[Profile.SNIPER] & Kit.GHILLIE) !== 0 && (PROFILE_KIT[Profile.SAPPER] & Kit.COPE_CAGE) !== 0 &&
+    profileAffinity(Profile.VEOP_CREW, 'mbt') === 1 && profileAffinity(Profile.VEOP_CREW, 'fighter') < 0.5);
+}
+
 // ---------------------------------------------------------------- Milestone 3: roles, triad, classification
 {
   const { Role, roleFor, roleWeapon, can, Cap, repairCeiling, SQUAD_ROLES, SF_TEAMS, classifySquad, SquadClass, SKIN_SF_B, SKIN_MORTAR_B, ROLE_COUNT } = await import('../src/ai/roles.ts');
   const seen = new Set(); for (const t of SQUAD_ROLES) for (const r of t) seen.add(r);
   const [, , sfA] = roleFor(16 * 6 + 2, 1, 17 * 6), [, skB, sfB] = roleFor(15 * 6 + 2, 1, 17 * 6);
-  check('roles: all twelve roles fielded (squad templates + crews + special forces), the player squad is a line squad',
-    ROLE_COUNT === 12 && seen.size + 2 === 12 && roleFor(200, 5, 60)[0] === Role.OPERATOR && roleFor(1, 1, 60)[0] === Role.SOLDIER && roleFor(3, 3, 60)[0] === Role.MEDIC);
+  check('roles: all thirteen roles fielded (squad templates + crews + special forces), the player squad is a line squad',
+    ROLE_COUNT === 13 && seen.size + 2 === 13 && roleFor(200, 5, 60)[0] === Role.OPERATOR && roleFor(1, 1, 60)[0] === Role.SOLDIER && roleFor(3, 3, 60)[0] === Role.MEDIC);
   check('special forces: two named teams per faction, the last two infantry squads, distinct skins',
     SF_TEAMS.torsa[0] === 'Spetkrill' && SF_TEAMS.torsa[1] === 'TSB Omega Group' && SF_TEAMS.pampalona[0] === 'Alpha Force' && SF_TEAMS.pampalona[1] === 'Viper Team-8' &&
     sfA === 1 && sfB === 0 && skB === Role.SF && roleFor(16 * 6, 0, 17 * 6)[1] === SKIN_SF_B);

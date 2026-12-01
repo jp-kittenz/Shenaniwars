@@ -47,6 +47,22 @@ export function concealment(stance: number, speed: number, foliage: number, urba
   return vis;
 }
 
+/**
+ * Milestone 4: what a role's kit does to being seen and to seeing. `ROLE_CONCEAL` multiplies a target's
+ * visibility (ghillie suit, scout veil, SF low-vis kit); `ROLE_OPTICS` multiplies an observer's unaided range
+ * (sniper scope, binoculars, DMR optic). Indexed by roles.ts Role (13 main roles).
+ */
+export const ROLE_CONCEAL = new Float32Array([1, 1, 1, 1, 1, 1, 0.7, 1.05, 1, 0.85, 0.8, 1, 0.4]);
+export const ROLE_OPTICS = new Float32Array([1, 1, 1, 1, 1, 1, 1.3, 1, 1, 1.25, 1.1, 1, 1.55]);
+
+/** Applies a role's concealment to a concealment() result (lit targets stay lit). */
+export function roleConcealment(role: number, vis: number, out: Float32Array, lit: boolean): number {
+  const k = ROLE_CONCEAL[role] ?? 1;
+  if (lit || k === 1) return vis;
+  out[0] = Math.max(0.12, out[0] * Math.sqrt(k));
+  return vis * k;
+}
+
 // ------------------------------------------------------------------ urban field + cleared rooms
 
 interface BuildingLike { x: number; z: number; w: number; d: number; rot: number; state?: number; floors?: number }

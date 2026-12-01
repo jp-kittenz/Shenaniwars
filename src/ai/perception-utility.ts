@@ -8,7 +8,7 @@ import { SpatialGrid } from './spatial-grid.ts';
 import { SquadBlackboard, SquadKind, squadGoal } from './squad-convoy.ts';
 import { CoverField, FoliageField, ThreatSet } from './terrain-analysis.ts';
 import { Cap, Role, can, repairCeiling, repairRate } from './roles.ts';
-import { ObservationBoard, ObsCat, UrbanField, concealment } from './intel.ts';
+import { ObservationBoard, ObsCat, UrbanField, concealment, roleConcealment, ROLE_OPTICS } from './intel.ts';
 import {
   ACTION_COMMIT, ACTION_COUNT, ACTION_NAMES, AI_TUNING, Action, Archetype, ARCHETYPE_OF, Logistics, Order, PF, Posture,
   RadioType, SoldierClass, Stance, clamp, clamp01, hash01, rand,
@@ -123,6 +123,9 @@ export interface InfantryVehicleHooks {
 const CAND = new Int32Array(256);
 const IDS = new Int32Array(128);
 const SCORES = new Float32Array(ACTION_COUNT);
+/** Field duty scratch: [x, z, building (-1 ground), stance, may fire, sprint, arrive radius, look yaw]; Q1–Q5 answers. */
+const DUTY_POS = new Float32Array(8);
+const DUTY_ANS = new Float32Array(5);
 const C2 = new Float32Array(2);
 const GOAL = new Float32Array(2);
 const SCREEN_X = new Float32Array([4.5, -4.5, 7, -7, 0, 3, -3, 0]);
@@ -191,7 +194,7 @@ export class PerceptionAndUtilityEngine {
 
   /** Sensor profile of an observer: range, focal/peripheral cone, air range, thermal. */
   private sensor(s: SoldierLike, out: Float32Array): void {
-    let range = s.cls === SoldierClass.SPOTTER ? 230 : 170, focal = 0.87, periph = 0.42, air = 450, thermal = 0;
+    let range = (s.cls === SoldierClass.SPOTTER ? 230 : 170) * (ROLE_OPTICS[(s as any).role] ?? 1), focal = 0.87, periph = 0.42, air = 450, thermal = 0;
     const v = s.vehicle;
     if (v) {
       const arch = ARCHETYPE_OF[v.def.type];
@@ -269,6 +272,8 @@ export class PerceptionAndUtilityEngine {
         // the signatures that give a man away (muzzle flash, a lit flashlight, a searchlight beam: `spotted`).
         vis = concealment(e.stance === Stance.PRONE ? 2 : e.stance === Stance.CROUCH ? 1 : 0, e.speed, this.foliage.at(tx, tz),
           this.urban ? this.urban.at(tx, tz) : 0, e.spotted, thermal, atmo ? atmo.vis : 1, CONC);
+        // Role kit (Milestone 4): the sniper's ghillie, the scout's veil, SF low-vis kit.
+        vis = roleConcealment((e as any).role | 0, vis, CONC, e.spotted > 0);
         // Low, slow and hidden: picked up only close in (a distant patrol does not see him at all).
         if (t !== current && (tx - ex) * (tx - ex) + (tz - ez) * (tz - ez) > (range * CONC[0]) ** 2) { this.stats.concealedSkips++; continue; }
       } else {
@@ -789,6 +794,8 @@ export class PerceptionAndUtilityEngine {
       if (FO.jobOf(o, null) >= 0) sc[Action.BUILD] = 0.62 - 0.3 * sup;
       if (FO.dragJob(o, null) >= 0) sc[Action.DRAG] = 0.93;
       if (FO.escortJob(o, null) >= 0) sc[Action.ESCORT] = 0.7;
+      // Milestone 4 field duty (sniper post, CPR, litter, playing dead, vengeance, cope cages, pre-flight, loot...).
+      if (FO.dutyOf && FO.dutyOf(o, null) >= 0) sc[Action.DUTY] = FO.dutyScore(o);
       if ((s as any).role === Role.MORTAR && (s as any).skin === Role.MORTAR && (s as any).mortarTarget >= 0 && !(visible && tdist < 60)) sc[Action.MORTAR] = 0.68;
       // Panic: a bounded survival reaction (4–8 s): smoke if he has it, and the nearest hard cover.
       if (FO.panicking(o)) {
@@ -955,6 +962,12 @@ export class PerceptionAndUtilityEngine {
         return D.check(true, visible && tdist < 40 ? 0.3 : 1, 1, 1, 1);
       case Action.MORTAR:
         return D.check(true, others3(this, q, o) < 1 ? 1 : 0.4, sup < 0.6 ? 1 : 0.3, 1, 1);
+      case Action.DUTY: {
+        // The duty's own answers (field-ops weighed why / need / benefit / outcome / resources for this soldier).
+        const FO = (this.game as any).fieldOps;
+        if (!FO || !FO.dutyAnswers(o, DUTY_ANS)) return D.check(false, 0, 0, 0, 0);
+        return D.check(DUTY_ANS[0], DUTY_ANS[1], DUTY_ANS[2], DUTY_ANS[3], DUTY_ANS[4]);
+      }
       default:
         // PATROL, HOLD (danger zone), CREW_WAIT: always grounded; PATROL is everyone's last resort.
         return D.check(true, act === Action.PATROL && held ? 0 : 1, 1, 1, 1);
@@ -1255,6 +1268,19 @@ export class PerceptionAndUtilityEngine {
         const p = FO ? FO.escortJob(o, C2) : -1;
         if (p >= 0) { const pw = g.soldiers[p]; this.go(a, pw.pos.x - 2.5, pw.pos.z - 2.5, false); }
         a.fireMode = visible ? 1 : 0;
+        break;
+      }
+      case Action.DUTY: {
+        const FO = (g as any).fieldOps;
+        const k = FO ? FO.dutyOf(o, DUTY_POS) : -1;
+        if (k >= 0) {
+          const r = DUTY_POS[6] || 2.5;
+          if (!this.arrivedAt(s, DUTY_POS[0], DUTY_POS[1], r)) { this.go(a, DUTY_POS[0], DUTY_POS[1], DUTY_POS[5] > 0); if (DUTY_POS[2] >= 0) a.upB = DUTY_POS[2]; }
+          else { a.hasGoal = false; if (DUTY_POS[2] >= 0) a.upB = DUTY_POS[2]; FO.dutyWork(o, dtT); }
+          if (!Number.isNaN(DUTY_POS[7])) a.lookYaw = DUTY_POS[7];
+          a.fireMode = DUTY_POS[4] > 0 && visible ? 1 : 0;
+          stance = DUTY_POS[3] | 0;
+        }
         break;
       }
       case Action.MORTAR: {

@@ -727,5 +727,62 @@ Object.assign(TRUCK_MODELS, {
   },
 });
 
+Object.assign(TRUCK_MODELS, {
+  /** ZSA-T Linza armoured ambulance (Milestone 4, after the reference photos): 4×4 MRAP chassis with a short,
+   * faceted armoured bonnet (slotted grille, recessed round lamps, angular wings), a tall cab with a big two-piece
+   * armoured windscreen and a snorkel up the right A-pillar, and a flat-sided medical module behind it carrying
+   * white discs with red crosses, vent louvres, a side door with a fold-down step, a rear door with a roof ladder,
+   * and a telescopic antenna mast. */
+  linza: (def) => {
+    const c = { zB: 0.25, zF: 1.95, yB: 0.95, yF: 1.05, yBelt: 1.95, yRoof: 2.95, w: 2.4, rake: 0.32, split: true, door: [0.4, 1.55], quarter: false, rearWin: false,
+      pillar: 0.16, frontWall: 0.12, armoured: true };
+    const cab = fitCab(def, c, { only: [0, 1], tilt: 0.55, wheelUp: 0.45, wheelFwd: 0.42 });
+    const MOD = 0x55603f, WHITE = 0xeeeeea, RED = 0xc0262b, mz0 = -3.2, mz1 = 0.2, my0 = 0.95, my1 = 3.0, hw = 1.27;
+    const cross = (sd, z, y) => [
+      cyl(0.36, 0.36, 0.03, 20, sd * (hw + 0.02), y, z, WHITE, 0, 0, Math.PI / 2),
+      box(0.04, 0.12, 0.44, sd * (hw + 0.04), y, z, RED), box(0.04, 0.44, 0.12, sd * (hw + 0.04), y, z, RED),
+    ];
+    return {
+      scheme: { base: [0x56613f] },
+      cabin: cab.cabin, glass: cab.glass,
+      hull: [
+        ...cab.hull,
+        // medical module: flat armoured box, slightly wider than the cab, with a lip at the roof line
+        box(2.54, my1 - my0, mz1 - mz0, 0, (my0 + my1) / 2, (mz0 + mz1) / 2, MOD),
+        box(2.6, 0.08, mz1 - mz0 + 0.05, 0, my1 + 0.02, (mz0 + mz1) / 2, DARK),
+        box(2.3, 0.05, 1.5, 0, my1 + 0.08, -1.2, DARK), // roof equipment plate
+        ...cross(1, -1.6, 2.25), ...cross(-1, -1.6, 2.25),
+        box(0.9, 0.9, 0.06, 0, 2.15, mz0 - 0.03, MOD), ...[-0.3, 0, 0.3].map((x) => box(0.025, 0.85, 0.03, x, 2.15, mz0 - 0.07, DARK)), // rear door + ribs
+        box(0.3, 0.3, 0.02, 0, 2.55, mz0 - 0.06, WHITE), box(0.2, 0.06, 0.02, 0, 2.55, mz0 - 0.075, RED), box(0.06, 0.2, 0.02, 0, 2.55, mz0 - 0.076, RED),
+        ...[0.4, 0.9, 1.4, 1.9, 2.4].map((y) => box(0.36, 0.035, 0.05, -0.85, y + 0.3, mz0 - 0.12, STEEL)), // rear ladder rungs
+        ...[-1.03, -0.67].map((x) => box(0.04, 2.6, 0.04, x, 1.75, mz0 - 0.12, STEEL)),
+        ...mirror([
+          box(0.04, 0.32, 0.55, hw + 0.02, 2.65, -0.4, DARK), ...[0, 1, 2, 3].map((i) => box(0.03, 0.02, 0.5, hw + 0.05, 2.52 + i * 0.08, -0.4, STEEL)), // vent louvres
+          box(0.04, 1.65, 0.9, hw + 0.02, 1.85, -0.55, MOD), box(0.03, 1.7, 0.03, hw + 0.05, 1.85, -1.0, DARK), box(0.03, 1.7, 0.03, hw + 0.05, 1.85, -0.1, DARK), // side door
+          box(0.3, 0.04, 0.85, hw - 0.05, 0.72, -0.55, STEEL), box(0.3, 0.04, 0.85, hw - 0.05, 0.42, -0.55, STEEL), // fold-down steps
+          box(0.32, 0.28, 1.35, hw - 0.08, 1.05, 1.95, PAINT), box(0.32, 0.28, 1.35, hw - 0.08, 1.05, -1.65, PAINT), // wheel arches
+          box(0.06, 0.4, 0.55, hw + 0.03, 1.35, -2.7, TEAM),
+          box(0.1, 0.16, 0.08, hw - 0.1, 1.0, mz0 - 0.05, 0x7a1f1a), box(0.1, 0.1, 0.08, hw - 0.1, 2.9, mz0 - 0.05, INT.AMBER),
+          ...mirrors(1.3, 2.25, 1.75, 0.22).slice(0, 4),
+        ]),
+        // armoured bonnet: faceted, sloping down to a slotted grille between the angular wings
+        side([[1.9, 0.9], [1.9, 1.95], [2.55, 1.82], [3.2, 1.55], [3.25, 1.2], [3.2, 0.85]], 2.35, PAINT),
+        ...mirror([side([[1.95, 1.05], [1.95, 1.85], [2.9, 1.7], [3.25, 1.35], [3.25, 1.05]], 0.3, PAINT, 1.05)]),
+        ...[-0.32, -0.16, 0, 0.16, 0.32].map((x) => box(0.08, 0.32, 0.04, x, 1.32, 3.24, DARK)),
+        ...mirror([cyl(0.11, 0.11, 0.05, 14, 0.78, 1.38, 3.22, INT.LAMP, Math.PI / 2), cyl(0.14, 0.14, 0.04, 14, 0.78, 1.38, 3.2, DARK, Math.PI / 2),
+          box(0.14, 0.07, 0.04, 0.95, 1.12, 3.24, INT.AMBER), box(0.12, 0.25, 0.12, 0.55, 0.78, 3.28, DARK)]),
+        box(2.1, 0.28, 0.3, 0, 0.82, 3.25, DARK), box(0.6, 0.12, 0.04, 0.45, 0.82, 3.42, 0xc9b16a), // bumper + plate
+        // snorkel up the right A-pillar over the cab roof, mast on the module
+        tubeZ(0.09, 0.09, 2.2, 2.45, -1.2, 1.6, 8, DARK), cyl(0.09, 0.09, 1.5, 8, -1.2, 2.3, 2.2, DARK), tubeZ(0.11, 0.09, 1.6, 2.2, -1.2, 3.05, 8, DARK),
+        cyl(0.05, 0.07, 1.8, 6, 0.9, 3.9, 0.05, DARK), box(0.2, 0.25, 0.2, 0.9, 4.85, 0.05, 0xb0322c),
+        cyl(0.01, 0.01, 2.2, 4, -0.95, 4.1, -2.9, DARK),
+        box(1.0, 0.1, 5.6, 0, 0.62, -0.1, DARK),
+      ],
+      mounts: {},
+      wheel: truckTyre(def.wheelRadius, 0.4, { lugs: 16 }),
+    };
+  },
+});
+
 export { CRATE, kordMount, kornetMount, runningGear, mudguards, fuelTank, lockerBox, spareWheel, exhaust, airFilter, rearEnd, cargoBed, tilt, crates, kamazCab, axleZs, track };
 export { cone, place, top, tubeX, CANVAS, STEEL, GLASS, mirrors };

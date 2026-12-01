@@ -403,6 +403,24 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'kord', pos: [0, 2.62, -0.25], trunnion: [0, 0.12, 0.1], barrel: 1.45, turnRate: 2.2, pitchMin: -0.3, pitchMax: 1.0 }],
     camDist: 11, camHeight: 4.2, crashDamage: 3,
   },
+  /**
+   * ZSA-T Linza (Milestone 4): armoured 4×4 MRAP ambulance. Driver (VeOp, M.) and attendant (Med.) up front, four
+   * litters in the medical module behind, loaded through the rear door. No armament. Anyone carried inside stops
+   * bleeding (stabilisation aura, src/systems/field-ops.js).
+   */
+  linza: {
+    ...GROUND, type: 'linza', faction: 'torsa', kind: 'ground', label: 'ZSA-T LINZA AMBULANCE', armor: 'light', role: 'medical', medical: true,
+    rearAccess: true, litters: 4,
+    mass: 12500, health: 820, half: [1.25, 0.95, 3.15], ride: 1.35,
+    wheels: axles(1.05, [1.95, -1.65], 1), wheelRadius: 0.6, suspRest: 0.5, suspSag: 0.16,
+    engineForce: 30000, brakeForce: 62000, maxSpeed: 18, reverseSpeed: 7, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.52,
+    seats: [
+      { role: 'driver', pos: [0.55, 1.45, 1.15], front: true }, { role: 'commander', pos: [-0.55, 1.45, 1.15], front: true },
+      ...pax([[0.62, 1.15, -0.6], [-0.62, 1.15, -0.6], [0.62, 1.75, -1.9], [-0.62, 1.75, -1.9]]),
+    ],
+    mounts: [],
+    camDist: 12, camHeight: 4.6, crashDamage: 3,
+  },
   brdm: {
     ...GROUND, type: 'brdm', faction: 'torsa', kind: 'ground', label: 'BRDM-2 RECON', armor: 'light', role: 'armor', observer: true, amphibious: true,
     mass: 7000, health: 760, half: [1.1, 0.62, 2.85], ride: 1.2,
