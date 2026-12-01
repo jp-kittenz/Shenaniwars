@@ -48,7 +48,7 @@ export class AIAgent {
     // Infantry intent.
     this.goalX = 0; this.goalZ = 0; this.hasGoal = false; this.sprint = false;
     // Upper floors (src/ai/floors.ts): the building whose upper level the goal is on, and the stair-route state.
-    this.upB = -1;
+    this.upB = -1; this.upK = 1; this.flK = 0;
     this.flMode = 0; this.flB = -1; if (!this.flPts) this.flPts = new Float32Array(64); this.flN = 0; this.flI = 0;
     this.flT = 0; this.flBest = 1e9; this.flFail = 0; this.flGX = 0; this.flGZ = 0; this.flBadB = -1; this.flBadUntil = 0;
     /** 0 = hold fire, 1 = fire at visible target, 2 = suppress last known position */
@@ -210,6 +210,22 @@ export class AIAgent {
         return;
       }
       if (fm === 2) { gx = FT[0]; gz = FT[1]; }
+    }
+    // Watchtower decks: a goal on a platform is reached by its ladder — the path goes to the ladder's foot, then he
+    // walks straight up the ladder onto the deck (structures.js platforms).
+    if (this.hasGoal && g.structures && g.structures.phash) {
+      const pl = g.structures.platformAt(gx, gz);
+      if (pl && s.pos.y < pl.y - 0.8) {
+        const df = Math.hypot(pl.fx - s.pos.x, pl.fz - s.pos.z);
+        const onLadder = s.pos.y > pl.fy + 0.3 && Math.hypot(pl.topX - s.pos.x, pl.topZ - s.pos.z) < 3.2;
+        if (df < 1.3 || onLadder) {
+          const dx = pl.topX - s.pos.x, dz = pl.topZ - s.pos.z, len = Math.hypot(dx, dz) || 1, sp = CONFIG.soldier.walkSpeed * 0.6;
+          s.moveX = (dx / len) * sp; s.moveZ = (dz / len) * sp; s.sprinting = false;
+          this.navStatus = 'climbing the ladder';
+          return;
+        }
+        gx = pl.fx; gz = pl.fz;
+      }
     }
     if (this.hasGoal) {
       // A goal given up on in the last 30 s (unreachable from here): stay put at the closest point reached

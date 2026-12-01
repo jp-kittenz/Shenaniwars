@@ -138,6 +138,8 @@ export class Operation {
   cause = ''; intelAge = 0;
   /** Hard stop and the next re-justification check. */
   deadline = 0; reviewAt = 0;
+  /** Enemy losses at the objective last seen by the progress check (kills count as progress for fires and hunts). */
+  lossSeen = 0;
   reason = '';
   // --- Milestone 4: StandardOperation (condition-driven phase percentages, ten operation types) ---
   /** Standard operation type (operations.ts OpKind) and the current standard phase. */
@@ -184,7 +186,7 @@ export class TheaterCommander implements VehicleTasking {
   /** Current priorities, most important first (assessment output, shown in the debug overlay). */
   priorities: string[] = [];
   readonly stats = {
-    planned: 0, succeeded: 0, failed: 0, cancelled: 0, declined: 0, airInsertions: 0, planeOps: 0, reinforcements: 0, staged: 0,
+    planned: 0, extended: 0, succeeded: 0, failed: 0, cancelled: 0, declined: 0, airInsertions: 0, planeOps: 0, reinforcements: 0, staged: 0,
     vehiclesCommitted: 0, vehiclesNotNeeded: 0, retargeted: 0, byPurpose: [0, 0, 0],
     /** Major operations that formed up at their venue, and the total time it took. */
     formed: 0, formTime: 0,
@@ -562,7 +564,7 @@ export class TheaterCommander implements VehicleTasking {
     if (!op) return null;
     op.active = true; op.id = this.nextOpId++; op.type = type; op.flag = f; op.start = time; op.phaseTime = time;
     op.nsq = 0; op.nveh = 0; op.required = required; op.enemyAtStart = this.enemyEst[f];
-    op.lossMark = this.myLoss[f]; op.killMark = this.enemyLoss[f]; op.progressAt = time; op.bestV = this.progress(f); op.minDist = 1e9;
+    op.lossMark = this.myLoss[f]; op.killMark = this.enemyLoss[f]; op.progressAt = time; op.bestV = this.progress(f); op.minDist = 1e9; op.lossSeen = 0;
     op.prepUntil = 0; op.nextFireCall = 0; op.smoked = false; op.marchLimit = 0;
     op.heli = -1; op.airSquad = -1; op.airStart = -1; op.airDone = false; op.hasSbf = false; op.hq = -1;
     op.target = -1; op.targetSeen = time; op.readiness = 0; op.progressPct = 0; op.staged = 0;
@@ -593,6 +595,9 @@ export class TheaterCommander implements VehicleTasking {
     this.stats.planned++;
     const LS = (this.game as any).learning;
     if (LS) LS.opLaunched(this.team, op, opCategory(type));
+    // Radio panel: the order as HQ says it on the shared net (src/systems/radio-log.js).
+    const bus = (this.game as any).bus;
+    if (bus) bus.emit('radio:op', this.team, 0, type, f, 0);
     this.stats.byPurpose[op.purpose]++;
     this.note(`${PURPOSE_NAMES[op.purpose]} ${this.flagName(f)} — ${OP_KIND_NAMES[op.kind]}${op.joint >= 0 ? ' (JOINT)' : ''} by ${OP_NAMES[type]} (${MEDIUM_NAMES[op.medium]}, ${op.major ? 'major' : 'local'}): ${reason}` +
       (op.major ? `; staging at ${op.venueWhy}` : ''));
@@ -626,6 +631,8 @@ export class TheaterCommander implements VehicleTasking {
     // Micro-MLP: terminal outcome through the commander's epoch guard (a silent close is a replacement: no reward).
     const LS = (this.game as any).learning;
     if (LS) LS.opClosed(this.team, op, phase === OpPhase.FAILED ? OpResult.FAILED : phase === OpPhase.CANCELLED ? OpResult.CANCELLED : why ? OpResult.SUCCEEDED : OpResult.REPLACED);
+    const bus = (this.game as any).bus;
+    if (bus && why) bus.emit('radio:op', this.team, 1, op.type, op.flag, phase === OpPhase.FAILED ? 1 : phase === OpPhase.CANCELLED ? 2 : 0);
     if (phase === OpPhase.FAILED) this.stats.failed++;
     else if (phase === OpPhase.CANCELLED) this.stats.cancelled++;
     else if (why) this.stats.succeeded++;
@@ -635,6 +642,8 @@ export class TheaterCommander implements VehicleTasking {
   private addSquad(op: Operation, q: SquadBlackboard, task: number): boolean {
     if (op.nsq >= MAX_OP_SQUADS) return false;
     op.squads[op.nsq] = q.id; op.task[op.nsq] = task; op.nsq++;
+    const bus = (this.game as any).bus;
+    if (bus) bus.emit('radio:task', this.team, q, op.type, op.flag, task);
     q.opId = op.id; q.garrison = -1; q.axisDone = task === Task.SUPPORT || task === Task.AIR;
     q.noLiftUntil = this.noLift[op.flag];
     return true;
@@ -723,10 +732,20 @@ export class TheaterCommander implements VehicleTasking {
     const flags = this.game.capture.flags;
     for (const op of this.ops) {
       if (!op.active) continue;
+      // Conditions, not a clock: the "deadline" is only when the operation is next asked whether it is still
+      // getting anywhere. Ground gained, squads closing in, forming up or the enemy losing men at the objective
+      // keep it going another minute; an operation that has stalled for 75 s ends.
       if (time > op.deadline) {
-        if (op.purpose === Purpose.CAPTURE) this.close(op, OpPhase.FAILED, this.learn(op, time, `ran out of time after ${(time - op.start).toFixed(0)} s`));
-        else this.close(op, OpPhase.DONE, `ran out of time after ${(time - op.start).toFixed(0)} s`);
-        continue;
+        const lost = this.enemyLoss[op.flag] - op.killMark;
+        if (lost > op.lossSeen) { op.lossSeen = lost; op.progressAt = time; }
+        const stalled = time - op.progressAt;
+        if (stalled < 75) { op.deadline = time + 60; this.stats.extended++; }
+        else {
+          const why = `stalled: no progress for ${stalled.toFixed(0)} s (${(time - op.start).toFixed(0)} s in)`;
+          if (op.purpose === Purpose.CAPTURE) this.close(op, OpPhase.FAILED, this.learn(op, time, why));
+          else this.close(op, OpPhase.DONE, why);
+          continue;
+        }
       }
       if (op.type === OpType.STRIKE || op.type === OpType.HUNT) { this.updateWeaken(op, time); continue; }
       if (op.type === OpType.PRESSURE) { op.std = StdPhase.EXECUTING; this.updatePressure(op, time); continue; }
@@ -750,7 +769,9 @@ export class TheaterCommander implements VehicleTasking {
           const atVenue = op.venue >= 0;
           const gx = atVenue ? op.venueX : op.stageX, gz = atVenue ? op.venueZ : op.stageZ;
           const present = this.presentAt(op, gx, gz, atVenue ? 70 : 45);
-          op.readiness = Math.min(1, present / Math.max(1, op.required));
+          const ready = Math.min(1, present / Math.max(1, op.required));
+          if (ready > op.readiness + 0.05) op.progressAt = time; // forming up is progress
+          op.readiness = ready;
           op.progressPct = 0.2 * op.readiness;
           op.std = StdPhase.ASSEMBLING;
           op.pct[StdPhase.PLANNING] = Math.min(1, strength / Math.max(1, op.required * 0.8));

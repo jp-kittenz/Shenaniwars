@@ -1,15 +1,15 @@
 /**
  * Upper-floor navigation: a small extension of the 2D infantry grid (not a replacement).
  *
- * The infantry grid knows only the ground floor. For every building with an upper level (a second storey, or the
- * flat roof of a one-storey building) this module keeps a fine local grid of that level, built from the
- * building's actual parts in its current damage state: where a floor (or roof) slab carries a soldier, minus
- * walls, parapets, the stairwell hole and the foot of the next flight up. The only connection between the ground
- * and that level is the first flight of stairs (a ramp), so a route is:
+ * The infantry grid knows only the ground floor. For every building with upper levels (every storey above the
+ * ground, and a flat roof) this module keeps a stack of fine local grids, one per level, built from the building's
+ * actual parts in its current damage state: where a floor (or roof) slab carries a soldier, minus walls, parapets,
+ * the stairwell hole and the foot of the next flight up. Levels are joined only by their flights of stairs (ramps
+ * that alternate sides storey by storey), so a route to level k is:
  *
- *   ground grid → approach point beside the foot of the stairs → foot → up the ramp → top → local grid → post
+ *   ground grid → approach beside flight 0 → up → level 1 grid → approach beside flight 1 → up → … → level k → post
  *
- * and the reverse on the way out. Soldiers walk every metre of it with ordinary movement and physics (no
+ * and the reverse on the way down — from any level, including a roof a helicopter put a team on. Soldiers walk every metre of it with ordinary movement and physics (no
  * teleporting, no passing through slabs); the agent only steers along the waypoints. The level grid is rebuilt
  * lazily when the building's damage state changes, so a level whose stairs or floor are gone (ruined) is simply
  * not usable any more, and rubble or new holes reshape the routes. A route that makes no progress for 4 s is
@@ -26,6 +26,8 @@ const CLEAR = 0.35;
 
 interface Level {
   bi: number;
+  /** Storey index of the level (1 = first floor above the ground; the top one may be a flat roof). */
+  k: number;
   /** The stairs cannot be reached from outside on the ground grid (never usable). */
   cut: boolean;
   /** Damage state the grid was built for (-1: never). */
@@ -35,9 +37,10 @@ interface Level {
   y: number;
   gx0: number; gz0: number; nx: number; nz: number;
   free: Uint8Array;
-  /** Stairs (flight 0), local: x of the ramp centre line, foot and top z, approach point on the ground. */
+  /** Stairs arriving from the level below (flight k − 1), local: x of the ramp centre line, foot and top z, and the
+   *  approach point beside its foot on the level below (the ground for level 1). */
   xm: number; zf: number; zt: number; ax: number; az: number;
-  /** Last point on the ground beside the foot of the stairs (walked to directly from the approach point). */
+  /** Last point beside the foot of the stairs on the level below (walked to directly from the approach point). */
   bx: number; bz: number;
   /** Fighting posts on the level (local position and outward normal), computed for the intact building. */
   posts: { x: number; z: number; ox: number; oz: number }[];
@@ -49,6 +52,10 @@ export interface FloorAgent {
   goalX: number; goalZ: number; hasGoal: boolean;
   /** Building whose upper level the current goal is on (-1: ground). Set by the tactical layer. */
   upB: number;
+  /** Which level of upB (1 = first floor; default 1). */
+  upK?: number;
+  /** Target level of the current route (0: down to the ground). */
+  flK?: number;
   flMode: number; flB: number; flPts: Float32Array; flN: number; flI: number;
   flT: number; flBest: number; flFail: number; flGX: number; flGZ: number;
   flBadB: number; flBadUntil: number;
@@ -61,14 +68,23 @@ const PATH = new Float32Array(256);
 export class FloorRoutes {
   private readonly game: GameLike;
   readonly buildings: any[];
+  /** First upper level of each building (null: none) — the stack's level 1. */
   readonly levels: (Level | null)[];
+  /** Every upper level of each building, level 1 first (null: none). */
+  readonly stack: (Level[] | null)[];
   private _roofs: { bi: number; x: number; z: number; y: number }[] | null = null;
-  readonly stats = { routesUp: 0, routesDown: 0, routesFloor: 0, arrived: 0, aborted: 0, stuckUp: 0, rebuilt: 0, levels: 0, posts: 0, invalidated: 0, noApproach: 0 };
+  readonly stats = { routesUp: 0, routesDown: 0, routesFloor: 0, arrived: 0, aborted: 0, stuckUp: 0, rebuilt: 0, levels: 0, posts: 0, invalidated: 0, noApproach: 0, highLevels: 0, routesMulti: 0, roofDescents: 0 };
 
   constructor(game: GameLike, buildings: any[]) {
     this.game = game;
     this.buildings = buildings;
-    this.levels = buildings.map((b, bi) => this.makeLevel(b, bi));
+    this.stack = buildings.map((b, bi) => {
+      if (!this.hasLevel(b)) return null;
+      const K = b.roof === 'flat' ? b.floors : b.floors - 1, out: Level[] = [];
+      for (let k = 1; k <= K; k++) { const L = this.makeLevel(b, bi, k); if (!L) break; out.push(L); }
+      return out.length ? out : null;
+    });
+    this.levels = this.stack.map((S) => (S ? S[0] : null));
     // The stairs' approach point must be reachable on the ground grid from outside the building (quayside
     // buildings over water, for instance, are not): otherwise the level is left out.
     const nav = (game as any).nav, P = new Float32Array(512);
@@ -89,8 +105,22 @@ export class FloorRoutes {
       }
       if (!ok) { L.usable = false; L.cut = true; this.stats.noApproach++; }
     }
-    for (const L of this.levels) if (L && L.usable) { this.stats.levels++; this.stats.posts += L.posts.length; }
+    // Higher levels: each needs the one below usable and, on it, a way from the top of the flight arriving there to
+    // the approach of the next flight up.
+    for (const S of this.stack) {
+      if (!S) continue;
+      for (let i = 1; i < S.length; i++) {
+        const lo = S[i - 1], L = S[i];
+        if (!lo.usable || lo.cut) { L.usable = false; L.cut = true; continue; }
+        const from = this.cellAt(lo, lo.xm, lo.zt), to = this.nearestFree(lo, L.ax, L.az, 1.2);
+        if (to < 0 || !this.flood(lo, from)[to]) { L.usable = false; L.cut = true; this.stats.noApproach++; }
+      }
+    }
+    for (const S of this.stack) if (S) for (const L of S) if (L.usable) { this.stats.levels++; this.stats.posts += L.posts.length; if (L.k >= 2) this.stats.highLevels++; }
   }
+
+  /** Number of levels above the ground (0: none). */
+  top(bi: number): number { const S = bi >= 0 ? this.stack[bi] : null; return S ? S.length : 0; }
 
   /** Building has an upper level reachable by stairs (by its layout; see usable() for its current state). */
   private hasLevel(b: any): boolean {
@@ -98,15 +128,15 @@ export class FloorRoutes {
     return b.floors >= 2 || (b.floors === 1 && b.roof === 'flat');
   }
 
-  private makeLevel(b: any, bi: number): Level | null {
-    if (!this.hasLevel(b)) return null;
-    const run = Math.min(b.d - 2 * T - 1.6, b.fh * 1.75);
-    const x0 = -b.w / 2 + T, x1 = x0 + 1.3, z0 = -b.d / 2 + T + 0.6, z1 = z0 + run;
+  private makeLevel(b: any, bi: number, k: number): Level | null {
+    // Flight k − 1 arrives on level k; flights alternate sides (buildings.js stairwell()).
+    const run = Math.min(b.d - 2 * T - 1.6, b.fh * 1.75), left = (k - 1) % 2 === 0;
+    const x0 = left ? -b.w / 2 + T : b.w / 2 - T - 1.3, x1 = x0 + 1.3, z0 = -b.d / 2 + T + 0.6, z1 = z0 + run;
     const nx = Math.ceil((b.w - 2 * T) / CELL), nz = Math.ceil((b.d - 2 * T) / CELL);
     if (nx * nz > QUEUE.length) return null;
     const L: Level = {
-      bi, cut: false, state: -1, usable: false, y: b.fh, gx0: -b.w / 2 + T, gz0: -b.d / 2 + T, nx, nz, free: new Uint8Array(nx * nz),
-      xm: (x0 + x1) / 2, zf: z0 + 0.3, zt: z1 + 0.7, ax: x1 + 0.8, az: Math.min(z0 + 2.5, (z0 + z1) / 2), bx: x1 + 0.7, bz: z0 + 0.35, posts: [],
+      bi, k, cut: false, state: -1, usable: false, y: k * b.fh, gx0: -b.w / 2 + T, gz0: -b.d / 2 + T, nx, nz, free: new Uint8Array(nx * nz),
+      xm: (x0 + x1) / 2, zf: z0 + 0.3, zt: z1 + 0.7, ax: left ? x1 + 0.8 : x0 - 0.8, az: Math.min(z0 + 2.5, (z0 + z1) / 2), bx: left ? x1 + 0.7 : x0 - 0.7, bz: z0 + 0.35, posts: [],
     };
     this.rebuild(L);
     if (!L.usable) return L;
@@ -123,9 +153,9 @@ export class FloorRoutes {
       L.posts.push({ x: cx, z: cz, ox, oz });
     };
     const inset = 0.95;
-    if (b.floors >= 2) {
+    if (k < b.floors) {
       for (const op of b.openings) {
-        if (op.kind !== 'window' || op.floor !== 1) continue;
+        if (op.kind !== 'window' || op.floor !== k) continue;
         if (op.side === 0) add(op.u, b.d / 2 - inset, 0, 1);
         else if (op.side === 1) add(op.u, -b.d / 2 + inset, 0, -1);
         else if (op.side === 2) add(b.w / 2 - inset, op.u, 1, 0);
@@ -155,7 +185,8 @@ export class FloorRoutes {
       if ((p.k === K.FLOOR || p.k === K.ROOF) && !p.rx && !p.rz && Math.abs(p.y + p.hy - y) < 0.3) slabs.push(p);
       else if ((p.k === K.WALL || p.k === K.PILLAR) && !p.rx && !p.rz && p.y + p.hy > y + 0.45 && p.y - p.hy < y + 1.7) walls.push(p);
       else if (p.k === K.RAMP && p.rx) {
-        if (p.y < y) flight0 = flight0 || Math.abs(p.x - L.xm) < 0.3; else ramps.push(p);
+        // The flight arriving here (centred half a storey below) and the next flight up (above the slab).
+        if (Math.abs(p.y - (y - b.fh / 2)) < 0.4) flight0 = flight0 || Math.abs(p.x - L.xm) < 0.3; else if (p.y > y) ramps.push(p);
       }
     }
     if (!flight0 || !slabs.length) return;
@@ -182,8 +213,8 @@ export class FloorRoutes {
   }
 
   /** Level of building bi, rebuilt if its damage state changed; null when it has none or it is unusable. */
-  level(bi: number): Level | null {
-    const L = bi >= 0 ? this.levels[bi] : null;
+  level(bi: number, k = 1): Level | null {
+    const S = bi >= 0 ? this.stack[bi] : null, L = S && k >= 1 && k <= S.length ? S[k - 1] : null;
     if (!L) return null;
     if (L.state !== this.buildings[bi].state) {
       const was = L.usable;
@@ -194,20 +225,36 @@ export class FloorRoutes {
   }
 
   /** Whether building bi's upper level can be used now (by this agent, if given). */
-  ok(bi: number, a?: FloorAgent): boolean {
+  ok(bi: number, a?: FloorAgent, k = 1): boolean {
     if (a && a.flBadB === bi && this.game.time < a.flBadUntil) return false;
-    return this.level(bi) !== null;
+    // Every level on the way up must be usable now.
+    for (let j = 1; j <= k; j++) if (this.level(bi, j) === null) return false;
+    return true;
   }
 
-  /** World height of building bi's upper level. */
-  levelY(bi: number): number { const b = this.buildings[bi]; return (b.y || 0) + (this.levels[bi] ? this.levels[bi]!.y : b.fh); }
+  /** World height of building bi's level k (default the first upper level). */
+  levelY(bi: number, k = 1): number { const b = this.buildings[bi], S = this.stack[bi]; return (b.y || 0) + (S && S[k - 1] ? S[k - 1].y : k * b.fh); }
 
-  /** Is the soldier on building bi's upper level (above the stairs' midpoint, within the footprint)? */
-  isUp(bi: number, s: SoldierLike): boolean {
-    const b = this.buildings[bi], L = this.levels[bi];
-    if (!b || !L || s.pos.y - (b.y || 0) < L.y * 0.6) return false;
+  /** Level the soldier is on in building bi (0: the ground or outside its footprint; mid-flight counts as above from 60 % up). */
+  currentLevel(bi: number, s: SoldierLike): number {
+    const b = this.buildings[bi], S = bi >= 0 ? this.stack[bi] : null;
+    if (!b || !S) return 0;
     this.local(b, s.pos.x, s.pos.z, LO);
-    return Math.abs(LO[0]) < b.w / 2 && Math.abs(LO[1]) < b.d / 2;
+    if (Math.abs(LO[0]) >= b.w / 2 || Math.abs(LO[1]) >= b.d / 2) return 0;
+    const h = s.pos.y - (b.y || 0);
+    let k = 0;
+    for (const L of S) if (h >= L.y - 0.4 * b.fh) k = L.k;
+    return k;
+  }
+
+  /** Is the soldier on one of building bi's upper levels (above the stairs' midpoint, within the footprint)? */
+  isUp(bi: number, s: SoldierLike): boolean { return this.currentLevel(bi, s) >= 1; }
+
+  /** A soldier with no route who stands high inside a building (dropped on its roof, say): which building. */
+  private detectUp(a: FloorAgent): void {
+    const s = a.s, g: any = this.game;
+    if (!g.structures || !g.map || s.pos.y - g.map.terrain.height(s.pos.x, s.pos.z) < 2) return;
+    for (const id of g.structures.near(s.pos.x, s.pos.z)) if (this.stack[id] && this.currentLevel(id, s) >= 1) { a.flB = id; return; }
   }
 
   private local(b: any, x: number, z: number, out: Float32Array): void {
@@ -305,35 +352,42 @@ export class FloorRoutes {
    */
   steer(a: FloorAgent, out: Float32Array): number {
     const s = a.s, time = this.game.time;
-    const want = a.upB >= 0 && this.ok(a.upB, a) ? a.upB : -1;
-    const up = a.flB >= 0 && this.isUp(a.flB, s);
+    if (a.flB < 0 && a.flMode === 0) this.detectUp(a);
+    const tk = Math.max(1, Math.min(a.upK && a.upK > 0 ? a.upK : 1, this.top(a.upB)));
+    const want = a.upB >= 0 && this.ok(a.upB, a, tk) ? a.upB : -1;
+    const by = a.flB >= 0 ? (this.buildings[a.flB].y || 0) : 0;
+    const high = a.flB >= 0 && (this.isUp(a.flB, s) || s.pos.y - by > 0.5);
     const routing = a.flMode === 2 || a.flMode === 3;
-    if (!up && !routing) a.flB = -1;
-    if (a.flMode === 2 && (want !== a.flB || (a.goalX - a.flGX) ** 2 + (a.goalZ - a.flGZ) ** 2 > 0.8 * 0.8)) {
-      // The goal changed under way: stay on the level and re-plan if still up there / wanted there.
-      if (want !== a.flB && !up) {
-        // Still on the stairs or at their foot, going up for nothing: come back down the way it came.
-        if (a.flB >= 0 && s.pos.y - (this.buildings[a.flB].y || 0) > 0.5) return this.startDown(a, out, time);
-        a.flMode = 0; a.flB = -1;
-      } else a.flMode = 0;
+    if (!high && !routing) a.flB = -1;
+    if (routing) {
+      const target = want >= 0 && want === a.flB ? tk : 0;
+      const moved = (a.goalX - a.flGX) ** 2 + (a.goalZ - a.flGZ) ** 2 > 0.8 * 0.8;
+      // Re-plan when the goal changed under way (another level, another post, or not up here any more).
+      const changed = a.flMode === 2 ? want !== a.flB || moved || (a.flK ?? 1) !== target : want >= 0 && want === a.flB;
+      if (!changed) return this.follow(a, out, time);
+      a.flMode = 0;
+      if (!high) a.flB = -1;
     }
-    if (a.flMode === 3 && want >= 0 && want === a.flB && up) a.flMode = 0;
-    if (a.flMode === 2 || a.flMode === 3) return this.follow(a, out, time);
-    if (up) {
-      const b = this.buildings[a.flB], L = this.level(a.flB);
-      this.local(b, a.goalX, a.goalZ, LO);
-      const inside = Math.abs(LO[0]) < b.w / 2 - T && Math.abs(LO[1]) < b.d / 2 - T;
-      if (L && (want === a.flB || (want < 0 && inside))) {
-        // Moving about on the level.
-        this.local(b, s.pos.x, s.pos.z, LS);
-        const k = this.levelPath(L, LS[0], LS[1], LO[0], LO[1], 0);
-        if (k > 0) { this.setRoute(a, b, k, 2, time); this.stats.routesFloor++; return this.follow(a, out, time); }
+    if (a.flB >= 0 && high) {
+      // In this building above the ground: route from the level he is on to the wanted level, or down and out.
+      const bi = a.flB, b = this.buildings[bi], cur = Math.max(1, this.currentLevel(bi, s));
+      let toK = 0;
+      if (want === bi) toK = tk;
+      else if (want < 0) {
+        this.local(b, a.goalX, a.goalZ, LO);
+        if (Math.abs(LO[0]) < b.w / 2 - T && Math.abs(LO[1]) < b.d / 2 - T) toK = cur; // a goal inside, on this level
       }
-      return this.startDown(a, out, time);
+      const k = this.plan(a, bi, cur, toK);
+      if (k > 0) { this.setRoute(a, b, k, toK > 0 ? 2 : 3, time); a.flK = toK; if (toK > 0) this.stats.routesFloor++; else this.stats.routesDown++; return this.follow(a, out, time); }
+      if (toK > 0) { a.flBadB = bi; a.flBadUntil = time + 60; this.stats.aborted++; }
+      // No way to the wanted level from here: down and out (or, if even that fails, stay put).
+      const kd = toK > 0 ? this.plan(a, bi, cur, 0) : -1;
+      if (kd > 0) { this.setRoute(a, b, kd, 3, time); a.flK = 0; this.stats.routesDown++; return this.follow(a, out, time); }
+      a.flMode = 0; out[0] = s.pos.x; out[1] = s.pos.z; return 1;
     }
     if (want < 0) { a.flMode = 0; return 0; }
-    // On the ground, the goal is upstairs: to the foot of the stairs on the ground grid, then up.
-    const b = this.buildings[want], L = this.level(want)!;
+    // On the ground, the goal is upstairs: to the foot of the first flight on the ground grid, then up.
+    const b = this.buildings[want], L = this.level(want, 1)!;
     this.world(b, L.ax, L.az, out, 0);
     const dA = Math.hypot(out[0] - s.pos.x, out[1] - s.pos.z);
     if (dA > 0.8) {
@@ -343,30 +397,70 @@ export class FloorRoutes {
       else if (time - a.flT > 10) { a.flBadB = want; a.flBadUntil = time + 60; this.stats.aborted++; a.flMode = 0; return 0; }
       return 2;
     }
-    this.local(b, a.goalX, a.goalZ, LO);
-    let k = 0;
-    PATH[k++] = L.bx; PATH[k++] = L.bz; PATH[k++] = L.xm; PATH[k++] = L.zf; PATH[k++] = L.xm; PATH[k++] = L.zt;
-    k = this.levelPath(L, L.xm, L.zt, LO[0], LO[1], k);
-    if (k < 0) { a.flBadB = want; a.flBadUntil = time + 60; this.stats.aborted++; a.flMode = 0; return 0; }
     a.flB = want;
-    this.setRoute(a, b, k, 2, time);
+    const k = this.plan(a, want, 0, tk);
+    if (k < 0) { a.flBadB = want; a.flBadUntil = time + 60; this.stats.aborted++; a.flMode = 0; a.flB = -1; return 0; }
+    this.setRoute(a, b, k, 2, time); a.flK = tk;
     this.stats.routesUp++;
+    if (tk >= 2) this.stats.routesMulti++;
     return this.follow(a, out, time);
   }
 
-  /** Down the stairs from wherever the soldier is on the level (or on the stairs) to the approach point. */
-  private startDown(a: FloorAgent, out: Float32Array, time: number): number {
-    const b = this.buildings[a.flB], L = this.levels[a.flB]!, s = a.s;
-    let k = 0;
+  /**
+   * Route (local x, z pairs into PATH) through building bi from level `from` (0: standing at the ground approach
+   * of the first flight) to level `to` (0: out at the ground approach; else the agent's goal on that level), flight
+   * by flight. Returns the PATH length, or -1 when some level on the way has no way through.
+   */
+  private plan(a: FloorAgent, bi: number, from: number, to: number): number {
+    const b = this.buildings[bi], s = a.s;
+    let k = 0, lvl = from, first = true;
     this.local(b, s.pos.x, s.pos.z, LS);
-    const onStairs = Math.abs(LS[0] - L.xm) < 0.9 && LS[1] < L.zt - 0.3;
-    if (!onStairs) {
-      if (L.usable && L.state === b.state) k = this.levelPath(L, LS[0], LS[1], L.xm, L.zt, 0);
-      if (k < 0) k = 0;
-      PATH[k++] = L.xm; PATH[k++] = L.zt;
+    let cx = LS[0], cz = LS[1];
+    while (lvl < to) {
+      const up = this.level(bi, lvl + 1);
+      if (!up) return -1;
+      if (lvl === 0) { PATH[k++] = up.bx; PATH[k++] = up.bz; }
+      else {
+        const here = this.level(bi, lvl);
+        if (!here) return -1;
+        k = this.levelPath(here, cx, cz, up.ax, up.az, k);
+        if (k < 0) return -1;
+        PATH[k++] = up.bx; PATH[k++] = up.bz;
+      }
+      PATH[k++] = up.xm; PATH[k++] = up.zf; PATH[k++] = up.xm; PATH[k++] = up.zt;
+      cx = up.xm; cz = up.zt; lvl++; first = false;
+      if (k > PATH.length - 16) return -1;
     }
-    PATH[k++] = L.xm; PATH[k++] = L.zf; PATH[k++] = L.bx; PATH[k++] = L.bz; PATH[k++] = L.ax; PATH[k++] = L.az;
-    this.setRoute(a, b, k, 3, time);
+    while (lvl > to) {
+      const here = this.levels[bi] ? this.stack[bi]![lvl - 1] : null;
+      if (!here) return -1;
+      // Already on this level's arriving flight (the stairs down): straight down it.
+      const onStairs = first && Math.abs(cx - here.xm) < 0.9 && cz < here.zt - 0.3 && cz > here.zf - 0.5;
+      if (!onStairs) {
+        const kk = here.usable && here.state === b.state ? this.levelPath(here, cx, cz, here.xm, here.zt, k) : -1;
+        if (kk >= 0) k = kk;
+        PATH[k++] = here.xm; PATH[k++] = here.zt;
+      }
+      PATH[k++] = here.xm; PATH[k++] = here.zf; PATH[k++] = here.bx; PATH[k++] = here.bz; PATH[k++] = here.ax; PATH[k++] = here.az;
+      cx = here.ax; cz = here.az; lvl--; first = false;
+      if (k > PATH.length - 16) return -1;
+    }
+    if (from >= 2 && to < from) this.stats.roofDescents++;
+    if (to > 0) {
+      const L = this.level(bi, to);
+      if (!L) return -1;
+      this.local(b, a.goalX, a.goalZ, LO);
+      k = this.levelPath(L, cx, cz, LO[0], LO[1], k);
+    }
+    return k;
+  }
+
+  /** Down the stairs, flight by flight, from wherever the soldier is in building flB to the ground approach. */
+  private startDown(a: FloorAgent, out: Float32Array, time: number): number {
+    const bi = a.flB, b = this.buildings[bi];
+    const k = this.plan(a, bi, Math.max(1, this.currentLevel(bi, a.s)), 0);
+    if (k <= 0) { a.flMode = 0; out[0] = a.s.pos.x; out[1] = a.s.pos.z; return 1; }
+    this.setRoute(a, b, k, 3, time); a.flK = 0;
     this.stats.routesDown++;
     return this.follow(a, out, time);
   }
@@ -456,8 +550,8 @@ export class FloorRoutes {
   }
 
   /** Post of building bi's level k in world coordinates (x, z, outward normal x, z). */
-  postWorld(bi: number, k: number, out: Float32Array): void {
-    const b = this.buildings[bi], p = this.levels[bi]!.posts[k], c = Math.cos(b.rot), s = Math.sin(b.rot);
+  postWorld(bi: number, k: number, out: Float32Array, lvl = 1): void {
+    const b = this.buildings[bi], p = this.stack[bi]![lvl - 1].posts[k], c = Math.cos(b.rot), s = Math.sin(b.rot);
     out[0] = b.x + p.x * c + p.z * s; out[1] = b.z - p.x * s + p.z * c;
     out[2] = p.ox * c + p.oz * s; out[3] = -p.ox * s + p.oz * c;
   }

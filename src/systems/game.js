@@ -28,6 +28,7 @@ import { FACTIONS, loadoutFor, classFor, crewCounts, crewPlan, CLASS } from '../
 import { roleFor, roleWeapon, profileFor, profileSkin, callsign, Role, STRATEGIC_RESERVE_PER_SIDE } from '../ai/roles.ts';
 import { LogisticsSystem } from './logistics.js';
 import { FieldOps } from './field-ops.js';
+import { RadioLog } from './radio-log.js';
 import { LearningSystem } from './learning.js';
 import { LogisticOps } from './logistic-ops.js';
 import { VehicleSignals } from './vehicle-signals.js';
@@ -171,6 +172,8 @@ export class Game {
     this.logisticOps = new LogisticOps(this);
     /** Reward-modulated real-time Micro-MLP (soldier 14→8→6 nets, faction doctrine, commander 10→6→5 net). */
     this.learning = new LearningSystem(this);
+    /** Conversational radio log (calls, acknowledgements, outcomes) read by the HUD's radio panel. */
+    this.radioLog = new RadioLog(this);
     /** Milestone 4: brake / turn / hazard lamps on ground vehicles (one instanced draw). */
     this.vehicleSignals = new VehicleSignals(this);
     this.audio = new AudioSystem(this.bus);

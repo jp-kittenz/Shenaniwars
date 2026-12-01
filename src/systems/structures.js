@@ -41,6 +41,47 @@ export class StructureSystem {
 
   _c(v) { return clamp(Math.floor((v + this.half) / CELL), 0, this.n - 1); }
 
+  // ---------------------------------------------------------------- platforms (watchtowers)
+
+  /**
+   * A climbable platform (checkpoint watchtower): a square deck of half size `h` at height `y`, centred at (x, z)
+   * with local axes along yaw, and a ladder — a 2.6 m steep strip from the ground up to the middle of its back edge.
+   * Infantry stand on the deck and climb the ladder like a steep stair (player and bots alike).
+   */
+  addPlatform(x, z, yaw, h, y) {
+    const T = this.map.terrain, uzx = Math.sin(yaw), uzz = Math.cos(yaw), uxx = Math.cos(yaw), uxz = -Math.sin(yaw);
+    const fx = x - uzx * (h + 2.6), fz = z - uzz * (h + 2.6);
+    const p = { x, z, y, h, uxx, uxz, uzx, uzz, fx, fz, fy: T.height(fx, fz), topX: x - uzx * (h - 0.4), topZ: z - uzz * (h - 0.4) };
+    (this.platforms || (this.platforms = [])).push(p);
+    if (!this.phash) this.phash = new Map();
+    for (let cz = this._c(z - h - 3); cz <= this._c(z + h + 3); cz++) for (let cx = this._c(x - h - 3); cx <= this._c(x + h + 3); cx++) {
+      const k = cz * this.n + cx; if (!this.phash.has(k)) this.phash.set(k, []); this.phash.get(k).push(p);
+    }
+    return p;
+  }
+
+  /** Platform whose deck covers (x, z), or null. */
+  platformAt(x, z) {
+    const L = this.phash && this.phash.get(this._c(z) * this.n + this._c(x));
+    if (!L) return null;
+    for (const p of L) { const dx = x - p.x, dz = z - p.z; if (Math.abs(dx * p.uxx + dz * p.uxz) <= p.h && Math.abs(dx * p.uzx + dz * p.uzz) <= p.h) return p; }
+    return null;
+  }
+
+  _platformSurface(x, z, y) {
+    const L = this.phash && this.phash.get(this._c(z) * this.n + this._c(x));
+    if (!L) return -Infinity;
+    let best = -Infinity;
+    for (const p of L) {
+      const dx = x - p.x, dz = z - p.z, lx = dx * p.uxx + dz * p.uxz, lz = dx * p.uzx + dz * p.uzz;
+      let h = -Infinity;
+      if (Math.abs(lx) <= p.h && Math.abs(lz) <= p.h) h = p.y;
+      else if (Math.abs(lx) <= 0.5 && lz < -p.h && lz >= -p.h - 2.6) { const t = (lz + p.h + 2.6) / 2.6; h = p.fy + (p.y - p.fy) * t; }
+      if (h <= y + STEP_UP && h > best) best = h;
+    }
+    return best;
+  }
+
   near(x, z) { return this.hash[this._c(z) * this.n + this._c(x)]; }
 
   // ---------------------------------------------------------------- physics
@@ -98,7 +139,7 @@ export class StructureSystem {
    */
   surface(x, z, y) {
     const ids = this.near(x, z);
-    let best = -Infinity;
+    let best = this.phash ? this._platformSurface(x, z, y) : -Infinity;
     for (let i = 0; i < ids.length; i++) {
       const b = this.list[ids[i]];
       toLocal(b, x, z, _l);

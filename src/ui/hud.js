@@ -1,3 +1,4 @@
+import { RadioPanel } from './radio-panel.js';
 import { CAP_PHASE_NAMES } from '../systems/capture-rate.js';
 import { CONFIG } from '../core/config.js';
 import { clamp } from '../core/math.js';
@@ -47,6 +48,8 @@ export class Hud {
     this._opsPanel = document.createElement('div');
     this._opsPanel.className = 'ops-panel hidden';
     this.minimap.parentElement.appendChild(this._opsPanel);
+    /** Radio panel: five toggles (minimise, infantry, ground vehicles, air, shared) over the side's radio calls. */
+    this.radio = new RadioPanel(game, this.minimap.parentElement);
     // The touch-control layer sits above the HUD: catch taps inside the minimap's rectangle first.
     window.addEventListener('pointerdown', (e) => {
       if (this.game.mode !== 'playing') return;
@@ -122,25 +125,6 @@ export class Hud {
       ctx.restore();
     }
     return c;
-  }
-
-  /** Air net: the last radio calls of the player's side while the player flies (or with ?debug). */
-  _airNet() {
-    const g = this.game, atc = g.atc, p = g.player;
-    if (!atc) return;
-    // Milestone 4: no text chatter on screen — the visual radio UI is quarantined to MM1 (?debug only). The nets
-    // carry typed packets (src/ai/nets.ts) heard as squelch.
-    const show = this.debug;
-    if (!this._airEl) {
-      const d = document.createElement('div');
-      d.id = 'airnet';
-      d.style.cssText = 'position:absolute;left:12px;bottom:120px;max-width:46vw;font:12px/1.35 system-ui,sans-serif;color:#cfe8ff;text-shadow:0 1px 2px #000;pointer-events:none;white-space:pre-wrap;opacity:.92';
-      document.body.appendChild(d);
-      this._airEl = d;
-    }
-    if (!show) { this._airEl.textContent = ''; return; }
-    const lines = atc.recent(p ? p.team : 0, 5).filter((m) => g.time - m.t < 40).map((m) => `${m.from}: ${m.text}`);
-    this._airEl.textContent = lines.length ? 'AIR NET\n' + lines.join('\n') : '';
   }
 
   notice(text, color) {
@@ -232,7 +216,8 @@ export class Hud {
         this._set(`tb${t}`, e.tb[t], 'scale', (cap.tickets[t] / CONFIG.match.tickets).toFixed(2));
       }
       let here = null;
-      this._airNet();
+      this.radio.el.classList.toggle('covered', !this._opsPanel.classList.contains('hidden'));
+      this.radio.update();
       this._endgame(g, cap, s);
       cap.flags.forEach((f, i) => {
         if (!this._flagEls[i]) return;

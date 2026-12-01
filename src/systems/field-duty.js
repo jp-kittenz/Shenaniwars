@@ -23,6 +23,8 @@ export class DutyBoard {
     this.kind = new Int8Array(cap).fill(-1);
     this.x = new Float32Array(cap); this.z = new Float32Array(cap);
     this.b = new Int16Array(cap).fill(-1);
+    /** Level of building b the duty is on (1 = first floor). */
+    this.k = new Int8Array(cap).fill(1);
     this.stance = new Uint8Array(cap); this.fire = new Uint8Array(cap); this.sprint = new Uint8Array(cap);
     this.r = new Float32Array(cap).fill(2.5);
     this.look = new Float32Array(cap).fill(NaN);
@@ -39,7 +41,7 @@ export class DutyBoard {
    * Re-offering the same duty only refreshes it (the work done so far is kept).
    */
   offer(o, kind, x, z, util, until, why, need, benefit, outcome, resources, ref = -1) {
-    if (this.kind[o] !== kind || this.ref[o] !== ref) { this.work[o] = 0; this.stats.offered[kind]++; this.b[o] = -1; this.look[o] = NaN; this.r[o] = 2.5; this.stance[o] = 1; this.fire[o] = 1; this.sprint[o] = 0; }
+    if (this.kind[o] !== kind || this.ref[o] !== ref) { this.work[o] = 0; this.stats.offered[kind]++; this.b[o] = -1; this.k[o] = 1; this.look[o] = NaN; this.r[o] = 2.5; this.stance[o] = 1; this.fire[o] = 1; this.sprint[o] = 0; }
     this.kind[o] = kind; this.x[o] = x; this.z[o] = z; this.util[o] = util; this.until[o] = until; this.ref[o] = ref;
     const k = o * 5; this.ans[k] = +why; this.ans[k + 1] = +need; this.ans[k + 2] = +benefit; this.ans[k + 3] = +outcome; this.ans[k + 4] = +resources;
   }
@@ -60,8 +62,18 @@ const P4 = new Float32Array(4);
 export class Overwatch {
   constructor(fo) {
     this.fo = fo;
-    this.stats = { evaluated: 0, posts: 0, ridges: 0, roofs: 0, moves: 0 };
+    this.stats = { evaluated: 0, posts: 0, ridges: 0, roofs: 0, towers: 0, moves: 0 };
     this._next = new Float32Array(fo.game.soldiers.length);
+  }
+
+  /** Another living soldier already holds (or is heading for) this watchtower deck. */
+  _towerTaken(p, s) {
+    const g = this.fo.game, D = this.fo.duty;
+    for (const m of g.soldiers) {
+      if (m === s || !m.alive || m.team !== s.team) continue;
+      if ((D.kind[m.id] === 0 && Math.abs(D.x[m.id] - p.x) < 1 && Math.abs(D.z[m.id] - p.z) < 1) || ((m.pos.x - p.x) ** 2 + (m.pos.z - p.z) ** 2 < 4 && m.pos.y > p.y - 1)) return true;
+    }
+    return false;
   }
 
   tick(time) {
@@ -98,38 +110,47 @@ export class Overwatch {
     this.area(s, P4);
     const ax = P4[0], az = P4[1], ay = T.height(ax, az);
     const fol = ai && ai.foliage;
-    let bestU = -1, bx = 0, bz = 0, bb = -1, by = 0;
-    const consider = (x, z, y, b, conceal) => {
+    let bestU = -1, bx = 0, bz = 0, bb = -1, by = 0, bk = 1;
+    const consider = (x, z, y, b, conceal, lvl = 1) => {
       this.stats.evaluated++;
       const dist = Math.hypot(x - ax, z - az), travel = Math.hypot(x - s.pos.x, z - s.pos.z);
       if (dist < 60 || dist > 800 || travel > 600) return;
       const exposure = Math.min(1, (ai && ai.board ? ai.board.strengthNear(s.team, x, z, 120, time, 30) : 0) / 6);
       const u = overwatchScore(y - ay, dist, conceal, exposure, travel);
-      if (u > bestU) { bestU = u; bx = x; bz = z; bb = b; by = y; }
+      if (u > bestU) { bestU = u; bx = x; bz = z; bb = b; by = y; bk = lvl; }
     };
     // Where he is now (staying costs nothing).
     consider(s.pos.x, s.pos.z, s.pos.y, -1, fol ? fol.at(s.pos.x, s.pos.z) : 0);
     // Upper-floor windows and roof parapets near the area.
     if (floors) {
       for (let bi = 0; bi < floors.levels.length; bi++) {
-        const L = floors.levels[bi];
-        if (!L || !L.usable || !L.posts.length) continue;
+        const S = floors.stack[bi];
+        if (!S || !S[0].usable) continue;
         const b = floors.buildings[bi];
         const d2 = (b.x - ax) ** 2 + (b.z - az) ** 2;
         if (d2 < 60 * 60 || d2 > 650 * 650) continue;
-        if (!floors.ok(bi, s.ai)) continue;
-        // The post facing the area best.
-        let bk = -1, bd = -2;
-        for (let k = 0; k < L.posts.length; k++) {
-          floors.postWorld(bi, k, P4);
-          const dx = ax - P4[0], dz = az - P4[1], d = Math.hypot(dx, dz) || 1;
-          const dot = (dx * P4[2] + dz * P4[3]) / d;
-          if (dot > bd) { bd = dot; bk = k; }
+        // Every storey and the roof: the higher the post, the better the view (overwatchScore weighs the height).
+        for (const L of S) {
+          if (!L.usable || !L.posts.length || !floors.ok(bi, s.ai, L.k)) continue;
+          // The post facing the area best.
+          let pk = -1, bd = -2;
+          for (let k = 0; k < L.posts.length; k++) {
+            floors.postWorld(bi, k, P4, L.k);
+            const dx = ax - P4[0], dz = az - P4[1], d = Math.hypot(dx, dz) || 1;
+            const dot = (dx * P4[2] + dz * P4[3]) / d;
+            if (dot > bd) { bd = dot; pk = k; }
+          }
+          if (pk < 0 || bd < 0.3) continue;
+          floors.postWorld(bi, pk, P4, L.k);
+          consider(P4[0], P4[1], floors.levelY(bi, L.k) + 1.5, bi, 0.75, L.k);
         }
-        if (bk < 0 || bd < 0.3) continue;
-        floors.postWorld(bi, bk, P4);
-        consider(P4[0], P4[1], floors.levelY(bi) + 1.5, bi, 0.75);
       }
+    }
+    // Checkpoint watchtowers of his side (climbed by the ladder; the deck stands ~5.6 m above the ground).
+    const CL = this.fo.cps ? this.fo.cps.list : null;
+    if (CL) for (const cp of CL) {
+      if (cp.dead || cp.team !== s.team || !cp.posts.length) continue;
+      for (const p of cp.posts) if (p.platform && !this._towerTaken(p, s)) consider(p.x, p.z, p.y + 1.5, -2, 0.45);
     }
     // Ridge samples: a ring around the area at 180–450 m, the highest ground wins on its own merits.
     for (let k = 0; k < 16; k++) {
@@ -143,13 +164,13 @@ export class Overwatch {
     if (bestU <= 0) return;
     const D = this.fo.duty, o = s.id;
     const moving = Math.hypot(bx - s.pos.x, bz - s.pos.z) > 6;
-    if (moving) { this.stats.moves++; if (bb >= 0) this.stats.roofs++; else this.stats.ridges++; }
+    if (moving) { this.stats.moves++; if (bb >= 0) this.stats.roofs++; else if (bb === -2) this.stats.towers = (this.stats.towers || 0) + 1; else this.stats.ridges++; }
     this.stats.posts++;
     // Q1 a squad area to watch · Q2 his squad is not in a close fight he should join · Q3 the post's value ·
     // Q4 height or distance actually gained · Q5 ammunition for the rifle.
     const q = s.squad, close = q && q.cTarget ? this.fo._closeContact(q, s, 60) : false;
     D.offer(o, 0, bx, bz, 0.4 + 0.35 * bestU, time + 30, 1, close ? 0.2 : 1, Math.min(1, 0.35 + bestU), by - ay > 4 || moving ? 1 : 0.6, s.rifle.ammo + s.rifle.reserve > 0 ? 1 : 0);
-    D.b[o] = bb; D.stance[o] = bb >= 0 ? 1 : 2; D.fire[o] = 1; D.r[o] = bb >= 0 ? 1.2 : 3;
+    D.b[o] = bb; D.k[o] = bb >= 0 ? bk : 1; D.stance[o] = bb >= 0 || bb === -2 ? 1 : 2; D.fire[o] = 1; D.r[o] = bb >= 0 || bb === -2 ? 1.0 : 3;
     D.look[o] = Math.atan2(ax - bx, az - bz);
   }
 }

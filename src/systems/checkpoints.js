@@ -16,7 +16,7 @@ function colored(g, hex) {
   if (g.attributes.uv) g.deleteAttribute('uv');
   return g.index ? g.toNonIndexed() : g;
 }
-const box = (w, h, d, x, y, z, hex, ry = 0) => colored(new THREE.BoxGeometry(w, h, d).rotateY(ry).translate(x, y, z), hex);
+const box = (w, h, d, x, y, z, hex, ry = 0, rx = 0) => colored(new THREE.BoxGeometry(w, h, d).rotateX(rx).rotateY(ry).translate(x, y, z), hex);
 const cyl = (r0, r1, h, x, y, z, hex, seg = 8) => colored(new THREE.CylinderGeometry(r0, r1, h, seg).translate(x, y, z), hex);
 const prism = (w, h, d, x, y, z, hex, ry = 0) => colored(new THREE.CylinderGeometry(0.01, h, w, 3, 1).rotateZ(Math.PI / 2).scale(1, 1, d / h).rotateY(ry).translate(x, y + h * 0.5, z), hex);
 
@@ -183,7 +183,13 @@ export class Checkpoints {
         case Asset.MILITARY_TENT: { const t = plinth(lx, lz, 2.6, 2, EARTH); parts.push(prism(5.2, 2.4, 4, lx, t, lz, OLIVE, ry)); break; }
         case Asset.VEHICLE_TENT: { const t = plinth(lx, lz, 3.5, 3, EARTH); parts.push(box(7, 3.2, 0.1, lx, t + 1.6, lz - 3, TAN, ry)); parts.push(prism(7, 3.4, 6, lx, t, lz, TAN, ry)); break; }
         case Asset.COMMAND_TENT: { const t = plinth(lx, lz, 2.4, 2.4, WOOD); parts.push(box(4.6, 2.2, 4.6, lx, t + 1.1, lz, OLIVE, ry)); parts.push(prism(4.8, 1.2, 4.8, lx, t + 2.2, lz, 0x4b5434, ry)); break; }
-        case Asset.WATCHTOWER: { const t = plinth(lx, lz, 1.4, 1.4, BAG); for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) parts.push(cyl(0.1, 0.12, 5.5, lx + dx, t + 2.75, lz + dz, WOOD, 5)); parts.push(box(2.8, 0.15, 2.8, lx, t + 5.5, lz, WOOD)); parts.push(box(2.8, 1, 0.1, lx, t + 6, lz + 1.4, BAG)); parts.push(prism(3.2, 0.9, 3.2, lx, t + 6.6, lz, DARK)); cp.posts.push({ x: wx(lx, lz), z: wz(lx, lz), y: y0 + t + 5.6 }); break; }
+        case Asset.WATCHTOWER: { const t = plinth(lx, lz, 1.4, 1.4, BAG); for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) parts.push(cyl(0.1, 0.12, 5.5, lx + dx, t + 2.75, lz + dz, WOOD, 5)); parts.push(box(2.8, 0.15, 2.8, lx, t + 5.5, lz, WOOD)); parts.push(box(2.8, 1, 0.1, lx, t + 6, lz + 1.4, BAG)); parts.push(prism(3.2, 0.9, 3.2, lx, t + 6.6, lz, DARK)); 
+          // Ladder up the back (local −z): two rails and rungs on a steep strip; the deck and ladder are walkable.
+          const L0 = lz - 1.4, L1 = lz - 4.0, gyL = ground(lx, L1), rise = t + 5.55 - gyL, run = L0 - L1, tilt = Math.atan2(run, rise);
+          for (const sx of [-0.35, 0.35]) parts.push(box(0.07, Math.hypot(rise, run), 0.07, lx + sx, gyL + rise / 2, (L0 + L1) / 2, WOOD, 0, tilt));
+          for (let k = 1; k < 10; k++) { const f = k / 10; parts.push(box(0.7, 0.05, 0.05, lx, gyL + rise * f, L1 + run * f, WOOD)); }
+          const pl = g.structures && g.structures.addPlatform ? g.structures.addPlatform(wx(lx, lz), wz(lx, lz), cp.yaw, 1.4, y0 + t + 5.58) : null;
+          cp.posts.push({ x: wx(lx, lz), z: wz(lx, lz), y: y0 + t + 5.6, platform: pl }); break; }
         case Asset.HELIPAD: { const t = plinth(lx, lz, 5, 5, EARTH); parts.push(cyl(5, 5, 0.06, lx, t + 0.03, lz, 0x6a6a64, 20)); parts.push(box(0.6, 0.02, 3.2, lx - 0.8, t + 0.08, lz, WHITE)); parts.push(box(0.6, 0.02, 3.2, lx + 0.8, t + 0.08, lz, WHITE)); parts.push(box(1.6, 0.02, 0.6, lx, t + 0.08, lz, WHITE)); cp.pad = { x: wx(lx, lz), z: wz(lx, lz) }; break; }
         case Asset.RADAR: { const t = plinth(lx, lz, 1, 1, EARTH); parts.push(box(1.4, 1, 1.4, lx, t + 0.5, lz, OLIVE)); parts.push(cyl(0.06, 0.06, 1.6, lx, t + 1.8, lz, STEEL, 5)); parts.push(box(1.8, 0.7, 0.08, lx, t + 2.7, lz, 0x6b7044, ry)); break; }
         case Asset.SUPPLY_ZONE: for (let k = 0; k < 4; k++) parts.push(box(1.1, 0.12, 1.1, lx + (k % 2) * 1.3, gy + 0.06, lz + (k >> 1) * 1.3, WOOD)); break;

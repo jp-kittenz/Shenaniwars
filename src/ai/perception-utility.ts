@@ -124,7 +124,7 @@ const CAND = new Int32Array(256);
 const IDS = new Int32Array(128);
 const SCORES = new Float32Array(ACTION_COUNT);
 /** Field duty scratch: [x, z, building (-1 ground), stance, may fire, sprint, arrive radius, look yaw]; Q1–Q5 answers. */
-const DUTY_POS = new Float32Array(8);
+const DUTY_POS = new Float32Array(9);
 const DUTY_ANS = new Float32Array(5);
 const RQ = new Float32Array(2);
 const C2 = new Float32Array(2);
@@ -1344,8 +1344,11 @@ export class PerceptionAndUtilityEngine {
         const k = FO ? FO.dutyOf(o, DUTY_POS) : -1;
         if (k >= 0) {
           const r = DUTY_POS[6] || 2.5;
-          if (!this.arrivedAt(s, DUTY_POS[0], DUTY_POS[1], r)) { this.go(a, DUTY_POS[0], DUTY_POS[1], DUTY_POS[5] > 0); if (DUTY_POS[2] >= 0) a.upB = DUTY_POS[2]; }
-          else { a.hasGoal = false; if (DUTY_POS[2] >= 0) a.upB = DUTY_POS[2]; FO.dutyWork(o, dtT); }
+          // A duty upstairs: arrived only on the right level of that building (floors.ts routes there).
+          const upB = DUTY_POS[2], upK = DUTY_POS[8] || 1, fl = (this.game as any).floors;
+          const level = upB < 0 || !fl || fl.currentLevel(upB, s) === upK;
+          if (!this.arrivedAt(s, DUTY_POS[0], DUTY_POS[1], r) || !level) { this.go(a, DUTY_POS[0], DUTY_POS[1], DUTY_POS[5] > 0); if (upB >= 0) { a.upB = upB; a.upK = upK; } }
+          else { a.hasGoal = false; if (upB >= 0) { a.upB = upB; a.upK = upK; } FO.dutyWork(o, dtT); }
           if (!Number.isNaN(DUTY_POS[7])) a.lookYaw = DUTY_POS[7];
           a.fireMode = DUTY_POS[4] > 0 && visible ? 1 : 0;
           stance = DUTY_POS[3] | 0;
@@ -1503,7 +1506,7 @@ export class PerceptionAndUtilityEngine {
   }
 
   private go(a: AgentLike, x: number, z: number, sprint: boolean): void {
-    a.goalX = x; a.goalZ = z; a.hasGoal = true; a.sprint = sprint; a.upB = -1;
+    a.goalX = x; a.goalZ = z; a.hasGoal = true; a.sprint = sprint; a.upB = -1; a.upK = 1;
   }
 
   private arrivedAt(s: SoldierLike, x: number, z: number, r: number): boolean {

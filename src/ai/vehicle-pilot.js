@@ -848,12 +848,17 @@ export function flyJet(a, v, dt) {
     // Taxi to the stand (parking spot or unloading point) at walking pace, nose wheel steering.
     const dx = a.taxiX - p.x, dz = a.taxiZ - p.z, d = Math.hypot(dx, dz);
     if (d < 9) { c.throttle = 0; c.brake = true; c.yaw = 0; a.landed = true; return; }
-    const err = angleDelta(v.yaw, Math.atan2(dx, dz));
+    // Strict taxi line: with a planned route the aircraft tracks a smooth centreline through all of its points
+    // (pure pursuit, short look-ahead) instead of cutting corners between them, and slows right down when it drifts.
+    const line = taxiLineFor(a, p);
+    let sx = a.taxiX, sz = a.taxiZ, xte = 0;
+    if (line) { xte = taxiPursuit(a, line, p, 5 + Math.abs(v.speed) * 0.8, _tl); sx = _tl[0]; sz = _tl[1]; }
+    const err = angleDelta(v.yaw, Math.atan2(sx - p.x, sz - p.z));
     c.yaw = clamp(err * 2.2, -1, 1);
     // Clear the runway briskly (a landed jet crawling along the strip sent the next one round again and again);
     // slow down for turns and once off the strip.
     const rwl = a.landRw, onRw = rwl && Math.abs((p.x - rwl.x0) * -rwl.dz + (p.z - rwl.z0) * rwl.dx) < 16;
-    const vmax = Math.abs(err) > 0.6 ? 2.5 : onRw && d > 40 ? 11 : 5;
+    const vmax = Math.abs(err) > 0.6 || xte > 3 ? 2.5 : onRw && d > 40 ? 11 : 5;
     c.throttle = Math.abs(v.speed) < 1 ? 0.4 : Math.abs(v.speed) < vmax ? (onRw ? 0.4 : 0.24) : 0;
     c.brake = Math.abs(v.speed) > vmax + 1.5;
     a.landed = false;
@@ -1203,4 +1208,53 @@ export function flyJet(a, v, dt) {
       c.throttle = landing ? c.throttle : speed < vt - 4 ? 1 : speed > vt + 4 ? 0.15 : 0.55;
     }
   }
+}
+
+// ------------------------------------------------------------------ taxi lines
+
+const _tl = new Float32Array(2);
+
+/**
+ * The taxi line for the current route (a.taxiVia: the ordered remaining points, the current target among them):
+ * a Catmull-Rom curve from where the aircraft stood when the route was planned through every point, sampled every
+ * ~3 m. Rebuilt only when the route's end changes; null when the current target is not on the route.
+ */
+function taxiLineFor(a, p) {
+  const via = a.taxiVia;
+  if (!via || !via.length) return null;
+  let on = false;
+  for (let i = 0; i < via.length; i++) if (via[i].x === a.taxiX && via[i].z === a.taxiZ) { on = true; break; }
+  if (!on) return null;
+  const end = via[via.length - 1], key = `${end.x.toFixed(1)},${end.z.toFixed(1)}`;
+  if (a._taxiKey !== key || !a._taxiLine) {
+    const pts = [{ x: p.x, z: p.z }];
+    for (const q of via) if (Math.hypot(q.x - pts[pts.length - 1].x, q.z - pts[pts.length - 1].z) > 2) pts.push(q);
+    const out = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+      const n = Math.max(1, Math.ceil(Math.hypot(p2.x - p1.x, p2.z - p1.z) / 3));
+      for (let k = 0; k < n; k++) {
+        const t = k / n, t2 = t * t, t3 = t2 * t;
+        out.push(0.5 * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+          0.5 * (2 * p1.z + (-p0.z + p2.z) * t + (2 * p0.z - 5 * p1.z + 4 * p2.z - p3.z) * t2 + (-p0.z + 3 * p1.z - 3 * p2.z + p3.z) * t3));
+      }
+    }
+    out.push(pts[pts.length - 1].x, pts[pts.length - 1].z);
+    a._taxiLine = Float32Array.from(out); a._taxiKey = key; a._taxiIdx = 0;
+  }
+  return a._taxiLine;
+}
+
+/** Pure pursuit on a taxi line: advances the progress index, writes the look-ahead point; returns cross-track error. */
+function taxiPursuit(a, L, p, look, out) {
+  const n = L.length / 2;
+  let i = a._taxiIdx | 0;
+  const d2 = (k) => (L[k * 2] - p.x) ** 2 + (L[k * 2 + 1] - p.z) ** 2;
+  for (let s = 0; s < 12 && i < n - 1 && d2(i + 1) <= d2(i); s++) i++;
+  a._taxiIdx = i;
+  const xte = Math.sqrt(d2(i));
+  let k = i, acc = 0;
+  while (k < n - 1 && acc < look) { acc += Math.hypot(L[k * 2 + 2] - L[k * 2], L[k * 2 + 3] - L[k * 2 + 1]); k++; }
+  out[0] = L[k * 2]; out[1] = L[k * 2 + 1];
+  return xte;
 }

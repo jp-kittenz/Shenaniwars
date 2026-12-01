@@ -148,6 +148,10 @@ export class VehicleManifest {
   logi = 0; logiLoc: any = null; logiT = 0; dropMsg = -1;
   /** Escort duty: the supply truck this vehicle escorts (-1 none), slot in its escort, and a truck's escorts. */
   escortOf = -1; escortSlot = 0; escorts: number[] = [];
+  /** Escort answered on the ground vehicle net (a convoy in trouble): held until this time even off a supply run. */
+  escortUntil = -1;
+  /** Level hover-supply: the supply truck this helicopter restocks from a 4–6 m hover beside it (-1 none). */
+  hoverTruck = -1;
   /** Milestone 4: MAYDAY declared (emergency landing site), helicopter convoy leader / escorted transport, hover-supply ticket, pre-flight prep done until. */
   noeT = -1; mayday = false; maydayX = 0; maydayZ = 0; convoyLead = -1; escortHeli = -1; hoverMsg: any = null; hoverMsgId = 0; prepUntil = 0; prepAsked = 0; refitAt = -1;
   /** Helicopter insertion: squad, method (Insert.*), drop zone, next jumper timer. */
@@ -241,12 +245,12 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   private readonly delib = new Deliberation(Domain.VEHICLE);
   readonly stats = {
     /** Milestone 4 air operations. */
-    cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
+    cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayFixedWing: 0, ejections: 0, csarBeacons: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, truckHoverSupply: 0, truckHoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
     reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
     trips: 0, delivered: 0, blockedDrops: 0, interrupted: 0, retasked: 0, partialHops: 0, boardFailed: 0, splitAvoided: 0, notches: 0, flybys: 0, flybyShock: 0, waveOffs: 0, fieldPickups: 0, declinedJobs: 0, forwardLandings: 0, shadowMoves: 0, planeAborts: 0, planeTaxiHome: 0, driveAboard: 0, winched: 0, urgentDismounts: 0, calmDismounts: 0, smokeOnLock: 0, fireRepositions: 0, lzMarks: 0, craters: 0, assaultVectors: 0, reboards: 0, planeLifts: 0, planeSupplyRuns: 0, planeAirdrops: 0, planeVehicleDrops: 0, planeCargoLoads: 0, planeLandings: 0, atAwareDrops: 0, holdStable: 0, hullDown: 0, angleFront: 0, smokeExtract: 0,
     /** Milestone 3 logistics: resupply runs taken / declined, OST runs, deliveries, escorts, CST crate drops. */
-    rearmRuns: 0, rearmDeclined: 0, ostRuns: 0, ostDeclined: 0, ostDeliveries: 0, escortsAssigned: 0, escortSquads: 0, crateDrops: 0, lures: 0, lureDeclined: 0,
+    rearmRuns: 0, rearmDeclined: 0, ostRuns: 0, ostDeclined: 0, ostDeliveries: 0, escortsAssigned: 0, armourEscorts: 0, escortSquads: 0, crateDrops: 0, lures: 0, lureDeclined: 0,
     /** Tank riders: trips, and why they got off. */
     /** Transport relationships: transitions by state, pickups by the squad's own transport, extractions. */
     rel: {} as Record<string, number>, ownPickups: 0, extractClaims: 0, extractDelivered: 0, fireAborts: 0, fireShifted: 0, fireTurns: 0, fireTurnFails: 0, taskChanges: {} as Record<string, number>, taskThrash: 0, gapToNextTask: 0, nextTasks: 0,
@@ -932,6 +936,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   update(dt: number): void {
     const time = this.game.time, list = this.game.vehicles.list;
     this.sweepTickets(time);
+    if (this.ejected.length) this.tickEjections(time);
     this.park.update(dt, (id) => this.manifests[id].mode === VMode.RETURN);
     // Who can answer which request on each side right now (crewed providers); requests nobody can answer are turned down.
     if ((this.capTimer -= dt) <= 0) {
@@ -1048,6 +1053,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     // the crew jumping out at height (they get out once it is down).
     if (a && v.def.kind === 'heli' && !man.mayday && man.mode !== VMode.MAYDAY && v.altitude > 4 && v.health < v.def.health * 0.25) this.declareMayday(v, man, time);
     if (a && man.mode === VMode.MAYDAY) { this.ctlMayday(v, man, a, time); return; }
+    // Fixed-wing MAYDAY: the call goes out on the air net and the tower takes it as an emergency (air-traffic.js);
+    // if it is lost, the crew ejects and a CSAR beacon goes up where they land (tickEjections).
+    if (a && v.isAircraft && v.def.kind !== 'heli' && !man.mayday && v.altitude > 4 && v.health < v.def.health * 0.25) this.declareFixedWingMayday(v, man, time);
     if (v.occupied && v.driver !== null && v.driver.ai !== null && this.shouldBail(v, man, time)) { this.bailCrew(v); return; }
     if (!a) return;
     if (man.archetype === A.TURRET) { this.ctlTurret(v, a, time); return; }
@@ -1642,10 +1650,12 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
 
   private bailCrew(v: VehicleLike): void {
     let n = 0;
+    const eject = v.isAircraft && v.def.kind !== 'heli' && v.altitude > 8;
     for (let i = 0; i < v.seats.length; i++) {
       const o = v.seats[i];
-      if (o && o.ai) { v.exit(o); (o as any).bailT = this.game.time; n++; }
+      if (o && o.ai) { v.exit(o); (o as any).bailT = this.game.time; n++; if (eject) this.ejected.push({ s: o, v: v.id, team: v.team }); }
     }
+    if (eject && n) this.stats.ejections++;
     if (n === 0) return;
     this.stats.bailouts++;
     v.controls.throttle = 0; v.controls.brake = true;
@@ -2578,6 +2588,34 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     return man.escorts.length;
   }
 
+  /**
+   * Ground vehicle net ESCORT_REQ: the nearest free armour (tank, heavy tank, IFV, APC, light tank) within 900 m —
+   * crewed, empty of passengers, not in an operation or on another escort — joins the convoy vehicle for two
+   * minutes. @returns its vehicle index, or -1 when no armour can go (an infantry squad answers instead)
+   */
+  answerEscort(team: number, convoy: number, time: number): number {
+    const list = this.game.vehicles.list, t = list[convoy], tm = this.manifests[convoy];
+    if (!t || !t.alive || !tm) return -1;
+    let best = -1, bd = 900 * 900;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i], em = this.manifests[i];
+      if (e === t || !e.alive || e.team !== team || !e.seats[0] || e.isAircraft || !em || em.escortOf >= 0 || em.servicing || em.rearming) continue;
+      const ar = em.archetype;
+      if (ar !== A.MBT && ar !== A.HT && ar !== A.IFV && ar !== A.APC && ar !== A.LT) continue;
+      if (this.passengersAboard(e, em) > 0 || em.mode === VMode.BOARDING || em.mode === VMode.TRANSIT || em.mode === VMode.DISMOUNT) continue;
+      const tk = this.tasking[e.team];
+      if (tk && tk.vehicleOpId(e.id) >= 0) continue;
+      const d = (e.pos.x - t.pos.x) ** 2 + (e.pos.z - t.pos.z) ** 2;
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) return -1;
+    const em = this.manifests[best];
+    em.escortOf = convoy; em.escortSlot = tm.escorts.length; em.escortUntil = time + 120; tm.escorts.push(best);
+    em.setMode(VMode.SUPPORT, time);
+    this.stats.escortsAssigned++; this.stats.armourEscorts++;
+    return best;
+  }
+
   private releaseEscorts(man: VehicleManifest, why: string): void {
     for (const i of man.escorts) { const em = this.manifests[i]; if (em) { em.escortOf = -1; em.setMode(VMode.PARKED, this.game.time); } }
     if (man.escorts.length) (this.game as any).logistics?.note(`OST escort released (${why})`);
@@ -2593,7 +2631,10 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   /** Escort: lead 30 m ahead of the truck (first slot) or trail 25 m behind it, matching its speed. */
   private ctlEscort(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): boolean {
     const t = this.game.vehicles.list[man.escortOf], tm = this.manifests[man.escortOf];
-    if (!t || !t.alive || !tm || tm.logi === 0 || tm.escorts.indexOf(v.id) < 0) { man.escortOf = -1; return false; }
+    if (!t || !t.alive || !tm || (tm.logi === 0 && man.escortUntil < time) || tm.escorts.indexOf(v.id) < 0) {
+      if (tm) { const k = tm.escorts.indexOf(v.id); if (k >= 0) tm.escorts.splice(k, 1); }
+      man.escortOf = -1; man.escortUntil = -1; return false;
+    }
     const ahead = man.escortSlot === 0 ? 30 : -25 - 12 * (man.escortSlot - 1);
     const s = Math.sin(t.yaw), c = Math.cos(t.yaw);
     this.drive(a, t.pos.x + s * ahead, t.pos.z + c * ahead);
@@ -3007,6 +3048,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
           man.msg = this.take(v, man, RadioType.EXTRACT_REQUEST, 1800, time);
           if (man.msg) { man.msgId = man.msg.id; man.dismountX = man.msg.x; man.dismountZ = man.msg.z; man.setMode(VMode.EGRESS, time); }
           else if (this.takeHoverSupply(v, man, time)) man.setMode(VMode.HOVER_SUPPLY, time);
+          else if (this.takeTruckSupply(v, man, time)) man.setMode(VMode.HOVER_SUPPLY, time);
         }
         // IDLE_STANDBY: parked with nothing to do for 25 s — rotors off on the pad (spinning up again takes time).
         const standby = man.mode === VMode.PARKED && man.insertSquad < 0 && time - man.idleSince > 25;
@@ -3239,6 +3281,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
               if (atc && !atc.mayDepart(v)) { man.waitUntil = Math.max(man.waitUntil, time + 60); return; }
               a.jetHold = false; a.landRw = this.homeRunway(v); a.landPhase = 'taxi';
               const wp = tq[0] as any, rw0 = a.landRw;
+              (a as any).taxiVia = tq; // the taxi line runs through every remaining point (vehicle-pilot.js)
               a.taxiX = wp.x; a.taxiZ = wp.z;
               // The last point: it lines itself up on the spot facing down the runway (pivot, creep, stop).
               (a as any).lineUp = wp.lineUp && rw0 ? { x: wp.x, z: wp.z, yaw: rw0.yaw } : null;
@@ -3591,6 +3634,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         q.push(at(t, 0));
         if (home && Math.abs(lat) > TAXIWAY_LAT + 6) { q.push(at(t, sg * TAXIWAY_LAT), at(t, sg * (TAXIWAY_LAT + 13))); }
         q.push({ x: man.tx, z: man.tz });
+        (a as any).taxiVia = q.slice();
         const first = q.shift()!;
         a.taxiX = first.x; a.taxiZ = first.z; man.runIn = true;
       }
@@ -3776,8 +3820,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
    */
   private declareMayday(v: VehicleLike, man: VehicleManifest, time: number): void {
     man.mayday = true; this.stats.mayday++;
-    const T = this.game.map.terrain, base = (this.game.map as any).bases ? (this.game.map as any).bases[v.team] : null;
-    const home = base ? this.game.capture.flags[base.flag] : null;
+    const T = this.game.map.terrain;
+    const home = (this.game.capture.flags as any[]).find((f) => f.base && f.owner === v.team) || null;
     let bx = v.pos.x, bz = v.pos.z, bs = -1e9;
     for (let k = 0; k < 24; k++) {
       const a = k * Math.PI / 12, r = 120 + (k % 3) * 120, x = v.pos.x + Math.sin(a) * r, z = v.pos.z + Math.cos(a) * r;
@@ -3795,6 +3839,32 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     const net = (this.game as any).ai && (this.game as any).ai.airNet;
     if (net) net.send(net.T.MAYDAY, v.team, v.driver ? v.driver.id : -1, v.id, bx, bz, 4, time);
     man.setMode(VMode.MAYDAY, time);
+  }
+
+  /** Crews that ejected from fixed-wing aircraft, until they are on the ground (CSAR beacon at the landing point). */
+  private readonly ejected: { s: any; v: number; team: number }[] = [];
+
+  private declareFixedWingMayday(v: VehicleLike, man: VehicleManifest, time: number): void {
+    man.mayday = true; this.stats.mayday++; this.stats.maydayFixedWing++;
+    if (man.msg && this.radio.holds(man.msg, v.id, man.msgId)) this.radio.release(man.msg, 'MAYDAY');
+    man.msg = null;
+    const net = (this.game as any).ai && (this.game as any).ai.airNet;
+    if (net) net.send(net.T.MAYDAY, v.team, v.driver ? v.driver.id : -1, v.id, v.pos.x, v.pos.z, 4, time);
+  }
+
+  private tickEjections(time: number): void {
+    const list = this.game.vehicles.list, net = (this.game as any).ai && (this.game as any).ai.airNet;
+    for (let k = this.ejected.length - 1; k >= 0; k--) {
+      const e = this.ejected[k], s = e.s;
+      if (!s.alive || s.vehicle) { this.ejected.splice(k, 1); continue; }
+      if (!s.grounded || s.parachute) continue;
+      this.ejected.splice(k, 1);
+      const v = list[e.v] as any;
+      if (v && !(v.csar && time - v.csar.t < 240)) v.csar = { x: s.pos.x, z: s.pos.z, t: time, team: e.team };
+      if (net) net.send(net.T.CSAR, e.team, s.id, e.v, s.pos.x, s.pos.z, 4, time);
+      this.radio.publish(RadioType.EXTRACT_REQUEST, e.team, s.id, s.squad ? s.squad.id : -1, s.pos.x, s.pos.y, s.pos.z, -1, 4, time);
+      this.stats.csarBeacons++;
+    }
   }
 
   private ctlMayday(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
@@ -3835,7 +3905,61 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     return true;
   }
 
+  /**
+   * Level hover-supply (4–6 m AGL): an idle transport helicopter takes the side's emptiest supply truck (OST, CST,
+   * AT-CST below 35 % of its crates, at least 400 m from home, within 1.8 km) and restocks it from a level hover
+   * beside it — the hover height follows the ground under the helicopter, so it works on uneven ground.
+   */
+  private takeTruckSupply(v: VehicleLike, man: VehicleManifest, time: number): boolean {
+    const L = (this.game as any).logistics, list = this.game.vehicles.list;
+    if (!L || v.def.role !== 'airlift' || (v.def as any).observer) return false;
+    let best = -1, bs = 1e9;
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i] as any;
+      if (!t.alive || t.team !== v.team || !t.occupied || truckClassOf(t.def.type) < 0 || (t.hoverBy >= 0 && t.hoverBy !== v.id)) continue;
+      const fill = L.crates(t) / Math.max(1, t.cratesMax);
+      if (fill > 0.35 || Math.hypot(t.pos.x - t.spawn.x, t.pos.z - t.spawn.z) < 400) continue;
+      const d = Math.hypot(t.pos.x - v.pos.x, t.pos.z - v.pos.z);
+      if (d > 1800) continue;
+      const s = fill * 1000 + d;
+      if (s < bs) { bs = s; best = i; }
+    }
+    if (best < 0) return false;
+    man.hoverTruck = best; (list[best] as any).hoverBy = v.id; man.nextDrop = 0;
+    this.stats.truckHoverSupply++;
+    (v as any).supplyHover = true;
+    const RL = (this.game as any).radioLog;
+    if (RL) RL.push(1, v.team, RL.vehicle(v.id), `${RL.vehicle(best)}, hold position — coming alongside with pallets.`, false);
+    return true;
+  }
+
+  private ctlTruckSupply(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
+    const t = this.game.vehicles.list[man.hoverTruck] as any, L = (this.game as any).logistics;
+    const end = (): void => { if (t && t.hoverBy === v.id) t.hoverBy = -1; man.hoverTruck = -1; (v as any).supplyHover = false; man.setMode(VMode.RETURN, time); };
+    if (!t || !t.alive || !L || time - man.modeTime > 240 || t.crates >= t.cratesMax) { end(); return; }
+    // Station: 10 m off the truck's right side (its left when that is steeper), level with the ground beneath.
+    const T = this.game.map.terrain, rx = Math.cos(t.yaw), rz = -Math.sin(t.yaw);
+    let side = 1;
+    if (Math.abs(T.height(t.pos.x + rx * 10, t.pos.z + rz * 10) - T.height(t.pos.x, t.pos.z)) > Math.abs(T.height(t.pos.x - rx * 10, t.pos.z - rz * 10) - T.height(t.pos.x, t.pos.z)) + 0.5) side = -1;
+    const sx = t.pos.x + rx * 10 * side, sz = t.pos.z + rz * 10 * side, d = Math.hypot(sx - v.pos.x, sz - v.pos.z);
+    if (d > 60) { a.heliAlt = this.aaAlong(v, sx, sz, time) ? 16 : 28; a.heliTransit = true; a.heliHover = false; this.drive(a, sx, sz); return; }
+    a.heliHover = true; a.heliAlt = 5; a.heliTransit = false; this.drive(a, sx, sz);
+    const steady = d < 4 && v.airspeed < 2.5 && v.altitude > 3.5 && v.altitude < 6.5 && Math.abs(t.speed) < 1.5;
+    if (steady && time > man.nextDrop) {
+      // One pallet every 1.5 s, four crates each.
+      t.crates = Math.min(t.cratesMax, L.crates(t) + 4);
+      man.nextDrop = time + 1.5;
+      this.stats.truckHoverCrates += 4;
+      if (t.crates >= t.cratesMax) {
+        const RL = (this.game as any).radioLog;
+        if (RL) RL.push(1, v.team, RL.vehicle(t.id), `Restocked, ${t.cratesMax} crates. Thanks, out.`, true);
+        (this.game as any).logistics.note(`level hover-supply: ${v.def.label} restocked ${t.def.label} ${t.id} beside it (${t.cratesMax} crates)`); end();
+      }
+    }
+  }
+
   private ctlHoverSupply(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
+    if (man.hoverTruck >= 0) { this.ctlTruckSupply(v, man, a, time); return; }
     const m = man.hoverMsg;
     if (!m || !this.radio.holds(m, v.id, man.hoverMsgId) || time - man.modeTime > 240) {
       if (m && this.radio.holds(m, v.id, man.hoverMsgId)) this.radio.release(m, 'hover resupply abandoned');

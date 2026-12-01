@@ -206,7 +206,7 @@ export class FieldOps {
   dutyOf(o, out) {
     const D = this.duty;
     if (!D.active(o, this.game.time)) { if (D.kind[o] >= 0) D.clear(o); return -1; }
-    if (out) { out[0] = D.x[o]; out[1] = D.z[o]; out[2] = D.b[o]; out[3] = D.stance[o]; out[4] = D.fire[o]; out[5] = D.sprint[o]; out[6] = D.r[o]; out[7] = D.look[o]; }
+    if (out) { out[0] = D.x[o]; out[1] = D.z[o]; out[2] = D.b[o]; out[3] = D.stance[o]; out[4] = D.fire[o]; out[5] = D.sprint[o]; out[6] = D.r[o]; out[7] = D.look[o]; if (out.length > 8) out[8] = D.k[o]; }
     return D.kind[o];
   }
 
@@ -266,8 +266,9 @@ export class FieldOps {
     const g = this.game, D = this.duty;
     if (!this.dutyHandlers[Duty.PREFLIGHT]) this.dutyHandlers[Duty.PREFLIGHT] = (o) => { if (D.work[o] >= 6) { const v = g.vehicles.list[D.ref[o]]; if (v) v.prepDone = g.time; this.stats.preflights = (this.stats.preflights || 0) + 1; D.clear(o); } };
     for (const v of g.vehicles.list) {
-      if (!v.alive || !v.isAircraft) continue;
-      if (v.prepWanted && time - v.prepWanted < 25 && !(v.prepDone >= v.prepWanted)) {
+      // A destroyed aircraft still carries its crew's CSAR beacon (fixed-wing ejection: the wreck is elsewhere).
+      if (!v.isAircraft || (!v.alive && !v.csar)) continue;
+      if (v.alive && v.prepWanted && time - v.prepWanted < 25 && !(v.prepDone >= v.prepWanted)) {
         let busy = false;
         for (const s of g.soldiers) if (D.kind[s.id] === Duty.PREFLIGHT && D.ref[s.id] === v.id) { busy = true; break; }
         if (!busy) {

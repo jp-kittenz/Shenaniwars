@@ -76,7 +76,8 @@ export class AIDirector {
   readonly floors: FloorRoutes;
   /**
    * Ground vehicle net (1 Hz): an escort request (a logistic convoy ambushed or crossing hot ground) is picked up
-   * by the nearest free infantry squad (or one riding a free carrier) within 700 m, which moves to the convoy.
+   * by the nearest free armour within 900 m (it rides with the convoy for two minutes); only when no armour can go
+   * does the nearest free infantry squad within 700 m move to the convoy.
    */
   private answerNets(time: number): void {
     const G = this.groundNet;
@@ -84,6 +85,9 @@ export class AIDirector {
       for (;;) {
         const i = G.best(NetType.ESCORT_REQ, team, 0, 0, 1e9, time, 40);
         if (i < 0) break;
+        // Armour first: the nearest free tank / IFV / APC rides with the convoy; riflemen only when none can go.
+        const veh = G.subject[i] >= 0 ? (this.orchestrator as any).answerEscort(team, G.subject[i], time) : -1;
+        if (veh >= 0) { G.take(i, 100000 + veh); continue; }
         let best: any = null, bd = 700 * 700;
         for (const q of this.squads.squads) {
           if (q.team !== team || q.kind !== SquadKind.INFANTRY || q.alive < 3 || q.opId >= 0 || q.garrison >= 0 || (q as any).held || (q as any).reserveHeld) continue;

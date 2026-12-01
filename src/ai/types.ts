@@ -225,6 +225,8 @@ export interface AgentLike {
   goalX: number; goalZ: number; hasGoal: boolean; sprint: boolean;
   /** Building whose upper level the goal is on (-1: ground); see floors.ts. */
   upB?: number;
+  /** Level of upB the goal is on (1 = first floor). */
+  upK?: number;
   /** 0 hold fire, 1 fire at visible target, 2 suppress last known position */
   fireMode: number;
   weaponPref: number;
