@@ -363,6 +363,7 @@ export class FieldOps {
         const temper = ((o * 2654435761) >>> 0) / 4294967296;
         this.panicUntil[o] = time + panicDuration(temper);
         this.stats.panics++;
+        if (g.learning) g.learning.panic(s);
         if (this.stats.panics <= 40) this.note(`${this._who(s)} panics (morale ${st.morale[o].toFixed(2)}): smoke and a dash for hard cover, ${(this.panicUntil[o] - time).toFixed(1)} s`);
       } else if (this.panicUntil[o] > 0 && this.panicUntil[o] <= time) {
         // Sheltered (or rallied by the leader / a medic): back to SHAKEN, and not again for a while.
@@ -758,6 +759,8 @@ export class FieldOps {
     if (s.stage < s.stages) return;
     s.done = true;
     this.stats.buildsDone[s.name] = (this.stats.buildsDone[s.name] || 0) + 1;
+    const builder = g.learning ? g.learning.builderOf(s) : null;
+    if (builder) g.learning.tactical(builder, 'build', 0.4);
     const q = this.squads[s.squad];
     if (q && q.held && q.held.startsWith('building')) q.held = '';
     for (let i = 0; i < this.job.length; i++) if (this.job[i] === s.id) this.job[i] = -1;
@@ -766,7 +769,8 @@ export class FieldOps {
       const n = 4, at = g.map.terrain.roadAt && g.map.terrain.roadAt(s.x, s.z) > 0.3;
       for (let k = 0; k < n; k++) {
         const off = (k - (n - 1) / 2) * 4;
-        this._layMine(s.team, s.x + sx * off, s.z + sz * off, at || k % 2 === 0 ? 1 : 0);
+        const mi = this._layMine(s.team, s.x + sx * off, s.z + sz * off, at || k % 2 === 0 ? 1 : 0);
+        if (mi >= 0 && builder) { const ent = this.mineGadget[mi] = {}; g.learning.registerGadget(ent, builder, 'mine'); }
       }
       this.note(`${CONFIG.teams[s.team].name} sappers log ${at ? 'a mixed AT/AP' : 'an AP/AT'} minefield (${n} mines) on the predicted approach corridor — friendly routes now avoid it`);
     } else if (s.kind === Build.MG_NEST || s.kind === Build.CHECKPOINT) {
@@ -784,7 +788,8 @@ export class FieldOps {
         // Milestone 4: the finished site becomes a terrain-adaptive procedural checkpoint (functions from the trait
         // evaluator; its own supply zone / HMG / tents replace the construction booth).
         if (s.mesh && this.scene) { this.scene.remove(s.mesh); s.mesh.geometry.dispose(); s.mesh = null; }
-        this.cps.create(s.team, s.x, s.z, s.yaw, 'engineers');
+        const cp = this.cps.create(s.team, s.x, s.z, s.yaw, 'engineers');
+        if (cp && builder) g.learning.registerGadget(cp, builder, 'checkpoint');
       }
     } else if (s.kind === Build.BARRACKS) {
       this.stats.barracks++;
@@ -883,13 +888,15 @@ export class FieldOps {
   // ================================================================= mines
 
   _layMine(team, x, z, type) {
-    if (this.mineN >= MAX_MINES) return;
+    if (this.mineN >= MAX_MINES) return -1;
     const i = this.mineN++;
+    (this.mineGadget || (this.mineGadget = []))[i] = null;
     this.mx[i] = x; this.mz[i] = z; this.mteam[i] = team; this.mtype[i] = type; this.mknown[i] = 1 << team;
     this.stats.minesLaid++;
     const nav = this.game.nav;
     if (nav.stampMine) nav.stampMine(team, x, z, type ? 4 : 2, 1);
     this._mineVisual();
+    return i;
   }
 
   _mineVisual() {
@@ -926,6 +933,7 @@ export class FieldOps {
         if (g.nav.stampMine) g.nav.stampMine(team, this.mx[i], this.mz[i], at ? 4 : 2, -1);
         this.mteam[i] = -1;
         this.stats.mineHits++;
+        if (g.learning && this.mineGadget && this.mineGadget[i]) g.learning.resolveGadget(this.mineGadget[i], 0.9);
         this.note(`${at ? 'AT' : 'AP'} mine of ${CONFIG.teams[team].name} detonates under ${ids[k] >= S ? e.def.label : 'an enemy soldier'}`);
         this._mineVisual();
         break;
@@ -976,6 +984,7 @@ export class FieldOps {
       _o.set(ox, oy, oz); _d.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
       if (g.combat.fire(s, ws, _o, _d, 1)) {
         m.t = time; this.stats.mortarRounds++;
+        if (g.learning) g.learning.mortarFired(s);
         if (this.stats.mortarRounds <= 12 || this.stats.mortarRounds % 25 === 0) this.note(`${this._who(s)} fires 82 mm at an observed cluster (${B.estimatedCount(best)}) ${dx.toFixed(0)} m out${bearer ? ', bearer feeding rounds' : ''}`);
       }
     }
@@ -1101,6 +1110,7 @@ export class FieldOps {
         const cp = v.dragCover;
         if (cp && Math.hypot(cp.x - v.pos.x, cp.z - v.pos.z) < 2.5) {
           this.dragOf[o] = -1; this.dragBy[c] = -1; this.stats.dragsDone++;
+          if (g.learning) g.learning.tactical(r, 'drag', 0.6);
           this.social.event(c, o, 3, 1); // DRAGGED_ME: a life debt to the man who pulled him out
           this.downT[c] = Math.min(this.downT[c] + 15, time); // pressure on the wound: more time for the medic
         }
@@ -1313,6 +1323,7 @@ export class FieldOps {
   _deliver(s, dst, time) {
     const g = this.game, captor = this.capTeam[s.id], B = g.ai.board;
     this.stats.powDelivered++;
+    if (g.learning && this.escortBy[s.id] >= 0) g.learning.tactical(g.soldiers[this.escortBy[s.id]], 'POW delivered', 0.6);
     // Interrogation (PowIdentityDossier): who he is, and whether he lies. Veterans lie 30 % of the time, special
     // forces 45 %: a lying prisoner's harvest is a deception — plausible reports in the wrong places.
     const veteran = (s.kills || 0) >= 3, sf = s.role === Role.SF;

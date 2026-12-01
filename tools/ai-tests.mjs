@@ -712,6 +712,96 @@ function fakeVehicle(id, type, seats, team = 0) {
     pass(E.scorchedAnswers(true, 3, 4, 2, A)) && !pass(E.scorchedAnswers(true, 1.5, 4, 2, A)) && !pass(E.scorchedAnswers(true, 3, 0, 2, A)) && !pass(E.scorchedAnswers(false, 3, 4, 2, A)));
 }
 
+// ---------------------------------------------------------------- Micro-MLP v6.5 (frozen contract)
+{
+  const NN = await import('../src/ai/micro-mlp.ts');
+  const { MicroMLP, OFF, BUFFER_BYTES, MA, CmdCat, OpResult } = NN;
+  const m = new MicroMLP();
+  // Layout: one ArrayBuffer of the contract size; every view inside it, none overlapping.
+  const views = Object.entries(m).filter(([, v]) => ArrayBuffer.isView(v) && v.buffer === m.buffer).map(([k, v]) => [k, v.byteOffset, v.byteOffset + v.byteLength]).sort((a, b) => a[1] - b[1]);
+  let disjoint = true;
+  for (let i = 1; i < views.length; i++) if (views[i][1] < views[i - 1][2]) disjoint = false;
+  check('MLP buffer: 325 864 bytes, 23 views at the contract offsets, disjoint and inside the buffer',
+    m.buffer.byteLength === BUFFER_BYTES && BUFFER_BYTES === 325864 && views.length === 23 && disjoint && views[views.length - 1][2] <= BUFFER_BYTES &&
+    m.soldierMLP.byteOffset === OFF.SOLDIER && m.W1_CMD_BASE.byteOffset === OFF.W1_CMD && m.opponentObsValidMask.byteOffset === OFF.OPP_VALID, `(${views.length} views)`);
+  // PRNG draw order: rngSol → W1_BASE ascending, rngCmd → W1_CMD_BASE ascending.
+  const sol = NN.mulberry32(0x5eed1408), cmd = NN.mulberry32(0xc0de1065);
+  let order = true;
+  for (let i = 0; i < 112; i++) if (Math.abs(m.W1_BASE[i] - Math.fround(-0.45 + 0.9 * sol())) > 1e-7) order = false;
+  for (let i = 0; i < 60; i++) if (Math.abs(m.W1_CMD_BASE[i] - Math.fround(-0.45 + 0.9 * cmd())) > 1e-7) order = false;
+  const w1 = Float32Array.from(m.W1_BASE), wc = Float32Array.from(m.W1_CMD_BASE), hc = Float32Array.from(m.h_canonical);
+  m.matchStart(7, true);
+  const kept = m.W1_BASE.every((v, i) => v === w1[i]) && m.W1_CMD_BASE.every((v, i) => v === wc[i]) && m.h_canonical.every((v, i) => v === hc[i]);
+  check('MLP PRNG draw order (rngSol → W1_BASE, rngCmd → W1_CMD_BASE) and match start keeps the boot-time bases', order && kept && wc.some((v) => v !== 0));
+  // Learning disabled: every multiplier exactly 1.
+  const off = new MicroMLP(); off.matchStart(7, false);
+  const X = new Float32Array(14);
+  let ones = true;
+  for (let s = 0; s < 50; s++) { for (let k = 0; k < 14; k++) X[k] = Math.sin(s * 3 + k); const mu = off.forward(s, X); for (let o = 0; o < 6; o++) if (mu[o] !== 1) ones = false; }
+  const mc = off.cmdForward(0, new Float32Array(10).fill(0.5));
+  check('MLP ?nolearn: every soldier and commander multiplier is exactly 1×', ones && mc.every((v) => v === 1));
+  // Ranges: saturated weights stay inside ×0.5–1.5 (WITHDRAW ≤ 1.25), actions ×0.5–1.5, commander ×0.75–1.25.
+  const sat = new MicroMLP(); sat.matchStart(3, true);
+  let inRange = true, wMax = true;
+  for (let s = 0; s < 40; s++) {
+    for (let i = 0; i < 48; i++) sat.soldierMLP[s * 102 + i] = (i + s) % 2 ? 1.2 : -1.2;
+    for (let k = 0; k < 14; k++) X[k] = ((s * 7 + k) % 5) / 2 - 1;
+    const mu = sat.forward(s, X);
+    for (let o = 0; o < 6; o++) if (!(mu[o] >= 0.5 && mu[o] <= 1.5)) inRange = false;
+    if (mu[5] > 1.25) wMax = false;
+    for (let a = 0; a < NN.MA_COUNT; a++) { const am = NN.actionMult(mu, a); if (!(am >= 0.5 && am <= 1.5)) inRange = false; }
+  }
+  for (let i = 0; i < 60; i++) sat.cmdWeights[i] = i % 2 ? 1.2 : -1.2;
+  const cm = sat.cmdForward(1, new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 0.5, 1]));
+  for (let c = 0; c < 9; c++) { const v = NN.cmdCatMult(cm, c); if (!(v >= 0.75 && v <= 1.25)) inRange = false; }
+  check('MLP multiplier ranges: heads ×0.5–1.5 (WITHDRAW ≤ 1.25), actions ×0.5–1.5, commander categories ×0.75–1.25; sign-aware scaling',
+    inRange && wMax && NN.scaleUtility(-1, 1.25) === -0.8 && NN.scaleUtility(2, 1.25) === 2.5);
+  // Determinism: the same seed and event sequence give the same bytes; another seed does not.
+  const run = (seed) => {
+    const n = new MicroMLP(); n.matchStart(seed, true);
+    const x = new Float32Array(14);
+    for (let t = 0; t < 400; t++) {
+      const s = t % 37;
+      for (let k = 0; k < 14; k++) x[k] = Math.cos(t * 0.1 + k);
+      n.forward(s, x); n.traceStep(s, t % 26, 0.3);
+      if (t % 7 === 0) n.reward(s, t % 26, t % 3 ? 0.6 : -1, 0, -0.1, 0, 0, 0.2, false, n.nextEventId());
+      if (t % 50 === 0) n.writeBack(s, s % 2, s % 23, 0.1);
+    }
+    const b = new Uint8Array(n.buffer); let h = 0x811c9dc5; for (let i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193); } return h >>> 0;
+  };
+  check('MLP determinism: same seed + same events → identical buffer; another seed differs', run(11) === run(11) && run(11) !== run(12));
+  // Reward dedupe and the ENGAGE efficiency filter (head 3 untouched on a wasted burst).
+  const r = new MicroMLP(); r.matchStart(5, true);
+  for (let k = 0; k < 14; k++) X[k] = 0.5;
+  r.forward(0, X); r.traceStep(0, MA.ENGAGE, 0.5);
+  const id = r.nextEventId(), R1 = r.reward(0, MA.ENGAGE, 0, -0.25, 0, 0, 0, 0, false, id), R2 = r.reward(0, MA.ENGAGE, 0, -0.25, 0, 0, 0, 0, false, id);
+  let head3 = true;
+  for (let h = 0; h < 8; h++) if (r.soldierMLP[h * 6 + 3] !== 0) head3 = false;
+  check('MLP rewards: one event id applies once; ENGAGE with negative efficiency leaves the FIREPOWER head alone', R1 === -0.25 && R2 === 0 && r.stats.dupSkipped === 1 && head3);
+  // Commander epoch guard: a reused slot invalidates the old operation; REPLACED and double resolves apply nothing;
+  // a life-counter wrap invalidates every pending operation of the faction.
+  const c = new MicroMLP(); c.matchStart(9, true);
+  c.cmdForward(0, new Float32Array([0.2, 0.1, 0.3, 0.1, 0.5, 0.6, 0, 0.2, 0, 1]));
+  const ops = Array.from({ length: 17 }, () => ({ cmdSlot: 0, opLifeEpoch: 0, opEventEpoch: 0, resolved: false }));
+  for (const op of ops) c.launchOp(0, CmdCat.SIEGE, op, () => {});
+  const stale = c.resolveOp(0, ops[0], OpResult.SUCCEEDED), fresh = c.resolveOp(0, ops[16], OpResult.SUCCEEDED), again = c.resolveOp(0, ops[16], OpResult.SUCCEEDED);
+  const rep = c.resolveOp(0, ops[5], OpResult.REPLACED);
+  let invalidated = false;
+  c.slotLifeCounter[c.nextCmdSlot[0]] = 0xffffffff;
+  const w = { cmdSlot: 0, opLifeEpoch: 0, opEventEpoch: 0, resolved: false };
+  c.launchOp(0, CmdCat.PRESSURE, w, () => { invalidated = true; });
+  check('MLP commander epoch guard: stale slot → 0, success → +1.2, double resolve → 0, REPLACED → 0, wrap → life 1 and pending ops invalidated',
+    stale === 0 && fresh === 1.2 && again === 0 && rep === 0 && invalidated && w.opLifeEpoch === 1 && c.stats.cmdStale >= 1 && c.cmdWeights.some((v) => v !== 0));
+  // Gadget paths: same life & role → 1; role changed → 2; dead / reused slot → 3; a second resolve is locked.
+  const gd = new MicroMLP(); gd.matchStart(4, true);
+  gd.forward(2, X); gd.traceStep(2, MA.MINE, 0.5);
+  const snap = () => { const o = new Uint32Array(3); gd.snapshotGadget(2, 5, o); return { gadgetSlot: o[0], savedLifeGen: o[1], savedEventEpoch: o[2], savedFaction: 1, savedRoleProfile: 3 }; };
+  const g1 = snap(), g2 = snap(), g3 = snap();
+  const p1 = gd.resolveGadget(g1, 0.9, 2, 5, 3, true, false, 0), p1b = gd.resolveGadget(g1, 0.9, 2, 5, 3, true, false, 0);
+  const p2 = gd.resolveGadget(g2, 0.9, 2, 5, 4, true, false, 0), p3 = gd.resolveGadget(g3, -0.4, 2, 6, 3, true, false, 0);
+  check('MLP gadget resolution: path 1 (same life & role), 2 (role changed), 3 (respawned), single-use lock', p1 === 1 && p1b === 0 && p2 === 2 && p3 === 3 && gd.stats.gadgetLocked === 1);
+}
+
 // ---------------------------------------------------------------- determinism
 {
   const s1 = new Uint32Array([42]), s2 = new Uint32Array([42]);

@@ -28,6 +28,7 @@ import { FACTIONS, loadoutFor, classFor, crewCounts, crewPlan, CLASS } from '../
 import { roleFor, roleWeapon, profileFor, profileSkin, callsign, Role, STRATEGIC_RESERVE_PER_SIDE } from '../ai/roles.ts';
 import { LogisticsSystem } from './logistics.js';
 import { FieldOps } from './field-ops.js';
+import { LearningSystem } from './learning.js';
 import { LogisticOps } from './logistic-ops.js';
 import { VehicleSignals } from './vehicle-signals.js';
 import { AIAgent } from '../entities/ai-agent.js';
@@ -168,6 +169,8 @@ export class Game {
     this.fieldOps = new FieldOps(this);
     /** Milestone 4: logistic operations (routine duty vs operational mission) read from what logistics is doing. */
     this.logisticOps = new LogisticOps(this);
+    /** Reward-modulated real-time Micro-MLP (soldier 14→8→6 nets, faction doctrine, commander 10→6→5 net). */
+    this.learning = new LearningSystem(this);
     /** Milestone 4: brake / turn / hazard lamps on ground vehicles (one instanced draw). */
     this.vehicleSignals = new VehicleSignals(this);
     this.audio = new AudioSystem(this.bus);
@@ -428,6 +431,7 @@ export class Game {
 
   /** One simulation frame. Order matters and is the single source of truth for it. */
   _simulate(dt) {
+    this._simT0 = performance.now();
     const playing = this.mode === 'playing';
     this.time += dt;
     const input = this.input, player = this.player;
@@ -479,6 +483,7 @@ export class Game {
     this.logistics.update(dt);
     this.fieldOps.update(dt);
     this.logisticOps.update(dt);
+    this.learning.update(dt);
     this.bus.flush();
 
     // 5) Presentation.

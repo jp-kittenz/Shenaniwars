@@ -116,6 +116,7 @@ export class SpecialOps {
     // Back-compat fields read elsewhere (POW rescue in field-ops, one team per target).
     c.kind = SF_TYPE_NAMES[c.type];
     this.stats.launched++; this.stats.byType[c.type]++; this.fo.stats.sfOps++;
+    if (g.learning) g.learning.opLaunched(q.team, c, 5); // CmdCat.SPECIAL_OP
     if (cmd && cmd.note) cmd.note(`special operation: ${q.sfName} — ${SF_TYPE_NAMES[c.type]} on ${c.label}`);
     this.note(`${q.sfName} (${CONFIG.teams[q.team].name} SF) launched: ${SF_TYPE_NAMES[c.type]} → ${c.label} (importance ${(c.imp * 100).toFixed(0)} %)`);
     void g;
@@ -329,6 +330,7 @@ export class SpecialOps {
   end(q, time, why, aborted) {
     const g = this.fo.game, op = q.sfOp;
     if (aborted) this.stats.aborted++; else this.stats.completed++;
+    if (g.learning && op) g.learning.opClosed(q.team, op, aborted ? 1 : 0); // FAILED / SUCCEEDED
     for (let i = 0; i < q.count; i++) { const s = g.soldiers[q.members[i]]; if (s.vengeTarget >= 0) s.vengeTarget = -1; }
     if (op && op.vehicle !== undefined) { const v = g.vehicles.list[op.vehicle]; if (v) v.sfDrive = null; }
     this.note(`${q.sfName}: ${op ? SF_TYPE_NAMES[op.type] : 'operation'} finished — ${why}; ${SF_STATUS_NAMES[SfStatus.FINISHED]}, back on HQ standby`);

@@ -1,3 +1,4 @@
+import { CmdCat, OpResult } from './micro-mlp.ts';
 import { AgentStateBuffers } from './agent-state.ts';
 import { Deliberation, Domain } from './deliberation.ts';
 import { TacticalRadioBus } from './radio-bus.ts';
@@ -58,6 +59,11 @@ import type { FlagLike, GameLike, SoldierLike, VehicleLike } from './types.ts';
 
 /** Method: how an operation is carried out. */
 export const OpType = { SECURE: 0, ASSAULT: 1, PRESSURE: 2, AIR_ASSAULT: 3, SIEGE: 4, STRIKE: 5, HUNT: 6, DEFEND: 7 } as const;
+/** Micro-MLP commander category of an operation type (src/ai/micro-mlp.ts CmdCat). */
+export function opCategory(type: number): number {
+  return type === OpType.SECURE ? CmdCat.DIRECT_CAPTURE : type === OpType.ASSAULT ? CmdCat.DELIBERATE_ASSAULT : type === OpType.SIEGE ? CmdCat.SIEGE
+    : type === OpType.AIR_ASSAULT ? CmdCat.AIR_ASSAULT : type === OpType.DEFEND ? CmdCat.DEFENSIVE : CmdCat.PRESSURE;
+}
 export const OP_NAMES = ['DIRECT CAPTURE', 'ASSAULT', 'PRESSURE', 'AIR ASSAULT', 'SIEGE', 'STRIKE', 'HUNT', 'DEFENSE'] as const;
 /** Purpose: the outcome an operation is for. */
 export const Purpose = { ATTACK: 0, WEAKEN: 1, CAPTURE: 2 } as const;
@@ -313,6 +319,9 @@ export class TheaterCommander implements VehicleTasking {
     this.lastThink = time;
     this.readBattlefield(time, dt);
     this.assess(time, dt);
+    // Micro-MLP: sector-drift window publish, x_cmd and the commander's 10 → 6 → 5 forward pass.
+    const LS = (this.game as any).learning;
+    if (LS) LS.commanderAssess(this.team, this);
     this.updateOps(time);
     this.reinforce(time);
     this.sealBreach(time);
@@ -582,6 +591,8 @@ export class TheaterCommander implements VehicleTasking {
     if (type === OpType.SIEGE) this.siegeTarget(op);
     if (op.major) this.pickVenue(op, time);
     this.stats.planned++;
+    const LS = (this.game as any).learning;
+    if (LS) LS.opLaunched(this.team, op, opCategory(type));
     this.stats.byPurpose[op.purpose]++;
     this.note(`${PURPOSE_NAMES[op.purpose]} ${this.flagName(f)} — ${OP_KIND_NAMES[op.kind]}${op.joint >= 0 ? ' (JOINT)' : ''} by ${OP_NAMES[type]} (${MEDIUM_NAMES[op.medium]}, ${op.major ? 'major' : 'local'}): ${reason}` +
       (op.major ? `; staging at ${op.venueWhy}` : ''));
@@ -612,6 +623,9 @@ export class TheaterCommander implements VehicleTasking {
     }
     for (let i = 0; i < op.nveh; i++) if (this.vehOp[op.vehicles[i]] === op.id) this.vehOp[op.vehicles[i]] = -1;
     op.active = false;
+    // Micro-MLP: terminal outcome through the commander's epoch guard (a silent close is a replacement: no reward).
+    const LS = (this.game as any).learning;
+    if (LS) LS.opClosed(this.team, op, phase === OpPhase.FAILED ? OpResult.FAILED : phase === OpPhase.CANCELLED ? OpResult.CANCELLED : why ? OpResult.SUCCEEDED : OpResult.REPLACED);
     if (phase === OpPhase.FAILED) this.stats.failed++;
     else if (phase === OpPhase.CANCELLED) this.stats.cancelled++;
     else if (why) this.stats.succeeded++;
@@ -1653,7 +1667,7 @@ export class TheaterCommander implements VehicleTasking {
     const fires = this.fireSupport();
     // Urgency makes the commander bolder, not more cautious (stress 0; temper rises when behind or stuck).
     const D = this.delib.begin(this.team, time, Math.min(0.85, (sit.behind ? 0.7 : sit.stalemate ? 0.65 : 0.55) + Math.max(0, urg - 1) * 0.3), 0);
-    const C = this.cand;
+    const C = this.cand, LS = (this.game as any).learning;
     C.n = 0;
     const add = (type: number, f: number, req: number, target: number, u: number, why: string, a1: number, a2: number, a3: number, a4: number, a5: number): void => {
       const k = C.n++;
@@ -1661,6 +1675,11 @@ export class TheaterCommander implements VehicleTasking {
       C.ans[k * 5] = a1; C.ans[k * 5 + 1] = a2; C.ans[k * 5 + 2] = a3; C.ans[k * 5 + 3] = a4; C.ans[k * 5 + 4] = a5;
       // Time / weather window (Milestone 4): an attack under fog, rain or dusk is a surprise attack and worth more.
       const kind = classifyOperation(type, vis, f >= 0 ? this.approach[f] : 0, false, false);
+      // Micro-MLP: learned category multiplier (sign-aware, ×0.75–1.25); deep operations read opportunity memory (Q3).
+      if (LS && LS.enabled) {
+        u = LS.cmdScale(this.team, opCategory(type), u);
+        if (f >= 0 && (type === OpType.STRIKE || type === OpType.HUNT || type === OpType.AIR_ASSAULT)) C.ans[k * 5 + 2] = Math.min(1, a3 + LS.opportunityBonus(this.team, this.game.capture.flags[f].x, this.game.capture.flags[f].z));
+      }
       D.propose(k, u + windowBonus(kind, vis));
     };
     const benefitOf = (u: number): number => clamp(0.62 + (u - this.threshold) * 1.5, 0, 1); // at the bar: worth it

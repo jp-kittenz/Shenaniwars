@@ -142,6 +142,7 @@ export class Medical {
     if (this.cprWork[c] >= CPR_WORK) {
       this.arrestT[c] = -1; s.health = 12; FO.downT[c] = g.time; this.stableUntil[c] = g.time + 30;
       this.stats.cprSaved++; FO.social.event(c, o, 4, 1); // CPR_ME
+      if (g.learning) g.learning.tactical(g.soldiers[o], 'cpr', 0.8);
       FO.duty.clear(o);
       this.note(`${g.soldiers[o].callsign} ${o} brought ${s.callsign} ${c} back with CPR`);
     }

@@ -225,6 +225,7 @@ export class AIAgent {
       const stale = Math.hypot(nav.tx - gx, nav.tz - gz) > 3.5 || nav.vehicle;
       if ((stale || (nav.done && direct > 6)) && !nav.pending && this.repath <= 0) {
         nav.team = s.team; // (its side's minefields cost extra on the route)
+        if (g.learning) g.learning.pathFlags(s, gx, gz, nav); // learned danger / opportunity memory per sector
         g.nav.request(nav, s.pos.x, s.pos.z, gx, gz, false);
         // Deterministic jitter keeps repaths from synchronising across bots.
         this.repath = 0.7 + ((s.id * 0.37 + g.time) % 1) * 0.5;

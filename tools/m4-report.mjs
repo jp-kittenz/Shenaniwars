@@ -27,6 +27,7 @@ await page.evaluate(() => {
   wrap(g.ai.battalions, 'tick', 'battalions'); wrap(g.ai.engine, 'perceive', 'perceive'); wrap(g.ai.engine, 'tactical', 'tactical');
   wrap(g.ai.orchestrator, 'update', 'vehicles'); wrap(g.ai.squads, 'update', 'squads'); for (const c of g.ai.commanders) wrap(c, 'think', 'commanders');
   wrap(g.ai.engine, 'processLos', 'los'); for (const a of g.ai.agents) if (a) wrap(a, 'update', 'actuators'); for (const k of ['rebuildGrid', 'updateFrontline', 'updateDanger', 'answerNets']) if (g.ai[k]) wrap(g.ai, k, k); wrap(g.ai.recon, 'decay', 'recon'); wrap(g.ai.radio, 'update', 'radio'); wrap(g.ai.smoke, 'update', 'smoke');
+  if (g.learning) { wrap(g.learning, 'modulate', 'mlpSoldier'); wrap(g.learning, 'commanderAssess', 'mlpCommander'); wrap(g.learning, 'update', 'mlpUpdate'); }
   g.bus.on('ai:op', (team, text) => window.__log.push(`${g.time.toFixed(0)}s [${team === 0 ? 'P' : 'T'}] ${text}`));
 });
 const t0 = Date.now();

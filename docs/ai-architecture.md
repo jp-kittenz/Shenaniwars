@@ -1544,3 +1544,88 @@ Probe: `npm run build && node tools/m4-report.mjs [seconds] [simseed]` (scripted
   phases, SF phases, logistic escalation, checkpoints, nets). `npm run e2e`: 16 / 16 pass, no console errors.
 - Commanders' "planned" counts include air-assault plans that are opened and closed at once when no squad or LZ is
   found (pre-existing bookkeeping); the operation logs show the real launches.
+
+## Reward-modulated real-time Micro-MLP (v6.5 frozen contract)
+
+`src/ai/micro-mlp.ts` (the network, no game imports) and `src/systems/learning.js` (the game glue). Learning is within
+one match only: every array is reset at match start, nothing is saved. `?nolearn` (or `?simseed=` without `&learn=1`)
+zeroes the personality biases and skips every update, so every multiplier is exactly 1× and the game plays as before.
+
+### Memory (one 325 864-byte ArrayBuffer, typed views at the contract offsets)
+
+| view | type | size | content |
+|---|---|---|---|
+| `W1_BASE`, `h_canonical` | f32 | 112, 184 | shared input layer (rngSol), canonical hidden per role row |
+| `soldierMLP` | f32 | 500 × 102 | per slot: W2 (8 × 6), eligibility traces e2 (8 × 6), personality bias (6) |
+| `recentEventIds` | u32 | 500 × 8 | reward dedupe ring |
+| `specialistGadgetTraces`, life / epoch | f32, u32 | 96 × 48, 96, 96 | delayed gadget snapshots |
+| `liveDoctrineRAM` | f32 | 2 × 23 × 48 | faction doctrine per role row |
+| sector accum / published | f32 | 2 × 529 × 6 each | 23 × 23 sector drift windows |
+| spatial memory / impulses | f32 | 2 × 2 × 529 each | danger, opportunity per side |
+| opponent EMA / obs / valid | f32, f32, u8 | 16 each | eight style axes per observer side |
+| `W1_CMD_BASE`, `cmdWeights`, bias | f32 | 60, 60, 10 | commander 10 → 6 → 5 (rngCmd) |
+| op traces, op epochs | f32, u32 | 2 × 16 × 30, 64 | commander slots and epoch guard |
+| counts, last window, valid masks | u16, u16, u8 | — | sector sampling bookkeeping |
+
+Boot: rngSol fills `W1_BASE` ascending, then `h_canonical` (no draws), then rngCmd fills `W1_CMD_BASE`. Match start
+zeroes everything else and draws the personality biases from rngMatch(simSeed). A unit test checks the size, the
+offsets, disjointness and the draw order.
+
+### Soldier net
+
+- Eligible: alive, on foot, not a prisoner / downed / under a parachute, and 2 s of grace after landing, dismounting or
+  release. Ineligible soldiers neither modulate nor learn.
+- 14 inputs (each finite-clamped): health, morale, ammo, threat weight, cover, nearest visible threat / visibility,
+  friendly-vs-threat balance, frontline balance, breach / pocket / checkpoint flag, urban / elevated, suppression,
+  two role axes, bias. Hidden tanh(W1·x); heads 1 + 0.5·tanh(W2·h + b) (WITHDRAW capped at 1.25):
+  ASSAULT, COVER, MANEUVER, FIREPOWER, SUPPORT, WITHDRAW.
+- Every game action (and each field duty) maps to one of 26 contract actions; its head mask turns the six heads into
+  one ×0.5–1.5 multiplier, applied sign-aware (u ≥ 0: u·m; u < 0: u / m) to the candidate's utility right before the
+  Q1–Q6 proposals. HOLD (danger-close), BOARD and CREW_WAIT are never re-weighed. The forward pass and the trace step
+  run at most every 0.5 s per soldier (decisions in between reuse the cached multipliers).
+- Traces: e2 ← decay·e2 + (1 − decay)·h ⊗ mask[action], τ 4.5 s (10 s for drag / support actions).
+- Rewards are applied when they happen, through a dedupe ring, ΔW2 = η(R)·R·e2 (η 0.16 for R > 0, 0.056 for R < 0,
+  ×0.6 when the side is losing the front), clamp ±1.2. Rewards used: kill +0.6 (vehicle +0.8 / +1.0 armour) with
+  ±0.25 ammo efficiency; death −1.0 and −0.3 × exposure; wounds −0.2 × exposure; flag taken in the circle +0.8, lost
+  while defending −0.5; drag +0.6, CPR save +0.8, prisoner delivered +0.6, build finished +0.4; panic −0.3. A burst
+  that wasted ammo never lowers the FIREPOWER head (ENGAGE filter).
+- Peers: a lesson with |R| ≥ 0.9 reaches eligible squadmates within 25 m (ASSAULT–MANEUVER for combat roles at 0.25 R,
+  COVER–SUPPORT at 0.30 R), once per event.
+- Frames over 14.5 ms skip weight updates (not under `?simseed`, which stays replayable).
+
+### Doctrine, role switches, gadgets
+
+- Respawn: W2 ← the faction's doctrine row for his role; traces cleared.
+- Write-backs (α = 0.20·clamp((t − 5) / 115, 0.15, 1), gated at 10 s alive or 5 s plus a specialist action): on
+  death, on a role switch, and every 60 s alive at α / 2. Doctrine decays ×0.98 every 60 s, before any coinciding
+  checkpoint.
+- Role switch: the outgoing role writes back, then W2 tracks 0.75·W2 + 0.25·D_new over 5 s.
+- Gadgets (mines, mortar volleys, checkpoints) snapshot the placer's traces into one of 96 slots. Resolution: path 1
+  (same life and role) updates his W2; path 2 (alive, role changed) the original role's doctrine at 0.75 R; path 3
+  (dead, respawned or slot reused) the doctrine at 0.5 R via h_canonical ⊗ role prior. Single use. Mine hit +0.9;
+  mortar volley with a kill +0.6 (20 s window); checkpoint standing 5 min +0.5, demolished or looted −0.4.
+
+### Sectors, route memory, opponent model
+
+- Each eligible soldier is sampled once per window into his sector's drift accumulator; a window publishes when ≥ 70 %
+  of the side's eligible infantry were sampled (checked at every commander think).
+- Danger impulses (deaths 1.0, vehicle losses 1.5, wounds 0.2) and opportunity impulses (kills 0.6 / 0.8) are committed
+  every 1.5 s into per-side 23 × 23 memories. Infantry routes pay +2.5 × danger (off near the target flag and in a final
+  rush); scouts, snipers, SF and flanking squads get up to −1.5 for opportunity (floor: a quarter of the base cost).
+  Strike, hunt and air-assault candidates gain up to +0.25 on Q3 from opportunity at the target.
+- Opponent style, per observer side, from what that side saw in the last 10 s only (the observation board is the
+  gate): elevated shooters, off-axis vehicles, heavy armour, air runs, close urban fire, indirect impacts on our
+  ground, rear attacks, stealth contacts. Axes with no observation keep their EMA.
+
+### Commander net
+
+- x_cmd (10): flag balance, ticket trend, contested ratio, breach / pocket (+ rear / stealth style), reserves, supply
+  fill, armour balance (− heavy / off-axis style), air threat (max with air / indirect style), sector caution drift
+  (+ elevated / urban style), bias. 10 → 6 → 5 heads TEMPO, DELIBERATE, DEEP, SUSTAIN, HOLD; ×0.75–1.25.
+- Nine categories (direct capture, deliberate assault, siege, air assault, pressure / hunt / strike, special op,
+  logistics op, checkpoint build, defensive) scale candidate utilities sign-aware in `decide()`.
+- Each launch claims one of 16 slots per side with a life counter and a global event epoch and snapshots
+  h_cmd ⊗ mask. Closing: succeeded +1.2 (+1.0 for logistics, checkpoints and defensive), failed −0.8, cancelled −0.5, replaced 0;
+  a stale or reused slot applies nothing; a counter wrap invalidates every pending operation. Commander operations,
+  SF operations, escalated logistic missions and engineer checkpoints all report.
+- `?debug` per-soldier overlay: `[NN: CONSERVE +0.34, COVER +0.28]` (the two heads furthest from 1×).

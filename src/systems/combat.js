@@ -555,6 +555,7 @@ export class CombatSystem {
     if (attacker) victim.lastAttacker = attacker;
     if (g.ai && victim.ai && attacker !== victim) g.ai.onDamaged(victim, attacker);
     if (F && F.social && attacker && attacker !== victim) F.social.onHit(victim, attacker);
+    if (g.learning && attacker !== victim) g.learning.onHit(victim, attacker, amount);
     if (victim.isPlayer) g.bus.emit('player:damaged', amount, attacker);
     const killed = victim.health <= 0;
     if (attacker && attacker.isPlayer && attacker !== victim) g.bus.emit('hit', killed, head);

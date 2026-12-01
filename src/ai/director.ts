@@ -547,6 +547,8 @@ export class AIDirector {
     const KNOW = ['nothing', 'suspected (heard)', 'reported by a comrade', 'own last sighting', 'in sight'];
     L.push(` action ${ACTION_NAMES[this.st.action[s.id]]}, fire ${['hold', 'aimed', 'suppressive'][a.fireMode]}; ${t ? `target ${t.kind === 'vehicle' ? t.def.label : t.name} ~${Math.hypot(a.lastSeenX - s.pos.x, a.lastSeenZ - s.pos.z).toFixed(0)} m: ${KNOW[a.know]}, ${(g.time - a.lastSeenTime).toFixed(1)} s old` : 'no target'}`);
     L.push(` Q1–Q6: ${this.engine.traceOf(s.id)}`);
+    const LS = (this.game as any).learning;
+    if (LS) L.push(` ${LS.telemetry(s.id)}`);
     if (g.time < a.noLineUntil) L.push(` no line of fire from here (blocked bursts): moving for ${(a.noLineUntil - g.time).toFixed(0)} s more`);
     // Where it stands and why: its post in the squad's position plan (window / cover / open), or the order's area.
     if (q && q.planMode >= 0) {

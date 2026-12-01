@@ -746,7 +746,7 @@ export class PerceptionAndUtilityEngine {
     if (q) {
       for (let i = 0; i < q.cTarget.length; i++) if (q.cTarget[i] >= 0 && time - q.cT[i] < 10) threats.add(q.cX[i], q.cZ[i], 0.6);
     }
-    const hasThreat = threats.centroid(C2) > 0;
+    const threatW = threats.centroid(C2), hasThreat = threatW > 0;
     const tcx = C2[0], tcz = C2[1];
     const t = a.target, visible = t !== null && a.targetVisible;
     const tdist = t ? Math.hypot(a.lastSeenX - s.pos.x, a.lastSeenZ - s.pos.z) : 1e9;
@@ -881,6 +881,10 @@ export class PerceptionAndUtilityEngine {
 
     // --- Deliberate: Q1–Q5 for each candidate action, best first; Q6 falls through to the next ----------
     const cur = st.action[o];
+    // Reward-modulated Micro-MLP: re-weighs each candidate's utility (sign-aware, ×0.5–1.5) from what this soldier
+    // has learned this match (src/ai/micro-mlp.ts, src/systems/learning.js). Exactly 1× when learning is off.
+    const LS = (g as any).learning;
+    if (LS && LS.enabled) LS.modulate(o, s, sc, hp, morale, ammo, threatW, inCover ? clamp01(protection) : 0, visible ? tdist : 1e4, sup, cur, ACTION_COUNT);
     const D = this.delib.begin(o, time, bold, Math.max(sup, 1 - hp));
     // Urban caution bias where he is heading: un-cleared doorways, stairwells and upper floors of a built-up area.
     const cgx = a.hasGoal ? a.goalX : s.pos.x, cgz = a.hasGoal ? a.goalZ : s.pos.z;

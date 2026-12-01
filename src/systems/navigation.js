@@ -397,6 +397,24 @@ export class NavigationSystem {
 
   /** Cell index -> world coordinate of its centre. */
   cx(c) { return -this.half + (c + 0.5) * this.cell; }
+  /**
+   * Micro-MLP spatial memory (per side: danger, opportunity on a 23 × 23 sector grid). Infantry searches flagged by
+   * the requester add +2.5 × danger and / or subtract up to 1.5 for opportunity (floored at a quarter of the base).
+   */
+  attachMemory(grids, sn) {
+    this._mem = grids; this._memN = sn; this._memSec = sn * sn;
+    this._memCol = new Uint8Array(this.n);
+    for (let i = 0; i < this.n; i++) this._memCol[i] = Math.min(sn - 1, Math.floor((i * sn) / this.n));
+    this._memD = false; this._memO = false;
+  }
+
+  _memCost(ni, n, c, base, mem, dOff, oOff, mcol, msn) {
+    const sc = mcol[(ni / n) | 0] * msn + mcol[ni % n];
+    if (dOff >= 0) c += 2.5 * Math.min(4, mem[dOff + sc]);
+    if (oOff >= 0) c = Math.max(0.25 * base, c - Math.min(1.5, 0.35 * mem[oOff + sc]));
+    return c;
+  }
+
   toCell(v) { return clamp(Math.floor((v + this.half) / this.cell), 0, this.n - 1); }
 
   /**
@@ -639,8 +657,9 @@ export class NavigationSystem {
       if (own) this._stampDyn(own.x, own.z, own.yaw, own.hx, own.hz, -1);
       this._team = nav.team ?? -1;
       this._logi = !!nav.logistics;
+      this._memD = !!nav.memDanger; this._memO = !!nav.memOpp;
       nav.len = this.findPath(nav.sx, nav.sz, nav.tx, nav.tz, nav.vehicle, nav.path);
-      this._team = -1; this._logi = false;
+      this._team = -1; this._logi = false; this._memD = false; this._memO = false;
       if (own) this._stampDyn(own.x, own.z, own.yaw, own.hx, own.hz, 1);
       nav.idx = 0;
       nav.failed = nav.len === 0;
@@ -712,6 +731,9 @@ export class NavigationSystem {
     const danger = vehicle && this._team >= 0 ? this.dangerV[this._team] : null;
     const front = vehicle && this._logi && this._team >= 0 ? this.frontPen[this._team] : null, fn = this._frontN, fr = this._frontRatio;
     const mines = this._team >= 0 ? this.mineCost[this._team] : null;
+    const mem = !vehicle && this._mem && this._team >= 0 && (this._memD || this._memO) ? this._mem : null;
+    const dOff = mem && this._memD ? this._team * 2 * this._memSec : -1, oOff = mem && this._memO ? (this._team * 2 + 1) * this._memSec : -1;
+    const mcol = this._memCol, msn = this._memN;
     const gx = goal % n, gz = (goal / n) | 0;
     // Slightly greedy heuristic on long searches: near-optimal paths at a fraction of the expansions.
     const hw = long ? 1.15 : 0.75;
@@ -740,7 +762,7 @@ export class NavigationSystem {
           if (useCorr && corr[((z2 / REG) | 0) * rn + ((x2 / REG) | 0)] !== corrMark) continue;
           const diag = dx !== 0 && dz !== 0;
           if (diag && (this.blockedCell(cz * n + x2, vehicle) || this.blockedCell(z2 * n + cx, vehicle))) continue;
-          const ng = g[cur] + (diag ? SQRT2 : 1) * (vehicle ? cost[ni] + CLR_PEN[clr[ni]] + (danger ? danger[ni] : 0) + (front ? front[Math.min(fn - 1, ((ni / n) | 0) / fr | 0) * fn + Math.min(fn - 1, ((ni % n) / fr) | 0)] : 0) + (mines ? mines[ni] : 0) : cost[ni] + (mines ? mines[ni] : 0));
+          const ng = g[cur] + (diag ? SQRT2 : 1) * (vehicle ? cost[ni] + CLR_PEN[clr[ni]] + (danger ? danger[ni] : 0) + (front ? front[Math.min(fn - 1, ((ni / n) | 0) / fr | 0) * fn + Math.min(fn - 1, ((ni % n) / fr) | 0)] : 0) + (mines ? mines[ni] : 0) : mem ? this._memCost(ni, n, cost[ni] + (mines ? mines[ni] : 0), cost[ni], mem, dOff, oOff, mcol, msn) : cost[ni] + (mines ? mines[ni] : 0));
           if (stamp[ni] === search && ng >= g[ni]) continue;
           stamp[ni] = search;
           g[ni] = ng;

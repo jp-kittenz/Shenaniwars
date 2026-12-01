@@ -102,7 +102,12 @@ export class LogisticOps {
     this.slots[0] = 0; this.slots[1] = 0;
     for (const o of this.ops) {
       if (!o.active) continue;
-      if (time - o.seen > 6) { o.active = false; this.stats.closed++; continue; }
+      if (time - o.seen > 6) {
+        o.active = false; this.stats.closed++;
+        // Micro-MLP: an operational mission that ends with its vehicle gone failed; otherwise it got through.
+        if (g.learning && o.mode === LogMode.OPERATIONAL_MISSION) { const vv = o.key[0] === 'v' ? g.vehicles.list[+o.key.slice(1)] : null; g.learning.opClosed(o.team, o, vv && !vv.alive ? 1 : 0); }
+        continue;
+      }
       const vid = o.key[0] === 'v' ? +o.key.slice(1) : -1, v = vid >= 0 ? g.vehicles.list[vid] : null;
       const ax = v ? v.pos.x : o.x0, az = v ? v.pos.z : o.z0;
       o.danger = this.corridor(o.team, ax, az, o.x1, o.z1);
@@ -111,6 +116,7 @@ export class LogisticOps {
       const ambushed = !!man && time - man.hitT < 3;
       if (o.mode === LogMode.ROUTINE_DUTY && (o.danger > DANGER_ESCALATE || ambushed)) {
         o.mode = LogMode.OPERATIONAL_MISSION; o.escalated = time; this.stats.escalated[o.type]++;
+        if (g.learning) g.learning.opLaunched(o.team, o, 6); // CmdCat.LOGISTICS_OP
         if (v) v.hazard = time + 20; // hazard flashers on: the convoy is in trouble
         if (ambushed) { this.stats.ambushEscalations++; o.danger = Math.max(o.danger, DANGER_ESCALATE + 0.5); }
         o.support = supportFactors(o.type, o.danger, false);
@@ -118,6 +124,7 @@ export class LogisticOps {
         this.note(`${LOG_TYPE_NAMES[o.type]} (${o.label}) → OPERATIONAL_MISSION: ${ambushed ? 'ambushed' : `corridor danger ${o.danger.toFixed(1)}`}; support ${SUPPORT_NAMES.filter((_, i) => o.support & (1 << i)).join(', ') || 'none'}`);
       } else if (o.mode === LogMode.OPERATIONAL_MISSION && o.danger <= DANGER_ESCALATE * 0.5 && time - o.escalated > 20) {
         o.mode = LogMode.ROUTINE_DUTY;
+        if (g.learning) g.learning.opClosed(o.team, o, 0); // de-escalated: the mission got through
       }
       if (o.mode === LogMode.OPERATIONAL_MISSION) this.slots[o.team]++;
     }

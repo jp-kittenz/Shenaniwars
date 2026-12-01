@@ -19,11 +19,13 @@ node tools/map-render.mjs out.ppm [scale]   # top-down render of the generated m
 node tools/endgame-test.mjs                  # (after build) siege, HQ, barrage and squad-churn checks
 node tools/map-report.mjs [secs]             # (after build) squad coherence, vehicle navigation, sim cost
 node tools/m4-report.mjs [secs] [simseed]    # (after build) Milestone 4 systems, AI step time per subsystem, scenarios (M4_SCEN)
+node tools/mlp-eval.mjs [secs] [seeds]       # (after build) Micro-MLP: learning ON vs OFF on the same seeds
 ```
 
 URL options: `?debug` (FPS / draw calls / chunks overlay), `?q=low|medium|high` (quality tier),
 `?bots=N` (soldiers per side, for testing), `?time=morning|midday|evening|night` and
-`?weather=clear|overcast|rain|fog` (also selectable in the menu). Dev previews (serve the repo root, e.g. with
+`?weather=clear|overcast|rain|fog` (also selectable in the menu), `?nolearn` (Micro-MLP off: every multiplier 1×;
+`?simseed=N` also turns it off unless `&learn=1` is added). Dev previews (serve the repo root, e.g. with
 `npx vite`): `/tools/gallery.html` renders every vehicle model, `/tools/soldiers.html` renders
 both factions' soldiers in a set of poses and reload frames.
 
@@ -110,12 +112,14 @@ src/
     roles.ts, social.ts     13 roles / 24 profiles; pairwise bonds and observation-gated reputation
     intel.ts, checkpoint.ts concealment, observations, recon intel reports; checkpoint traits and assets
     nets.ts                 air net / ground vehicle net typed packets (squelch, no text)
+    micro-mlp.ts            reward-modulated Micro-MLP v6.5: soldier / commander nets, doctrine, gadgets, memory
     spatial-grid.ts, terrain-analysis.ts, smoke.ts, agent-state.ts, types.ts
     vehicle-pilot.js        low-level ground driver, gunner, helicopter and jet autopilots
   (systems/) field-ops.js + field-duty, social, medical, special-ops, checkpoints, logistic-ops, signals,
                             vehicle-signals: Milestone 3–4 runtimes (duties, bonds, medicine, SF, checkpoints)
+    learning.js             Micro-MLP game glue: eligibility, inputs, rewards, gadgets, routes, commander bridge
   shaders/, ui/             post-processing GLSL; HUD and styles
-tools/                      smoke-sim, ai-tests, e2e, battle-report, map-render, endgame-test, map-report, m4-report, gallery, soldiers
+tools/                      smoke-sim, ai-tests, e2e, battle-report, map-render, endgame-test, map-report, m4-report, mlp-eval, gallery, soldiers
 ```
 
 ## How it works
@@ -236,6 +240,14 @@ grief and vengeance, two-tier medicine with CPR and MEDEVAC shuttles, emergent b
 condition-driven standard / special / logistic operations, terrain-adaptive lootable checkpoints, six helicopter
 insertion modes, NOE, MAYDAY / CSAR, the twin-jet Il-212, and diegetic signals (smoke colours, hand signals, tracers,
 vehicle lamps, squelch-only radio nets). Details: `docs/ai-architecture.md`.
+
+**Micro-MLP (v6.5).** Every bot carries a 14 → 8 → 6 network that learns during the match from what happens to him
+(kills, wounds, deaths, objectives, drags, CPR, prisoners, panic) and re-weighs his action utilities inside the Q1–Q6
+gate by ×0.5–1.5. Lessons flow into a living faction doctrine per role (respawns inherit it), to squadmates within
+25 m, and back from delayed gadgets (mines, mortar volleys, checkpoints). Sector drift, a danger / opportunity route
+memory and an opponent-style estimate (only from what a side saw) feed a 10 → 6 → 5 commander net that scales
+operation categories by ×0.75–1.25 and learns from how operations end. All state lives in one 325 864-byte buffer and
+resets each match (`src/ai/micro-mlp.ts`, `src/systems/learning.js`).
 
 ## Known limits
 

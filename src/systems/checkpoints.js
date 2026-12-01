@@ -260,6 +260,7 @@ export class Checkpoints {
   demolish(c, why) {
     const g = this.fo.game;
     c.dead = true; this.stats.demolished++;
+    if (g.learning) g.learning.resolveGadget(c, -0.4);
     if (c.mesh) { c.mesh.scale.y = 0.15; c.mesh.position.y -= 0.2; } // flattened wreckage
     if (c.loc) { c.loc.current = 0; c.loc.cpTeam = -1; }
     if (c.hmg >= 0) { const v = g.vehicles.list[c.hmg]; if (v && v.alive) v.damage(v.def.health * 2, null); }
@@ -299,6 +300,7 @@ export class Checkpoints {
   loot(c, team, q, time) {
     const g = this.fo.game, R = g.ai.recon;
     c.looted = true; this.stats.looted++;
+    if (g.learning && c.team !== team) g.learning.resolveGadget(c, -0.4);
     // Crates and fuel: every looter near it rearms.
     let n = 0;
     for (const s of g.soldiers) if (s.alive && s.team === team && Math.hypot(s.pos.x - c.x, s.pos.z - c.z) < 45) { for (const w of s.weapons) if (w.reserve !== Infinity) w.reserve = Math.max(w.reserve, w.def.reserve); n++; }
