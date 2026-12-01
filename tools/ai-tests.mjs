@@ -829,6 +829,40 @@ function fakeVehicle(id, type, seats, team = 0) {
   check('MLP gadget resolution: path 1 (same life & role), 2 (role changed), 3 (respawned), single-use lock', p1 === 1 && p1b === 0 && p2 === 2 && p3 === 3 && gd.stats.gadgetLocked === 1);
 }
 
+// ---------------------------------------------------------------- operation records (standard / special / logistic)
+{
+  const R = await import('../src/ai/op-records.ts');
+  const { OpKind } = await import('../src/ai/operations.ts');
+  check('ops: time slots and weather map from the environment (seven periods; rain / fog / clear)',
+    R.timeSlotOf('DUSK') === 4 && R.timeSlotOf('MIDNIGHT') === 6 && R.weatherOf('HEAVY_STORM') === 0 && R.weatherOf('COASTAL_FOG') === 1 && R.weatherOf('OVERCAST') === 2 && R.darkSlot(5) && !R.darkSlot(2));
+  check('ops: medium by distance; styles (surprise → stealth, fires → indirect, losing → rush, else direct)',
+    R.mediumOf(1500) === R.Medium.LONG && R.mediumOf(700) === R.Medium.MODERATE && R.mediumOf(200) === R.Medium.SHORT &&
+    R.stdStyle(1, OpKind.SURPRISE_ATTACK, 1) === R.Style.STEALTH && R.stdStyle(5, OpKind.WEAKEN, 1) === R.Style.INDIRECT && R.stdStyle(0, OpKind.CAPTURE, 1.6) === R.Style.RUSH && R.stdStyle(1, OpKind.ASSAULT, 1) === R.Style.DIRECT);
+  check('ops: behaviour (flank axis → multi-angle, siege → waves, fires → none) and transport (air, convoy, hybrid, foot, none)',
+    R.stdBehavior(1, OpKind.ASSAULT, true, 3) === R.Behavior.MULTI_ANGLE && R.stdBehavior(4, OpKind.SIEGE, false, 3) === R.Behavior.WAVES && R.stdBehavior(5, OpKind.WEAKEN, false, 0) === R.Behavior.NONE &&
+    R.stdTransport(3, true, 0, 1) === R.Transport.AIR && R.stdTransport(1, false, 2, 2) === R.Transport.CONVOY && R.stdTransport(1, true, 1, 2) === R.Transport.HYBRID && R.stdTransport(0, false, 0, 2) === R.Transport.FOOT && R.stdTransport(5, false, 0, 0) === R.Transport.NONE);
+  check('ops: a strongly held objective with nothing urgent waits (standby) for the next dark period within two; never when urgent, dark already or foggy',
+    R.stealthWindow(3, 2, 6, 0.9, OpKind.ASSAULT) === 4 && R.stealthWindow(1, 2, 6, 0.9, OpKind.ASSAULT) === -1 && R.stealthWindow(3, 2, 6, 1.4, OpKind.ASSAULT) === -1 &&
+    R.stealthWindow(5, 2, 6, 0.9, OpKind.ASSAULT) === -1 && R.stealthWindow(3, 1, 6, 0.9, OpKind.ASSAULT) === -1 && R.stealthWindow(3, 2, 6, 0.9, OpKind.DEFENSE) === -1);
+  const fit = R.prioFit(Int32Array.from([7, 8, 0, 2]), 4, R.STD_PRIO_ROLES[OpKind.ASSAULT]), none = R.prioFit(Int32Array.from([0, 0, 0, 0]), 4, R.STD_PRIO_ROLES[OpKind.ASSAULT]);
+  check('ops: prioritized roles weigh squad allocation; special forces are never a standard or logistic priority', fit === 1 && none === 0 &&
+    R.STD_PRIO_ROLES.every((l) => l.indexOf(10) < 0) && R.SF_PRIO_ROLES.every((l) => l.indexOf(10) < 0) && R.LOG_PRIO_ROLES.every((l) => l.indexOf(10) < 0));
+  // Special-operation stage machine.
+  const base = { routeReady: true, gathered: 1, intel: 0.8, eyesOn: false, urgent: false, inserted: false, atObservation: false, watchedBlind: 0, entryReady: false, atTarget: false,
+    targetValid: true, done: false, detected: false, odds: 0.5, casualties: 0, clear: false, home: false };
+  const st = (stage, o) => R.sfNextStage(stage, { ...base, ...o }), X = R.SfStage;
+  check('special ops: planning → assembling → research → locating (intel good) / request intel (intel poor) → onsite → indepth → identifying → executing → considering → finishing',
+    st(X.PLANNING, {}) === X.ASSEMBLING && st(X.ASSEMBLING, { gathered: 0.5 }) === X.ASSEMBLING && st(X.ASSEMBLING, {}) === X.RESEARCH && st(X.RESEARCH, {}) === X.LOCATING &&
+    st(X.RESEARCH, { intel: 0.2 }) === X.REQUEST_INTEL && st(X.REQUEST_INTEL, { intel: 0.2, eyesOn: true }) === X.LOCATING && st(X.LOCATING, { inserted: true }) === X.ONSITE_CONTEMPLATING &&
+    st(X.ONSITE_CONTEMPLATING, {}) === X.INDEPTH_PLANNING && st(X.INDEPTH_PLANNING, { entryReady: true }) === X.IDENTIFYING_PARAMETERS && st(X.IDENTIFYING_PARAMETERS, { atTarget: true }) === X.EXECUTING &&
+    st(X.EXECUTING, { done: true }) === X.CONSIDERING && st(X.CONSIDERING, { clear: true }) === X.FINISHING);
+  check('special ops fallbacks: compromised & outnumbered → holding, compromised & viable → replanning (loud), holding badly hurt → extracting, 60 % lost → retreating, no target at the observation point → replanning',
+    st(X.IDENTIFYING_PARAMETERS, { detected: true, odds: 4 }) === X.HOLDING && st(X.LOCATING, { detected: true, odds: 2 }) === X.REPLANNING && st(X.HOLDING, { odds: 4, casualties: 0.4 }) === X.EXTRACTING &&
+    st(X.EXECUTING, { casualties: 0.7 }) === X.RETREATING && st(X.REQUEST_INTEL, { intel: 0.1, atObservation: true, watchedBlind: 30 }) === X.REPLANNING && st(X.HOLDING, { odds: 1 }) === X.LOCATING);
+  const names = new Set(Array.from({ length: 40 }, (_, i) => R.codename(0, 0, i)));
+  check('ops: codenames are deterministic and varied', R.codename(1, 2, 7) === R.codename(1, 2, 7) && names.size >= 30);
+}
+
 // ---------------------------------------------------------------- determinism
 {
   const s1 = new Uint32Array([42]), s2 = new Uint32Array([42]);

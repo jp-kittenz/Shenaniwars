@@ -182,14 +182,24 @@ export class Medical {
 
   // ------------------------------------------------------------------ MEDEVAC shuttle
 
-  hospital(v) {
+  /** Nearest aid station: a forward medical tent or the HQ hospital bay (hqOnly: the HQ). */
+  hospital(v, hqOnly = false) {
     const g = this.fo.game, team = v.occupied ? v.team : v.spawn.team;
     let best = null, bd = 1e12;
-    const tents = this.fo.medicalTents ? this.fo.medicalTents(team) : [];
+    const tents = !hqOnly && this.fo.medicalTents ? this.fo.medicalTents(team) : [];
     for (const t of tents) { const d = (t.x - v.pos.x) ** 2 + (t.z - v.pos.z) ** 2; if (d < bd) { bd = d; best = t; } }
     const base = g.map.bases && g.map.bases[team];
-    if (base) { const f = g.capture.flags[base.flag], d = (f.x - v.pos.x) ** 2 + (f.z - v.pos.z) ** 2; if (d < bd) { bd = d; best = { x: f.x, z: f.z, name: 'HQ hospital bay' }; } }
+    if (base) { const f = g.capture.flags[base.flag], d = (f.x - v.pos.x) ** 2 + (f.z - v.pos.z) ** 2; if (d < bd) { bd = d; best = { x: f.x, z: f.z, name: 'HQ hospital bay', hq: true }; } }
     return best;
+  }
+
+  /** Why an aid station at (x, z) is under threat ('' when it is not): enemies known near, or contested ground. */
+  threatAt(team, x, z, time) {
+    const g = this.fo.game, B = g.ai.board, F = g.ai.frontline;
+    const n = B ? B.strengthNear(team, x, z, 150, time, 30) : 0;
+    if (n >= 2) return `${Math.round(n)} enemy known within 150 m`;
+    const zone = F ? F.zoneAt(team, x, z) : 0;
+    return zone === 2 ? 'contested ground' : zone === 3 ? 'enemy breach in the rear' : zone === 4 ? 'encircled' : '';
   }
 
   litterSeats(v, free) {
@@ -207,9 +217,21 @@ export class Medical {
       if (!drv || !drv.ai) { M.state = MSTATE.IDLE; M.hold = false; continue; }
       const team = v.team, aboard = this.litterSeats(v, false), free = this.litterSeats(v, true);
       if (M.state === MSTATE.INBOUND) {
-        const h = this.hospital(v);
+        let h = this.hospital(v);
         if (!h) { M.state = MSTATE.IDLE; continue; }
-        M.x = h.x; M.z = h.z; M.hold = false;
+        // Medical Relocation: a forward aid station under threat takes no casualties — they go on to the rear HQ
+        // hospital instead (a logistic operation of its own).
+        if (!h.hq) {
+          const why = this.threatAt(team, h.x, h.z, time);
+          if (why) {
+            const hq = this.hospital(v, true);
+            if (hq) {
+              if (!M.reloc) { M.reloc = { from: h.name || 'the forward aid station', to: hq.name, why }; this.stats.relocations = (this.stats.relocations || 0) + 1; this.note(`${v.def.label} ${v.id}: ${M.reloc.from} under threat (${why}) — casualties relocated to ${hq.name}`); }
+              h = hq;
+            }
+          }
+        }
+        M.x = h.x; M.z = h.z; M.hold = false; M.hName = h.name;
         if (Math.hypot(h.x - v.pos.x, h.z - v.pos.z) < 22) this.unload(v, h, time);
         continue;
       }
@@ -313,7 +335,7 @@ export class Medical {
       if (s.ai) s.ai.reset();
       n++; this.stats.delivered++;
     }
-    v.medevac.state = MSTATE.IDLE; v.medevac.hold = false; v.medevac.next = time + 2;
+    v.medevac.state = MSTATE.IDLE; v.medevac.hold = false; v.medevac.next = time + 2; v.medevac.reloc = null;
     if (n) this.note(`${v.def.label} ${v.id}: ${n} casualties delivered to ${h.name || 'the hospital'} (Tier-2, back at 90 %)`);
     void TIER1_CAP;
   }

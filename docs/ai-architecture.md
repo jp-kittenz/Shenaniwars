@@ -1681,3 +1681,92 @@ offsets, disjointness and the draw order.
   wings were missing from its fuselage-only half width; it taxied into parked Mi-8s) and in-air closest-approach
   separation. Measured over 10 minutes: before, the Il-212 taxied into a parked Mi-8 at 4 m/s; after, no contacts
   (4 holds, 2 sidesteps, 9 in-air separations).
+
+## Operations rework: three operation structures and the operations panel
+
+`src/ai/op-records.ts` holds the vocabulary of the three structures and the pure classifiers; each runtime exports
+records in that shape (`TheaterCommander.records`, `SpecialOps.records`, `LogisticOps.records`), and
+`src/ui/ops-panel.js` lists them (tap the minimap; touch-scrollable, above the touch controls; tap an operation for
+its full record).
+
+**Standard operations** (`commander.ts`). Operating status standby → starting (Planning / Assembling / Locating) →
+ongoing → finished; stages Planning, Assembling, Locating, Fight Planning, Executing, Consolidating, Contemplating,
+Finishing with condition-driven percentages, fallbacks Retreating, Extracting, Replanning.
+- Name: a deterministic codename. Importance: the flag's value against the most valuable flag, plus threat, pocket
+  relief and major-operation weight.
+- **To be carried out on.** The time slot and weather it runs in. A strongly held objective with nothing urgent, in
+  clear daylight with a dark period (DUSK / NIGHT / MIDNIGHT) within two periods (~5 min), **stands by** for it and
+  becomes a SURPRISE ATTACK. Nothing is allocated while it waits; the window arriving, or fog or rain, starts it.
+- **Prioritized roles** per type (never special forces) weigh squad allocation: a squad bringing them counts as up
+  to 35 % closer. Prioritized vehicles are the archetypes the type calls for.
+- Medium by the distance travelled (long > 1.1 km, moderate > 450 m, short).
+- Style: STEALTH (surprise), INDIRECT (fires), RUSH (losing / rescue), else DIRECT.
+- Behaviour: multi-angle with a flanking axis, waves for sieges and big pushes, single angle, none for fires.
+- Transportation: from what actually carries the force (helicopter, squads riding vehicles, foot).
+- Supporting factors: crewed artillery, crewed attack aircraft, committed reserves, an idle transport helicopter for
+  extraction, anti-air vehicles attached.
+- Fallback: the plan by type, or the fallback in progress.
+- Finished operations are kept (last 12) with their outcome.
+
+**Special operations** (`special-ops.js`, stage machine `sfNextStage` in `op-records.ts`):
+
+| Stage | What happens |
+|---|---|
+| planning | Concealed route |
+| assembling | Gathered round the leader, kit topped up |
+| research | Recon confidence |
+| locating | Insertion: advanced air insertion when a helicopter is free and the point is far, else on foot |
+| request intel | Observation point 250 m short; the nearest free sniper / scout / marksman is offered an overwatch post on the target |
+| onsite contemplating | Go / no-go on the odds |
+| indepth planning | Most concealed of three entry bearings |
+| identifying parameters | Stalk in through the entry, fire held, target confirmed |
+| executing | The objective |
+| considering | Break contact, white smoke |
+| finishing | Exfil to friendly ground |
+
+Fallbacks:
+- **Holding**: compromised and outnumbered 3:1; go to ground.
+- **Retreating**: 60 % casualties.
+- **Extracting**: held and hurt; green smoke and an extraction request.
+- **Replanning**: compromised but viable (go loud with red smoke and an air strike), or the target was not found
+  at the observation point.
+
+Operating status:
+- standby: waiting for a dark window, unless the target is urgent.
+- indepth planning: planning, research, request intel.
+- starting: assembling, locating.
+- ongoing: on site.
+- finished.
+
+**Logistic operations** (`logistic-ops.js`). Six types, read from the vehicles and escorts:
+
+| Type | What it is |
+|---|---|
+| Flag Supply Delivery | OST runs |
+| Critical Squad Resupply | A CST / AT-CST on a squad's call, a helicopter sling-load, or a truck restocked from a level hover (Air Drop) |
+| POW Extraction | Capture point → nearest holding point |
+| POW Relocation | **New:** after interrogation at a forward holding point, the prisoner is walked on to the rear POW camp / HQ |
+| MEDEVAC | A Linza run |
+| Medical Relocation | **New:** an ambulance whose forward aid station is threatened (2+ enemies known within 150 m, or contested / breach / pocket ground) takes its casualties to the HQ hospital instead |
+
+- Stages: planning, assembling (loading, escort forming, crew boarding), locating (distance covered), executing
+  (offloading, loading litters, handover), finishing (home leg).
+- Fallbacks:
+  - holding: stopped 6 s on a dangerous leg;
+  - retreating: moving away from the destination for 10 s on a hot corridor;
+  - extracting: the vehicle lost, its crew walking out — the operation fails;
+  - replanning: the destination changed by more than 80 m.
+- Unclaimed stock alarms and resupply calls are listed as standby ("waiting for a vehicle").
+- Operational-mission escalation (theater slot, armoured escort, air strike, smoke) applies to vehicle runs; prisoner
+  transfers stay routine.
+
+Measured (10 simulated minutes, seeds 1 / 2, before the POW-escalation fix): no errors.
+
+| | Seed 1 | Seed 2 |
+|---|---|---|
+| Special ops: launched / done / aborted | 6 / 2 / 2 | 6 / 1 / 1 |
+| Logistic ops opened | 3 | 20 (incl. 5 MEDEVAC, 11 POW extractions, 1 POW relocation) |
+
+- Special-op aborts were mostly "target not found" at the observation point.
+- No standard stealth-window standby in these two runs (the conditions are narrow).
+- No Medical Relocation: it needs a threatened forward aid station.

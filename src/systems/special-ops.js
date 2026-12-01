@@ -1,11 +1,19 @@
 import { CONFIG } from '../core/config.js';
 import { Deliberation, Domain } from '../ai/deliberation.ts';
-import { SfStatus, SF_STATUS_NAMES, SfType, SF_TYPE_NAMES, SfPhase, SF_PHASE_NAMES, sfNextPhase } from '../ai/operations.ts';
-import { Order, RadioType } from '../ai/types.ts';
+import { SfType, SF_TYPE_NAMES } from '../ai/operations.ts';
+import {
+  SfStage, SF_STAGE_NAMES, SF_STAGE_COUNT, SF_MAIN_STAGES, SF_STATUS_OF, sfNextStage, XStatus, X_STATUS_NAMES, TIME_SLOT_NAMES, WEATHER_NAMES,
+  MEDIUM_NAMES, STYLE_NAMES, BEHAVIOR_NAMES, SF_TRANSPORT_NAMES, SfTransport, FALLBACK_NAMES, Fallback, Sup, SF_PRIO_ROLES, SF_PRIO_VEH,
+  codename, darkSlot, mediumOf, roleNames, sfBehavior, sfStyle, supportNames, timeSlotOf, weatherOf,
+} from '../ai/op-records.ts';
+import { ARCHETYPE_NAMES, Order, RadioType } from '../ai/types.ts';
 
 const HV = { radar: 0.85, tel: 0.95, mlrs: 0.75, smerch: 0.8, grad: 0.7, sam: 0.7, howitzer: 0.65 };
 const STEAL = { mbt: 0.8, ht: 0.78, sam: 0.72, ost: 0.7, transportheli: 0.7, spaag: 0.68, ifv: 0.66 };
-const STATUS_OF = [2, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 4, 4, 4, 4];
+/** Why each operating type is worth doing (the record's REASON, with the target and its importance). */
+const SF_REASON = ['a prisoner of ours held where we can reach him', 'an empty enemy objective deep in their rear', 'an enemy checkpoint that feeds their front',
+  'a high-value enemy leader under observation', 'a high-value enemy asset under observation', 'an enemy relief / quick-stop site', 'an unguarded enemy vehicle worth taking',
+  'an enemy convoy route under observation'];
 
 /**
  * Special operations (Milestone 4): the named SF teams (Spetkrill, TSB Omega Group / Alpha Force, Viper Team-8)
@@ -22,8 +30,11 @@ export class SpecialOps {
   constructor(fo) {
     this.fo = fo;
     this.D = new Deliberation(Domain.SQUAD);
-    this.stats = { launched: 0, byType: new Array(8).fill(0), completed: 0, aborted: 0, fallbacks: { goLoud: 0, evasion: 0, extraction: 0, scatter: 0 }, phases: new Array(15).fill(0) };
+    this.stats = { launched: 0, byType: new Array(8).fill(0), completed: 0, aborted: 0, fallbacks: { holding: 0, retreating: 0, extracting: 0, replanning: 0 }, stages: new Array(SF_STAGE_COUNT).fill(0), eyesRequested: 0, standbyWindows: 0 };
     this.log = [];
+    this.nextId = 1;
+    /** Finished operations (records). */
+    this.history = [];
   }
 
   note(t) { this.log.push(`t${this.fo.game.time.toFixed(0)} ${t}`); if (this.log.length > 80) this.log.shift(); this.fo.note(t); }
@@ -33,12 +44,12 @@ export class SpecialOps {
     for (const q of this.fo.squads) {
       if (q.sf === undefined || q.sf < 0 || q.team < 0 || !q.sfName) continue;
       if (q.sfOp) { this.run(q, time); continue; }
-      q.sfStatus = SfStatus.STANDBY;
+      q.sfStatus = XStatus.STANDBY;
       if (q.alive < 3 || time < (q.sfT || 0)) continue;
       q.sfT = time + 10;
-      q.sfStatus = SfStatus.CONTEMPLATING;
+      q.sfStatus = XStatus.CONTEMPLATING;
       this.contemplate(q, time, g.ai.commanders[q.team]);
-      if (!q.sfOp) q.sfStatus = SfStatus.STANDBY;
+      if (!q.sfOp) q.sfStatus = XStatus.STANDBY;
     }
   }
 
@@ -110,8 +121,18 @@ export class SpecialOps {
 
   launch(q, c, time, cmd) {
     const g = this.fo.game;
-    q.sfOp = c; c.phase = SfPhase.TARGET_SELECTION; c.since = time; c.alive0 = q.alive; c.detected = false; c.done = false;
-    q.sfStatus = SfStatus.PLANNING;
+    q.sfOp = c; c.stage = SfStage.PLANNING; c.pct = new Float32Array(SF_STAGE_COUNT); c.since = time; c.alive0 = q.alive; c.detected = false; c.done = false;
+    c.id = this.nextId++; c.name = codename(q.team, 1, c.id); c.support = -1; c.lost = false;
+    c.dist0 = Math.hypot(q.cx - c.x, q.cz - c.z);
+    c.reason = `${c.label}: ${SF_REASON[c.type]} (importance ${(c.imp * 100).toFixed(0)} %, ${c.dist0.toFixed(0)} m from the team)`;
+    c.fallbackPlan = c.dist0 > 900 ? Fallback.EXTRACTION : c.type === SfType.SIEGE ? Fallback.ADAPT : Fallback.RETREAT;
+    // Time window: a stealth operation not in a hurry waits for the dark if it is close.
+    const env = g.environment;
+    c.slot = env ? timeSlotOf(env.timeOfDay) : 2; c.weather = env ? weatherOf(env.weather) : 2; c.waitSlot = -1;
+    const urgentNow = c.type === SfType.POW_RESCUE || c.type === SfType.AMBUSH;
+    if (!urgentNow && !darkSlot(c.slot) && c.weather === 2) for (let k = 1; k <= 2; k++) { const s2 = (c.slot + k) % 7; if (darkSlot(s2)) { c.waitSlot = s2; c.slot = s2; this.stats.standbyWindows++; break; } }
+    c.status = c.waitSlot >= 0 ? XStatus.STANDBY : XStatus.INDEPTH_PLANNING;
+    q.sfStatus = c.status;
     q.held = `${q.sfName}: ${SF_TYPE_NAMES[c.type]}`;
     // Back-compat fields read elsewhere (POW rescue in field-ops, one team per target).
     c.kind = SF_TYPE_NAMES[c.type];
@@ -134,46 +155,94 @@ export class SpecialOps {
 
   run(q, time) {
     const g = this.fo.game, op = q.sfOp, S2 = this._s2 || (this._s2 = new Float32Array(2));
-    const recon = g.ai.recon;
+    const recon = g.ai.recon, B = g.ai.board;
     if (q.alive === 0) { this.end(q, time, 'team lost', true); return; }
+    // Standing by for its window (dark periods suit a stealth operation): nothing moves yet.
+    if (op.waitSlot >= 0) {
+      const env = g.environment, slot = env ? timeSlotOf(env.timeOfDay) : op.waitSlot, w = env ? weatherOf(env.weather) : 2;
+      if (slot === op.waitSlot || darkSlot(slot) || w !== 2) { op.waitSlot = -1; op.slot = slot; op.weather = w; this.note(`${q.sfName}: ${op.name} window reached (${TIME_SLOT_NAMES[slot]})`); }
+      else { op.status = XStatus.STANDBY; q.sfStatus = XStatus.STANDBY; q.held = `${q.sfName}: ${op.name} standing by for ${TIME_SLOT_NAMES[op.waitSlot]}`; return; }
+    }
     this.situation(q, time, S2);
     const odds = S2[0], detected = S2[1] > 0;
-    if (detected && op.phase >= SfPhase.INSERTION && op.phase <= SfPhase.STALK) op.detected = true;
     // Target state.
     const tgtV = op.vehicle !== undefined ? g.vehicles.list[op.vehicle] : null;
     const victim = op.victim !== undefined ? g.soldiers[op.victim] : null;
     if (tgtV && tgtV.alive && !op.steal && !op.ambush) { op.x = tgtV.pos.x; op.z = tgtV.pos.z; }
     if (victim && victim.alive) { op.x = victim.pos.x; op.z = victim.pos.z; }
     const dist = Math.hypot(q.cx - op.x, q.cz - op.z);
-    let done = op.done;
-    if (op.type === SfType.DESTRUCTION) done = !tgtV || !tgtV.alive;
-    else if (op.type === SfType.POW_RESCUE) done = !g.soldiers[op.pow].alive || g.soldiers[op.pow].pow !== 1;
-    else if (op.type === SfType.ASSASSINATION) done = !victim || !victim.alive;
-    else if (op.type === SfType.CAPTURE) done = g.capture.flags.find((f) => f.id === op.flag)?.owner === q.team;
-    else if (op.type === SfType.VEHICLE_CAPTURE) done = !tgtV || !tgtV.alive || (tgtV.occupied && tgtV.team === q.team && this.home(q, tgtV.pos.x, tgtV.pos.z));
-    else if (op.type === SfType.AMBUSH) done = !tgtV || !tgtV.alive || (op.sprung && time - op.sprung > 20);
-    else if (op.type === SfType.RAID || op.type === SfType.SIEGE) { const c = this.fo.checkpoints && this.fo.checkpoints.find((k) => k.id === op.checkpoint); done = !c || c.dead || c.team === q.team || (op.type === SfType.SIEGE && op.siegeT && time - op.siegeT > 90); }
+    let done = op.done, valid = true;
+    const cpOf = () => this.fo.checkpoints && this.fo.checkpoints.find((k) => k.id === op.checkpoint);
+    if (op.type === SfType.DESTRUCTION) { done = !tgtV || !tgtV.alive; valid = true; }
+    else if (op.type === SfType.POW_RESCUE) { const p = g.soldiers[op.pow]; done = !p.alive || p.pow !== 1; valid = p.alive && (p.pow === 1 || done); }
+    else if (op.type === SfType.ASSASSINATION) { done = !victim || !victim.alive; valid = true; }
+    else if (op.type === SfType.CAPTURE) { const f = g.capture.flags.find((k) => k.id === op.flag); done = f && f.owner === q.team; valid = !!f && !f.base; }
+    else if (op.type === SfType.VEHICLE_CAPTURE) { done = !tgtV || !tgtV.alive || (tgtV.occupied && tgtV.team === q.team && this.home(q, tgtV.pos.x, tgtV.pos.z)); valid = !!tgtV && tgtV.alive && (!tgtV.occupied || tgtV.team === q.team); }
+    else if (op.type === SfType.AMBUSH) { done = !tgtV || !tgtV.alive || (op.sprung && time - op.sprung > 20); valid = !!tgtV && tgtV.alive; }
+    else if (op.type === SfType.RAID || op.type === SfType.SIEGE) { const c = cpOf(); done = !c || c.dead || c.team === q.team || (op.type === SfType.SIEGE && op.siegeT && time - op.siegeT > 90); valid = !!c && !c.dead; }
     op.done = done;
+    if (op.lost) valid = false;
     const urgent = op.type === SfType.POW_RESCUE || op.type === SfType.AMBUSH || (tgtV && tgtV.speed > 3);
     const intel = recon ? recon.confidenceAt(q.team, op.x, op.z, 40) : 0;
     const strikeR = op.type === SfType.ASSASSINATION ? 60 : op.type === SfType.AMBUSH ? 30 : op.type === SfType.SIEGE ? 220 : 25;
     const lost = 1 - q.alive / Math.max(1, op.alive0);
-    const prev = op.phase;
-    op.phase = sfNextPhase(op.phase, Math.max(intel, op.phase >= SfPhase.INFILTRATION_ROUTE ? 1 : 0), urgent, !!op.routeX || this.route(q, op),
-      q.ammoAvg > 0.5, dist < 70 || op.inserted, dist < strikeR, done, op.detected, odds, lost, odds < 0.5, this.home(q, q.cx, q.cz));
-    if (op.phase !== prev) {
-      this.stats.phases[op.phase]++;
-      if (op.phase === SfPhase.GO_LOUD) this.stats.fallbacks.goLoud++;
-      if (op.phase === SfPhase.EVASION) this.stats.fallbacks.evasion++;
-      if (op.phase === SfPhase.EMERGENCY_EXTRACTION) this.stats.fallbacks.extraction++;
-      if (op.phase === SfPhase.ABORT_SCATTER) this.stats.fallbacks.scatter++;
-      this.note(`${q.sfName}: ${SF_PHASE_NAMES[prev]} → ${SF_PHASE_NAMES[op.phase]} (${SF_TYPE_NAMES[op.type]}, ${dist.toFixed(0)} m, odds ${odds.toFixed(1)}${op.detected ? ', compromised' : ''})`);
+    // Gathered round the leader, observation point, eyes on the target.
+    const L = q.leader >= 0 ? g.soldiers[q.leader] : null;
+    let near = 0;
+    if (L) for (let i = 0; i < q.count; i++) { const s = g.soldiers[q.members[i]]; if (s.alive && Math.hypot(s.pos.x - L.pos.x, s.pos.z - L.pos.z) < 25) near++; }
+    const atObs = op.obsX !== undefined && Math.hypot(q.cx - op.obsX, q.cz - op.obsZ) < 45;
+    const staticTarget = op.type === SfType.CAPTURE || op.type === SfType.RAID || op.type === SfType.SIEGE || (op.type === SfType.VEHICLE_CAPTURE && tgtV && !tgtV.occupied);
+    const eyesOn = atObs && (staticTarget || B.strengthNear(q.team, op.x, op.z, 45, time, 6) > 0);
+    if (atObs && !eyesOn) { if (op.blindT === undefined) op.blindT = time; } else op.blindT = undefined;
+    const sit = this._sit || (this._sit = {});
+    Object.assign(sit, {
+      routeReady: !!op.routeX || this.route(q, op), gathered: near / Math.max(1, q.alive), intel, eyesOn, urgent, inserted: dist < 70 || !!op.inserted,
+      atObservation: atObs, watchedBlind: op.blindT !== undefined ? time - op.blindT : 0, entryReady: !!op.entryX, atTarget: dist < strikeR,
+      targetValid: valid, done, detected: detected && op.stage >= SfStage.LOCATING && op.stage <= SfStage.IDENTIFYING_PARAMETERS, odds, casualties: lost, clear: odds < 0.5,
+      home: this.home(q, q.cx, q.cz),
+    });
+    const prev = op.stage;
+    op.stage = sfNextStage(op.stage, sit);
+    if (prev === SfStage.REQUEST_INTEL && op.stage === SfStage.REPLANNING) op.lost = true; // the target was not where we thought
+    // Stage completion, from the ground.
+    const P = op.pct, d0 = op.d0 || (op.d0 = Math.max(1, dist));
+    switch (op.stage) {
+      case SfStage.PLANNING: P[0] = sit.routeReady ? 1 : 0.5; break;
+      case SfStage.ASSEMBLING: P[1] = sit.gathered; break;
+      case SfStage.RESEARCH: P[2] = Math.min(1, intel / 0.7); break;
+      case SfStage.LOCATING: P[3] = Math.max(P[3], Math.min(1, 1 - (Math.hypot(q.cx - (op.routeX ?? op.x), q.cz - (op.routeZ ?? op.z)) - 40) / d0)); break;
+      case SfStage.REQUEST_INTEL: P[4] = Math.max(Math.min(1, intel / 0.7), atObs ? 0.5 : 0.2); break;
+      case SfStage.INDEPTH_PLANNING: P[6] = op.entryX ? 1 : 0.5; break;
+      case SfStage.IDENTIFYING_PARAMETERS: P[7] = Math.max(P[7], Math.min(1, 1 - (dist - strikeR) / 150)); break;
+      case SfStage.EXECUTING: P[8] = done ? 1 : Math.max(P[8], op.sprung ? 0.6 : 0.3); break;
+      case SfStage.CONSIDERING: P[9] = Math.min(1, 1 - Math.min(1, odds)); break;
+      case SfStage.HOLDING: P[11] = Math.min(1, 1 - Math.min(1, odds / 3)); break;
+      case SfStage.REPLANNING: P[14] = Math.max(P[14], Math.min(1, 1 - (dist - strikeR) / 200)); break;
+      default: { const hx = this.homeDist(q); if (op.h0 === undefined) op.h0 = Math.max(1, hx); P[op.stage] = Math.min(1, 1 - hx / op.h0); }
+    }
+    if (op.stage !== prev) {
+      if (prev < SF_MAIN_STAGES && op.stage !== prev) { P[prev] = 1; op.lastMain = Math.max(op.lastMain ?? 0, prev + 1); }
+      if (op.stage >= SfStage.FINISHING) op.h0 = undefined;
+      this.stats.stages[op.stage]++;
+      if (op.stage === SfStage.HOLDING) this.stats.fallbacks.holding++;
+      if (op.stage === SfStage.RETREATING) this.stats.fallbacks.retreating++;
+      if (op.stage === SfStage.EXTRACTING) this.stats.fallbacks.extracting++;
+      if (op.stage === SfStage.REPLANNING) this.stats.fallbacks.replanning++;
+      this.note(`${q.sfName}: ${SF_STAGE_NAMES[prev]} → ${SF_STAGE_NAMES[op.stage]} (${SF_TYPE_NAMES[op.type]}, ${dist.toFixed(0)} m, odds ${odds.toFixed(1)}${detected ? ', compromised' : ''})`);
       this.enter(q, op, time);
     }
-    q.sfStatus = STATUS_OF[op.phase];
-    q.held = `${q.sfName}: ${SF_TYPE_NAMES[op.type]} · ${SF_PHASE_NAMES[op.phase]}`;
+    op.status = SF_STATUS_OF[op.stage];
+    q.sfStatus = op.status;
+    q.held = `${q.sfName}: ${SF_TYPE_NAMES[op.type]} · ${SF_STAGE_NAMES[op.stage]}`;
     this.act(q, op, time, dist, tgtV, victim);
-    if (op.phase === SfPhase.DEBRIEF) this.end(q, time, done ? 'objective achieved' : 'came home', !done);
+    if ((op.stage === SfStage.FINISHING || op.stage === SfStage.RETREATING || op.stage === SfStage.EXTRACTING) && sit.home) this.end(q, time, done ? 'objective achieved' : op.lost ? 'target not found, came home' : 'came home', !done);
+  }
+
+  /** Distance from the team to our nearest held flag. */
+  homeDist(q) {
+    let bd = 1e9;
+    for (const f of this.fo.game.capture.flags) if (f.owner === q.team) bd = Math.min(bd, Math.hypot(f.x - q.cx, f.z - q.cz));
+    return bd;
   }
 
   /** Most concealed approach: 8 bearings around the target at 150 m, by foliage / buildings and known enemies. */
@@ -197,43 +266,77 @@ export class SpecialOps {
     return false;
   }
 
-  /** On entering a phase. */
+  /** On entering a stage. */
   enter(q, op, time) {
-    const g = this.fo.game, L = q.leader >= 0 ? g.soldiers[q.leader] : null, sig = this.fo.signals;
-    switch (op.phase) {
-      case SfPhase.KIT_PREP:
+    const g = this.fo.game, L = q.leader >= 0 ? g.soldiers[q.leader] : null, sig = this.fo.signals, RL = g.radioLog;
+    switch (op.stage) {
+      case SfStage.ASSEMBLING:
         // Kit check at the HQ: magazines topped up before going out.
         for (let i = 0; i < q.count; i++) { const s = g.soldiers[q.members[i]]; if (s.alive && this.home(q, s.pos.x, s.pos.z)) for (const w of s.weapons) if (w.reserve !== Infinity) w.reserve = Math.max(w.reserve, w.def.reserve); }
         break;
-      case SfPhase.BREAK_CONTACT:
+      case SfStage.REQUEST_INTEL: {
+        // Eyes needed: an observation point 250 m short of the target, and a request to the side's recon — the
+        // nearest free sniper / scout within 900 m is offered an overwatch post on the target area.
+        const yaw = Math.atan2(q.cx - op.x, q.cz - op.z);
+        op.obsX = op.x + Math.sin(yaw) * 250; op.obsZ = op.z + Math.cos(yaw) * 250;
+        this.requestEyes(q, op, time);
+        if (RL && L) RL.push(3, q.team, q.sfName, `HQ, need eyes on ${op.label}. Over.`, false);
+        break;
+      }
+      case SfStage.INDEPTH_PLANNING: {
+        // Entry: of three bearings around the approach (±40°), the most concealed one at 45 m from the target.
+        const fol = g.ai.foliage, urb = g.ai.urban, base = Math.atan2((op.routeX ?? q.cx) - op.x, (op.routeZ ?? q.cz) - op.z);
+        let bu = -1e9;
+        for (const da of [0, 0.7, -0.7]) {
+          const a = base + da, x = op.x + Math.sin(a) * 45, z = op.z + Math.cos(a) * 45;
+          if (g.nav.blocked(x, z)) continue;
+          const u = (fol ? fol.at(x, z) : 0) + (urb ? urb.at(x, z) : 0) - g.ai.board.strengthNear(q.team, x, z, 30, time, 20) * 0.4;
+          if (u > bu) { bu = u; op.entryX = x; op.entryZ = z; }
+        }
+        if (op.entryX === undefined) { op.entryX = op.x; op.entryZ = op.z; }
+        break;
+      }
+      case SfStage.CONSIDERING:
         if (L && L.alive) sig.smoke(L, L.pos.x + Math.sin(Math.atan2(op.x - L.pos.x, op.z - L.pos.z)) * 12, L.pos.z + Math.cos(Math.atan2(op.x - L.pos.x, op.z - L.pos.z)) * 12, 'white');
         break;
-      case SfPhase.GO_LOUD:
-        if (L && L.alive) { sig.smoke(L, op.x, op.z, 'red'); g.ai.radio.publish(RadioType.CAS_REQUEST, q.team, L.id, q.id, op.x, g.map.terrain.height(op.x, op.z), op.z, -1, 3, time); }
+      case SfStage.REPLANNING:
+        // Compromised but viable: go loud — a red-smoke mark and an air strike request on the target.
+        if (!op.lost && L && L.alive) { sig.smoke(L, op.x, op.z, 'red'); g.ai.radio.publish(RadioType.CAS_REQUEST, q.team, L.id, q.id, op.x, g.map.terrain.height(op.x, op.z), op.z, -1, 3, time); }
         break;
-      case SfPhase.EMERGENCY_EXTRACTION:
+      case SfStage.EXTRACTING:
         if (L && L.alive) { sig.smoke(L, L.pos.x, L.pos.z, 'green'); g.ai.radio.publish(RadioType.EXTRACT_REQUEST, q.team, L.id, q.id, L.pos.x, L.pos.y, L.pos.z, -1, 4, time); }
         break;
     }
   }
 
-  /** Each tick: orders for the phase. */
+  /** Prioritized subrole support: the nearest free sniper (else scout / marksman) watches the target area. */
+  requestEyes(q, op, time) {
+    const g = this.fo.game, D = this.fo.duty;
+    let best = null, bd = 900 * 900;
+    for (const s of g.soldiers) {
+      if (!s.alive || s.isPlayer || s.vehicle || s.team !== q.team || s.squad === q || !(s.role === 12 || s.role === 6 || s.role === 9) || D.active(s.id, time)) continue;
+      const d = (s.pos.x - op.x) ** 2 + (s.pos.z - op.z) ** 2;
+      if (d < bd) { bd = d; best = s; }
+    }
+    if (!best) return;
+    const yaw = Math.atan2(best.pos.x - op.x, best.pos.z - op.z), x = op.x + Math.sin(yaw) * 300, z = op.z + Math.cos(yaw) * 300;
+    D.offer(best.id, 0, x, z, 0.8, time + 90, 1, 1, 0.9, 1, best.rifle.ammo + best.rifle.reserve > 0 ? 1 : 0);
+    D.look[best.id] = Math.atan2(op.x - x, op.z - z); D.stance[best.id] = 2; D.fire[best.id] = 1; D.r[best.id] = 4;
+    op.support = best.id; this.stats.eyesRequested++;
+  }
+
+  /** Each tick: orders for the stage. */
   act(q, op, time, dist, tgtV, victim) {
     const g = this.fo.game;
     const go = (x, z, r, order = Order.MOVE) => { q.order = order; q.destX = x; q.destZ = z; q.destR = r; q.axisDone = true; };
     q.holdFireUntil = 0;
-    switch (op.phase) {
-      case SfPhase.TARGET_SELECTION: case SfPhase.INTEL_DEEP_SCAN: {
-        // Eyes on: the recon specialist works to an observation point 250 m short of the target.
-        const yaw = Math.atan2(q.cx - op.x, q.cz - op.z);
-        go(op.x + Math.sin(yaw) * 250, op.z + Math.cos(yaw) * 250, 25);
-        q.holdFireUntil = time + 3;
-        break;
-      }
-      case SfPhase.INFILTRATION_ROUTE: case SfPhase.KIT_PREP: break;
-      case SfPhase.INSERTION: {
-        // Far from the infiltration point and a helicopter free: an air insertion (mode by terrain and threat,
-        // rooftop drops allowed for SF); otherwise on foot.
+    switch (op.stage) {
+      case SfStage.PLANNING: case SfStage.RESEARCH: case SfStage.ONSITE_CONTEMPLATING: case SfStage.INDEPTH_PLANNING: q.holdFireUntil = time + 3; break;
+      case SfStage.ASSEMBLING: { const L = q.leader >= 0 ? g.soldiers[q.leader] : null; if (L) go(L.pos.x, L.pos.z, 12); break; }
+      case SfStage.REQUEST_INTEL: go(op.obsX, op.obsZ, 25); q.holdFireUntil = time + 3; break;
+      case SfStage.LOCATING: {
+        // Far from the infiltration point and a helicopter free: an advanced air insertion (mode by terrain and
+        // threat, rooftop drops allowed for SF); otherwise on foot.
         if (op.heli === undefined) {
           op.heli = -1;
           const orch = g.ai.orchestrator, cmd = g.ai.commanders[q.team];
@@ -247,18 +350,25 @@ export class SpecialOps {
         if (op.heli >= 0) { if (q.vehicle < 0 && q.order !== Order.AIRLIFT && time - op.heliT > 8) op.inserted = true; break; }
         go(op.routeX, op.routeZ, 25); q.holdFireUntil = time + 3; if (Math.hypot(q.cx - op.routeX, q.cz - op.routeZ) < 40) op.inserted = true; break;
       }
-      case SfPhase.STALK: go(op.x, op.z, 15); q.holdFireUntil = time + 3; break;
-      case SfPhase.GO_LOUD: case SfPhase.STRIKE: go(op.x, op.z, 12, Order.ATTACK); break;
-      case SfPhase.EXECUTION: this.execute(q, op, time, dist, tgtV, victim); break;
-      case SfPhase.BREAK_CONTACT: case SfPhase.EXFIL: case SfPhase.ABORT_SCATTER: case SfPhase.EMERGENCY_EXTRACTION: {
+      case SfStage.IDENTIFYING_PARAMETERS: {
+        // Stalk in through the chosen entry, fire held, confirming the target.
+        const atEntry = Math.hypot(q.cx - op.entryX, q.cz - op.entryZ) < 15;
+        if (atEntry) op.entered = true;
+        if (op.entered) go(op.x, op.z, 15); else go(op.entryX, op.entryZ, 10);
+        q.holdFireUntil = time + 3;
+        break;
+      }
+      case SfStage.REPLANNING: if (!op.lost) go(op.x, op.z, 12, Order.ATTACK); break;
+      case SfStage.EXECUTING: this.execute(q, op, time, dist, tgtV, victim); break;
+      case SfStage.CONSIDERING: case SfStage.FINISHING: case SfStage.RETREATING: case SfStage.EXTRACTING: {
         let best = null, bd = 1e12;
         for (const f of g.capture.flags) if (f.owner === q.team) { const d = (f.x - q.cx) ** 2 + (f.z - q.cz) ** 2; if (d < bd) { bd = d; best = f; } }
         if (best) go(best.x, best.z, 30);
-        if (op.phase === SfPhase.EXFIL) q.holdFireUntil = time + 3;
+        if (op.stage === SfStage.FINISHING) q.holdFireUntil = time + 3;
         break;
       }
-      case SfPhase.EVASION: {
-        // Break line of sight into the densest cover within 120 m and lie low until the sweep passes.
+      case SfStage.HOLDING: {
+        // Break line of sight into the densest cover within 90 m and lie low until the sweep passes.
         const fol = g.ai.foliage, urb = g.ai.urban;
         let bx = q.cx, bz = q.cz, bu = -1;
         for (let k = 0; k < 12; k++) {
@@ -333,16 +443,68 @@ export class SpecialOps {
     if (g.learning && op) g.learning.opClosed(q.team, op, aborted ? 1 : 0); // FAILED / SUCCEEDED
     for (let i = 0; i < q.count; i++) { const s = g.soldiers[q.members[i]]; if (s.vengeTarget >= 0) s.vengeTarget = -1; }
     if (op && op.vehicle !== undefined) { const v = g.vehicles.list[op.vehicle]; if (v) v.sfDrive = null; }
-    this.note(`${q.sfName}: ${op ? SF_TYPE_NAMES[op.type] : 'operation'} finished — ${why}; ${SF_STATUS_NAMES[SfStatus.FINISHED]}, back on HQ standby`);
-    q.sfOp = null; q.sfStatus = SfStatus.STANDBY; q.held = `${q.sfName} on HQ standby`; q.holdFireUntil = 0;
-    const base = g.map.bases[q.team], bf = base ? g.capture.flags[base.flag] : null;
+    this.note(`${q.sfName}: ${op ? SF_TYPE_NAMES[op.type] : 'operation'} finished — ${why}; ${X_STATUS_NAMES[XStatus.FINISHED]}, back on HQ standby`);
+    if (op) {
+      op.status = XStatus.FINISHED;
+      const r = this.recordOf(q, op);
+      r.outcome = `${aborted ? 'ABORTED' : 'DONE'}: ${why}`; r.endedAt = time;
+      this.history.push(r); if (this.history.length > 16) this.history.shift();
+    }
+    q.sfOp = null; q.sfStatus = XStatus.STANDBY; q.held = `${q.sfName} on HQ standby`; q.holdFireUntil = 0;
+    const bf = g.capture.flags.find((f) => f.base && f.owner === q.team) || null;
     if (bf) { q.order = Order.MOVE; q.destX = bf.x; q.destZ = bf.z; q.destR = 30; q.planTime = -100; }
     void time;
   }
 
+  /** The special operation as the operations panel shows it (op-records.ts structure). */
+  recordOf(q, op) {
+    const g = this.fo.game, list = g.vehicles.list, roles = new Set(), vtypes = [];
+    let people = 0, nveh = 0;
+    for (let i = 0; i < q.count; i++) { const s = g.soldiers[q.members[i]]; if (s.alive) { people++; roles.add(s.role); } }
+    const addV = (v) => { if (!v || !v.alive) return; nveh++; const l = v.def.label || v.def.type; if (vtypes.indexOf(l) < 0) vtypes.push(l); };
+    if (op.heli >= 0) addV(list[op.heli]);
+    if (q.vehicle >= 0) addV(list[q.vehicle]);
+    if (op.type === SfType.VEHICLE_CAPTURE && op.vehicle !== undefined && list[op.vehicle] && list[op.vehicle].occupied && list[op.vehicle].team === q.team) addV(list[op.vehicle]);
+    if (op.support >= 0 && g.soldiers[op.support] && g.soldiers[op.support].alive) { people++; roles.add(g.soldiers[op.support].role); }
+    // JOINT: a standard operation of ours on the same area.
+    const cmd = g.ai.commanders[q.team];
+    let joint = 'none';
+    if (cmd) for (const o of cmd.ops) if (o.active && Math.hypot(o.tx - op.x, o.tz - op.z) < 300) { joint = `OPERATION ${o.name}`; break; }
+    const stages = [], fallbacks = [];
+    // Stages before the current one are done (or were not needed: no intel request when the picture is clear).
+    const top = op.stage < SF_MAIN_STAGES ? op.stage : op.lastMain ?? 0;
+    for (let k = 0; k < SF_MAIN_STAGES; k++) stages.push({ name: SF_STAGE_NAMES[k], pct: k < top ? 1 : op.pct[k] });
+    for (let k = SF_MAIN_STAGES; k < SF_STAGE_COUNT; k++) fallbacks.push({ name: SF_STAGE_NAMES[k], pct: op.pct[k] });
+    let sup = 0;
+    if (cmd && cmd.fireSupportAvailable && cmd.fireSupportAvailable()) sup |= Sup.ARTILLERY;
+    if (list.some((v) => v.alive && v.occupied && v.team === q.team && (v.def.type === 'attackheli' || v.def.type === 'gunship' || v.def.type === 'strikejet' || v.def.type === 'lightattack'))) sup |= Sup.AIR;
+    if (g.ai.orchestrator.idleTransport && g.ai.orchestrator.idleTransport(q.team) >= 0) sup |= Sup.EXTRACTION;
+    const urgent = op.type === SfType.POW_RESCUE || op.type === SfType.AMBUSH;
+    const transport = op.heli >= 0 ? SfTransport.ADV_AIR : q.vehicle >= 0 ? SfTransport.ADV_GROUND : SfTransport.FOOT;
+    return {
+      family: 'special', key: `x${q.team}:${op.id}`, id: op.id, name: `OPERATION ${op.name}`, team: q.team, importance: op.imp,
+      status: X_STATUS_NAMES[op.status ?? XStatus.INDEPTH_PLANNING], stage: op.waitSlot >= 0 ? `planning (standing by for ${TIME_SLOT_NAMES[op.waitSlot]})` : SF_STAGE_NAMES[op.stage],
+      stages, fallbacks, team_name: q.sfName, squads: 1, vehicles: nveh, vehicleTypes: vtypes, roles: roleNames(roles), participants: people, joint,
+      reason: op.reason, prioRoles: roleNames(SF_PRIO_ROLES[op.type]), prioVehicles: SF_PRIO_VEH[op.type].map((a) => ARCHETYPE_NAMES[a]),
+      time: TIME_SLOT_NAMES[op.slot], weather: WEATHER_NAMES[op.weather], medium: MEDIUM_NAMES[mediumOf(op.dist0 || 0)],
+      style: STYLE_NAMES[sfStyle(op.type, op.stage, urgent)], behavior: BEHAVIOR_NAMES[sfBehavior(op.type)], transport: SF_TRANSPORT_NAMES[transport],
+      type: SF_TYPE_NAMES[op.type], supports: supportNames(sup), area: op.label,
+      fallback: FALLBACK_NAMES[op.stage === SfStage.EXTRACTING ? Fallback.EXTRACTION : op.stage === SfStage.RETREATING ? Fallback.RETREAT : op.stage === SfStage.REPLANNING ? Fallback.CHANGE : op.stage === SfStage.HOLDING ? Fallback.ADAPT : op.fallbackPlan],
+      age: g.time - op.since,
+    };
+  }
+
+  /** Every special operation of a side for the panel: running, then the last finished. */
+  records(team, out) {
+    const time = this.fo.game.time;
+    for (const q of this.fo.squads) if (q.team === team && q.sfOp) out.push(this.recordOf(q, q.sfOp));
+    for (let i = this.history.length - 1; i >= 0; i--) { const r = this.history[i]; if (r.team !== team) continue; r.endedAgo = time - r.endedAt; out.push(r); }
+    return out;
+  }
+
   report() {
     return { ...this.stats, byType: Object.fromEntries(SF_TYPE_NAMES.map((n, i) => [n, this.stats.byType[i]])),
-      phases: Object.fromEntries(SF_PHASE_NAMES.map((n, i) => [n, this.stats.phases[i]]).filter((e) => e[1])),
+      phases: Object.fromEntries(SF_STAGE_NAMES.map((n, i) => [n, this.stats.stages[i]]).filter((e) => e[1])),
       teams: this.fo.squads.filter((q) => q.sfName).map((q) => q.held), log: this.log.slice(-10) };
   }
 }

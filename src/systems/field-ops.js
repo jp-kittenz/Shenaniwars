@@ -1324,6 +1324,7 @@ export class FieldOps {
   /** Where a prisoner is taken: the captors' nearest checkpoint, HQ supply zone or rear flag. */
   _delivery(p) {
     const g = this.game, team = this.capTeam[p.id];
+    if (p._leg2) return p._leg2; // POW Relocation: on to the rear camp
     if (p._dst && g.time - p._dstT < 10) return p._dst;
     let best = null, bd = 1e12;
     // Milestone 4: a POW camp of the captors comes first (within reach).
@@ -1371,8 +1372,32 @@ export class FieldOps {
     }
   }
 
+  /**
+   * POW Relocation: a prisoner handed over at a forward holding point (a flag or checkpoint that is not a POW camp
+   * or the HQ) is, after interrogation, walked on to the captors' rear POW camp or HQ. @returns true when the
+   * relocation leg starts (he stays with his escort)
+   */
+  _relocate(s, dst) {
+    const g = this.game, team = this.capTeam[s.id];
+    if (s._leg2 || /POW camp/.test(dst.name || '') || dst.hq) return false;
+    let best = null, bd = 1e12;
+    for (const c of this.cps.powCamps(team)) { const d = (c.x - s.pos.x) ** 2 + (c.z - s.pos.z) ** 2; if (d < bd) { bd = d; best = { x: c.x, z: c.z, name: `${c.name} POW camp` }; } }
+    if (!best && g.logistics) for (const L of g.logistics.locations) { if (L.tier !== SiteTier.HQ || g.logistics.owner(L) !== team) continue; const d = (L.x - s.pos.x) ** 2 + (L.z - s.pos.z) ** 2; if (d < bd) { bd = d; best = { x: L.x, z: L.z, name: L.name, hq: true }; } }
+    if (!best || bd < 150 * 150 || bd > 1600 * 1600) return false;
+    s._leg2 = best; s._dst = best;
+    this.stats.powRelocations = (this.stats.powRelocations || 0) + 1;
+    this.note(`prisoner ${this._who(s)} interrogated at ${dst.name}; relocated on to ${best.name}`);
+    return true;
+  }
+
   _deliver(s, dst, time) {
     const g = this.game, captor = this.capTeam[s.id], B = g.ai.board;
+    if (s._leg2) {
+      // End of the relocation leg: handed over at the rear camp (interrogated already).
+      this.stats.powRelocated = (this.stats.powRelocated || 0) + 1;
+      s._leg2 = null; this._releasePow(s, 'delivered'); s.pow = 2; g.combat.kill(s, null, 0, 0, 0, 'CAPTURED'); s.pow = 0;
+      return;
+    }
     this.stats.powDelivered++;
     if (g.learning && this.escortBy[s.id] >= 0) g.learning.tactical(g.soldiers[this.escortBy[s.id]], 'POW delivered', 0.6);
     // Interrogation (PowIdentityDossier): who he is, and whether he lies. Veterans lie 30 % of the time, special
@@ -1390,6 +1415,7 @@ export class FieldOps {
       }
       this.stats.powDeceptions = (this.stats.powDeceptions || 0) + 1;
       this.note(`prisoner ${this._who(s)} (${sf ? 'special forces' : 'veteran'}) fed his interrogators false positions`);
+      if (this._relocate(s, dst)) return;
       this._releasePow(s, 'delivered'); s.pow = 2; g.combat.kill(s, null, 0, 0, 0, 'CAPTURED'); s.pow = 0;
       return;
     }
@@ -1405,6 +1431,7 @@ export class FieldOps {
     for (const m of g.soldiers) if (m.alive && m.team === s.team && m.role === Role.MORTAR && Math.hypot(m.pos.x - cx, m.pos.z - cz) < 600) { B.observe(captor, m.id, 0, m.pos.x, m.pos.z, 0, 0, -2, time); B.observe(captor, m.id, 0, m.pos.x, m.pos.z, 0, 0, -3, time); revealed++; }
     this.stats.intelHarvests++; this.stats.intelRevealed += revealed;
     this.note(`prisoner ${this._who(s)} delivered to ${dst.name}: field intel harvest — ${revealed} minefields / fortifications / mortar teams now verified observations`);
+    if (this._relocate(s, dst)) return;
     this._releasePow(s, 'delivered');
     // Off the battlefield (back to his side's reinforcement pool).
     s.pow = 2;

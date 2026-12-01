@@ -1,3 +1,4 @@
+import { OpsPanel } from './ops-panel.js';
 import { RadioPanel } from './radio-panel.js';
 import { CAP_PHASE_NAMES } from '../systems/capture-rate.js';
 import { CONFIG } from '../core/config.js';
@@ -45,9 +46,8 @@ export class Hud {
     this._ctx = /** @type {CanvasRenderingContext2D} */ (this.minimap.getContext('2d'));
     // Operations panel: tap the minimap to see what your side's commander is actually running.
     this._zones = [];
-    this._opsPanel = document.createElement('div');
-    this._opsPanel.className = 'ops-panel hidden';
-    this.minimap.parentElement.appendChild(this._opsPanel);
+    // (above the touch-control layer, so the list scrolls and takes taps; the rest of the screen still drives the soldier)
+    this.ops = new OpsPanel(game, document.getElementById('app') || document.body);
     /** Radio panel: five toggles (minimise, infantry, ground vehicles, air, shared) over the side's radio calls. */
     this.radio = new RadioPanel(game, this.minimap.parentElement);
     // The touch-control layer sits above the HUD: catch taps inside the minimap's rectangle first.
@@ -56,7 +56,7 @@ export class Hud {
       const r = this.minimap.getBoundingClientRect();
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
       e.stopPropagation(); e.preventDefault();
-      this._opsPanel.classList.toggle('hidden'); this._opsT = 0;
+      this.ops.toggle();
     }, true);
     this._mapImage = this._renderMapImage();
     this._mapTimer = 0;
@@ -163,6 +163,8 @@ export class Hud {
   update(dt) {
     const g = this.game, s = g.player, e = this.el, cap = g.capture;
     this.damageFlash = Math.max(0, this.damageFlash - dt * 1.4);
+    if (this.ops.open && g.mode !== 'playing') this.ops.toggle(false);
+    this.ops.update(dt);
     g.render.damage = this.damageFlash + (s.alive ? clamp(1 - s.health / 45, 0, 0.6) : 0.5);
     if (this._noticeTimer > 0 && (this._noticeTimer -= dt) <= 0) e.notice.classList.remove('show');
     this._fps += (1 / Math.max(dt, 0.001) - this._fps) * 0.05;
@@ -216,7 +218,7 @@ export class Hud {
         this._set(`tb${t}`, e.tb[t], 'scale', (cap.tickets[t] / CONFIG.match.tickets).toFixed(2));
       }
       let here = null;
-      this.radio.el.classList.toggle('covered', !this._opsPanel.classList.contains('hidden'));
+      this.radio.el.classList.toggle('covered', this.ops.open);
       this.radio.update();
       this._endgame(g, cap, s);
       cap.flags.forEach((f, i) => {
@@ -371,13 +373,6 @@ export class Hud {
         const x = px(msg.x), z = pz(msg.z);
         ctx.strokeStyle = 'rgba(255,90,90,0.95)'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(x - 4, z - 4); ctx.lineTo(x + 4, z + 4); ctx.moveTo(x + 4, z - 4); ctx.lineTo(x - 4, z + 4); ctx.stroke();
-      }
-      if (!this._opsPanel.classList.contains('hidden') && (this._opsT = (this._opsT || 0) - 1) <= 0) {
-        this._opsT = 4;
-        const conv = g.ai.squads.convoyPanel(me.team);
-        const fs = cmd.frontSnap;
-        const front = F ? `\nFRONT: ${fs.contested} contested, ${fs.breach} rear breach, ${fs.pocket} pocket cells` : '';
-        this._opsPanel.textContent = cmd.opsPanel() + front + (conv ? `\n${conv}` : '');
       }
     }
 

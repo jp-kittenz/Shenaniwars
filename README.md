@@ -248,6 +248,14 @@ escorts, battalion and truck resupply), AIR (tower, MAYDAY, CSAR, SEAD / recon c
 your side's nets written as a call and its answers (request → "copy" from whoever claimed it → outcome); the lines
 never take touches, so the move stick works underneath. The choice persists per device.
 
+**Operations panel.** Tap the minimap: every operation of your side — standard, special and logistic — in one
+scrollable list (ALL / STANDARD / SPECIAL / LOGISTIC tabs), running ones first, then the last finished with their
+outcome. Tap one for its full record: name and ID, importance, operating status, every stage and fallback with its
+percentage, squads / special-forces team, vehicles and their types, roles, participants, joint operation, reason,
+prioritized roles (subroles) and vehicles, planned population, the time and weather it is carried out in, medium,
+execution style, behaviour, transportation, type, supporting factors, area and fallback. Every field is read from
+the operation's live state.
+
 **Aircraft separation.** Every AI aircraft runs an obstacle guard after its own pilot logic: on the ground the
 corridor its wings or rotor sweep must be clear to its stopping distance (parked helicopters, vehicles, wrecks, people)
 or it brakes and, if held up by something standing still, creeps round it; in the air the predicted closest approach

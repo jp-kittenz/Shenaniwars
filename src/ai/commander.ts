@@ -1,3 +1,8 @@
+import {
+  OpStatus, OP_STATUS_NAMES, TIME_SLOT_NAMES, WEATHER_NAMES, MEDIUM_NAMES as DIST_NAMES, STYLE_NAMES, BEHAVIOR_NAMES, TRANSPORT_NAMES, FALLBACK_NAMES, Fallback,
+  STD_TYPE_NAMES, STD_PRIO_ROLES, STD_PRIO_VEH, Sup, codename, darkSlot, mediumOf, prioFit, roleNames, stdBehavior, stdFallback, stdStyle,
+  stdTransport, stealthWindow, supportNames, timeSlotOf, weatherOf, type OpRecord,
+} from './op-records.ts';
 import { CmdCat, OpResult } from './micro-mlp.ts';
 import { AgentStateBuffers } from './agent-state.ts';
 import { Deliberation, Domain } from './deliberation.ts';
@@ -8,7 +13,7 @@ import { CoverField, FoliageField } from './terrain-analysis.ts';
 import { pickFiringPosition, terrainLos } from './positions.ts';
 import { VehicleManifest, VehicleOrchestrator } from './vehicle-orchestrator.ts';
 import type { VehicleTasking } from './vehicle-orchestrator.ts';
-import { Archetype, Insert, INSERT_NAMES, Order, RadioType, clamp, hash01 } from './types.ts';
+import { Archetype, ARCHETYPE_NAMES, Insert, INSERT_NAMES, Order, RadioType, clamp, hash01 } from './types.ts';
 import { reserveImportance } from './battalion.ts';
 import { StdPhase, STD_PHASE_NAMES, OpKind, OP_KIND_NAMES, classifyOperation, windowBonus, assemblingPct, assembled, locatingPct, fightPlanningPct, consolidatingPct, exploitationAnswers, fallbackPhase } from './operations.ts';
 import { Posture } from './types.ts';
@@ -154,8 +159,15 @@ export class Operation {
   fallback = 0; playerJoined = false;
   /** Logistic requests filed at consolidation. */
   consolidationRequested = false;
+  // --- Operation record (op-records.ts): what the operations panel shows, every field read from live state ---
+  name = ''; opStatus = 0; importance = 0;
+  /** Time slot it is carried out in (TIME_SLOT_NAMES), the window it stands by for (-1 none), weather (WEATHER_NAMES). */
+  slot = 2; waitSlot = -1; weather = 2;
+  /** Distance medium, execution style, planned fallback, planned participant population, area label. */
+  dist = 0; style = 1; fallbackPlan = 0; plannedPop = 0; area = '';
 }
 const _p2 = new Float32Array(2);
+const _roles = new Int32Array(16);
 const A5C = new Float32Array(5);
 const _p3 = new Float32Array(2);
 const AT_X = new Float32Array(16), AT_Z = new Float32Array(16);
@@ -186,7 +198,7 @@ export class TheaterCommander implements VehicleTasking {
   /** Current priorities, most important first (assessment output, shown in the debug overlay). */
   priorities: string[] = [];
   readonly stats = {
-    planned: 0, extended: 0, succeeded: 0, failed: 0, cancelled: 0, declined: 0, airInsertions: 0, planeOps: 0, reinforcements: 0, staged: 0,
+    planned: 0, extended: 0, standbyWindows: 0, succeeded: 0, failed: 0, cancelled: 0, declined: 0, airInsertions: 0, planeOps: 0, reinforcements: 0, staged: 0,
     vehiclesCommitted: 0, vehiclesNotNeeded: 0, retargeted: 0, byPurpose: [0, 0, 0],
     /** Major operations that formed up at their venue, and the total time it took. */
     formed: 0, formTime: 0,
@@ -593,6 +605,7 @@ export class TheaterCommander implements VehicleTasking {
     if (type === OpType.SIEGE) this.siegeTarget(op);
     if (op.major) this.pickVenue(op, time);
     this.stats.planned++;
+    this.initRecord(op, type, f, time);
     const LS = (this.game as any).learning;
     if (LS) LS.opLaunched(this.team, op, opCategory(type));
     // Radio panel: the order as HQ says it on the shared net (src/systems/radio-log.js).
@@ -633,6 +646,15 @@ export class TheaterCommander implements VehicleTasking {
     if (LS) LS.opClosed(this.team, op, phase === OpPhase.FAILED ? OpResult.FAILED : phase === OpPhase.CANCELLED ? OpResult.CANCELLED : why ? OpResult.SUCCEEDED : OpResult.REPLACED);
     const bus = (this.game as any).bus;
     if (bus && why) bus.emit('radio:op', this.team, 1, op.type, op.flag, phase === OpPhase.FAILED ? 1 : phase === OpPhase.CANCELLED ? 2 : 0);
+    if (why) {
+      op.opStatus = OpStatus.FINISHED;
+      if (phase !== OpPhase.FAILED && phase !== OpPhase.CANCELLED) { op.std = StdPhase.FINISHING; op.pct[StdPhase.FINISHING] = 1; }
+      const r = this.recordOf(op);
+      r.outcome = `${phase === OpPhase.FAILED ? 'FAILED' : phase === OpPhase.CANCELLED ? 'CANCELLED' : 'DONE'}: ${why}`;
+      (r as any).endedAt = time;
+      this.history.push(r);
+      if (this.history.length > 12) this.history.shift();
+    }
     if (phase === OpPhase.FAILED) this.stats.failed++;
     else if (phase === OpPhase.CANCELLED) this.stats.cancelled++;
     else if (why) this.stats.succeeded++;
@@ -713,6 +735,9 @@ export class TheaterCommander implements VehicleTasking {
   }
 
   /** Is there fire support to prepare an objective with (artillery or attack aviation)? */
+  /** Crewed artillery of ours available for fire missions (special operations ask for it too). */
+  fireSupportAvailable(): boolean { return this.fireSupport(); }
+
   private fireSupport(): boolean {
     const list = this.game.vehicles.list;
     for (let i = 0; i < list.length; i++) {
@@ -732,6 +757,19 @@ export class TheaterCommander implements VehicleTasking {
     const flags = this.game.capture.flags;
     for (const op of this.ops) {
       if (!op.active) continue;
+      // Standing by for its window (a stealth attack waiting for dusk / night / fog): nothing moves yet.
+      if (op.waitSlot >= 0) {
+        const env = (this.game as any).environment, slot = env ? timeSlotOf(env.timeOfDay) : op.waitSlot, w = env ? weatherOf(env.weather) : 2;
+        if (slot === op.waitSlot || darkSlot(slot) || w !== 2) {
+          op.waitSlot = -1; op.slot = slot; op.weather = w; op.opStatus = OpStatus.STARTING; op.progressAt = time; op.deadline = time + 60; op.reviewAt = time + 30;
+          this.note(`${op.name}: window reached (${TIME_SLOT_NAMES[slot]}, ${WEATHER_NAMES[w]}) — starting`);
+        } else {
+          op.opStatus = OpStatus.STANDBY; op.progressAt = time; op.deadline = time + 60; op.reviewAt = time + 30;
+          op.pct[StdPhase.PLANNING] = Math.max(op.pct[StdPhase.PLANNING], 0.5);
+          continue;
+        }
+      }
+      op.opStatus = op.std <= StdPhase.LOCATING ? OpStatus.STARTING : OpStatus.ONGOING;
       // Conditions, not a clock: the "deadline" is only when the operation is next asked whether it is still
       // getting anywhere. Ground gained, squads closing in, forming up or the enemy losing men at the objective
       // keep it going another minute; an operation that has stalled for 75 s ends.
@@ -1462,6 +1500,8 @@ export class TheaterCommander implements VehicleTasking {
         if (!this.eligible(q, op, time)) continue;
         let d = (q.cx - ax) ** 2 + (q.cz - az) ** 2;
         if (op.type === OpType.HUNT && !this.hasLauncher(q)) d *= 4;
+        // Prioritized roles: a squad that brings them counts as up to 35 % closer.
+        d *= 1 - 0.35 * this.prioFitOf(q, op.kind);
         if (d < reach) D.propose(i, -d);
       }
       let best: SquadBlackboard | null = null;
@@ -2849,6 +2889,111 @@ export class TheaterCommander implements VehicleTasking {
   }
 
   /** Lines for the operations panel: each live operation and the last outcomes. */
+  /** Finished operations (records), newest last. */
+  readonly history: OpRecord[] = [];
+
+  private prioFitOf(q: SquadBlackboard, kind: number): number {
+    const R = _roles;
+    let n = 0;
+    for (let i = 0; i < q.count && n < R.length; i++) { const s: any = this.game.soldiers[q.members[i]]; if (s.alive) R[n++] = s.role; }
+    return prioFit(R, n, STD_PRIO_ROLES[kind] || []);
+  }
+
+  /** The record fields an operation is planned with (name, importance, window, medium, style, fallback, population). */
+  private initRecord(op: Operation, type: number, f: number, time: number): void {
+    const flags = this.game.capture.flags as any[], fl = flags[f], env = (this.game as any).environment;
+    op.name = codename(this.team, 0, op.id);
+    let maxV = 1e-3;
+    for (let i = 0; i < this.F; i++) maxV = Math.max(maxV, this.value[i]);
+    op.importance = clamp(0.3 + 0.45 * this.value[f] / maxV + (this.threatened(f) ? 0.15 : 0) + (op.kind === OpKind.RESCUE ? 0.15 : 0) + (op.major ? 0.08 : 0), 0, 1);
+    op.slot = env ? timeSlotOf(env.timeOfDay) : 2; op.weather = env ? weatherOf(env.weather) : 2;
+    op.waitSlot = -1; op.opStatus = OpStatus.STARTING;
+    // A strongly held objective with nothing urgent: wait for the dark if it is close (a surprise attack).
+    if (type === OpType.SECURE || type === OpType.ASSAULT || type === OpType.AIR_ASSAULT) {
+      const w = stealthWindow(op.slot, op.weather, this.enemyEst[f], this.urgency(), op.kind);
+      if (w >= 0) { op.waitSlot = w; op.slot = w; op.kind = OpKind.SURPRISE_ATTACK; op.opStatus = OpStatus.STANDBY; this.stats.standbyWindows++; }
+    }
+    // Distance the force travels: from its staging point (or our nearest flag) to the objective.
+    let sx = op.venue >= 0 ? op.venueX : op.stageX, sz = op.venue >= 0 ? op.venueZ : op.stageZ;
+    if (!op.major) { let bd = 1e12; for (const g of flags) if (g.owner === this.team) { const d = (g.x - fl.x) ** 2 + (g.z - fl.z) ** 2; if (d < bd && d > 1) { bd = d; sx = g.x; sz = g.z; } } }
+    op.dist = Math.hypot(sx - op.tx, sz - op.tz);
+    op.style = stdStyle(type, op.kind, this.urgency());
+    op.fallbackPlan = stdFallback(type, op.kind);
+    op.plannedPop = Math.max(1, Math.round(op.required));
+    op.area = fl ? (fl.base ? `${fl.name} (base)` : type === OpType.SIEGE ? `${fl.name} HQ sector` : fl.name) : 'specific spot';
+    void time;
+  }
+
+  /** Supporting factors available to an operation right now. */
+  private supportsOf(op: Operation): number {
+    const list = this.game.vehicles.list;
+    let m = 0;
+    if (this.fireSupport()) m |= Sup.ARTILLERY;
+    for (let i = 0; i < list.length; i++) {
+      const v: any = list[i];
+      if (!v.alive || !v.occupied || v.team !== this.team) continue;
+      const a = this.orch.manifests[i].archetype;
+      if (a === Archetype.ATTACK_HELI || a === Archetype.STRIKE_JET) m |= Sup.AIR;
+    }
+    if (this.reservesCommitted) m |= Sup.RESERVES;
+    if ((this.orch as any).idleTransport && (this.orch as any).idleTransport(this.team) >= 0) m |= Sup.EXTRACTION;
+    for (let i = 0; i < op.nveh; i++) if (op.vrole[i] === VRole.AIR_DEFENCE) m |= Sup.ANTI_AIR;
+    return m;
+  }
+
+  /** The operation as the operations panel shows it (op-records.ts structure). */
+  recordOf(op: Operation): OpRecord {
+    const g = this.game, list = g.vehicles.list, time = g.time;
+    const roles = new Set<number>(), vtypes: string[] = [];
+    let people = 0, riding = 0, nveh = 0;
+    const addV = (v: any): void => {
+      if (!v || !v.alive) return;
+      nveh++;
+      const label = (v.def.label || v.def.type) as string;
+      if (vtypes.indexOf(label) < 0) vtypes.push(label);
+      for (const s of v.seats) if (s && s.alive && s.team === this.team) { people++; roles.add(s.role); }
+    };
+    let squads = 0;
+    for (let i = 0; i < op.nsq; i++) {
+      const q = this.squadById(op.squads[i]);
+      if (!q || q.opId !== op.id || q.alive === 0) continue;
+      squads++;
+      if (q.vehicle >= 0) riding++;
+      for (let k = 0; k < q.count; k++) { const s: any = g.soldiers[q.members[k]]; if (s.alive && !s.vehicle) { people++; roles.add(s.role); } }
+    }
+    const seen = new Set<number>();
+    for (let i = 0; i < op.nveh; i++) if (!seen.has(op.vehicles[i])) { seen.add(op.vehicles[i]); addV(list[op.vehicles[i]]); }
+    for (let i = 0; i < op.nsq; i++) { const q = this.squadById(op.squads[i]); if (q && q.vehicle >= 0 && !seen.has(q.vehicle)) { seen.add(q.vehicle); addV(list[q.vehicle]); } }
+    if (op.heli >= 0 && !seen.has(op.heli)) addV(list[op.heli]);
+    const joint = op.joint >= 0 ? this.ops.find((o) => o.active && o.id === op.joint) : null;
+    const stages = [], fallbacks = [];
+    // Stages before the current one are done (or were not needed: a direct capture forms up where it stands).
+    for (let k = 0; k <= StdPhase.FINISHING; k++) stages.push({ name: STD_PHASE_NAMES[k], pct: op.std <= StdPhase.FINISHING && k < op.std ? 1 : op.pct[k] });
+    for (let k = StdPhase.RETREATING; k <= StdPhase.REPLANNING; k++) fallbacks.push({ name: STD_PHASE_NAMES[k], pct: op.pct[k] });
+    const air = op.heli >= 0 || op.type === OpType.AIR_ASSAULT;
+    return {
+      family: 'standard', key: `s${this.team}:${op.id}`, id: op.id, name: `OPERATION ${op.name}`, team: this.team,
+      importance: op.importance, status: OP_STATUS_NAMES[op.opStatus],
+      stage: op.waitSlot >= 0 ? `Planning (standing by for ${TIME_SLOT_NAMES[op.waitSlot]})` : STD_PHASE_NAMES[op.std], stages, fallbacks,
+      squads, vehicles: nveh, vehicleTypes: vtypes, roles: roleNames(roles), participants: people,
+      joint: joint ? `OPERATION ${joint.name}` : 'none', reason: op.reason,
+      prioRoles: roleNames(STD_PRIO_ROLES[op.kind] || []), prioVehicles: (STD_PRIO_VEH[op.kind] || []).map((a) => ARCHETYPE_NAMES[a]),
+      plannedPop: op.plannedPop, time: TIME_SLOT_NAMES[op.slot], weather: WEATHER_NAMES[op.weather],
+      medium: DIST_NAMES[mediumOf(op.dist)], style: STYLE_NAMES[op.style], behavior: BEHAVIOR_NAMES[stdBehavior(op.type, op.kind, op.major && op.nsq >= 2, squads)],
+      transport: TRANSPORT_NAMES[stdTransport(op.type, air, riding, squads)], type: STD_TYPE_NAMES[op.kind],
+      supports: supportNames(this.supportsOf(op)), area: op.area, fallback: FALLBACK_NAMES[op.fallback ? (op.fallback === StdPhase.EXTRACTING ? Fallback.EXTRACTION : op.fallback === StdPhase.REPLANNING ? Fallback.CHANGE : Fallback.RETREAT) : op.fallbackPlan],
+      age: time - op.start,
+    };
+  }
+
+  /** Every operation of this side for the panel: running ones, then the last finished ones. */
+  records(out: OpRecord[]): OpRecord[] {
+    const time = this.game.time;
+    for (const op of this.ops) if (op.active) out.push(this.recordOf(op));
+    for (let i = this.history.length - 1; i >= 0; i--) { const r = this.history[i]; r.endedAgo = time - (r as any).endedAt; out.push(r); }
+    return out;
+  }
+
   opsPanel(): string {
     const time = this.game.time, L: string[] = [];
     for (const op of this.ops) {
