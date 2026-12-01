@@ -1282,6 +1282,8 @@ export class FieldOps {
       friends = Math.min(friends, d);
       if (d < 80 && time - (o.lastShotT || -9) < 3) fire++;
     }
+    // Shelling or a breach on the camp (Milestone 5): the guards duck too — a chance to run.
+    if (time - (s.shelledT || -9) < 4) { fire += 2; this.stats.powShelled = (this.stats.powShelled || 0) + 1; }
     const A = revoltAnswers(guardDist, fire, s.health / 100, friends, this.A5);
     const D = this.Ds.begin(s.id + 9600, time, 0.6, 0);
     D.propose(0, 1); D.next();

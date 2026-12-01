@@ -76,6 +76,8 @@ export class AIAgent {
     this.artyX = 0; this.artyY = 0; this.artyZ = 0; this.artyUntil = 0; this.artySpread = 0;
     /** Endgame siege: point on an exposed enemy HQ to hit with explosives while no enemy is in sight. */
     this.siegeX = 0; this.siegeY = 0; this.siegeZ = 0; this.siegeUntil = 0;
+    /** Milestone 5 reconnaissance by fire (a suspected position, no target in sight). */
+    this.reconX = 0; this.reconY = 0; this.reconZ = 0; this.reconUntil = 0;
     // Low-level driving / walking state.
     this.stuck = 0; this.stuckTotal = 0; this.reverseTimer = 0; this.repath = 0; this.progressX = 0; this.progressZ = 0;
     /** Repeated stuck events at one spot, and the detour taken to get out. */
@@ -472,6 +474,21 @@ export class AIAgent {
             this.burstPause = 0.3 + r * 0.75;
             this.burstLeft = 3 + ((r * 5) | 0);
           }
+        }
+      }
+    } else if (this.reconUntil > g.time && !s.vehicle && s.rifle && s.rifle.ammo + s.rifle.reserve > 0) {
+      // Reconnaissance by fire: short bursts into the suspected position to make whoever is there move or fire back.
+      s.weaponIdx = 0;
+      const def = s.weapon.def;
+      s.eye(_eye);
+      const dx = this.reconX - _eye.x, dy = this.reconY - _eye.y, dz = this.reconZ - _eye.z, flat = Math.hypot(dx, dz), dist = Math.hypot(flat, dy);
+      wantYaw = Math.atan2(dx, dz); wantPitch = Math.atan2(dy, flat);
+      if (dist < def.range && Math.abs(angleDelta(s.yaw, wantYaw)) < 0.1) {
+        if (this.burstPause > 0) this.burstPause -= dt;
+        else {
+          const inv = 1 / Math.max(1e-3, dist);
+          _dir.set(dx * inv, dy * inv, dz * inv);
+          if (!this._allyInLine(_dir, dist) && g.combat.fire(s, s.weapon, _eye, _dir, 6) && --this.burstLeft <= 0) { this.burstPause = 0.6; this.burstLeft = 3; }
         }
       }
     } else if (this.siegeUntil > g.time && s.launcher && s.launcher.ammo + s.launcher.reserve > 0 && !s.vehicle) {

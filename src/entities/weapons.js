@@ -92,7 +92,7 @@ export const WEAPONS = {
   },
   vss: {
     id: 'vss', name: 'SUPPRESSED CARBINE', type: 'hitscan', slot: 'rifle', damage: 31, rpm: 720, mag: 30, reserve: 240,
-    reload: 2.0, reloadEmpty: 2.5, spread: 0.007, range: 360, auto: true, sound: 'shot', headMul: 2.4, quiet: 0.3,
+    reload: 2.0, reloadEmpty: 2.5, spread: 0.007, range: 360, auto: true, sound: 'shot', headMul: 2.4, quiet: 0.28,
     vsVehicle: V(1, 0.08, 0, 0.55, 0.4), zoom: 36, recoil: 0.0055,
   },
   pdw: {

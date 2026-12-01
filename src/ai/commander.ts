@@ -1752,6 +1752,9 @@ export class TheaterCommander implements VehicleTasking {
         u = LS.cmdScale(this.team, opCategory(type), u);
         if (f >= 0 && (type === OpType.STRIKE || type === OpType.HUNT || type === OpType.AIR_ASSAULT)) C.ans[k * 5 + 2] = Math.min(1, a3 + LS.opportunityBonus(this.team, this.game.capture.flags[f].x, this.game.capture.flags[f].z));
       }
+      // Milestone 5: the side's grand strategy (tactics.ts, chosen through Q1–Q6) leans the operation's worth.
+      const WT = (this.game as any).ai && (this.game as any).ai.tactics;
+      if (WT) u = WT.opBias(this.team, type, u);
       D.propose(k, u + windowBonus(kind, vis));
     };
     const benefitOf = (u: number): number => clamp(0.62 + (u - this.threshold) * 1.5, 0, 1); // at the bar: worth it

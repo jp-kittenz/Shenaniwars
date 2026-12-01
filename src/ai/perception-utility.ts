@@ -131,6 +131,8 @@ function modulesDamaged(v: any): boolean {
   return i >= 0 && S.integ[i] < 0.4;
 }
 const IDS = new Int32Array(128);
+/** Milestone 5: per-soldier investigation point on the LKP cone (set by the tactical tick). */
+const INV_X = new Float32Array(MAX_SOLDIERS), INV_Z = new Float32Array(MAX_SOLDIERS), INV_ON = new Uint8Array(MAX_SOLDIERS);
 const SCORES = new Float32Array(ACTION_COUNT);
 /** Field duty scratch: [x, z, building (-1 ground), stance, may fire, sprint, arrive radius, look yaw]; Q1–Q5 answers. */
 const DUTY_POS = new Float32Array(9);
@@ -159,7 +161,7 @@ export class PerceptionAndUtilityEngine {
   private readonly delib = new Deliberation(Domain.SOLDIER);
   /** Last deliberation per soldier: up to 4 (action, failed question) pairs, 0xff = end. For the debug overlay. */
   readonly traceBuf = new Uint8Array(4096 * 4);
-  readonly stats = { rays: 0, raysQueued: 0, perceptions: 0, tactical: 0, cohesionWaits: 0, circleHolds: 0, aheadWaits: 0, dropRegrouped: 0, upperMoves: 0, gateHeld: 0, feintSmoke: 0, fireLaneSteps: 0, roofAssaults: 0, concealedSkips: 0, crateUses: 0, repairs: 0, panicSmoke: 0, fragPrep: 0, predictions: 0, cautionChecks: 0, cautionBounds: 0, threatAiming: 0, reportsDeduped: 0, reconReports: 0 };
+  readonly stats = { rays: 0, raysQueued: 0, perceptions: 0, tactical: 0, cohesionWaits: 0, circleHolds: 0, aheadWaits: 0, dropRegrouped: 0, upperMoves: 0, gateHeld: 0, feintSmoke: 0, fireLaneSteps: 0, roofAssaults: 0, concealedSkips: 0, crateUses: 0, repairs: 0, panicSmoke: 0, fragPrep: 0, predictions: 0, cautionChecks: 0, cautionBounds: 0, threatAiming: 0, reportsDeduped: 0, reconReports: 0, coneSweeps: 0, centerPeel: 0 };
   /** Sensory backbone (intel.ts): built-up / ruin field with per-side cleared cells, side-wide observations. */
   urban: UrbanField | null = null;
   board: ObservationBoard | null = null;
@@ -214,6 +216,11 @@ export class PerceptionAndUtilityEngine {
       else if (arch === Archetype.SAM) { range = 200; focal = 0.5; periph = -1; air = v.radarOn ? ((v.def as any).radarRange || 1000) : 300; thermal = 1; }
       else if (arch === Archetype.SPAAG) { range = 230; focal = 0.6; periph = -1; air = 650; thermal = 1; }
       else { range = 240; focal = 0.64; periph = -0.17; air = 500; thermal = 1; }
+      // Milestone 5: thermal night / smoke vision only on equipped types, and only while OPTICS_RADAR survives; a
+      // blinded gunner sees nothing beyond 120 m.
+      const vv = v as any;
+      if (v.def.kind === 'ground' && !THERMAL_TYPES.has(v.def.type) && arch !== Archetype.SAM && arch !== Archetype.SPAAG) thermal = 0;
+      if (vv.opticsDead) { thermal = 0; range = Math.min(range, 120); if (arch === Archetype.SAM) air = 300; }
     }
     // Darkness, rain and fog shorten how far an observer sees (thermal sights ignore the dark).
     const atm = this.game.atmosphere;
@@ -854,6 +861,24 @@ export class PerceptionAndUtilityEngine {
     if (!visible && heardSlot >= 0 && !t && time - mem.lkpT[heardSlot] < 8 && this.leash(q, mem.lkpX[heardSlot], mem.lkpZ[heardSlot]) &&
       (!holdingPost || (mem.lkpX[heardSlot] - s.pos.x) ** 2 + (mem.lkpZ[heardSlot] - s.pos.z) ** 2 < 25 * 25)) sc[Action.INVESTIGATE] = 0.42;
     st.heardYaw[o] = heardSlot >= 0 && time - mem.lkpT[heardSlot] < 8 ? Math.atan2(mem.lkpX[heardSlot] - s.pos.x, mem.lkpZ[heardSlot] - s.pos.z) : NaN;
+    // Milestone 5 investigation (intel.ts): suspicion from heard / seen / found stimuli. With nothing in sight the
+    // soldier works the last-known-position cone (each investigator takes his own point on it — no conga line through
+    // one doorway); a steady gunner with a tight cone reconnoitres it by fire instead.
+    INV_ON[o] = 0;
+    const INV = (g as any).ai && (g as any).ai.investigation;
+    if (INV && !visible && !t && heardSlot < 0) {
+      const susp = INV.suspicion[o], age = time - INV.susT[o];
+      if (susp > 0.4 && age < 30 && this.leash(q, INV.susX[o], INV.susZ[o]) && !(holdingPost && (INV.susX[o] - s.pos.x) ** 2 + (INV.susZ[o] - s.pos.z) ** 2 > 40 * 40)) {
+        const cr = INV.coneRadius(age), ang = (st.slot[o] * 2.399963 + (o & 3)) % 6.2832;
+        INV_X[o] = INV.susX[o] + Math.cos(ang) * cr * 0.6; INV_Z[o] = INV.susZ[o] + Math.sin(ang) * cr * 0.6; INV_ON[o] = 1;
+        sc[Action.INVESTIGATE] = Math.max(sc[Action.INVESTIGATE], 0.34 + 0.3 * susp);
+        const steady = sup < 0.3 && ammo > 0.4 && (s.cls === SoldierClass.SUPPORT || s.cls === SoldierClass.LEADER || (s as any).role === Role.MARKSMAN);
+        if (steady && susp > 0.7 && cr < 22 && a.reconUntil < time && (INV.susX[o] - s.pos.x) ** 2 + (INV.susZ[o] - s.pos.z) ** 2 < 250 * 250) {
+          a.reconUntil = time + 2.5; a.reconX = INV.susX[o]; a.reconZ = INV.susZ[o]; a.reconY = g.map.terrain.height(INV.susX[o], INV.susZ[o]) + 1;
+          INV.stats.reconByFire++;
+        }
+      }
+    }
     if (armorTarget && visible && s.cls === SoldierClass.AT && launcherReady && aspect < 1.1 && tdist > 40 && sup < 0.6) sc[Action.AMBUSH] = 0.82;
     if (danger >= 0) sc[Action.HOLD] = 0.97;
     if (crew && !ticket) sc[Action.CREW_WAIT] = 0.45;
@@ -1022,7 +1047,7 @@ export class PerceptionAndUtilityEngine {
         // One or two looking is enough; the rest keep their places.
         const others = q ? this.squadDoing(q, o, Action.INVESTIGATE) : 0;
         const need = held ? 0 : others < 2 + Math.round(bold) ? 1 : 0.2;
-        return D.check(heardSlot >= 0, need, hp > 0.45 ? 1 : 0.3, 1, ammo > 0.15 ? 1 : 0);
+        return D.check(heardSlot >= 0 || INV_ON[o] === 1, need, hp > 0.45 ? 1 : 0.3, 1, ammo > 0.15 ? 1 : 0);
       }
       case Action.AMBUSH:
         return D.check(visible && t !== null, 1, aspect < 1.1 && tdist < 400 ? 1 : 0.3, lof || visible ? 1 : 0, launcherReady);
@@ -1179,6 +1204,14 @@ export class PerceptionAndUtilityEngine {
         break;
       case Action.RETREAT: {
         this.fallback(o, C2);
+        // Center Peel (Milestone 5): when three or more of the squad break contact under fire, the two fire teams
+        // alternate every 3 s — one turns and fires while the other runs back past it.
+        const peel = q !== null && hasThreat && this.squadDoing(q, o, Action.RETREAT) >= 2;
+        if (peel && ((((time / 3) | 0) + st.fireteam[o]) & 1) === 0) {
+          a.hasGoal = false; a.fireMode = visible ? 1 : 2; stance = Stance.CROUCH;
+          (q as any).peelUntil = time + 3; this.stats.centerPeel++;
+          break;
+        }
         this.go(a, C2[0], C2[1], true);
         a.fireMode = visible && tdist < 30 ? 1 : 0;
         if (st.suppression[o] > 0.5) this.maybeSmoke(o, hasThreat, tcx, tcz);
@@ -1255,6 +1288,7 @@ export class PerceptionAndUtilityEngine {
         break;
       case Action.INVESTIGATE:
         if (heardSlot >= 0) this.go(a, this.memory.lkpX[heardSlot], this.memory.lkpZ[heardSlot], false);
+        else if (INV_ON[o]) { this.go(a, INV_X[o], INV_Z[o], false); this.stats.coneSweeps++; stance = Stance.CROUCH; }
         a.fireMode = 0;
         break;
       case Action.AMBUSH:

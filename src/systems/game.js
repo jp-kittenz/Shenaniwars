@@ -1,5 +1,5 @@
 import { VehicleDamageSystem } from '../entities/vehicle-damage.ts';
-import { IndirectFire } from './ballistics.ts';
+import { IndirectFire, AmmoPools } from './ballistics.ts';
 import { tierKey } from '../core/quality.js';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
@@ -167,6 +167,8 @@ export class Game {
     this.vdmg = new VehicleDamageSystem(this);
     /** Milestone 5 indirect fire: CEP, forward-observer correction, 96L6E counter-battery (ballistics.ts). */
     this.indirect = new IndirectFire(this);
+    /** Milestone 5 tracked ammunition per soldier (MM1 capacity, mirrored at the MLP's 2 Hz). */
+    this.ammoPools = new AmmoPools();
     this.vehicles.ctx.vdmg = this.vdmg;
     this.capture = new CaptureSystem(this);
     /** Autonomous base SAM sites, bridge repairs by engineers. */

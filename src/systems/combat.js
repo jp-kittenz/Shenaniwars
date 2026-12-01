@@ -627,6 +627,8 @@ export class CombatSystem {
         if (Math.abs(dx) > r3 || Math.abs(dz) > r3) continue;
         const dist = Math.hypot(dx, dz);
         if (dist < r3) g.ai.onSuppress(s.id, 0.75 * (1 - dist / r3) * Math.min(1, energy + 0.3), x, z);
+        // POWs under fire (Milestone 5): they hit the dirt, and shelling by their own side feeds a breakout (REVOLT).
+        if (s.pow && dist < r3) { s.shelledT = g.time; s.stance = 2; }
       }
     }
     g.bus.emit('shake', x, y, z, radius);
@@ -699,6 +701,8 @@ export class CombatSystem {
     if (victim.downed) amount = Math.max(amount, victim.health + 1);
     victim.health -= amount;
     victim.lastDamageTime = g.time;
+    // Milestone 5: the impulse and hit zone for the future active ragdoll (semantic arrays, agent-state.ts).
+    if (g.ai && g.ai.physical) g.ai.physical.impulse(victim.id, dx * amount * 0.05, dy * amount * 0.05, dz * amount * 0.05, head ? 1 : cause && cause.indexOf('spall') >= 0 ? 5 : dy > 0.9 ? 4 : 2, g.time);
     if (attacker) victim.lastAttacker = attacker;
     if (g.ai && victim.ai && attacker !== victim) g.ai.onDamaged(victim, attacker);
     if (F && F.social && attacker && attacker !== victim) F.social.onHit(victim, attacker);

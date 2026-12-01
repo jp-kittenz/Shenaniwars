@@ -127,6 +127,17 @@ export class FireSystem {
     }
     if (removed) this._assignPlumes();
     this._embersStep(dt);
+    // EnvironmentState: at night a fire lights up whoever stands near it (AI detection, like a searchlight beam).
+    this._litAcc = (this._litAcc || 0) + dt;
+    const env = g.environment;
+    if (this._litAcc >= 0.5 && env && env.ambientLightFactor < 0.45 && g.ai && g.ai.grid) {
+      this._litAcc = 0;
+      const ids = this._ids || (this._ids = new Int32Array(64)), S = g.soldiers.length;
+      for (const f of this.list) {
+        const r = 4 + f.size * 6, n = g.ai.grid.queryRadius(f.x, f.z, r, ids, 0, S);
+        for (let k = 0; k < n; k++) { const s = g.soldiers[ids[k]]; if (s.alive) s.spotted = Math.max(s.spotted, 0.6); }
+      }
+    }
   }
 
   _ember(f) {

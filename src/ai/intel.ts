@@ -401,3 +401,135 @@ export function reporterQuality(role: number, profile: number, out: Float32Array
 export function sightingUncertainty(dist: number, obscured: number, optics: number): number {
   return Math.min(45, 4 + 41 * Math.min(1, dist / 600) * (1 + obscured) * (1 - 0.35 * optics));
 }
+
+// ================================================================= Milestone 5: NPC investigation
+
+/** Stimulus channels. */
+export const Stim = { AUDIO: 0, VISUAL_CUE: 1, FORENSIC: 2, SOCIAL_CUE: 3 } as const;
+export const STIM_NAMES = ['AUDIO', 'VISUAL_CUE', 'FORENSIC', 'SOCIAL_CUE'];
+/** Events per side in the fixed ring. */
+export const STIMULUS_RING = 256;
+/** Suspicion decays this much per second; LKP cones widen at this speed (m/s, a man walking away) up to 60 m. */
+export const SUSPICION_DECAY = 0.05, LKP_CONE_SPEED = 1.6, LKP_CONE_MAX = 60;
+/** Acoustic masking: suppressor 0.28×, indoors 0.65×, ambient battle noise up to 0.45× more. */
+export const SUPPRESSOR_MUL = 0.28, INDOOR_MUL = 0.65;
+
+/**
+ * Investigation system: every side keeps a fixed 256-event ring of stimuli (gunfire and blasts heard, muzzle flashes
+ * and tracers seen, bodies found, a friend found dead). Each event raises `suspicion` (0..1) in the soldiers of that
+ * side who perceive it (falling off with distance), and remembers where; suspicion decays. Soldiers with high
+ * suspicion and nothing in sight investigate the last-known-position cone (it widens with age) or, if the cone is
+ * tight and they are steady, reconnoitre it by fire. Sound is masked by suppressors, walls and the local din.
+ */
+export class InvestigationSystem {
+  readonly type: Uint8Array;
+  readonly x: Float32Array;
+  readonly z: Float32Array;
+  readonly t: Float32Array;
+  readonly strength: Float32Array;
+  readonly source: Int32Array;
+  readonly head = new Int32Array(2);
+  /** Per soldier (MM1 capacity). */
+  readonly suspicion: Float32Array;
+  readonly susX: Float32Array;
+  readonly susZ: Float32Array;
+  readonly susT: Float32Array;
+  readonly susType: Uint8Array;
+  /** Coarse ambient-noise grid (64 m cells, 0..1). */
+  readonly ambient: Float32Array;
+  readonly an: number;
+  readonly half: number;
+  /** Bodies (fixed ring): position, side, victim id, killer id, time, who has already found them (bitset by side). */
+  readonly bodyX = new Float32Array(64); readonly bodyZ = new Float32Array(64); readonly bodyT = new Float32Array(64).fill(-1e9);
+  readonly bodyTeam = new Int8Array(64); readonly bodyVictim = new Int32Array(64); readonly bodyKiller = new Int32Array(64); readonly bodyFound = new Uint8Array(64);
+  private bodyHead = 0;
+  private acc = 0;
+  readonly stats = { events: [0, 0, 0, 0], perceived: 0, masked: 0, suppressed: 0, indoor: 0, bodiesFound: 0, socialCues: 0, investigations: 0, reconByFire: 0 };
+
+  constructor(worldSize: number, capacity = 500) {
+    const n = STIMULUS_RING * 2;
+    this.type = new Uint8Array(n); this.x = new Float32Array(n); this.z = new Float32Array(n); this.t = new Float32Array(n).fill(-1e9);
+    this.strength = new Float32Array(n); this.source = new Int32Array(n).fill(-1);
+    this.suspicion = new Float32Array(capacity); this.susX = new Float32Array(capacity); this.susZ = new Float32Array(capacity);
+    this.susT = new Float32Array(capacity).fill(-1e9); this.susType = new Uint8Array(capacity);
+    this.an = Math.ceil(worldSize / 64); this.half = worldSize / 2;
+    this.ambient = new Float32Array(this.an * this.an);
+  }
+
+  private cellOf(x: number, z: number): number {
+    const cx = Math.max(0, Math.min(this.an - 1, Math.floor((x + this.half) / 64))), cz = Math.max(0, Math.min(this.an - 1, Math.floor((z + this.half) / 64)));
+    return cz * this.an + cx;
+  }
+
+  /** Local din 0..1 (blasts, engines, sustained fire). */
+  ambientAt(x: number, z: number): number { return this.ambient[this.cellOf(x, z)]; }
+  /** Raises the local din (a blast: +0.5, a burst of fire: +0.04, an engine: +0.02). */
+  addAmbient(x: number, z: number, k: number): void { const c = this.cellOf(x, z); this.ambient[c] = Math.min(1, this.ambient[c] + k); }
+
+  /**
+   * Hearing radius after masking: suppressor (0.28×), shooter indoors (0.65×), and the local din (up to −45 %).
+   */
+  maskedRadius(radius: number, x: number, z: number, suppressed: boolean, indoor: boolean): number {
+    let r = radius;
+    if (suppressed) { r *= SUPPRESSOR_MUL; this.stats.suppressed++; }
+    if (indoor) { r *= INDOOR_MUL; this.stats.indoor++; }
+    const a = this.ambientAt(x, z);
+    if (a > 0.05) { r *= 1 - 0.45 * a; this.stats.masked++; }
+    return r;
+  }
+
+  /**
+   * Files a stimulus for side `team` (the side that perceives it) and raises the suspicion of that side's soldiers
+   * within `radius` (ids from the AI grid in `ids[0..n)`, positions through `pos`).
+   */
+  push(team: number, type: number, x: number, z: number, strength: number, source: number, time: number,
+    ids: Int32Array, n: number, pos: (i: number) => { x: number; z: number } | null, teamOf: (i: number) => number, radius: number): number {
+    const k = team * STIMULUS_RING + this.head[team];
+    this.head[team] = (this.head[team] + 1) % STIMULUS_RING;
+    this.type[k] = type; this.x[k] = x; this.z[k] = z; this.t[k] = time; this.strength[k] = strength; this.source[k] = source;
+    this.stats.events[type]++;
+    const r2 = radius * radius;
+    for (let i = 0; i < n; i++) {
+      const o = ids[i];
+      if (teamOf(o) !== team) continue;
+      const p = pos(o);
+      if (!p) continue;
+      const d2 = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (d2 > r2) continue;
+      const add = strength * (1 - Math.sqrt(d2) / Math.max(1, radius) * 0.7);
+      const before = this.suspicion[o];
+      this.suspicion[o] = Math.min(1, before + add);
+      // The strongest recent cue is the one investigated.
+      if (add >= before * 0.5 || time - this.susT[o] > 10) { this.susX[o] = x; this.susZ[o] = z; this.susT[o] = time; this.susType[o] = type; }
+      this.stats.perceived++;
+    }
+    return k;
+  }
+
+  /** Radius (m) of the last-known-position cone `age` seconds after the cue. */
+  coneRadius(age: number): number { return Math.min(LKP_CONE_MAX, 4 + LKP_CONE_SPEED * Math.max(0, age)); }
+
+  /** 0..1 recency of a soldier's cue (1 = just now, 0 = 30 s or older): the MLP `lkpConeAge` input. */
+  recency(o: number, time: number): number { return Math.max(0, 1 - (time - this.susT[o]) / 30); }
+
+  /** A body on the ground (kill event). */
+  addBody(team: number, x: number, z: number, victim: number, killer: number, time: number): void {
+    const i = this.bodyHead; this.bodyHead = (i + 1) % 64;
+    this.bodyX[i] = x; this.bodyZ[i] = z; this.bodyT[i] = time; this.bodyTeam[i] = team; this.bodyVictim[i] = victim; this.bodyKiller[i] = killer; this.bodyFound[i] = 0;
+  }
+
+  /** Suspicion and din decay (call every frame; cheap: two linear passes at 2 Hz). */
+  decay(dt: number): void {
+    this.acc += dt;
+    if (this.acc < 0.5) return;
+    const k = this.acc; this.acc = 0;
+    const s = this.suspicion, d = SUSPICION_DECAY * k;
+    for (let i = 0; i < s.length; i++) if (s[i] > 0) s[i] = Math.max(0, s[i] - d);
+    const a = this.ambient, ad = 0.12 * k;
+    for (let i = 0; i < a.length; i++) if (a[i] > 0) a[i] = Math.max(0, a[i] - ad);
+  }
+
+  reset(): void {
+    this.t.fill(-1e9); this.suspicion.fill(0); this.susT.fill(-1e9); this.ambient.fill(0); this.bodyT.fill(-1e9); this.head.fill(0);
+  }
+}

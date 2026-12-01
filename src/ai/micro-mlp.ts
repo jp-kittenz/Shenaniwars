@@ -49,6 +49,15 @@ export const OFF = {
 
 export const HEAD_NAMES = ['ASSAULT', 'COVER', 'MANEUVER', 'FIREPOWER', 'SUPPORT', 'WITHDRAW'];
 
+/**
+ * Milestone 5 physical inputs (0..1), an extension beside the frozen 14-input contract: they live in their own
+ * pre-allocated MicroMLPInputBuffer (MAX_SLOTS × 9) and their own frozen first-layer rows (W1_M5, seeded), and add
+ * to the same eight hidden pre-activations. All-zero inputs reproduce the v6.5 contract exactly.
+ */
+export const N_IN_M5 = 9;
+export const M5_INPUT_NAMES = ['localCoverIntegrity', 'breachFlankExposure', 'suppressionPct', 'investigationSuspicion', 'lkpConeAge',
+  'smokeConcealmentFactor', 'vehicleCriticalDanger', 'waterDepthPenalty', 'ammoScarcity'];
+
 // ---------------------------------------------------------------- actions, masks, tau
 
 /** Contract action vocabulary (the game's actions and field duties map onto these). */
@@ -170,6 +179,9 @@ export class MicroMLP {
   /** Per slot: blend target for role switches (allocated once, outside the payload) and the last hidden layer. */
   readonly w2BlendTarget: Float32Array[];
   readonly hidden = new Float32Array(MAX_SLOTS * N_HID);
+  /** Milestone 5: MicroMLPInputBuffer (9 physical channels per slot) and their frozen first-layer rows. */
+  readonly inputM5 = new Float32Array(MAX_SLOTS * N_IN_M5);
+  readonly W1_M5 = new Float32Array(N_IN_M5 * N_HID);
   readonly mult = new Float32Array(MAX_SLOTS * N_OUT).fill(1);
   readonly cmdHidden = new Float32Array(2 * C_HID);
   readonly multCmd = new Float32Array(2 * C_OUT).fill(1);
@@ -191,6 +203,9 @@ export class MicroMLP {
         this.h_canonical[r * N_HID + h] = Math.tanh(a);
       }
     }
+    // Boot step 1b (Milestone 5, outside the contract buffer): W1_M5 from its own seed.
+    const rngM5 = mulberry32(0x5eed1505);
+    for (let i = 0; i < N_IN_M5 * N_HID; i++) this.W1_M5[i] = -0.35 + 0.7 * rngM5();
     // Boot step 2: W1_CMD_BASE from rngCmd, ascending.
     const rngCmd = mulberry32(0xc0de1065);
     for (let i = 0; i < 60; i++) this.W1_CMD_BASE[i] = -0.45 + 0.9 * rngCmd();
@@ -215,7 +230,7 @@ export class MicroMLP {
     this.globalRewardEventId = 0; this.globalGadgetEventEpoch = 0; this.globalCmdEventEpoch = 0; this.nextGadgetSlot = 0; this.gadgetOverflowCount = 0;
     this.currentSampleWindowId.fill(1); this.windowTargetDenominator.fill(1); this.sampledSoldiersInWindow.fill(0); this.nextCmdSlot.fill(0); this.slotLifeCounter.fill(0);
     for (const b of this.w2BlendTarget) b.fill(0);
-    this.mult.fill(1); this.multCmd.fill(1);
+    this.mult.fill(1); this.multCmd.fill(1); this.inputM5.fill(0);
     const rngMatch = mulberry32((simSeed ^ 0x9e3779b9) >>> 0);
     for (let slot = 0; slot < MAX_SLOTS; slot++) for (let o = 0; o < N_OUT; o++) {
       const v = -0.1 + 0.2 * rngMatch();
@@ -230,9 +245,11 @@ export class MicroMLP {
   forward(s: number, x: ArrayLike<number>): Float32Array {
     this.stats.forwards++;
     const W1 = this.W1_BASE, H = this.hidden, base = s * SLOT_STRIDE, M = this.soldierMLP, hb = s * N_HID, mb = s * N_OUT;
+    const X5 = this.inputM5, xb = s * N_IN_M5, W5 = this.W1_M5;
     for (let h = 0; h < N_HID; h++) {
       let a = 0;
       for (let k = 0; k < N_IN; k++) a += x[k] * W1[k * N_HID + h];
+      for (let k = 0; k < N_IN_M5; k++) a += X5[xb + k] * W5[k * N_HID + h];
       H[hb + h] = Math.tanh(a);
     }
     for (let o = 0; o < N_OUT; o++) {

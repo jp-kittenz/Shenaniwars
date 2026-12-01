@@ -1,6 +1,6 @@
 import { CONFIG } from '../core/config.js';
 import {
-  MicroMLP, MA, inp, actionMult, scaleUtility, roleRow, combatRow, SECTORS, SECTOR_N, N_OUT, OpResult, CmdCat, cmdCatMult, eta, ROLE_AXES,
+  MicroMLP, MA, inp, actionMult, scaleUtility, roleRow, combatRow, SECTORS, SECTOR_N, N_OUT, OpResult, CmdCat, cmdCatMult, eta, ROLE_AXES, N_IN_M5,
 } from '../ai/micro-mlp.ts';
 import { Action, Archetype, ARCHETYPE_OF } from '../ai/types.ts';
 import { Duty } from './field-duty.js';
@@ -187,12 +187,50 @@ export class LearningSystem {
     X[9] = urban > 0.5 ? 1 : elevated ? 0.6 : 0;
     X[10] = inp(sup, 0, 1); X[11] = ROLE_AXES[row][0]; X[12] = ROLE_AXES[row][1]; X[13] = 1;
     s._mlpCover = X[4]; s._mlpFront = X[7];
-    const M = this.mlp, mult = M.forward(o, X);
+    const M = this.mlp;
+    this._m5Inputs(o, s, X[4], sup);
+    const mult = M.forward(o, X);
     // Traces for what he has been doing since the last pass.
     M.traceStep(o, s._mlpMA, g.time - s._mlpTraceT);
     s._mlpTraceT = g.time;
     M.sample(o, s.team, this.sector(s.pos.x, s.pos.z));
     return mult;
+  }
+
+  /**
+   * Milestone 5 physical channels into the MicroMLPInputBuffer: live cover integrity (DynamicCoverGrid), breach /
+   * flank exposure (voxel collapses), ballistic suppression, investigation suspicion and LKP recency, smoke
+   * concealment (8 m grid), critical danger of a nearby vehicle (cook-off / fire / flooding), water depth, ammo
+   * scarcity (tracked pools).
+   */
+  _m5Inputs(o, s, cover, sup) {
+    const g = this.game, ai = g.ai, X5 = this.mlp.inputM5, b = o * N_IN_M5, x = s.pos.x, z = s.pos.z, time = g.time;
+    const CG = g.coverGrid, VX = g.voxels, INV = ai.investigation, SG = ai.smokeGrid, V = g.vdmg;
+    X5[b] = inp(CG && CG.integrityAt ? CG.integrityAt(x, z, cover) : cover, 0, 1);
+    X5[b + 1] = inp(VX && VX.breachExposure ? VX.breachExposure(s.team, x, z, time) : 0, 0, 1);
+    X5[b + 2] = inp(sup, 0, 1);
+    X5[b + 3] = INV ? inp(INV.suspicion[o], 0, 1) : 0;
+    X5[b + 4] = INV ? inp(INV.recency(o, time), 0, 1) : 0;
+    X5[b + 5] = SG ? inp(SG.sample(x, z), 0, 1) : 0;
+    let crit = s.vehicle && V ? V.criticalDanger(s.vehicle, time) : 0;
+    if (!crit && V && this._critNear) crit = this._critNear(s, time);
+    X5[b + 6] = inp(crit, 0, 1);
+    const depth = CONFIG.world.waterLevel - g.map.terrain.height(x, z);
+    X5[b + 7] = inp(depth / 3.5, 0, 1);
+    const P = g.ammoPools;
+    X5[b + 8] = P ? inp(P.sync(o, s.rifle, s.launcher, s.frags | 0, s.smokes | 0), 0, 1) : 0;
+  }
+
+  /** A cooking-off / burning vehicle within 15 m counts as critical danger for a soldier on foot. */
+  _critNear(s, time) {
+    const V = this.game.vdmg, list = this.game.vehicles.list;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      if (!v.alive || !v.dmgState || (v.pos.x - s.pos.x) ** 2 + (v.pos.z - s.pos.z) ** 2 > 225) continue;
+      const c = V.criticalDanger(v, time);
+      if (c > 0.7) return c;
+    }
+    return 0;
   }
 
   // ------------------------------------------------------------------ rewards

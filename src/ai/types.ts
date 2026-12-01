@@ -251,6 +251,8 @@ export interface AgentLike {
   artyX: number; artyY: number; artyZ: number; artyUntil: number; artySpread: number;
   /** Endgame: a point on an exposed enemy HQ to engage with explosives when no enemy is in sight. */
   siegeX: number; siegeY: number; siegeZ: number; siegeUntil: number;
+  /** Milestone 5 reconnaissance by fire: rifle bursts into a suspected position until this time. */
+  reconX: number; reconY: number; reconZ: number; reconUntil: number;
   stuckTotal: number;
   /** Repeated stuck events at one spot; partial paths followed to their end. */
   stuckRepeat: number; partialHops: number;

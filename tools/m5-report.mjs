@@ -12,7 +12,7 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 const page = await browser.newPage({ viewport: { width: 480, height: 240 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message + ' @ ' + (e.stack || '').split('\n').slice(1, 3).join(' ')));
-await page.goto(`http://localhost:4197/?q=low${process.argv[3] ? '&simseed=' + process.argv[3] : ''}`);
+await page.goto(`http://localhost:4197/?q=low${process.argv[3] ? '&simseed=' + process.argv[3] + '&learn=1' : ''}`);
 await page.waitForFunction(() => window.__game && window.__game.mode === 'menu', null, { timeout: 120000 });
 await page.evaluate(() => {
   const g = window.__game; g.stop(); g.render.render = () => {};
@@ -43,7 +43,15 @@ const r = await page.evaluate(() => {
     prof: Object.fromEntries(Object.keys(window.__prof).map((k) => [k, per(k)])),
     combat: pick(g.combat), vdmg: pick(g.vdmg), modRed, orch: g.ai.orchestrator ? { bailCookoff: g.ai.orchestrator.stats.bailCookoff, radarMasked: g.ai.orchestrator.stats.radarMasked, opticsBlind: g.ai.orchestrator.stats.opticsBlind, smokePainted: g.ai.orchestrator.stats.smokePainted, smokeMkill: g.ai.orchestrator.stats.smokeMkill, mayday: g.ai.orchestrator.stats.mayday, fireShifted: g.ai.orchestrator.stats.fireShifted, fireAborts: g.ai.orchestrator.stats.fireAborts } : null,
     indirect: pick(g.indirect), explosions: pick(g.explosions), smokeGrid: pick(g.smokeGrid), stimuli: pick(g.stimuli), coverGrid: pick(g.coverGrid), voxels: pick(g.voxels), trenches: pick(g.trenches), plumes: pick(g.fires),
-    tactics: g.ai.tactics ? pick(g.ai.tactics) : null, kills: window.__kills, tickets: g.capture.tickets,
+    tactics: g.ai.tactics ? { stats: pick(g.ai.tactics), strategy: Array.from(g.ai.tactics.strategy), distinct: [g.ai.tactics.distinct(0), g.ai.tactics.distinct(1)],
+      seen: [g.ai.tactics.summary(0), g.ai.tactics.summary(1)] } : null,
+    investigation: g.ai.investigation ? pick(g.ai.investigation) : null,
+    physical: g.ai.physical ? Object.fromEntries(['IDLE','MOVE','FIRE','COVER','BUDDY_DRAG','CPR','PLAY_DEAD','SURRENDER','GEAR_STRIP','FAST_ROPE','PARACHUTE','TRENCH_DIG','COPE_CAGE','MECH_REPAIR','TANK_DESANT','SUPPRESSION_FLINCH','CRATER_DIVE','DOWNED','HEAL','BUILD','SEATED','ESCORTED','RECON_FIRE'].map((n, i) => [n, g.ai.physical.counts[i]]).filter((e) => e[1])) : null,
+    mlpM5: (() => { const M = g.learning && g.learning.mlp; if (!M || !M.inputM5) return null; const sum = new Array(9).fill(0), mx = new Array(9).fill(0); let n = 0;
+      for (const s of g.soldiers) { if (!s.alive) continue; n++; for (let k = 0; k < 9; k++) { const v = M.inputM5[s.id * 9 + k]; sum[k] += v; mx[k] = Math.max(mx[k], v); } }
+      return { mean: sum.map((v) => +(v / Math.max(1, n)).toFixed(3)), max: mx.map((v) => +v.toFixed(2)) }; })(),
+    perception: { coneSweeps: g.ai.engine.stats.coneSweeps, centerPeel: g.ai.engine.stats.centerPeel },
+    kills: window.__kills, tickets: g.capture.tickets,
   };
 });
 r.wallSeconds = Math.round((Date.now() - t0) / 1000);

@@ -1,5 +1,6 @@
 import { deliberationStats, deliberationSummary } from './deliberation.ts';
-import { AgentStateBuffers } from './agent-state.ts';
+import { AgentStateBuffers, PhysicalActionBuffers, PhysAct, Tether } from './agent-state.ts';
+import { WarTactics } from './tactics.ts';
 import { TheaterCommander } from './commander.ts';
 import { PerceptionAndUtilityEngine } from './perception-utility.ts';
 import { TacticalRadioBus } from './radio-bus.ts';
@@ -8,7 +9,7 @@ import { SpatialGrid } from './spatial-grid.ts';
 import { SquadAndConvoyManager, SquadKind } from './squad-convoy.ts';
 import { CoverField, FoliageField } from './terrain-analysis.ts';
 import { FloorRoutes } from './floors.ts';
-import { ObservationBoard, ObsCat, UrbanField, ReconIntelPool, MAX_OBSERVATIONS_PER_SIDE } from './intel.ts';
+import { ObservationBoard, ObsCat, UrbanField, ReconIntelPool, MAX_OBSERVATIONS_PER_SIDE, InvestigationSystem, Stim } from './intel.ts';
 import { FRONT_PENALTY } from './logistics.ts';
 import { ROLE_NAMES, SQUAD_CLASS_TAGS, MAX_SOLDIERS } from './roles.ts';
 import { MORALE_NAMES, moraleBand } from './emergent.ts';
@@ -16,7 +17,7 @@ import { FrontlineGrid } from './frontline.ts';
 import { BattalionManager } from './battalion.ts';
 import { TacticalNet, NetType } from './nets.ts';
 import { TASK_NAMES, VMODE_NAMES, VehicleOrchestrator } from './vehicle-orchestrator.ts';
-import { ACTION_NAMES, AILod, AI_TUNING, CLASS_NAMES, MsgState, ORDER_NAMES, SoldierClass, clamp } from './types.ts';
+import { Action, ACTION_NAMES, AILod, AI_TUNING, CLASS_NAMES, MsgState, ORDER_NAMES, SoldierClass, clamp } from './types.ts';
 import type { AgentLike, FlagLike, GameLike, PropLike, SoldierLike, VehicleLike } from './types.ts';
 
 /** Slices of the fixed 60 Hz AI clock: observer o perceives when frame % 12 == o % 12 (5 Hz) … */
@@ -68,6 +69,8 @@ function coverProps(game: GameLike): PropLike[] {
   }
   return props;
 }
+
+const INV_IDS = new Int32Array(256), INV_IDS2 = new Int32Array(128);
 
 export class AIDirector {
   readonly st: AgentStateBuffers;
@@ -134,6 +137,12 @@ export class AIDirector {
   /** Sensory backbone and territory (Milestone 2): built-up field, side-wide observations, 100 m frontline grid. */
   readonly urban: UrbanField;
   readonly board: ObservationBoard;
+  /** Milestone 5 NPC investigation: stimulus rings, suspicion, acoustic masking, bodies (intel.ts). */
+  readonly investigation: InvestigationSystem;
+  /** Milestone 5: semantic physical actions, tethers and impulses for the future active ragdoll (agent-state.ts). */
+  readonly physical: PhysicalActionBuffers;
+  /** Milestone 5: recognition of the 25 war tactics and each side's grand strategy (tactics.ts). */
+  readonly tactics: WarTactics;
   readonly frontline: FrontlineGrid;
   private frontTimer = 0;
   private frontPen: Uint8Array[] | null = null;
@@ -175,6 +184,9 @@ export class AIDirector {
     this.urban = new UrbanField((game.map as any).buildings || [], terrain.size);
     // Milestone 4: observation records at MM1 capacity (128 per side) and the epistemic recon reports.
     this.board = new ObservationBoard(MAX_OBSERVATIONS_PER_SIDE, 35);
+    this.investigation = new InvestigationSystem(terrain.size, Math.max(S, MAX_SOLDIERS));
+    this.physical = new PhysicalActionBuffers(Math.max(S, MAX_SOLDIERS));
+    this.tactics = new WarTactics(game);
     this.recon = new ReconIntelPool(MAX_OBSERVATIONS_PER_SIDE);
     this.engine.urban = this.urban; this.engine.board = this.board; this.engine.recon = this.recon;
     const T = terrain as any, nav = game.nav as any, fol = this.foliage;
@@ -219,10 +231,10 @@ export class AIDirector {
 
     // --- Event routing (registered once) ------------------------------------------
     const bus = game.bus;
-    bus.on('noise', (x: number, z: number, r: number, team: number, shooterId: number) =>
-      this.engine.onNoise(x, z, r, team, shooterId === undefined ? -1 : shooterId));
+    bus.on('noise', (x: number, z: number, r: number, team: number, shooterId: number) => this.onNoise(x, z, r, team, shooterId === undefined ? -1 : shooterId));
     bus.on('kill', (attacker: SoldierLike | null, victim: SoldierLike) => {
       this.engine.onDeath(victim.id);
+      this.investigation.addBody(victim.team, victim.pos.x, victim.pos.z, victim.id, attacker ? attacker.id : -1, game.time);
       this.orchestrator.onSoldierDeath(victim);
       this.commanders[0].onKill(victim, attacker); this.commanders[1].onKill(victim, attacker);
     });
@@ -238,6 +250,107 @@ export class AIDirector {
     bus.on('missile:launch', (target: SoldierLike | VehicleLike, shooter?: SoldierLike) => {
       if (target && target.kind === 'vehicle') this.orchestrator.onMissileLaunch(target, shooter);
     });
+  }
+
+  // ================================================================= Milestone 5: semantic physical actions
+
+  /** Maps what each soldier is doing (brain action, field duty, medical / POW / vehicle state) onto PhysAct (2 Hz). */
+  private physicalTick(): void {
+    const g: any = this.game, P = this.physical, st = this.st, FO = g.fieldOps, time = g.time;
+    P.counts.fill(0);
+    for (let i = 0; i < this.S; i++) {
+      const s = g.soldiers[i];
+      if (!s.alive) continue;
+      let act: number = PhysAct.IDLE, teth = -1, mode: number = Tether.NONE, stance = s.stance | 0;
+      const v = s.vehicle;
+      if (s.downed) { act = PhysAct.DOWNED; stance = 4; if (s.dragBy >= 0) { teth = s.dragBy; mode = Tether.DRAG; } }
+      else if (s.pow) { act = s.stripped ? PhysAct.ESCORTED : PhysAct.SURRENDER; if (s.escortBy >= 0) { teth = s.escortBy; mode = Tether.ESCORT; } }
+      else if (s.parachute) act = PhysAct.PARACHUTE;
+      else if (v) {
+        const sd = v.def.seats[s.seat];
+        act = sd && sd.role === 'rider' ? PhysAct.TANK_DESANT : PhysAct.SEATED; teth = 1000 + v.id; mode = Tether.SEAT; stance = 3;
+        if (v.ropes) { act = PhysAct.FAST_ROPE; mode = Tether.ROPE; }
+      } else {
+        const dk = FO && FO.duty ? FO.duty.kind[i] : -1, a = st.action[i];
+        if (dk === 1) act = PhysAct.CPR;
+        else if (dk === 3) act = PhysAct.PLAY_DEAD;
+        else if (dk === 6) act = PhysAct.COPE_CAGE;
+        else if (a === Action.DRAG) { act = PhysAct.BUDDY_DRAG; teth = st.healTarget[i]; mode = Tether.DRAG; }
+        else if (a === Action.REPAIR) act = PhysAct.MECH_REPAIR;
+        else if (a === Action.HEAL) act = PhysAct.HEAL;
+        else if (a === Action.BUILD) act = PhysAct.TRENCH_DIG;
+        else if (s.ai && s.ai.reconUntil > time) act = PhysAct.RECON_FIRE;
+        else if (st.suppression[i] > 0.55 && time - st.lastHitAt[i] < 1.5) act = PhysAct.SUPPRESSION_FLINCH;
+        else if (s.inCrater) act = PhysAct.CRATER_DIVE;
+        else if (a === Action.TAKE_COVER) act = PhysAct.COVER;
+        else if (s.ai && s.ai.fireMode) act = PhysAct.FIRE;
+        else if (s.speed > 0.5) act = PhysAct.MOVE;
+      }
+      P.set(i, stance, act, teth, mode);
+    }
+  }
+
+  // ================================================================= Milestone 5: investigation
+
+  /**
+   * A noise: masked by walls around the shooter and the local din (suppressors are already folded into the radius
+   * by combat.js), routed to perception as before, and filed as an AUDIO stimulus (plus a VISUAL_CUE at night: the
+   * muzzle flash) for the other side.
+   */
+  private onNoise(x: number, z: number, r: number, team: number, shooterId: number): void {
+    const g: any = this.game, INV = this.investigation, time = g.time;
+    const blast = r >= 150;
+    const shooter = shooterId >= 0 && shooterId < this.S ? g.soldiers[shooterId] : null;
+    const indoor = !!(shooter && !shooter.vehicle && g.explosions && g.explosions._inside && g.explosions._inside(shooter.pos.x, shooter.pos.y + 1, shooter.pos.z));
+    const rm = INV.maskedRadius(r, x, z, false, indoor);
+    INV.addAmbient(x, z, blast ? 0.5 : 0.03);
+    this.engine.onNoise(x, z, rm, team, shooterId);
+    if (team < 0) return;
+    const other = 1 - team, n = this.grid.queryRadius(x, z, rm, INV_IDS, 0, this.S);
+    INV.push(other, Stim.AUDIO, x, z, blast ? 0.5 : 0.22, shooterId, time, INV_IDS, n, (i) => { const o = g.soldiers[i]; return o && o.alive && !o.isPlayer ? o.pos : null; }, (i) => g.soldiers[i].team, rm);
+    const env = g.environment;
+    if (shooter && env && env.ambientLightFactor < 0.45) {
+      const rv = Math.min(700, (env.visibilityRangeMeters || 300) * 2.5), nv = this.grid.queryRadius(x, z, rv, INV_IDS, 0, this.S);
+      INV.push(other, Stim.VISUAL_CUE, x, z, 0.3, shooterId, time, INV_IDS, nv, (i) => { const o = g.soldiers[i]; return o && o.alive && !o.isPlayer ? o.pos : null; }, (i) => g.soldiers[i].team, rv);
+    }
+  }
+
+  /**
+   * 1 Hz: bodies are found. A soldier of the dead man's side within 5 m files a FORENSIC stimulus (someone was killed
+   * here: look around); a BATTLE_BUDDY / SAVIOR / SWORN_BROTHER who finds his friend gets a SOCIAL_CUE and the
+   * bereavement it brings (vengeance — and reconnaissance by fire on where the killer was).
+   */
+  private bodiesTick(time: number): void {
+    const g: any = this.game, INV = this.investigation, social = g.fieldOps && g.fieldOps.social;
+    for (let b = 0; b < 64; b++) {
+      const age = time - INV.bodyT[b];
+      if (age > 180 || age < 2) continue;
+      const team = INV.bodyTeam[b];
+      if (INV.bodyFound[b] & (1 << team)) continue;
+      const n = this.grid.queryRadius(INV.bodyX[b], INV.bodyZ[b], 5, INV_IDS, 0, this.S);
+      for (let k = 0; k < n; k++) {
+        const m = g.soldiers[INV_IDS[k]];
+        if (!m.alive || m.team !== team || m.isPlayer || m.vehicle || m.pow || m.downed || m.id === INV.bodyVictim[b]) continue;
+        INV.bodyFound[b] |= 1 << team;
+        INV.stats.bodiesFound++;
+        const nn = this.grid.queryRadius(INV.bodyX[b], INV.bodyZ[b], 40, INV_IDS2, 0, this.S);
+        INV.push(team, Stim.FORENSIC, INV.bodyX[b], INV.bodyZ[b], 0.55, INV.bodyVictim[b], time, INV_IDS2, nn, (i) => { const o = g.soldiers[i]; return o && o.alive && !o.isPlayer ? o.pos : null; }, (i) => g.soldiers[i].team, 40);
+        if (social && social.tier) {
+          const tier = social.tier(m.id, INV.bodyVictim[b]);
+          // BATTLE_BUDDY and SWORN_BROTHER tiers (a saviour's bond is built by the SAVED_ME event into these).
+          if (tier === 2 || tier === 3) {
+            INV.stats.socialCues++;
+            INV.suspicion[m.id] = 1; INV.susX[m.id] = INV.bodyX[b]; INV.susZ[m.id] = INV.bodyZ[b]; INV.susT[m.id] = time; INV.susType[m.id] = Stim.SOCIAL_CUE;
+            INV.stats.events[Stim.SOCIAL_CUE]++;
+            const killer = INV.bodyKiller[b];
+            if (social.bereave) social.bereave(m, tier, killer, time);
+            // Point the investigation at where the killer was last seen from here.
+            if (killer >= 0 && killer < this.S) { const kk = g.soldiers[killer]; INV.susX[m.id] = kk.pos.x; INV.susZ[m.id] = kk.pos.z; }
+          }
+        }
+        break;
+      }
+    }
   }
 
   // ================================================================= direct event entry points (combat.js)
@@ -428,6 +541,8 @@ export class AIDirector {
 
   /** Killzones on each side's route planning (telemetry). */
   readonly dangerZones = [0, 0];
+  private invAcc = 0;
+  private physAcc = 0;
 
   update(dt: number): void {
     const t0 = performance.now();
@@ -436,6 +551,10 @@ export class AIDirector {
     this.radio.update(time);
     this.smoke.update(dt, time, g);
     this.smokeGrid.update(dt, time, this.smoke, g);
+    this.investigation.decay(dt);
+    if ((this.invAcc += dt) >= 1) { this.invAcc = 0; this.bodiesTick(time); }
+    if ((this.physAcc += dt) >= 0.5) { this.physAcc = 0; this.physicalTick(); }
+    this.tactics.update(dt);
 
     // Fixed AI clock: perception and tactics as id-modulo slices.
     this.acc = Math.min(this.acc + dt * AI_TUNING.clockHz, MAX_STEPS);

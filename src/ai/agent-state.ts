@@ -81,3 +81,57 @@ export class AgentStateBuffers {
     this.lastPerception[i] = time - ((i * 0.381966) % 1) / AI_TUNING.perceptionHz;
   }
 }
+
+// ================================================================= Milestone 5: semantic physical actions
+
+/**
+ * What a soldier is physically doing, as semantic enums and impulse vectors (no keyframed clips): today the
+ * instanced pose system reads `stanceTarget`; the PD-controlled active ragdoll of a later milestone will read the
+ * rest (actions, tethers, impulses) without touching gameplay or AI code. Allocated at MM1 capacity (500).
+ */
+export const PhysAct = {
+  IDLE: 0, MOVE: 1, FIRE: 2, COVER: 3, BUDDY_DRAG: 4, CPR: 5, PLAY_DEAD: 6, SURRENDER: 7, GEAR_STRIP: 8, FAST_ROPE: 9,
+  PARACHUTE: 10, TRENCH_DIG: 11, COPE_CAGE: 12, MECH_REPAIR: 13, TANK_DESANT: 14, SUPPRESSION_FLINCH: 15, CRATER_DIVE: 16,
+  DOWNED: 17, HEAL: 18, BUILD: 19, SEATED: 20, ESCORTED: 21, RECON_FIRE: 22,
+} as const;
+export const PHYS_ACT_NAMES = ['IDLE', 'MOVE', 'FIRE', 'COVER', 'BUDDY_DRAG', 'CPR', 'PLAY_DEAD', 'SURRENDER', 'GEAR_STRIP', 'FAST_ROPE', 'PARACHUTE',
+  'TRENCH_DIG', 'COPE_CAGE', 'MECH_REPAIR', 'TANK_DESANT', 'SUPPRESSION_FLINCH', 'CRATER_DIVE', 'DOWNED', 'HEAL', 'BUILD', 'SEATED', 'ESCORTED', 'RECON_FIRE'];
+export const Tether = { NONE: 0, DRAG: 1, CARRY: 2, ESCORT: 3, ROPE: 4, SEAT: 5 } as const;
+export const HitZone = { NONE: 0, HEAD: 1, TORSO: 2, LEGS: 3, BLAST: 4, SPALL: 5 } as const;
+
+export class PhysicalActionBuffers {
+  readonly n: number;
+  /** 0 stand, 1 crouch, 2 prone, 3 seated, 4 downed. */
+  readonly stanceTarget: Uint8Array;
+  readonly physicalAction: Uint8Array;
+  readonly tetherTargetId: Int32Array;
+  readonly tetherMode: Uint8Array;
+  /** Last ballistic / blast / recoil impulse (world, N·s scale) and where it struck; decays over 0.5 s. */
+  readonly impulseX: Float32Array;
+  readonly impulseY: Float32Array;
+  readonly impulseZ: Float32Array;
+  readonly hitZoneHint: Uint8Array;
+  readonly impulseT: Float32Array;
+  readonly counts = new Uint32Array(23);
+
+  constructor(n = 500) {
+    this.n = n;
+    this.stanceTarget = new Uint8Array(n); this.physicalAction = new Uint8Array(n);
+    this.tetherTargetId = new Int32Array(n).fill(-1); this.tetherMode = new Uint8Array(n);
+    this.impulseX = new Float32Array(n); this.impulseY = new Float32Array(n); this.impulseZ = new Float32Array(n);
+    this.hitZoneHint = new Uint8Array(n); this.impulseT = new Float32Array(n).fill(-1e9);
+  }
+
+  /** A hit (combat.js): impulse along the round / blast direction and the zone struck. */
+  impulse(id: number, x: number, y: number, z: number, zone: number, time: number): void {
+    if (id < 0 || id >= this.n) return;
+    this.impulseX[id] = x; this.impulseY[id] = y; this.impulseZ[id] = z; this.hitZoneHint[id] = zone; this.impulseT[id] = time;
+  }
+
+  /** Writes one soldier's semantic state (director, at the perception rate). */
+  set(id: number, stance: number, act: number, tether: number, mode: number): void {
+    if (id < 0 || id >= this.n) return;
+    this.stanceTarget[id] = stance; this.physicalAction[id] = act; this.tetherTargetId[id] = tether; this.tetherMode[id] = mode;
+    this.counts[act]++;
+  }
+}
