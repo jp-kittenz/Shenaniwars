@@ -13,6 +13,7 @@ import { FRONT_PENALTY } from './logistics.ts';
 import { ROLE_NAMES, SQUAD_CLASS_TAGS } from './roles.ts';
 import { MORALE_NAMES, moraleBand } from './emergent.ts';
 import { FrontlineGrid } from './frontline.ts';
+import { BattalionManager } from './battalion.ts';
 import { TASK_NAMES, VMODE_NAMES, VehicleOrchestrator } from './vehicle-orchestrator.ts';
 import { ACTION_NAMES, AILod, AI_TUNING, CLASS_NAMES, MsgState, ORDER_NAMES, SoldierClass, clamp } from './types.ts';
 import type { AgentLike, FlagLike, GameLike, PropLike, SoldierLike, VehicleLike } from './types.ts';
@@ -72,6 +73,19 @@ export class AIDirector {
   readonly grid: SpatialGrid;
   readonly cover: CoverField;
   readonly floors: FloorRoutes;
+  /** Milestone 4 summary (tools/m4-report.mjs): battalions, operations with phase percentages, reserves. */
+  m4Report(): any {
+    const ops: string[] = [];
+    for (const c of this.commanders) ops.push(c.opsPanel());
+    return { battalions: this.battalions.summary(), operations: ops,
+      reserves: this.commanders.map((c) => ({ importance: +(c.importance * 100).toFixed(0), committed: c.reservesCommitted })),
+      opStats: this.commanders.map((c) => ({ planned: c.stats.planned, succeeded: c.stats.succeeded, failed: c.stats.failed, cancelled: c.stats.cancelled })),
+      opLog: this.commanders.map((c) => c.opLog.slice(-12)) };
+  }
+
+  /** Milestone 4: emergent battalions. */
+  readonly battalions: BattalionManager;
+  private bnTimer = 2.5;
   /** Milestone 4: recon intel reports (128 per side). */
   readonly recon: ReconIntelPool;
   private reconTimer = 1;
@@ -145,6 +159,14 @@ export class AIDirector {
       this.agents.push(a);
       this.st.resetSoldier(i, 0);
     }
+    // Milestone 4: strategic reserve squads are held at the HQ (not tasked) until a commander commits them.
+    for (const q of this.squads.squads) {
+      let all = q.count > 0;
+      for (let i = 0; i < q.count; i++) if (!(game.soldiers[q.members[i]] as any).reserve) all = false;
+      if (all) { (q as any).reserveHeld = true; (q as any).held = 'strategic reserve at HQ'; }
+    }
+    // Emergent battalions (both sides; 16 slots, 4 active per side).
+    this.battalions = new BattalionManager(game, () => this.squads.squads, (qid) => { const F = (game as any).fieldOps; return F && F.morale ? F.morale[qid] : 0.7; });
     this.commanders = [0, 1].map((team) =>
       new TheaterCommander(game, team, this.st, this.squads, this.orchestrator, this.radio, this.cover, this.foliage, this.smoke));
     for (const c of this.commanders) c.emit = (team, text) => game.bus.emit('ai:op', team, text);
@@ -166,6 +188,8 @@ export class AIDirector {
       this.commanders[0].onKill(victim, attacker); this.commanders[1].onKill(victim, attacker);
     });
     bus.on('spawn', (s: SoldierLike) => { if (!s.isPlayer) this.engine.onSpawn(s.id); });
+    // Milestone 4: blasts on an objective register an operation's preparatory fire (Fight Planning %).
+    bus.on('shake', (x: number, _y: number, z: number, k: number) => { this.commanders[0].onBlast(x, z, k); this.commanders[1].onBlast(x, z, k); });
     bus.on('vehicle:destroyed', (v: VehicleLike) => this.orchestrator.onVehicleDestroyed(v));
     bus.on('vehicle:enter', (v: VehicleLike, s: SoldierLike, seat: number) => this.orchestrator.onEnter(v, s, seat));
     bus.on('missile:launch', (target: SoldierLike | VehicleLike, shooter?: SoldierLike) => {
@@ -393,6 +417,7 @@ export class AIDirector {
     if ((this.frontTimer -= dt) <= 0) { this.frontTimer = 1.5; this.updateFrontline(time); }
     if ((this.dangerTimer -= dt) <= 0) { this.dangerTimer = 2; this.updateDanger(time); }
     if ((this.reconTimer -= dt) <= 0) { this.reconTimer = 1; this.recon.decay(1); }
+    if ((this.bnTimer -= dt) <= 0) { this.bnTimer = 2.5; this.battalions.tick(time, this.radio); }
 
     // Strategy: each commander thinks once a second, the two sides half a second apart.
     this.commanderTimer -= dt;

@@ -68,6 +68,7 @@ const r = await page.evaluate(() => {
 });
 console.log(JSON.stringify(r, null, 1));
 if (process.env.M4_OUT) (await import('node:fs')).writeFileSync(process.env.M4_OUT, JSON.stringify(r));
+if (process.env.M4_EVAL) console.log('EVAL', await page.evaluate(process.env.M4_EVAL));
 console.log(`wall ${((Date.now() - t0) / 1000).toFixed(0)} s, errors ${errors.length}`);
 for (const e of errors.slice(0, 5)) console.log('ERROR', e.slice(0, 900));
 await browser.close(); await server.close();

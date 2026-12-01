@@ -28,6 +28,7 @@ import { FACTIONS, loadoutFor, classFor, crewCounts, crewPlan, CLASS } from '../
 import { roleFor, roleWeapon, profileFor, profileSkin, callsign, Role, STRATEGIC_RESERVE_PER_SIDE } from '../ai/roles.ts';
 import { LogisticsSystem } from './logistics.js';
 import { FieldOps } from './field-ops.js';
+import { LogisticOps } from './logistic-ops.js';
 import { AIAgent } from '../entities/ai-agent.js';
 import { AIDirector } from '../ai/director.ts';
 import { PlayerController } from '../entities/player.js';
@@ -164,6 +165,8 @@ export class Game {
       { seed: CONFIG.seed, waterLevel: CONFIG.world.waterLevel });
     /** Field operations: engineering, mines, mortars, special forces, morale, casualties, POWs, emergent tactics. */
     this.fieldOps = new FieldOps(this);
+    /** Milestone 4: logistic operations (routine duty vs operational mission) read from what logistics is doing. */
+    this.logisticOps = new LogisticOps(this);
     this.audio = new AudioSystem(this.bus);
     this.input = new InputSystem(touchLayer);
     this.playerCtl = new PlayerController(this, this.player);
@@ -470,6 +473,7 @@ export class Game {
     this.capture.update(dt);
     this.logistics.update(dt);
     this.fieldOps.update(dt);
+    this.logisticOps.update(dt);
     this.bus.flush();
 
     // 5) Presentation.

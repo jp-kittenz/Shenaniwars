@@ -521,6 +521,47 @@ function fakeVehicle(id, type, seats, team = 0) {
     I.ROLE_CONCEAL[12] < 0.5 && I.ROLE_OPTICS[12] > 1.4 && I.roleConcealment(12, 1, new Float32Array([0.8]), true) === 1 && I.roleConcealment(12, 1, new Float32Array([0.8]), false) < 0.5);
 }
 
+// ---------------------------------------------------------------- Milestone 4: battalions, operations
+{
+  const Bn = await import('../src/ai/battalion.ts');
+  const O = await import('../src/ai/operations.ts');
+  const { squadAffinity, synergy, Arm, classifyDoctrine, Doctrine, reserveImportance, FORM_AFFINITY } = Bn;
+  check('battalions: two squads close together on the same objective with armour + infantry pass the 0.62 formation bar; far apart on different objectives they do not',
+    squadAffinity(60, false, false, true, false, synergy(Arm.INF, Arm.ARMOR), 0.7) >= FORM_AFFINITY && squadAffinity(600, false, false, false, false, synergy(Arm.INF, Arm.INF), 0.7) < FORM_AFFINITY &&
+    squadAffinity(500, false, true, true, false, 0.3, 0.6) >= FORM_AFFINITY);
+  const base = { infantry: 0, tanks: 0, ifv: 0, recon: 0, scouts: 0, airlift: 0, artillery: 0, ad: 0, air: 0, logi: 0, engineers: 0, sfTeams: 0, squads: 3 };
+  check('battalions: doctrine from live composition (HVY-ARM loses its tanks and absorbs rifle squads → MOT-RIF; airlift → AIR-ASLT; SF teams → SPEC-OPS)',
+    classifyDoctrine({ ...base, tanks: 2, infantry: 1 }) === Doctrine.HVY_ARM && classifyDoctrine({ ...base, tanks: 0, infantry: 3, squads: 5 }) === Doctrine.MOT_RIF &&
+    classifyDoctrine({ ...base, infantry: 2, airlift: 1 }) === Doctrine.AIR_ASLT && classifyDoctrine({ ...base, sfTeams: 2, squads: 2 }) === Doctrine.SPEC_OPS &&
+    classifyDoctrine({ ...base, artillery: 2, ad: 1, infantry: 1 }) === Doctrine.ARTY_AD && classifyDoctrine({ ...base, logi: 3, engineers: 1, infantry: 1 }) === Doctrine.LOG_ENG);
+  check('strategic reserve: committed only at ≥ 80 % importance (base exposed, last two flags against five, decisive window), not in a normal fight',
+    reserveImportance(1, 6, true, false, 0, 0) >= 0.8 && reserveImportance(2, 6, false, false, 0, 0) >= 0.8 && reserveImportance(6, 1, false, false, 0, 0) >= 0.8 &&
+    reserveImportance(5, 5, false, false, 1, 0) < 0.8 && reserveImportance(3, 3, false, false, 0, 0.2) < 0.8);
+  check('operations: ten types from method and situation (fog → surprise attack, failed approach → flanking, relieving a pocket → rescue, pivot → blockade)',
+    O.OP_KIND_NAMES.length === 10 && O.classifyOperation(1, 1, 0, false, false) === O.OpKind.ASSAULT && O.classifyOperation(1, 0.4, 0, false, false) === O.OpKind.SURPRISE_ATTACK &&
+    O.classifyOperation(1, 1, 1, false, false) === O.OpKind.FLANKING && O.classifyOperation(0, 1, 0, true, false) === O.OpKind.RESCUE && O.classifyOperation(1, 1, 0, false, true) === O.OpKind.BLOCKADE &&
+    O.classifyOperation(7, 1, 0, false, false) === O.OpKind.DEFENSE && O.windowBonus(O.OpKind.SURPRISE_ATTACK, 0.3) > 0.2);
+  check('operation phases are conditions, not timers: assembled at 95 % (80 % when urgent), fight planning waits for registered fire and holds JOINT at 95 %',
+    !O.assembled(0.85, 0.2, false) && O.assembled(0.85, 0.9, false) && O.assembled(0.96, 0, false) &&
+    O.fightPlanningPct(1, false, 1, false) < 0.95 && O.fightPlanningPct(1, true, 1, false) >= 0.95 && O.fightPlanningPct(1, true, 1, true) <= 0.95 &&
+    O.consolidatingPct(1, 0) >= 0.95 && O.consolidatingPct(1, 5) < 0.95);
+  check('operation fallbacks: encircled → Extracting; combat power < 0.45, 40 % casualty shock or supply < 20 % → Retreating; otherwise none',
+    O.fallbackPhase(1, 0, 80, true) === O.StdPhase.EXTRACTING && O.fallbackPhase(0.3, 0, 80, false) === O.StdPhase.RETREATING &&
+    O.fallbackPhase(1.5, 45, 80, false) === O.StdPhase.RETREATING && O.fallbackPhase(1.5, 10, 15, false) === O.StdPhase.RETREATING && O.fallbackPhase(1.5, 10, 80, false) === 0);
+  const P = O.SfPhase;
+  check('special operations: deep-scan waits for 0.70 confidence (unless urgent); compromised at 3:1+ → evasion, below → go loud; > 60 % lost → abort & scatter',
+    O.sfNextPhase(P.INTEL_DEEP_SCAN, 0.5, false, false, false, false, false, false, false, 0, 0, false, false) === P.INTEL_DEEP_SCAN &&
+    O.sfNextPhase(P.INTEL_DEEP_SCAN, 0.75, false, false, false, false, false, false, false, 0, 0, false, false) === P.INFILTRATION_ROUTE &&
+    O.sfNextPhase(P.INTEL_DEEP_SCAN, 0.2, true, false, false, false, false, false, false, 0, 0, false, false) === P.INFILTRATION_ROUTE &&
+    O.sfNextPhase(P.STALK, 1, false, true, true, true, false, false, true, 4, 0, false, false) === P.EVASION &&
+    O.sfNextPhase(P.STALK, 1, false, true, true, true, false, false, true, 2, 0, false, false) === P.GO_LOUD &&
+    O.sfNextPhase(P.INSERTION, 1, false, true, true, false, false, false, false, 0, 0.7, false, false) === P.ABORT_SCATTER);
+  const LT = O.LogType;
+  check('logistic operations: routine duty up to danger 4; beyond, an operational mission with escort / air cover / smoke / engineers by type and danger',
+    O.dangerMemory(0, 0) === 0 && O.dangerMemory(2, 2) > O.DANGER_ESCALATE && (O.supportFactors(LT.FLAG_DELIVERY, 5, false) & O.Support.ARMORED_ESCORT) !== 0 &&
+    (O.supportFactors(LT.FLAG_DELIVERY, 7, false) & O.Support.AIR_COVER) !== 0 && (O.supportFactors(LT.CHECKPOINT_CONSTRUCTION, 5, false) & O.Support.ENGINEER_PLATOON) !== 0 && O.LOG_TYPE_NAMES.length === 9);
+}
+
 // ---------------------------------------------------------------- Milestone 4: medicine, playing dead, POWs, sniper posts
 {
   const E = await import('../src/ai/emergent.ts');

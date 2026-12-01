@@ -21,6 +21,7 @@ import { DutyBoard, Duty, DUTY_NAMES, Overwatch } from './field-duty.js';
 import { Social } from './social.js';
 import { Signals } from './signals.js';
 import { Medical } from './medical.js';
+import { SpecialOps } from './special-ops.js';
 import { MAX_SOLDIERS } from '../ai/roles.ts';
 
 /**
@@ -121,6 +122,7 @@ export class FieldOps {
     this.signals = new Signals(game);
     this.social = new Social(this);
     this.medical = new Medical(this);
+    this.special = new SpecialOps(this);
     this._socT = 0;
     this._m4T = 0;
     const bus = game.bus;
@@ -235,6 +237,8 @@ export class FieldOps {
     const out = { social: this.social.report(), signals: this.signals.stats,
       recon: R ? { ...R.stats, liveP: R.live(0), liveT: R.live(1) } : null };
     if (this.medical) out.medical = this.medical.report();
+    out.special = this.special.report();
+    if (g.logisticOps) out.logistic = g.logisticOps.report();
     return out;
   }
 
@@ -917,70 +921,8 @@ export class FieldOps {
 
   // ================================================================= special forces
 
-  _sfTick(time) {
-    const g = this.game;
-    for (const q of this.squads) {
-      if (q.sf === undefined || q.team < 0) continue;
-      const cmd = g.ai.commanders[q.team];
-      if (q.sfOp) {
-        const op = q.sfOp;
-        const tgt = op.vehicle !== undefined ? g.vehicles.list[op.vehicle] : null;
-        const powGone = op.pow !== undefined && (!g.soldiers[op.pow].alive || g.soldiers[op.pow].pow !== 1);
-        if (q.alive === 0 || time - op.t > 300 || (tgt && !tgt.alive) || powGone) {
-          if (powGone) this.note(`${q.sfName}: ${op.label} no longer held — stands down`);
-          if (tgt && !tgt.alive) { this.stats.sfStrikes++; this.note(`${q.sfName} completes ${op.kind}: ${op.label} destroyed`); }
-          q.sfOp = null; q.held = `${q.sfName} on HQ standby`;
-          const base = g.map.bases[q.team], bf = base ? g.capture.flags[base.flag] : null;
-          if (bf) { q.order = Order.MOVE; q.destX = bf.x; q.destZ = bf.z; q.destR = 30; q.planTime = -100; }
-          continue;
-        }
-        if (tgt) {
-          q.order = Order.ATTACK; q.destX = tgt.pos.x; q.destZ = tgt.pos.z; q.destR = 15;
-          // Close enough: demolition charges on the asset.
-          for (let i = 0; i < q.count; i++) { const s = g.soldiers[q.members[i]]; if (s && s.alive && Math.hypot(s.pos.x - tgt.pos.x, s.pos.z - tgt.pos.z) < 9) { tgt.damage(tgt.def.health * 0.6, s); g.combat.blast(tgt.pos.x, tgt.pos.y, tgt.pos.z, 5, 60, s, 'DEMOLITION', true); break; } }
-        }
-        continue;
-      }
-      if (q.alive < 3 || time < (q.sfT || 0)) continue;
-      q.sfT = time + 10;
-      // Special-operation candidates (importance 0..1): observed enemy high-value assets (radar, TEL, MLRS, SAM,
-      // howitzer) — destruction raids; own soldiers taken prisoner nearby — POW rescue.
-      const B = g.ai.board;
-      let best = null, bi = 0;
-      for (const v of g.vehicles.list) {
-        if (!v.alive || v.team === q.team || v.isAircraft || (!v.occupied && v.spawn.team !== 1 - q.team)) continue;
-        const hv = { radar: 0.85, tel: 0.95, mlrs: 0.75, smerch: 0.8, grad: 0.7, sam: 0.7, howitzer: 0.65 }[v.def.type];
-        if (!hv) continue;
-        // Known to us: an observation near it.
-        let seen = false;
-        B.each(q.team, time, 60, (i) => { if (Math.hypot(B.x[i] - v.pos.x, B.z[i] - v.pos.z) < 60) seen = true; });
-        if (!seen) continue;
-        const d = Math.hypot(v.pos.x - q.cx, v.pos.z - q.cz);
-        const imp = hv * (d < 1500 ? 1 : 0.7);
-        if (imp > bi) { bi = imp; best = { kind: 'destruction raid', label: v.def.label, vehicle: v.id, x: v.pos.x, z: v.pos.z, t: time }; }
-      }
-      for (const id of this.pows) {
-        const p = g.soldiers[id];
-        if (!p || p.team !== q.team || p.pow !== 1) continue;
-        const imp = 0.7;
-        if (imp > bi) { bi = imp; best = { kind: 'POW rescue', label: `prisoner #${id}`, pow: id, x: p.pos.x, z: p.pos.z, t: time }; }
-      }
-      if (!best) continue;
-      // One team per target: the other named team stays on standby.
-      if (this.squads.some((o) => o !== q && o.team === q.team && o.sfOp && ((best.vehicle !== undefined && o.sfOp.vehicle === best.vehicle) || (best.pow !== undefined && o.sfOp.pow === best.pow)))) continue;
-      const D = this.D.begin(q.id + 3100, time, 0.7, 0);
-      D.propose(0, bi); D.next();
-      // Q1 a target · Q2 importance ≥ 65 % (no routine use) · Q3 benefit · Q4 reachable on its landmass · Q5 team fit.
-      const r = D.check(true, bi >= 0.65, bi, g.nav.sameLandmass ? g.nav.sameLandmass(q.cx, q.cz, best.x, best.z) : true, q.alive >= 3);
-      if (r !== 0) { D.none(); continue; }
-      D.choose(0);
-      q.sfOp = best; q.held = `${q.sfName}: ${best.kind}`;
-      q.order = Order.ATTACK; q.destX = best.x; q.destZ = best.z; q.destR = 15; q.planTime = -100; q.axisDone = true;
-      this.stats.sfOps++;
-      if (cmd && cmd.note) cmd.note(`special operation: ${q.sfName} — ${best.kind} on ${best.label}`);
-      this.note(`${q.sfName} (${CONFIG.teams[q.team].name} SF) launched on a special operation: ${best.kind} → ${best.label} (importance ${(bi * 100).toFixed(0)} %), low-signature infiltration`);
-    }
-  }
+  /** Special operations (Milestone 4): src/systems/special-ops.js. */
+  _sfTick(time) { this.special.tick(time); }
 
   // ================================================================= casualties: downed, drag, medic
 
@@ -1203,7 +1145,7 @@ export class FieldOps {
       if ((q.cx - s.pos.x) ** 2 + (q.cz - s.pos.z) ** 2 < 15 * 15) {
         this._releasePow(s, 'rescued'); this.stats.powRescued = (this.stats.powRescued || 0) + 1;
         this.note(`${q.sfName} rescued ${this._who(s)} (RESCUE_POW, exfil at 0.65×)`);
-        q.sfOp = null; q.held = `${q.sfName} exfiltrating with a rescued prisoner`;
+        q.sfOp.done = true; // (special-ops moves the team on to break contact and exfil)
         return;
       }
     }

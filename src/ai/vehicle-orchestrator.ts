@@ -1054,6 +1054,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (man.escortOf >= 0 && this.ctlEscort(v, man, a, time)) { this.squads.applySlot(v, a); this.trackTask(v, man, time); return; }
     // Maintenance before duties: a badly damaged ground vehicle with nobody to deliver goes to be repaired.
     if (v.def.kind === 'ground' && this.needsService(v, man, time)) { this.ctlService(v, man, a, time); this.squads.applySlot(v, a); this.trackTask(v, man, time); return; }
+    // A vehicle stolen by a special-forces team (Milestone 4 vehicle capture): straight back to friendly lines.
+    const sfDrive = (v as any).sfDrive as { x: number; z: number } | null;
+    if (sfDrive && v.def.kind === 'ground') { this.drive(a, sfDrive.x, sfDrive.z); a.arriveR = 12; this.squads.applySlot(v, a); this.trackTask(v, man, time); return; }
     const tk = this.tasking[v.team];
     if (!(tk && tk.vehicleOrder(v, man, time))) this.updateObjective(v, man, time);
     switch (man.archetype) {
