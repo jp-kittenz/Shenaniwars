@@ -1629,3 +1629,23 @@ offsets, disjointness and the draw order.
   a stale or reused slot applies nothing; a counter wrap invalidates every pending operation. Commander operations,
   SF operations, escalated logistic missions and engineer checkpoints all report.
 - `?debug` per-soldier overlay: `[NN: CONSERVE +0.34, COVER +0.28]` (the two heads furthest from 1×).
+
+### Measured (`tools/mlp-eval.mjs 600 3,5,7`: bots only, 100 v 100, 10 simulated minutes per run)
+
+| mean of 3 seeds | learning OFF | learning ON |
+|---|---|---|
+| AI step mean / p99 (ms) | 1.68 / 4.0 | 1.69 / 3.9 |
+| errors | 0 | 0 |
+| kills (both sides) | 90.7 | 102.3 |
+| medic deaths | 3.0 | 6.0 |
+| convoy losses (trucks, supply, ambulances) | 2.3 | 2.0 |
+| sniper kills | 0.7 | 2.3 |
+| rewards applied / mean abs W2 / mean abs doctrine | 0 / 0 / 0 | 1 519 / 0.010 / 0.007 |
+| commander multipliers | all 1.000 | 0.96 – 1.15 |
+
+- Learning costs about 0.05 ms per frame (soldier passes, cached 0.5 s) and stays inside the 1.75 ms budget.
+- The base simulation is not bit-deterministic under `?simseed` (wall-clock path budgets), so every run is a
+  different battle and three seeds cannot separate learning from chance. No claim of improvement is made: medic deaths
+  were higher with learning on, kills and sniper kills higher, convoy losses about the same. Snipers fire very little
+  in 10 minutes (0–15 rounds per run), and their round count resets on respawn, so rounds per kill is not meaningful.
+- Same-seed reproducibility of the learning itself is covered by unit tests on scripted event sequences.
