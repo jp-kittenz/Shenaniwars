@@ -1,6 +1,7 @@
 // Milestone 4 headless probe: runs a bots-only 100 v 100 match (rendering off) and reports the M4 systems —
 // profiles, duties, intel, bonds, medical, battalions, operations, checkpoints, aviation — plus AI step time and
-// errors. Usage: npm run build && node tools/m4-report.mjs [simSeconds=240] [seed]
+// errors. Usage: npm run build && node tools/m4-report.mjs [simSeconds=240] [simseed]
+// Env: M4_OUT=file.json, M4_SCEN=medical|reserves|mayday (M4_SCEN_AT=s), M4_QS=extra query, M4_EVAL=expr, M4_SHOT=x,z,yaw,dist,h,file
 import { createRequire } from 'node:module';
 import { preview } from 'vite';
 
@@ -12,7 +13,7 @@ const page = await browser.newPage({ viewport: { width: 640, height: 300 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.stack || e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-await page.goto(`http://localhost:4186/?q=low${process.argv[3] ? '&seed=' + process.argv[3] : ''}${process.env.M4_QS ? '&' + process.env.M4_QS : ''}`);
+await page.goto(`http://localhost:4186/?q=low${process.argv[3] ? '&simseed=' + process.argv[3] : ''}${process.env.M4_QS ? '&' + process.env.M4_QS : ''}`);
 await page.waitForFunction(() => window.__game && window.__game.mode === 'menu', null, { timeout: 120000 }).catch((e) => { console.log('LOAD FAILED', errors.slice(0, 3).join('\n')); throw e; });
 await page.evaluate(() => {
   const g = window.__game;

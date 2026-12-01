@@ -18,6 +18,7 @@ npm run e2e        # build + headless-Chromium gameplay run (needs a global Play
 node tools/map-render.mjs out.ppm [scale]   # top-down render of the generated map + layout / balance stats
 node tools/endgame-test.mjs                  # (after build) siege, HQ, barrage and squad-churn checks
 node tools/map-report.mjs [secs]             # (after build) squad coherence, vehicle navigation, sim cost
+node tools/m4-report.mjs [secs] [simseed]    # (after build) Milestone 4 systems, AI step time per subsystem, scenarios (M4_SCEN)
 ```
 
 URL options: `?debug` (FPS / draw calls / chunks overlay), `?q=low|medium|high` (quality tier),
@@ -32,7 +33,7 @@ both factions' soldiers in a set of poses and reload frames.
 |---|---|---|
 | Rifles | carbine | AK-12 (60%), AK-47 (40%) |
 | Anti-tank | launcher | RPG-7 |
-| Ground | scout cars ×4, battle tanks ×2 | T-90 MBT ×3, T-80U heavy tank ×2, Sprut-SD light tank ×2, BTR-90 APC ×3, BMP-2 IFV ×3, KamAZ transport ×3, KamAZ supply ×2 |
+| Ground | scout cars ×4, battle tanks ×2 | T-90 MBT ×3, T-80U heavy tank ×2, Sprut-SD light tank ×2, BTR-90 APC ×3, BMP-2 IFV ×3, KamAZ transport ×3, KamAZ supply ×2, ZSA-T Linza ambulance ×2 |
 | Support | — | Uragan-1M MLRS, Msta-S howitzer ×2, Pantsir-S1 SAM, Shilka SPAAG |
 | Air | gunships ×2 | Ka-52 attack helicopter ×2, Mi-8 transport helicopter ×2, Su-25 strike jet, Su-30 fighter |
 
@@ -102,12 +103,19 @@ src/
     positions.ts            fighting positions, terrain line of sight, vehicle firing positions
     perception-utility.ts   perception memory + LoS queue; infantry utility brain with hysteresis
     squad-convoy.ts         squad blackboards (forming, merging, postures), convoys and drills
-    vehicle-orchestrator.ts seat tickets, squad-sync boarding, dismount, bailout, 15 archetype controllers
+    vehicle-orchestrator.ts seat tickets, squad-sync boarding, dismount, bailout, archetype controllers, air ops
     radio-bus.ts            typed tactical radio: cooldowns, claimable request tickets, danger-close zones
+    battalion.ts            emergent battalions (affinity, doctrine, absorption, splinters), strategic reserves
+    operations.ts           standard / special / logistic operation phase model (conditions, not timers)
+    roles.ts, social.ts     13 roles / 24 profiles; pairwise bonds and observation-gated reputation
+    intel.ts, checkpoint.ts concealment, observations, recon intel reports; checkpoint traits and assets
+    nets.ts                 air net / ground vehicle net typed packets (squelch, no text)
     spatial-grid.ts, terrain-analysis.ts, smoke.ts, agent-state.ts, types.ts
     vehicle-pilot.js        low-level ground driver, gunner, helicopter and jet autopilots
+  (systems/) field-ops.js + field-duty, social, medical, special-ops, checkpoints, logistic-ops, signals,
+                            vehicle-signals: Milestone 3–4 runtimes (duties, bonds, medicine, SF, checkpoints)
   shaders/, ui/             post-processing GLSL; HUD and styles
-tools/                      smoke-sim, ai-tests, e2e, battle-report, map-render, endgame-test, map-report, gallery, soldiers
+tools/                      smoke-sim, ai-tests, e2e, battle-report, map-render, endgame-test, map-report, m4-report, gallery, soldiers
 ```
 
 ## How it works
@@ -152,8 +160,8 @@ first-person view model uses the same rig and weapon models.
 
 **AI.** A TypeScript director (`src/ai/director.ts`) owns all decisions; `AIAgent` only
 actuates. Every frame it rebuilds a flat uniform grid, then runs a fixed 60 Hz clock where
-soldier `o` perceives on `frame % 12 == o % 12` (5 Hz) and thinks on `frame % 15 == o % 15`
-(4 Hz), halved beyond 160 m and cut to 1 Hz beyond 320 m from the camera. Line-of-sight
+soldier `o` perceives on `frame % 12 == o % 12` (5 Hz) and thinks on `frame % 10 == o % 10`
+(6 Hz), at the same rate everywhere (no camera-distance or quality-tier degradation). Line-of-sight
 raycasts go through one prioritised queue with a fixed per-frame budget. Detection builds up
 over time (view cone, stance, movement, muzzle flash, foliage, thermal / radar), and memory
 keeps decaying last-known positions. Utility scoring with hysteresis and commit times picks
@@ -222,6 +230,13 @@ gulls).
 `StateStore`; pause → SAVE / LOAD round-trips flags, tickets, soldiers, vehicles and
 destroyed props through `localStorage`.
 
+**Milestone 4.** Thirteen roles in 24 profiles (sniper, operator / mechanic / SF specialisations), the ZSA-T Linza
+ambulance, epistemic recon reports, reputation only from what soldiers actually saw (Nemesis), pairwise bonds with
+grief and vengeance, two-tier medicine with CPR and MEDEVAC shuttles, emergent battalions and strategic reserves,
+condition-driven standard / special / logistic operations, terrain-adaptive lootable checkpoints, six helicopter
+insertion modes, NOE, MAYDAY / CSAR, the twin-jet Il-212, and diegetic signals (smoke colours, hand signals, tracers,
+vehicle lamps, squelch-only radio nets). Details: `docs/ai-architecture.md`.
+
 ## Known limits
 
 - Performance has only been measured in headless software rendering, not on phones. 100 v 100
@@ -238,3 +253,8 @@ destroyed props through `localStorage`.
   line-of-sight far from the player); streaming applies to render data.
 - Rapier's compat build embeds its WASM, so the physics chunk is ~1.7 MB gzipped.
 - Single-player only; the interpolation layer is local fixed-step smoothing, not netcode.
+- Milestone 4 gaps: the floor router still knows one upper level per building (no stair routing to a third storey;
+  rooftop drops leave a team on a roof it cannot walk down from; no multi-storey breacher lanes); checkpoint
+  watchtowers are scenery; level hover-supply beside trucks (4–6 m) and strict taxi-line splines are not done (aerial
+  hover resupply and batched take-offs are); MAYDAY covers helicopters only; an escort request is answered by
+  infantry, not armour; operations keep a deadline as a safety backstop; Pampalona has no Linza or Il-212.

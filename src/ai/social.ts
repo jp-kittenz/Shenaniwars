@@ -58,9 +58,9 @@ export const BondEvent = {
 export function bondDelta(event: number, k: number, out: Float32Array): Float32Array {
   out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 0;
   switch (event) {
-    case BondEvent.SHARED_FIRE: out[0] = 0.25 * k; out[1] = 0.15 * k; out[3] = k; break;
+    case BondEvent.SHARED_FIRE: out[0] = 0.3 * k; out[1] = 0.3 * k; out[3] = k; break;
     case BondEvent.COVERED_ME: out[1] = 0.6 * k; out[0] = 0.1 * k; break;
-    case BondEvent.MATE_FLED: out[1] = -12 * k; out[0] = -6 * k; break;
+    case BondEvent.MATE_FLED: out[1] = -4 * k; out[0] = -2 * k; break;
     case BondEvent.DRAGGED_ME: out[2] = 66 * k; out[1] = 15 * k; out[0] = 20 * k; break;
     case BondEvent.CPR_ME: out[2] = 70 * k; out[1] = 12 * k; out[0] = 25 * k; break;
     case BondEvent.HEALED_ME: out[2] = 15 * k; out[1] = 4 * k; out[0] = 5 * k; break;

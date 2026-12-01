@@ -263,7 +263,7 @@ export function treatmentCap(medicCanOperate: boolean, atFacility: boolean, sfMe
 export function cprAnswers(windowLeft: number, taken: boolean, bond: number, suppression: number, dist: number, hp: number, out: Float32Array): Float32Array {
   out[0] = windowLeft > 0 ? 1 : 0;
   out[1] = taken ? 0 : 1;
-  out[2] = Math.max(0, Math.min(1, 0.55 + 0.25 * bond - 0.6 * suppression));
+  out[2] = Math.max(0, Math.min(1, 0.7 + 0.25 * bond - 0.5 * suppression));
   out[3] = windowLeft - dist / 5 > CPR_WORK * 0.5 ? 1 : 0.2;
   out[4] = hp > 0.3 ? 1 : 0;
   return out;
@@ -290,7 +290,7 @@ export function playDeadAnswers(hp: number, sweepDist: number, friendsNear: numb
 export function medevacAnswers(casualties: number, taken: boolean, danger: number, eta: number, timeLeft: number, litters: number, out: Float32Array): Float32Array {
   out[0] = casualties > 0 ? 1 : 0;
   out[1] = taken ? 0 : 1;
-  out[2] = Math.max(0, Math.min(1, 0.4 + 0.15 * casualties - 0.12 * danger));
+  out[2] = Math.max(0, Math.min(1, 0.55 + 0.15 * casualties - 0.06 * danger));
   out[3] = eta < timeLeft + 60 ? 1 : 0.3;
   out[4] = litters > 0 ? 1 : 0;
   return out;

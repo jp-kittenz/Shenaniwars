@@ -3940,6 +3940,13 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       if (run.hold) { a.holdVehicle = true; a.speedCap = 0; }
       return;
     }
+    // Idle: forward staging point behind the front (field-ops medical), engine running.
+    const st = run as any;
+    if (st && Number.isFinite(st.stageX)) {
+      this.drive(a, st.stageX, st.stageZ); a.arriveR = 8;
+      if (Math.hypot(st.stageX - v.pos.x, st.stageZ - v.pos.z) < 10) { a.holdVehicle = true; a.speedCap = 0; }
+      return;
+    }
     this.goHome(v, man, a, time);
   }
 

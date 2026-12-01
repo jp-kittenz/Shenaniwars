@@ -80,7 +80,7 @@ export class Social {
     }
     this.mate[best] = m;
     this.aff[best] = Math.max(-100, Math.min(100, initialAffinity(this.temper[o], this.temper[m], hash01(Math.min(o, m), Math.max(o, m)))));
-    this.trust[best] = 35; this.grat[best] = 0; this.expo[best] = 0;
+    this.trust[best] = 40; this.grat[best] = 0; this.expo[best] = 0;
     return best;
   }
 
@@ -134,7 +134,7 @@ export class Social {
     this.stats.tiers.fill(0);
     for (const q of FO.squads) {
       if (q.id >= MAX_SQUADS || q.alive === 0) continue;
-      const fire = q.suppressionAvg > 0.25 || FO._closeContactQ(q, 90);
+      const fire = q.suppressionAvg > 0.2 || FO._closeContactQ(q, 150);
       for (let i = 0; i < q.count; i++) {
         const a = g.soldiers[q.members[i]];
         if (!a.alive || a.pow) { this.steady[a.id] = 0; continue; }

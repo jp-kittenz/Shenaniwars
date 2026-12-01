@@ -1399,3 +1399,148 @@ src/ai/emergent.ts, which are unit-tested. The runtimes are src/systems/logistic
   - A squad left BRAVO uncaptured against a QRF due in 8 s, sprang the ambush on 8 enemies and then took the
     flag.
 - **Pampalona vehicles** are unchanged (SCOUT CAR, BATTLE TANK, GUNSHIP).
+
+## Milestone 4: roles, intel, bonds, medicine, battalions, operations, checkpoints, aviation
+
+Nothing in M4 is a script: every new behaviour is an option walked through the Q1–Q6 gate (src/ai/deliberation.ts)
+from what the actors actually know. New pure modules (unit-tested): `battalion.ts`, `operations.ts`, `checkpoint.ts`,
+`social.ts`, `nets.ts`, plus additions to `roles.ts`, `intel.ts` and `emergent.ts`. New runtimes: `field-duty.js`,
+`social.js`, `medical.js`, `special-ops.js`, `checkpoints.js`, `logistic-ops.js`, `signals.js`, `vehicle-signals.js`.
+Probe: `npm run build && node tools/m4-report.mjs [seconds] [simseed]` (scripted scenarios with `M4_SCEN`).
+
+### Stage 1: 13 roles, 24 profiles, sniper, ZSA-T Linza (roles.ts, vehicle-defs.js, trucks.js)
+
+- **Profiles.** 24 sub-role profiles with callsign prefixes (`Pvt.`/`Cpl.`, `VeOp, SO.`, `Mech, Air.`, `SF, Rcn.`,
+  `Snp.`, …) and kit bit sets; Mortar Team crews keep profile 0 and read `Mtr.`. Vehicle operators are split by the
+  vehicle family they are mustered for (crew / SO / pilot / logistics / recon / medical) and prefer that family when
+  seats are filled (`profileAffinity`). The naval mechanic is an MM2 stub (never mustered).
+- **Sniper (13th role).** Ghillie skin, SV-98, visibility × 0.4 (`ROLE_CONCEAL`) and 1.55× sight (`ROLE_OPTICS`);
+  scouts, marksmen and SF get their own factors. Snipers weigh overwatch posts every few seconds (upper-floor windows,
+  roof parapets, ridge samples around the squad's area) on height, distance band, concealment and known exposure
+  (`overwatchScore`), offered as a field duty.
+- **Skins.** 17 skins in the same instanced batch (still 4 draw calls): sniper, a second SF team, mortar bearer,
+  aircrew flight helmet, ambulance crew.
+- **Linza.** Armoured 4×4 MRAP ambulance modelled after the reference photos (faceted bonnet, two-piece windscreen,
+  snorkel, medical module with red-cross discs, rear door and ladder, mast); new MEDEVAC archetype; driver
+  (`VeOp, M.`) and medic attendant; four litters; Torsa fields two.
+- **Field duties** (`Action.DUTY`): a provider offers a soldier a duty with its Q1–Q5 answers; his own brain weighs it
+  against everything else, so no duty overrides a firefight by script.
+- **Strategic reserves.** 20 permadeath reservists per side (indices 200–239), in rear staging off the map until the
+  commander's importance reaches 80 % (base exposed after holding ground, down to two objectives against five, or a
+  decisive window); then they deploy at the HQ, usually coalesce into an emergency battalion, and are never replaced.
+
+### Stage 2: epistemic intel, observation-gated reputation, bonds (intel.ts, social.ts, social.js)
+
+- **ReconIntelReport.** 16 Float32 words × 128 per side: reporter, time, position, uncertainty (4–45 m), confidence
+  with per-kind decay, the six answers (strength, composition bits, posture, heading, threat, vulnerability), identity
+  only when optics resolve it, corroboration count and flags (muzzle flash, tracer, glint, deception). Filed by scouts,
+  snipers, marksmen and SF recon; a second observer corroborates instead of opening another report.
+- **Attribution.** When an ally is hit or killed, squadmates within 150 m are checked: a direct sighting (0.85–1.0), a
+  flash inside the 15° incoming cone (0.45–0.75, can blame the wrong man in the same window), a recon relay
+  (0.70–0.90); smoke cuts it. Below 0.3 nothing is attributed — the squad keeps only a danger direction.
+- **Reputation and Nemesis.** Per squad, 8 enemies: +28 ally kill, +45 battle-buddy kill, +35 vehicle kill, +12
+  sustained pinning, all × confidence; −0.35/s after 45 s out of sight. At 75 the enemy is the squad's Nemesis: fired on
+  first when really in sight (no tracking through walls), and the squad weighs a fire mission with a red smoke mark,
+  white smoke across its lane, or marksman / AT overwatch on its last known position.
+- **Bonds.** 12 squadmate slots × (affinity, trust, gratitude, shared exposure) per soldier, 500 soldiers. Shared fire,
+  covering fire, drags, CPR and treatment build them; running away and near misses strain them. Tiers emerge
+  (stranger, comrade, battle buddy, sworn brothers, strained): steadiness under fire near a friend, battle buddies
+  moved into the same fire team (strained pairs split), sworn brothers refuse to surrender or play dead beside each
+  other, and a close friend's death — seen, or found later (450-slot corpse registry) — brings vengeance (bold, killer
+  known, 18–25 s) or grief (10–15 s).
+
+### Stage 3: two-tier medicine, CPR, playing dead, MEDEVAC, POWs (emergent.ts, medical.js, field-ops.js)
+
+- Tier 1 (a medic in the field) caps at 45 %; Tier 2 (a medic at an ambulance or Medical Tent, or an SF medic) at
+  90 %. Light wounds heal only up to the wound ceiling; a casualty on the ground does not heal by himself; a
+  tourniquet stabilises a downed man for three minutes.
+- Bleeding out leads to a 12 s cardiac arrest; CPR (8 s at his side) is offered through Q1–Q6, bonds weighing the risk.
+- Playing dead under an enemy sweep (never next to a sworn brother); enemies ignore a "body" until they walk up to it.
+- Linza MEDEVAC shuttle: Q1–Q6 runs to clusters of casualties (lives vs corridor danger, time left), litter loading
+  (bleeding stops), delivery to the nearest Medical Tent or HQ hospital bay at 90 %.
+- POWs: stripped (weapons, ammunition, protection), escorted at 0.55×, `PowIdentityDossier` at delivery with a 30 %
+  (veteran) / 45 % (SF) chance of deception (false recon reports), Q1–Q6 breakouts near friendly gunfire, SF rescue at
+  0.65×.
+
+### Stage 4: battalions and operations (battalion.ts, operations.ts, commander.ts, special-ops.js, logistic-ops.js)
+
+- **Battalions.** 16 slots (4 active per side). Four-factor affinity (space / corridor 0.35, intent 0.30, combined-arms
+  synergy 0.20, trust 0.15) held ≥ 0.62 for 12 s, or squads drafted together at an assembly, form one; the commander
+  is the senior surviving squad leader. Doctrine (MOT-RIF, HVY-ARM, MCN-RCN, AIR-ASLT, ARTY-AD, TAC-AIR, LOG-ENG,
+  SPEC-OPS) is recomputed from live composition. Squads in the 140 m bubble weigh joining; squads cut off > 350 m behind
+  enemy ground for 30 s splinter; below 25 % a battalion amalgamates or dissolves. Telemetry (strength, cohesion,
+  supply, armour readiness) files routine resupply / repair requests.
+- **Standard operations.** Ten types (capture, siege, assault, flanking, surprise attack, defense, pressure, weaken,
+  blockade, rescue) mapped from the commander's methods and the situation. Eleven phase percentages driven by ground
+  truth: Planning (force found), Assembling (fraction physically staged; 95 %, or 80 % when urgent), Locating (distance
+  to the line of departure and recon confidence ≥ 0.55), Fight Planning (sub-positions + preparatory rounds actually
+  landed + recon; a JOINT partner holds it at 95 %), Executing (control / attrition), Consolidating (survivors in cover,
+  no enemy close; resupply and MEDEVAC requested), Contemplating (Q1–Q6 exploitation into a weak neighbour without going
+  home, or Finishing), and the fallbacks Retreating (combat power < 0.45, 40 % casualty shock, supply < 20 %: bounding
+  withdrawal behind white smoke), Extracting (encircled: green smoke, extraction request) and Replanning (ambushed on
+  the main axis → the flank axis leads; a stalled assault pivots to a blockade). Players enrol by standing in the
+  assembly area for 2 s or closing within 120 m of the force. A safety deadline per operation remains as a backstop.
+- **Special operations.** Eight types (POW rescue, capture, siege, squad assassination, destruction, raids, vehicle
+  capture, advanced ambush) from observed targets, ≥ 65 % importance, SF only; eleven condition-driven phases and four
+  fallbacks (go loud with a red-smoke CAS mark, evasion & hide at 3:1, emergency extraction under green smoke, abort &
+  scatter past 60 % losses). Far targets can be reached by helicopter insertion.
+- **Logistic operations.** The nine logistic types are read from what trucks, ambulances, engineers, mechanics and
+  escorts are doing; routine duty while the corridor's danger memory stays ≤ 4, operational mission (theater slot,
+  armoured escort / air cover / smoke / engineer support) beyond it or when ambushed.
+
+### Stage 5: terrain-adaptive checkpoints (checkpoint.ts, checkpoints.js)
+
+- Eleven functions, five continuous traits each; the pairing utility (exposure hazard, depth spread) rules out
+  contradictory pairs without a ban list, except in a collapsing pocket. Functions follow measured need and depth.
+- 16 radial probes (12–34 m) stop at cliffs > 32°, deep water, road lanes and obstacles: an organic polygon. Major
+  structures stand on earth / timber / sandbag plinths down to the lowest corner − 0.6 m. 31-asset catalogue; one draw
+  call per checkpoint. Two per side are established in the rear at the start (medical centres, POW camps); engineers
+  build more. Medical Tents serve Tier-2 care and MEDEVAC deliveries, POW camps take prisoners.
+- Destructible by heavy blasts; when its defenders are gone the attackers weigh `LOOT_CHECKPOINT` (rearm, intel
+  dossiers → recon reports), then repurpose it on their side of the front or demolish it.
+
+### Stage 6: aviation and diegetic communication
+
+- **Il-212.** Twin underwing PD-8 turbofan pods replace the turboprops; faster cruise and climb; 16 paratroops + one
+  UAZ / Tigr whose `cargoManifestLink` books the stick's driver and gunner into it after the drop.
+- **Six insertion modes** chosen through Q1–Q6 (slope, danger memory, obstacles, air defence, rooftop nodes): full
+  landing, quick landing (3.5 s on the skids), low hover jump (3 m, 0.35 s stagger), fast-rope (13 m), rooftop drop
+  (2 m over a flat roof of 3+ storeys, `floors.ts` rooftop nodes) and parachute.
+- NOE flight at 16 m when enemy air defence is known along the route; MAYDAY below 25 % hull (autorotation to a flat
+  clearing toward friendly lines, CSAR beacon, extraction request, a squad sent to secure the site, the crew lying
+  low); helicopter convoys (staggered 80–120 m) with attack-helicopter escorts; aerial hover resupply (10 m AGL, 15 m off
+  the road); rotor-off idle standby; forward-airfield refits; aviation-mechanic pre-flight checks; take-offs batched
+  4–6 s apart.
+- **Diegetic nets.** Air net and ground vehicle net carry typed packets (MAYDAY, RECON, SEAD, MEDEVAC, SMOKE_MARK,
+  RESUPPLY_REQ, ESCORT_REQ, CSAR) heard as squelch. No voice lines; the HUD air-net text panel is quarantined to
+  `?debug` (MM1 radio UI). White / green / red smoke, leader hand signals on posture changes, low- vs high-ready
+  carries, 1-in-5 tracers on automatic weapons, and brake / turn / hazard lamps on ground vehicles (one instanced draw).
+- **MM1 headroom.** AI state, perception memory, duties, bonds and the observation board are allocated for 500
+  soldiers / 128 records per side; battalions 16, checkpoints 24, corpses 450, profiles 24.
+
+### Measured (headless, bots only, 100 v 100, 10 simulated minutes, `tools/m4-report.mjs 600 <simseed>`)
+
+| | seed 1 | seed 2 |
+|---|---|---|
+| AI step, mean / p50 / p95 (ms) | 1.57 / 1.5 / 2.4 | 1.69 / 1.6 / 2.6 |
+| errors | 0 | 0 |
+| recon reports (filed / corroborated / identified) | 893 / 822 / 890 | 383 / 339 / 376 |
+| attributions: unobserved / sighting / flash / relay | 36 / 5 / 14 / 2 | 44 / 1 / 18 / 1 |
+| battalions formed / joined / splinters / successions / reclassified | 8 / 6 / 4 / 1 / 7 | 7 / 9 / 6 / 3 / 14 |
+| checkpoints seeded / built | 4 / 4 | 4 / 1 |
+| hand signals | 312 | 270 |
+
+- The budget (≤ 1.75 ms mean) holds at 200 active. Per subsystem (seed 1): actuators 0.77, perception 0.26, tactics
+  0.20, vehicles 0.12, LoS 0.07, squads 0.05, commanders 0.03, battalions < 0.01. With the 40 reservists on the map the
+  mean rises by about 0.25 ms; they therefore stay in rear staging until committed.
+- After tuning (seed 2 rerun): 3 CPR saves out of 6 cardiac arrests, two organic MEDEVAC runs from the forward staging
+  point (one casualty loaded), 8 soldiers played dead (1 found out), 10 comrades and 4 sworn-brother bonds, 2 nemeses
+  with a smoke screen and an overwatch answer.
+- Neither commander reached 80 % importance in these runs, so the reserves stayed uncommitted; the scripted reserve
+  scenario (`M4_SCEN=reserves`) commits them and they deploy at the HQ.
+- Scripted scenarios: `M4_SCEN=medical` (ambulance run, litter, delivery at 90 %), `M4_SCEN=mayday` (autorotation,
+  CSAR beacon, squad sent), `M4_SCEN=reserves`.
+- `npm test`: all smoke and AI unit tests pass (new: profiles, bonds, attribution, recon pool, medicine, battalions,
+  phases, SF phases, logistic escalation, checkpoints, nets). `npm run e2e`: 16 / 16 pass, no console errors.
+- Commanders' "planned" counts include air-assault plans that are opened and closed at once when no squad or LZ is
+  found (pre-existing bookkeeping); the operation logs show the real launches.

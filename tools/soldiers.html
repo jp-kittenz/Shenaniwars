@@ -10,7 +10,7 @@ import { Soldier } from '/src/entities/soldier.js';
 import { SoldierRenderer } from '/src/systems/soldier-renderer.js';
 import { FACTIONS, loadoutFor } from '/src/entities/factions.js';
 import { CONFIG } from '/src/core/config.js';
-import { ROLE_NAMES, SF_TEAMS, SKIN_COUNT, SKIN_SF_B, SKIN_MORTAR_B, roleWeapon } from '/src/ai/roles.ts';
+import { ROLE_NAMES, SF_TEAMS, SKIN_COUNT, SKIN_SF_B, SKIN_MORTAR_B, SKIN_SNIPER, SKIN_AIRCREW, SKIN_AMBULANCE, roleWeapon } from '/src/ai/roles.ts';
 const qs = new URLSearchParams(location.search);
 const W = +(qs.get('w') || 1600), H = +(qs.get('h') || 900);
 const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(W, H); document.body.appendChild(r.domElement);
@@ -32,6 +32,9 @@ const skinName = (k, t) => {
   if (k === SKIN_SF_B) return `SF · ${SF_TEAMS[f][1]}`;
   if (k === SKIN_MORTAR_B) return 'Mortar (bearer)';
   if (k === 11) return 'Mortar (gunner)';
+  if (k === SKIN_SNIPER) return 'Sniper (ghillie)';
+  if (k === SKIN_AIRCREW) return 'Aircrew';
+  if (k === SKIN_AMBULANCE) return 'Ambulance crew';
   return ROLE_NAMES[k];
 };
 const poses = ROLES ? Array.from({ length: SKIN_COUNT }, (_, k) => String(k)) : (qs.get('poses') || 'idle,walk,sprint,aim,reload30,reload60,reloadE80,rpg,rpgReload50,seated').split(',');
@@ -40,7 +43,7 @@ const yawView = parseFloat(qs.get('yaw') || '0.5');
 for (let t = 0; t < 2 && ROLES; t++) {
   const f = FACTIONS[CONFIG.teams[t].faction];
   for (let k = 0; k < SKIN_COUNT; k++) {
-    const role = k === SKIN_SF_B ? 10 : k === SKIN_MORTAR_B ? 11 : k;
+    const role = k === SKIN_SF_B ? 10 : k === SKIN_MORTAR_B ? 11 : k === SKIN_AIRCREW || k === SKIN_AMBULANCE ? 1 : k;
     const s = new Soldier(soldiers.length, t, false, [roleWeapon(role, 1) || f.rifles[0]]);
     s.role = role; s.skin = k;
     s.alive = true; s.spawn((k - (SKIN_COUNT - 1) / 2) * 1.25, 0, (t - 0.5) * +(qs.get('rows') || 3.2), yawView);

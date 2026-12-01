@@ -239,9 +239,31 @@ export class Medical {
       // Idle: weigh a run every 3 s.
       if (time < M.next) { if (aboard > 0) M.state = MSTATE.INBOUND; continue; }
       M.next = time + 3;
+      this.stage(v, M);
       if (this.pickCasualties(v, M, time, 1800)) { this.stats.medevacRuns++; this.note(`${v.def.label} ${v.id}: MEDEVAC run — ${M.why}`); }
       else if (aboard > 0) M.state = MSTATE.INBOUND;
     }
+  }
+
+  /**
+   * Forward staging while idle: behind the owned objective nearest the fighting (60 m back toward home), so a run
+   * reaches casualties before they bleed out. No front: it stays at the HQ.
+   */
+  stage(v, M) {
+    const g = this.fo.game, team = v.team, flags = g.capture.flags;
+    let best = null, bd = 1e12;
+    for (const f of flags) {
+      if (f.owner !== team || f.base) continue;
+      let d = 1e12;
+      for (const o of flags) if (o.owner !== team && !o.base) d = Math.min(d, (o.x - f.x) ** 2 + (o.z - f.z) ** 2);
+      if (f.contestedBy >= 0) d += 1e6; // not into a firefight
+      if (d < bd) { bd = d; best = f; }
+    }
+    M.stageX = NaN; M.stageZ = NaN;
+    if (!best) return;
+    const base = g.map.bases[team], hb = base ? flags[base.flag] : best;
+    const dx = hb.x - best.x, dz = hb.z - best.z, d = Math.hypot(dx, dz) || 1;
+    M.stageX = best.x + dx / d * 60; M.stageZ = best.z + dz / d * 60;
   }
 
   /** Chooses the cluster of downed casualties worth a run (Q1–Q6). @returns true when the ambulance goes */
