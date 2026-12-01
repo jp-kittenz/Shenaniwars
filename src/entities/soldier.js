@@ -110,6 +110,8 @@ export class Soldier {
     this.role = 0; this.skin = 0; this.sfTeam = -1; this.squadKind = 0;
     /** Milestone 4: sub-role profile (roles.ts Profile), callsign prefix, the vehicle an operator is mustered for. */
     this.profile = 0; this.callsign = 'Pvt.'; this.musterVeh = '';
+    /** Health light wounds heal back up to on their own (lowered by a serious wound, raised by Tier-2 care). */
+    this.woundCap = 100; this.paceMul = 1;
     /** Strategic reserve (held at the HQ until committed), permadeath, committed by the commander, ever deployed. */
     this.reserve = false; this.permadeath = false; this.committed = true; this.everSpawned = false;
     /** Squad morale 0..1 (mirrors the AI buffer) and POW state (0 free, 1 surrendered / escorted, 2 delivered). */
@@ -142,6 +144,7 @@ export class Soldier {
   }
 
   spawn(x, y, z, yaw) {
+    this.woundCap = S.health;
     this.pos.set(x, y, z);
     this.velY = 0; this.yaw = yaw; this.pitch = 0;
     this.moveX = this.moveZ = 0;
@@ -173,8 +176,11 @@ export class Soldier {
     if (!this.alive) return 0;
     if (this.spotted > 0) this.spotted -= dt;
     if (this.muzzleFlash > 0) this.muzzleFlash -= dt;
-    if (this.health < S.health && time - this.lastDamageTime > S.regenDelay) {
-      this.health = Math.min(S.health, this.health + S.regenRate * dt);
+    // Light wounds heal on their own up to the wound ceiling (Milestone 4 two-tier medicine): a soldier who went
+    // down keeps a serious wound (45 %) until Tier-2 care; a casualty on the ground does not heal by himself.
+    const ceil = Math.min(S.health, this.woundCap);
+    if (!this.downed && this.health < ceil && time - this.lastDamageTime > S.regenDelay) {
+      this.health = Math.min(ceil, this.health + S.regenRate * dt);
     }
     for (let i = 0; i < this.weapons.length; i++) this.weapons[i].update(i === this.weaponIdx ? dt : 0);
 

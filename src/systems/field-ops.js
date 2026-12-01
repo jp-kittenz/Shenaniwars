@@ -9,8 +9,9 @@ import {
 import {
   moraleBand, moraleRate, panicDuration, PANIC_RECOVER, PANIC_IMMUNE, POW_MORALE_CAPTOR, POW_MORALE_LOSER, MORALE_NAMES,
   surrenderAnswers, dragAnswers, feintAnswers, flagBaitAnswers, etaTo, rearguardScores, REARGUARD_NAMES, Rearguard,
-  cqbFactor, scorchedAnswers,
+  cqbFactor, scorchedAnswers, deceptionChance, revoltAnswers,
 } from '../ai/emergent.ts';
+import { Comp, RPosture, RFlag } from '../ai/intel.ts';
 import { Order, Posture } from '../ai/types.ts';
 
 const SquadKindInfantry = 0;
@@ -19,6 +20,7 @@ import { SiteTier } from '../ai/logistics.ts';
 import { DutyBoard, Duty, DUTY_NAMES, Overwatch } from './field-duty.js';
 import { Social } from './social.js';
 import { Signals } from './signals.js';
+import { Medical } from './medical.js';
 import { MAX_SOLDIERS } from '../ai/roles.ts';
 
 /**
@@ -112,13 +114,15 @@ export class FieldOps {
     this._initSquads();
     // Milestone 4: field duties (one slot per soldier, MM1 capacity) and their providers.
     this.duty = new DutyBoard(Math.max(MAX_SOLDIERS, S));
+    /** Per duty kind: what doing it for dt seconds does (set by the providers). */
+    this.dutyHandlers = new Array(DUTY_NAMES.length).fill(null);
+
     this.overwatch = new Overwatch(this);
     this.signals = new Signals(game);
     this.social = new Social(this);
+    this.medical = new Medical(this);
     this._socT = 0;
     this._m4T = 0;
-    /** Per duty kind: what doing it for dt seconds does (set by the providers). */
-    this.dutyHandlers = new Array(DUTY_NAMES.length).fill(null);
     const bus = game.bus;
     bus.on('kill', (attacker, victim) => this._onKill(attacker, victim));
     bus.on('shake', (x, y, z, k) => { if (k >= 6) { const i = this.blastK++ % 32; this.blastX[i] = x; this.blastZ[i] = z; this.blastT[i] = game.time; } });
@@ -175,7 +179,12 @@ export class FieldOps {
     this._t -= dt;
     if (this._t <= 0) { this._t = 1; this._siteTick(time); this._flagsTick(time); this._sfTick(time); this._mortarTick(time); }
     this._m4T -= dt;
-    if (this._m4T <= 0) { this._m4T = 0.5; this.overwatch.tick(time); }
+    if (this._m4T <= 0) { this._m4T = 0.5; this.overwatch.tick(time); this.medical.update(time); }
+    // Freed prisoners recover their pace on friendly ground (or after two minutes).
+    if ((this._freeT = (this._freeT || 0) - dt) <= 0) {
+      this._freeT = 2;
+      for (const s of g.soldiers) if (s.paceMul && s.paceMul < 1 && !s.pow && s.freedT && (time - s.freedT > 120 || g.capture.flags.some((f) => f.owner === s.team && (f.x - s.pos.x) ** 2 + (f.z - s.pos.z) ** 2 < 60 * 60))) { s.paceMul = 1; s.freedT = 0; }
+    }
     this._socT -= dt;
     if (this._socT <= 0) {
       this._socT = 1; this.social.tick(time);
@@ -984,6 +993,8 @@ export class FieldOps {
     if (/MINE|BLAST|DEMOLITION|CANNON|ROCKET|MISSILE|BOMB|MM/.test(cause || '')) return false;
     if (((s.id * 7 + Math.floor(this.game.time)) % 10) >= 4) return false;
     s.downed = true; s.health = 6; this.downT[s.id] = this.game.time;
+    // A serious wound: it will not heal past Tier-1 (45 %) on its own (src/systems/medical.js).
+    s.woundCap = 45;
     if (this.game.ai.cover && this.st.coverNode[s.id] >= 0) { this.game.ai.cover.release(this.st.coverNode[s.id], s.id); this.st.coverNode[s.id] = -1; }
     s.moveX = s.moveZ = 0; s.stance = 2;
     if (s.ai) { s.ai.target = null; s.ai.hasGoal = false; }
@@ -998,7 +1009,8 @@ export class FieldOps {
       if (!s.alive) { s.downed = false; continue; }
       s.stance = 2; s.moveX = s.moveZ = 0;
       if (s.health >= 30) { s.downed = false; this.stats.revived++; if (this.stats.revived <= 20) this.note(`${this._who(s)} revived by a medic under cover`); continue; }
-      if (time - this.downT[s.id] > 40) { s.downed = false; g.combat.kill(s, s.lastAttacker || null, 0, 0, 0, 'BLED OUT'); this.stats.bledOut++; }
+      // Bled out: cardiac arrest first (12 s CPR window, src/systems/medical.js), then death.
+      if (time - this.downT[s.id] > 40 && !this.medical.arrest(s, time) && this.medical.arrestT[s.id] < 0) { s.downed = false; g.combat.kill(s, s.lastAttacker || null, 0, 0, 0, 'BLED OUT'); this.stats.bledOut++; }
     }
   }
 
@@ -1147,6 +1159,9 @@ export class FieldOps {
     const g = this.game;
     s.pow = 1; this.powT[s.id] = time; this.capX[s.id] = s.pos.x; this.capZ[s.id] = s.pos.z; this.capTeam[s.id] = 1 - s.team;
     s.weaponIdx = 0;
+    // Milestone 4: stripped of weapons, ammunition, vest and helmet (no protection left) by his captors.
+    for (const w of s.weapons) { w.ammo = 0; w.reserve = 0; }
+    s.armor = 0; s.stripped = true;
     if (s.ai) { s.ai.target = null; s.ai.hasGoal = false; s.ai.state = 'surrendered'; }
     // Hands up: nobody keeps him as a target.
     for (const o of g.soldiers) if (o.ai && o.ai.target === s) { o.ai.target = null; o.ai.targetVisible = false; }
@@ -1168,8 +1183,47 @@ export class FieldOps {
     if (i >= 0) this.pows.splice(i, 1);
     const e = this.escortBy[s.id];
     if (e >= 0) { this.escortOf[e] = -1; this.escortBy[s.id] = -1; }
-    s.pow = 0;
-    void why;
+    s.pow = 0; s.paceMul = 1;
+    // Freed (rescued / broke out): he picks up what he can — one magazine — and makes for his own lines (0.65×).
+    if (why === 'rescued' || why === 'revolt') { s.rifle.ammo = Math.min(s.rifle.def.mag, 12); s.rifle.reserve = 0; s.weaponIdx = 0; s.paceMul = 0.65; s.freedT = this.game.time; s.stripped = false; }
+  }
+
+  /**
+   * Prisoner breakouts and rescues (Milestone 4): an unguarded prisoner near his own side's gunfire weighs a
+   * break-out (Q1–Q6); a special-forces POW rescue team reaching him frees him. Freed men move at 0.65× until
+   * they are back on friendly ground.
+   */
+  _powFreedom(s, time) {
+    const g = this.game, e = this.escortBy[s.id];
+    const guard = e >= 0 ? g.soldiers[e] : null;
+    const guardDist = guard && guard.alive ? Math.hypot(guard.pos.x - s.pos.x, guard.pos.z - s.pos.z) : 1e9;
+    // A rescue team of his side within 15 m.
+    for (const q of this.squads) {
+      if (q.team !== s.team || !q.sfOp || q.sfOp.pow !== s.id || q.alive === 0) continue;
+      if ((q.cx - s.pos.x) ** 2 + (q.cz - s.pos.z) ** 2 < 15 * 15) {
+        this._releasePow(s, 'rescued'); this.stats.powRescued = (this.stats.powRescued || 0) + 1;
+        this.note(`${q.sfName} rescued ${this._who(s)} (RESCUE_POW, exfil at 0.65×)`);
+        q.sfOp = null; q.held = `${q.sfName} exfiltrating with a rescued prisoner`;
+        return;
+      }
+    }
+    if (time < (s.revoltT || 0)) return;
+    s.revoltT = time + 3;
+    let fire = 0, friends = 1e9;
+    for (const o of g.soldiers) {
+      if (o === s || !o.alive || o.team !== s.team || o.pow) continue;
+      const d = Math.hypot(o.pos.x - s.pos.x, o.pos.z - s.pos.z);
+      friends = Math.min(friends, d);
+      if (d < 80 && time - (o.lastShotT || -9) < 3) fire++;
+    }
+    const A = revoltAnswers(guardDist, fire, s.health / 100, friends, this.A5);
+    const D = this.Ds.begin(s.id + 9600, time, 0.6, 0);
+    D.propose(0, 1); D.next();
+    if (D.check(A[0], A[1], A[2], A[3], A[4]) !== 0) { D.none(); return; }
+    D.choose(0);
+    this.stats.powRevolts = (this.stats.powRevolts || 0) + 1;
+    this.note(`${this._who(s)} breaks out (REVOLTING): guard ${guardDist > 1e8 ? 'gone' : guardDist.toFixed(0) + ' m away'}, his side firing ${fire > 0 ? 'close by' : 'nearby'}`);
+    this._releasePow(s, 'revolt');
   }
 
   /** Escort duty for soldier o: the prisoner he takes back (Q1–Q6 at the moment of capture), or -1. */
@@ -1229,6 +1283,10 @@ export class FieldOps {
       if (!s || !s.alive) { this.pows.splice(k, 1); continue; }
       const a = s.ai;
       if (a) { a.target = null; a.fireMode = 0; }
+      // Escorted prisoners walk at 0.55× (hands on the head, a muzzle at the back).
+      s.paceMul = 0.55;
+      if (s.pow === 1) this._powFreedom(s, time);
+      if (!s.pow) continue;
       const e = this.escortBy[s.id];
       if (e >= 0) {
         const es = g.soldiers[e];
@@ -1249,6 +1307,24 @@ export class FieldOps {
   _deliver(s, dst, time) {
     const g = this.game, captor = this.capTeam[s.id], B = g.ai.board;
     this.stats.powDelivered++;
+    // Interrogation (PowIdentityDossier): who he is, and whether he lies. Veterans lie 30 % of the time, special
+    // forces 45 %: a lying prisoner's harvest is a deception — plausible reports in the wrong places.
+    const veteran = (s.kills || 0) >= 3, sf = s.role === Role.SF;
+    const lies = ((s.id * 2654435761 + Math.floor(time)) >>> 0) / 4294967296 < deceptionChance(sf, veteran);
+    const dossier = { id: s.id, side: s.team, callsign: s.callsign, profile: s.profile, squadClass: s.squad ? this.sqClass[s.squad.id] : -1, sfTeam: s.sfTeam, veteran, deceptive: lies, t: time };
+    (this.dossiers || (this.dossiers = [])).push(dossier);
+    if (this.dossiers.length > 64) this.dossiers.shift();
+    if (lies) {
+      const R = g.ai.recon;
+      if (R) for (let k = 0; k < 3; k++) {
+        const a = (s.id + k * 2.1), x = this.capX[s.id] + Math.cos(a) * (120 + k * 60), z = this.capZ[s.id] + Math.sin(a) * (120 + k * 60);
+        R.report(captor, -1, time, x, z, 30, 0.6, 0.01, 6, Comp.INFANTRY | Comp.AT_THREAT, RPosture.DEFENDING, 0, 0.5, 0.3, -1, RFlag.IS_DECEPTION);
+      }
+      this.stats.powDeceptions = (this.stats.powDeceptions || 0) + 1;
+      this.note(`prisoner ${this._who(s)} (${sf ? 'special forces' : 'veteran'}) fed his interrogators false positions`);
+      this._releasePow(s, 'delivered'); s.pow = 2; g.combat.kill(s, null, 0, 0, 0, 'CAPTURED'); s.pow = 0;
+      return;
+    }
     // Field intel harvest: his side's hidden minefields, fortifications and mortar teams near where he was taken
     // become verified observations of the captors (and the mines are revealed to them).
     let revealed = 0;

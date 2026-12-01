@@ -544,6 +544,8 @@ export class CombatSystem {
     if (F && !victim.vehicle) amount *= F.protection(victim);
     // Prisoners (hands up, escorted) are not shot at: only stray rounds and fragments reach them.
     if (victim.pow) amount *= 0.1;
+    // Stripped of vest and helmet (a prisoner, or one who broke out): nothing between him and the round.
+    if (victim.stripped) amount *= 1.25;
     // A casualty already down dies from any further wound.
     if (victim.downed) amount = Math.max(amount, victim.health + 1);
     victim.health -= amount;

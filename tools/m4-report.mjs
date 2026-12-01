@@ -13,7 +13,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.stack || e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await page.goto(`http://localhost:4186/?q=low${process.argv[3] ? '&seed=' + process.argv[3] : ''}`);
-await page.waitForFunction(() => window.__game && window.__game.mode === 'menu', null, { timeout: 120000 });
+await page.waitForFunction(() => window.__game && window.__game.mode === 'menu', null, { timeout: 120000 }).catch((e) => { console.log('LOAD FAILED', errors.slice(0, 3).join('\n')); throw e; });
 await page.evaluate(() => {
   const g = window.__game;
   g.stop(); g.render.render = () => {};
@@ -23,7 +23,29 @@ await page.evaluate(() => {
   g.bus.on('ai:op', (team, text) => window.__log.push(`${g.time.toFixed(0)}s [${team === 0 ? 'P' : 'T'}] ${text}`));
 });
 const t0 = Date.now();
+// Scripted scenarios (M4_SCEN=medical): after the opening, wound a Torsa squad near its ambulance.
+const scen = process.env.M4_SCEN || '';
+const scenAt = +(process.env.M4_SCEN_AT || 60);
 for (let t = 0; t < total; t += 20) {
+  if (scen && t === scenAt) console.log('SCENARIO', JSON.stringify(await page.evaluate((scen) => {
+    const g = window.__game, FO = g.fieldOps;
+    if (scen === 'medical') {
+      const amb = g.vehicles.list.find((v) => v.def.medical && v.alive && v.seats[0]);
+      const q = g.ai.squads.squads.find((q) => q.team === 1 && q.kind === 0 && q.alive >= 5 && !q.sfName && q.vehicle < 0);
+      if (!q) return 'no squad';
+      const out = [];
+      let k = 0;
+      for (let i = 0; i < q.count && k < 3; i++) {
+        const s = g.soldiers[q.members[i]];
+        if (!s.alive || s.vehicle || s.isPlayer) continue;
+        s.health = 1; FO.down(s, 'TEST') || (s.downed = true, s.health = 6, FO.downT[s.id] = g.time);
+        s.downed = true; FO.downT[s.id] = g.time - (k === 0 ? 39 : 5); out.push(s.id); k++;
+      }
+      window.__scen = out;
+      return { squad: q.id, downed: out, ambulance: amb ? amb.id : -1, ambCrewed: !!amb, at: [q.cx | 0, q.cz | 0] };
+    }
+    return 'unknown';
+  }, scen)));
   await page.evaluate(() => { const g = window.__game; for (let i = 0; i < 600; i++) g._simulate(1 / 30); });
   if (errors.length) break;
 }
@@ -41,9 +63,11 @@ const r = await page.evaluate(() => {
   if (FO.m4Report) Object.assign(out, FO.m4Report());
   if (g.ai.m4Report) Object.assign(out, g.ai.m4Report());
   out.log = window.__log.slice(-25);
+  if (window.__scen) out.scen = window.__scen.map((id) => { const s = g.soldiers[id]; return { id, alive: s.alive, downed: s.downed, hp: +s.health.toFixed(0), veh: s.vehicle ? s.vehicle.def.type : '', deaths: s.deaths }; });
   return out;
 });
 console.log(JSON.stringify(r, null, 1));
+if (process.env.M4_OUT) (await import('node:fs')).writeFileSync(process.env.M4_OUT, JSON.stringify(r));
 console.log(`wall ${((Date.now() - t0) / 1000).toFixed(0)} s, errors ${errors.length}`);
 for (const e of errors.slice(0, 5)) console.log('ERROR', e.slice(0, 900));
 await browser.close(); await server.close();

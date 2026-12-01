@@ -300,7 +300,7 @@ export class LogisticsSystem {
     if ((this.cx[i] - s.pos.x) ** 2 + (this.cz[i] - s.pos.z) ** 2 > CRATE_REACH * CRATE_REACH) return false;
     if (!this.wants(s)) return false;
     for (const w of s.weapons) if (w.reserve !== Infinity && w.reserve < w.def.reserve) w.reserve = w.def.reserve;
-    if (s.health < 70) s.health = Math.min(100, s.health + 25);
+    if (s.health < 70) s.health = Math.min(s.woundCap ?? 100, s.health + 25);
     if (s.ai && s.ai.smokeLeft !== undefined) s.ai.smokeLeft = Math.max(s.ai.smokeLeft, 1);
     this.uses[i]--;
     this.stats.crateUses++;

@@ -3657,8 +3657,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
    * at the nearest owned flag / the base with the engine running.
    */
   private ctlMedevac(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
-    const run = (v as any).medevac as { x: number; z: number; hold: boolean; why: string } | undefined;
-    if (run) {
+    const run = (v as any).medevac as { state: number; x: number; z: number; hold: boolean; why: string } | undefined;
+    if (run && run.state > 0) {
       this.drive(a, run.x, run.z); a.arriveR = 5;
       if (run.hold) { a.holdVehicle = true; a.speedCap = 0; }
       return;

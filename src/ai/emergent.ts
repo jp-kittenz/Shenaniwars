@@ -238,5 +238,76 @@ export function scorchedAnswers(withdrawing: boolean, ratio: number, assets: num
 export function overwatchScore(elevAdv: number, dist: number, conceal: number, exposure: number, travel: number): number {
   const height = Math.max(0, Math.min(1, elevAdv / 25));
   const band = dist < 80 ? 0.1 : dist < 150 ? 0.5 + (dist - 80) / 140 : dist <= 550 ? 1 : Math.max(0, 1 - (dist - 550) / 300);
-  return Math.max(0, 0.45 * height + 0.35 * band + 0.2 * conceal - 0.6 * exposure - Math.min(0.3, travel / 1500));
+  return Math.max(0, 0.45 * height + 0.35 * band + 0.2 * conceal - 0.9 * exposure - Math.min(0.3, travel / 1500));
+}
+
+// ---------------------------------------------------------------- Milestone 4: two-tier medicine, playing dead, POWs
+
+/** Health caps: Tier-1 field care (bandage, tourniquet) and Tier-2 surgery (Linza, Medical Tent, SF medic). */
+export const TIER1_CAP = 45, TIER2_CAP = 90;
+/** Cardiac arrest: the CPR window after a casualty bleeds out (s), and the CPR it takes (s). */
+export const CPR_WINDOW = 12, CPR_WORK = 8;
+
+/**
+ * Treatment cap for a patient: Tier-2 (90 %) where surgery is possible — at an ambulance or a Medical Tent with a
+ * medic, or with an SF combat medic anywhere — else Tier-1 (45 %).
+ */
+export function treatmentCap(medicCanOperate: boolean, atFacility: boolean, sfMedic: boolean): number {
+  return (medicCanOperate && atFacility) || sfMedic ? TIER2_CAP : TIER1_CAP;
+}
+
+/**
+ * Q1–Q5 for CPR on a casualty in cardiac arrest: why (in arrest, inside the window), need (nobody else on it),
+ * benefit (the bond and the risk of the crossing), outcome (enough window left to finish), resources (fit).
+ */
+export function cprAnswers(windowLeft: number, taken: boolean, bond: number, suppression: number, dist: number, hp: number, out: Float32Array): Float32Array {
+  out[0] = windowLeft > 0 ? 1 : 0;
+  out[1] = taken ? 0 : 1;
+  out[2] = Math.max(0, Math.min(1, 0.55 + 0.25 * bond - 0.6 * suppression));
+  out[3] = windowLeft - dist / 5 > CPR_WORK * 0.5 ? 1 : 0.2;
+  out[4] = hp > 0.3 ? 1 : 0;
+  return out;
+}
+
+/**
+ * Q1–Q5 for playing dead: a wounded soldier with an enemy sweep closing in, nobody of ours near, no way out, and
+ * not anchored by a sworn brother. @param sweepDist distance of the nearest enemy (m)
+ */
+export function playDeadAnswers(hp: number, sweepDist: number, friendsNear: number, escape: number, anchored: boolean, out: Float32Array): Float32Array {
+  out[0] = hp < 0.5 && sweepDist < 45 ? 1 : 0;
+  out[1] = friendsNear === 0 ? 1 : 0.2;
+  out[2] = escape < 0.3 ? 1 : 0.3;
+  out[3] = sweepDist > 6 ? 1 : 0;
+  out[4] = anchored ? 0 : 1;
+  return out;
+}
+
+/**
+ * Q1–Q5 for a MEDEVAC run by an ambulance: why (casualties waiting), need (no other ambulance on them), benefit
+ * (lives against the corridor's danger), outcome (time to reach them before they bleed out), resources (crewed,
+ * litters free).
+ */
+export function medevacAnswers(casualties: number, taken: boolean, danger: number, eta: number, timeLeft: number, litters: number, out: Float32Array): Float32Array {
+  out[0] = casualties > 0 ? 1 : 0;
+  out[1] = taken ? 0 : 1;
+  out[2] = Math.max(0, Math.min(1, 0.4 + 0.15 * casualties - 0.12 * danger));
+  out[3] = eta < timeLeft + 60 ? 1 : 0.3;
+  out[4] = litters > 0 ? 1 : 0;
+  return out;
+}
+
+/** Interrogation: chance that a prisoner feeds false intel (veterans 30 %, special forces 45 %). */
+export function deceptionChance(sf: boolean, veteran: boolean): number { return sf ? 0.45 : veteran ? 0.3 : 0.08; }
+
+/**
+ * Q1–Q5 for a prisoner breaking out: why (no guard within 20 m), need (his side's gunfire close: a chance),
+ * benefit (fit enough to run), outcome (friendly ground within reach), resources (always).
+ */
+export function revoltAnswers(guardDist: number, friendlyFire: number, hp: number, friendsDist: number, out: Float32Array): Float32Array {
+  out[0] = guardDist > 20 ? 1 : 0;
+  out[1] = friendlyFire > 0 ? 1 : 0.2;
+  out[2] = hp > 0.4 ? 1 : 0.3;
+  out[3] = friendsDist < 120 ? 1 : 0.3;
+  out[4] = 1;
+  return out;
 }

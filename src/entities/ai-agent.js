@@ -246,7 +246,8 @@ export class AIAgent {
       if (have && this.recover < 3) {
         const dx = tx - s.pos.x, dz = tz - s.pos.z, len = Math.hypot(dx, dz) || 1;
         const sprint = this.sprint && stance === 0;
-        const speed = (sprint ? CONFIG.soldier.sprintSpeed : CONFIG.soldier.walkSpeed) * STANCE_SPEED[stance];
+        // Milestone 4: a pace multiplier (prisoners under escort 0.55×, rescued prisoners 0.65×, litter bearers).
+        const speed = (sprint ? CONFIG.soldier.sprintSpeed : CONFIG.soldier.walkSpeed) * STANCE_SPEED[stance] * (s.paceMul || 1);
         mx = (dx / len) * speed; mz = (dz / len) * speed;
         // Bumping into something (a comrade, a crate): shuffle sideways briefly.
         this.moveStuck += dt;

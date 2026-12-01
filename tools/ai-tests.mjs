@@ -521,6 +521,25 @@ function fakeVehicle(id, type, seats, team = 0) {
     I.ROLE_CONCEAL[12] < 0.5 && I.ROLE_OPTICS[12] > 1.4 && I.roleConcealment(12, 1, new Float32Array([0.8]), true) === 1 && I.roleConcealment(12, 1, new Float32Array([0.8]), false) < 0.5);
 }
 
+// ---------------------------------------------------------------- Milestone 4: medicine, playing dead, POWs, sniper posts
+{
+  const E = await import('../src/ai/emergent.ts');
+  const a = new Float32Array(5), ok = (x) => x.every((v) => v >= 0.5);
+  check('two-tier medicine: field care caps at 45 %, surgery (medic at an ambulance / tent, or an SF medic anywhere) at 90 %',
+    E.treatmentCap(true, false, false) === 45 && E.treatmentCap(true, true, false) === 90 && E.treatmentCap(false, true, false) === 45 && E.treatmentCap(false, false, true) === 90);
+  check('CPR: inside the 12 s window with time to finish → yes; someone else on it, or no time left → no; heavy fire weighs against a stranger, not a sworn brother',
+    ok(E.cprAnswers(10, false, 0.5, 0.1, 10, 1, a)) && !ok(E.cprAnswers(10, true, 0.5, 0.1, 10, 1, a)) && !ok(E.cprAnswers(2, false, 0.5, 0.1, 10, 1, a)) &&
+    !ok(E.cprAnswers(10, false, 0, 0.9, 5, 1, a)) && ok(E.cprAnswers(10, false, 1.3, 0.6, 5, 1, a)));
+  check('playing dead: wounded, alone, cornered, sweep closing → yes; a friend near, a way out, or a sworn brother beside him → no',
+    ok(E.playDeadAnswers(0.3, 30, 0, 0.1, false, a)) && !ok(E.playDeadAnswers(0.3, 30, 2, 0.1, false, a)) && !ok(E.playDeadAnswers(0.3, 30, 0, 0.6, false, a)) && !ok(E.playDeadAnswers(0.3, 30, 0, 0.1, true, a)));
+  check('MEDEVAC: casualties in reach before they bleed out and litters free → run; another ambulance on them or a hot corridor → no',
+    ok(E.medevacAnswers(2, false, 0, 40, 30, 4, a)) && !ok(E.medevacAnswers(2, true, 0, 40, 30, 4, a)) && !ok(E.medevacAnswers(1, false, 12, 40, 30, 4, a)) && !ok(E.medevacAnswers(2, false, 0, 40, 30, 0, a)));
+  check('POWs: special forces lie under interrogation 45 %, veterans 30 %; an unguarded prisoner near his side\'s gunfire breaks out, a guarded one does not',
+    E.deceptionChance(true, false) === 0.45 && E.deceptionChance(false, true) === 0.3 && ok(E.revoltAnswers(1e9, 2, 0.8, 60, a)) && !ok(E.revoltAnswers(5, 2, 0.8, 60, a)));
+  check('sniper posts: a roof 20 m above the area at 300 m beats standing in the open at 60 m; known enemies around the post rule it out',
+    E.overwatchScore(20, 300, 0.7, 0, 100) > E.overwatchScore(0, 60, 0, 0, 0) + 0.4 && E.overwatchScore(20, 300, 0.7, 1, 100) === 0);
+}
+
 // ---------------------------------------------------------------- Milestone 4: 24 sub-role profiles
 {
   const R = await import('../src/ai/roles.ts');

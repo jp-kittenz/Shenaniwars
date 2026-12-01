@@ -545,8 +545,12 @@ export class PerceptionAndUtilityEngine {
       if (!(f & (PF.ACQUIRED | PF.SHARED | PF.CUED))) continue;
       const e = this.entity(t);
       if (!e.alive) { mem.clearSlot(i); continue; }
-      // Prisoners and the downed are not engaged.
+      // Prisoners and the downed are not engaged; nor is a man playing dead, until someone walks right up to him.
       if (e.kind === 'soldier' && ((e as any).pow || (e as any).downed)) continue;
+      if (e.kind === 'soldier' && (e as any).feignUntil > time) {
+        if ((mem.lkpX[i] - s.pos.x) ** 2 + (mem.lkpZ[i] - s.pos.z) ** 2 > 36) continue;
+        const FO = (g as any).fieldOps; if (FO) FO.medical.discovered(e);
+      }
       // A shot that just found the line blocked overrides a stale "visible" for the current target.
       const visible = (f & PF.VISIBLE) !== 0 && (f & PF.ACQUIRED) !== 0 && !(t === cur && time - a.lofBlockedAt < 1);
       const age = time - mem.lkpT[i];
@@ -1716,6 +1720,9 @@ export class PerceptionAndUtilityEngine {
     for (let i = 0; i < q.count; i++) {
       const m = this.game.soldiers[q.members[i]];
       if (m === s || !m.alive || m.vehicle || m.health >= low) continue;
+      // Nothing more a medic can do here (Tier-1 cap without an ambulance / tent).
+      const FO = (this.game as any).fieldOps;
+      if (FO && FO.medical && m.health >= FO.medical.capFor(m, s) - 1) continue;
       if ((m.pos.x - s.pos.x) ** 2 + (m.pos.z - s.pos.z) ** 2 > 35 * 35) continue;
       low = m.health; best = m.id;
     }
