@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { clamp, turnToward, angleDelta } from '../core/math.js';
 import { NavState } from '../systems/navigation.js';
-import { driveGround, flyHeli, flyJet, operateMount } from '../ai/vehicle-pilot.js';
+import { driveGround, flyHeli, flyJet, aircraftGuard, operateMount } from '../ai/vehicle-pilot.js';
 
 const _eye = new THREE.Vector3();
 const _aim = new THREE.Vector3();
@@ -133,8 +133,8 @@ export class AIAgent {
       s.alert = true;
       s.stance = 0;
       if (s.seat === 0 && !v.def.static) {
-        if (v.def.kind === 'heli') flyHeli(this, v, dt);
-        else if (v.def.kind === 'jet') flyJet(this, v, dt);
+        if (v.def.kind === 'heli') { flyHeli(this, v, dt); aircraftGuard(this, v, dt); }
+        else if (v.def.kind === 'jet') { flyJet(this, v, dt); aircraftGuard(this, v, dt); }
         else driveGround(this, v, dt);
       }
       const armed = v.mountList(s.seat).length > 0;

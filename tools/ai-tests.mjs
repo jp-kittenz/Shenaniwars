@@ -317,6 +317,33 @@ function fakeVehicle(id, type, seats, team = 0) {
   const cut = createBuilding('house', 0, 0, 0, 0, rng, { floors: 2, w: 9, d: 10, roof: 'gable' });
   const F2 = new FloorRoutes({ time: 0, nav: { _partial: false, blocked: () => false, findPath: () => 0 } }, [cut]);
   check('upper floors: unreachable stairs → no upper level', !F2.ok(0) && F2.stats.noApproach === 1);
+  // Multi-storey: a four-storey flat-roofed block has four levels (three floors and the roof); a route to the roof
+  // climbs every flight in turn (alternating sides), and from the roof the way out goes down all of them.
+  const tall = createBuilding('apartment', 200, 200, 0, 0.2, rng, { floors: 4, w: 12, d: 12, roof: 'flat' });
+  const F3 = new FloorRoutes(game, [tall]);
+  const S = F3.stack[0] || [];
+  const t3 = { pos: { x: 0, y: 0, z: 0 } };
+  const a3 = { s: t3, goalX: 0, goalZ: 0, hasGoal: true, upB: 0, upK: S.length, flMode: 0, flB: -1, flPts: new Float32Array(256), flN: 0, flI: 0, flT: 0, flBest: 1e9, flFail: 0, flGX: 0, flGZ: 0, flBadB: -1, flBadUntil: 0 };
+  const P3 = new Float32Array(4), o3 = new Float32Array(2);
+  const okRoof = S.length === 4 && S.every((L) => L.usable) && F3.levelPoint(0, 4, P3);
+  a3.goalX = P3[0]; a3.goalZ = P3[1];
+  const L1 = S[0];
+  if (L1) { const c = Math.cos(tall.rot), sn = Math.sin(tall.rot); t3.pos.x = tall.x + L1.ax * c + L1.az * sn; t3.pos.z = tall.z - L1.ax * sn + L1.az * c; }
+  const up3 = F3.steer(a3, o3);
+  const loc3 = (x, z) => { const c = Math.cos(tall.rot), sn = Math.sin(tall.rot); return [(x - tall.x) * c - (z - tall.z) * sn, (x - tall.x) * sn + (z - tall.z) * c]; };
+  let from3 = 0;
+  const tops = S.map((L) => { for (let i = from3; i < a3.flN; i++) { const q = loc3(a3.flPts[i * 2], a3.flPts[i * 2 + 1]); if (Math.abs(q[0] - L.xm) < 0.01 && Math.abs(q[1] - L.zt) < 0.01) { from3 = i + 1; return i; } } return -1; });
+  check('upper floors: a 4-storey block routes ground → roof flight by flight (tops of all four flights, in order)',
+    okRoof && up3 === 1 && a3.flMode === 2 && a3.flK === 4 && tops.every((i, k) => i >= 0 && (k === 0 || i > tops[k - 1])) && S[0].xm * S[1].xm < 0, JSON.stringify(tops));
+  // Dropped on the roof by a helicopter (no route): found up there, and a ground goal takes him down all four flights.
+  t3.pos.x = P3[0]; t3.pos.z = P3[1]; t3.pos.y = tall.y + 4 * tall.fh;
+  const a4 = { ...a3, upB: -1, upK: 1, flMode: 0, flB: -1, goalX: tall.x + 40, goalZ: tall.z + 40, flPts: new Float32Array(256) };
+  const g3 = { time: 0, nav, map: { terrain: { height: () => 0 } }, structures: { near: () => [0] } };
+  const F4 = new FloorRoutes(g3, [tall]);
+  const dn = F4.steer(a4, o3);
+  const endL = loc3(a4.flPts[(a4.flN - 1) * 2], a4.flPts[(a4.flN - 1) * 2 + 1]);
+  check('upper floors: a team dropped on the roof walks down every flight and out at the ground approach',
+    a4.flB === 0 && dn === 1 && a4.flMode === 3 && Math.hypot(endL[0] - S[0].ax, endL[1] - S[0].az) < 0.01 && F4.stats.roofDescents === 1);
   void buildingParts; void K;
 }
 

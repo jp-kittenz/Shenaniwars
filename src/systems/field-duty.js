@@ -11,10 +11,10 @@ import { Role } from '../ai/roles.ts';
  */
 export const Duty = {
   OVERWATCH: 0, CPR: 1, LITTER: 2, PLAY_DEAD: 3, VENGEANCE: 4, GRIEF: 5, COPE_CAGE: 6, PREFLIGHT: 7, LOOT: 8, GUARD: 9,
-  CSAR: 10, REVOLT: 11, BODY_CHECK: 12, MAYDAY_WAIT: 13, LINK_UP: 14,
+  CSAR: 10, REVOLT: 11, BODY_CHECK: 12, MAYDAY_WAIT: 13, LINK_UP: 14, CLEAR_FLOOR: 15,
 };
 export const DUTY_NAMES = ['overwatch post', 'CPR', 'litter carry', 'playing dead', 'vengeance', 'grief', 'cope cage', 'pre-flight prep',
-  'looting', 'guard post', 'CSAR', 'revolt', 'body check', 'awaiting CSAR', 'link-up with dropped vehicle'];
+  'looting', 'guard post', 'CSAR', 'revolt', 'body check', 'awaiting CSAR', 'link-up with dropped vehicle', 'clearing floor'];
 
 export class DutyBoard {
   /** @param {number} cap soldier capacity */

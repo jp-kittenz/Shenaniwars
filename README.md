@@ -241,6 +241,18 @@ condition-driven standard / special / logistic operations, terrain-adaptive loot
 insertion modes, NOE, MAYDAY / CSAR, the twin-jet Il-212, and diegetic signals (smoke colours, hand signals, tracers,
 vehicle lamps, squelch-only radio nets). Details: `docs/ai-architecture.md`.
 
+**Radio panel.** Next to the minimap: five touch toggles — minimise (a RADIO button with a count of unheard calls),
+INF (infantry net: contacts and danger-close calls near you or from your squad), VEH (ground vehicle net: MEDEVAC,
+escorts, battalion and truck resupply), AIR (tower, MAYDAY, CSAR, SEAD / recon calls, smoke marks) and SHARED
+(HQ orders, your squad's tasking, air strikes, fire missions, resupply and pickups). Every line is a real event of
+your side's nets written as a call and its answers (request → "copy" from whoever claimed it → outcome); the lines
+never take touches, so the move stick works underneath. The choice persists per device.
+
+**Aircraft separation.** Every AI aircraft runs an obstacle guard after its own pilot logic: on the ground the
+corridor its wings or rotor sweep must be clear to its stopping distance (parked helicopters, vehicles, wrecks, people)
+or it brakes and, if held up by something standing still, creeps round it; in the air the predicted closest approach
+to every other aircraft over the next 4 s keeps them apart (the lower one descends, the higher one climbs).
+
 **Micro-MLP (v6.5).** Every bot carries a 14 → 8 → 6 network that learns during the match from what happens to him
 (kills, wounds, deaths, objectives, drags, CPR, prisoners, panic) and re-weighs his action utilities inside the Q1–Q6
 gate by ×0.5–1.5. Lessons flow into a living faction doctrine per role (respawns inherit it), to squadmates within
@@ -265,8 +277,5 @@ resets each match (`src/ai/micro-mlp.ts`, `src/systems/learning.js`).
   line-of-sight far from the player); streaming applies to render data.
 - Rapier's compat build embeds its WASM, so the physics chunk is ~1.7 MB gzipped.
 - Single-player only; the interpolation layer is local fixed-step smoothing, not netcode.
-- Milestone 4 gaps: the floor router still knows one upper level per building (no stair routing to a third storey;
-  rooftop drops leave a team on a roof it cannot walk down from; no multi-storey breacher lanes); checkpoint
-  watchtowers are scenery; level hover-supply beside trucks (4–6 m) and strict taxi-line splines are not done (aerial
-  hover resupply and batched take-offs are); MAYDAY covers helicopters only; an escort request is answered by
-  infantry, not armour; operations keep a deadline as a safety backstop; Pampalona has no Linza or Il-212.
+- Pampalona has no Linza ambulance or Il-212 yet.
+- The radio panel shows text renderings of the real net traffic; there are no spoken voice lines.

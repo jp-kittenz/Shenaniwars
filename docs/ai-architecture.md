@@ -1649,3 +1649,35 @@ offsets, disjointness and the draw order.
   were higher with learning on, kills and sniper kills higher, convoy losses about the same. Snipers fire very little
   in 10 minutes (0–15 rounds per run), and their round count resets on respawn, so rounds per kill is not meaningful.
 - Same-seed reproducibility of the learning itself is covered by unit tests on scripted event sequences.
+
+## Milestone 4 gaps closed, radio panel, aircraft separation
+
+- **Multi-storey floors** (`floors.ts`): each building keeps a stack of level grids (every storey above the ground and
+  a flat roof). Flights alternate sides storey by storey; a route to level k climbs flight by flight (level grid →
+  approach beside the next flight → foot → top → next level). A soldier found high in a building with no route (a
+  rooftop drop) is detected and walked down every flight. Snipers' overwatch weighs posts on every level and roof;
+  CQB squads open a **breacher lane** (`field-ops.js _breachLane`): the breacher (or a shock trooper) clears a
+  building of two or more upper levels with enemies seen at it, level by level to the roof (duty CLEAR_FLOOR, 4 s
+  per level, weighed by his own Q1–Q6).
+- **Watchtowers** (`structures.js addPlatform`, `checkpoints.js`): the deck and a 2.6 m ladder are walkable surfaces
+  (player and bots); bots reach the deck by the ladder's foot (`ai-agent.js`), and snipers take free towers of their
+  side as overwatch posts.
+- **Level hover-supply** (`vehicle-orchestrator.ts takeTruckSupply`): an idle transport helicopter restocks the side's
+  emptiest supply truck far from home from a 4–6 m AGL hover 10 m beside it (the flatter side), four crates per
+  1.5 s, with the calls on the vehicle net.
+- **Taxi lines** (`vehicle-pilot.js taxiLineFor / taxiPursuit`): a planned taxi route is a Catmull-Rom centreline
+  through every point, tracked by pure pursuit with a short look-ahead; drifting more than 3 m slows it to a crawl.
+- **Fixed-wing MAYDAY**: below 25 % hull the call goes out on the air net (the tower takes it as an emergency); a
+  crew that ejects raises a CSAR beacon and an extraction request where it lands, and a squad goes to secure it.
+- **Armour escorts**: ground-net escort requests go to the nearest free tank / IFV / APC / light tank within 900 m
+  (two minutes with the convoy); infantry answers only when no armour can.
+- **Operations end on conditions**: an operation's "deadline" is only when it is next asked whether it is still
+  getting anywhere — ground gained, squads closing in, forming up or enemy losses at the objective extend it a
+  minute; 75 s without progress ends it.
+- **Radio panel** (`src/systems/radio-log.js`, `src/ui/radio-panel.js`): the sources are wrapped once at start-up
+  (tactical radio publish / claim / complete / release / call-off, air and ground net send / take, the tower's
+  calls, the commander's operation open / close and squad tasking), so every line is a real event.
+- **Aircraft separation** (`vehicle-pilot.js aircraftGuard`): ground corridor by wingspan / rotor radius (the Il-212's
+  wings were missing from its fuselage-only half width; it taxied into parked Mi-8s) and in-air closest-approach
+  separation. Measured over 10 minutes: before, the Il-212 taxied into a parked Mi-8 at 4 m/s; after, no contacts
+  (4 holds, 2 sidesteps, 9 in-air separations).

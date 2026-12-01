@@ -444,8 +444,58 @@ export class FieldOps {
     const was = this.cqb[q.id] > 0.5;
     this.cqb[q.id] = k;
     q.cqb = k;
+    if (k > 0.5) this._breachLane(q, time);
     if (k > 0.5 && !was) { this.stats.cqbSquads++; if (this.stats.cqbSquads <= 30) this.note(`squad ${q.id} enters CQB geometry (density ${dens.toFixed(2)}, ${storeys} storeys${ruins ? ', ruins' : ''}, clearance ${clear.toFixed(0)} m): stacked entry pairs, breachers lead`); }
     void time;
+  }
+
+  /**
+   * Multi-storey breacher lane: in CQB geometry, a building of two or more upper levels with enemies seen at it in
+   * the last 20 s (or hosting the squad's objective) is cleared floor by floor — the squad's breacher (or a shock
+   * trooper) takes level 1, holds it 4 s, then the next flight up, to the roof. The soldier's own Q1–Q6 weighs the
+   * duty like any other (a firefight on the way comes first).
+   */
+  _breachLane(q, time) {
+    const g = this.game, fl = g.floors, D = this.duty;
+    if (!fl || (q.laneT || 0) > time) return;
+    q.laneT = time + 5;
+    let bi = -1;
+    const obj = q.objective, host = obj && obj.hostIndex >= 0 ? obj.hostIndex : -1;
+    for (const id of g.structures.near(q.cx, q.cz)) {
+      if (fl.top(id) < 2 || !fl.ok(id, null, 1)) continue;
+      const b = g.map.buildings[id];
+      if ((b.x - q.cx) ** 2 + (b.z - q.cz) ** 2 > 60 * 60) continue;
+      let hot = id === host;
+      for (let i = 0; i < q.cTarget.length && !hot; i++) if (q.cTarget[i] >= 0 && time - q.cT[i] < 20 && (q.cX[i] - b.x) ** 2 + (q.cZ[i] - b.z) ** 2 < (Math.max(b.w, b.d) / 2 + 6) ** 2) hot = true;
+      if (hot) { bi = id; break; }
+    }
+    if (bi < 0) return;
+    let lead = null;
+    for (let i = 0; i < q.count; i++) {
+      const s = g.soldiers[q.members[i]];
+      if (!s.alive || s.isPlayer || s.vehicle || s.pow || s.downed) continue;
+      if (D.kind[s.id] === Duty.CLEAR_FLOOR) return; // a lane is already running
+      if (D.active(s.id, time)) continue;
+      if (s.role === Role.BREACHER || (!lead && s.role === Role.SHOCK)) lead = s;
+    }
+    if (!lead) return;
+    this._laneStep(lead, bi, 1, time);
+    this.stats.breachLanes = (this.stats.breachLanes || 0) + 1;
+    if (this.stats.breachLanes <= 20) this.note(`${this._who(lead)} leads a floor-by-floor clearance of a ${fl.top(bi)}-level building`);
+    if (!this.dutyHandlers[Duty.CLEAR_FLOOR]) this.dutyHandlers[Duty.CLEAR_FLOOR] = (o) => {
+      if (D.work[o] < 4) return;
+      const s = g.soldiers[o], b = D.ref[o], k = D.k[o];
+      this.stats.floorsCleared = (this.stats.floorsCleared || 0) + 1;
+      if (k < fl.top(b) && fl.ok(b, s.ai, k + 1)) this._laneStep(s, b, k + 1, g.time); else D.clear(o);
+    };
+  }
+
+  _laneStep(s, bi, k, time) {
+    const D = this.duty, P = this._laneP || (this._laneP = new Float32Array(2));
+    if (!this.game.floors.levelPoint(bi, k, P)) { D.clear(s.id); return; }
+    // Q1 enemy at / objective in the building · Q2 his squad is in CQB · Q3 a level cleared · Q4 he leads the stack · Q5 rifle loaded.
+    D.offer(s.id, Duty.CLEAR_FLOOR, P[0], P[1], 0.72, time + 45, 1, 1, 0.9, 1, s.rifle.ammo + s.rifle.reserve > 0 ? 1 : 0, bi);
+    D.b[s.id] = bi; D.k[s.id] = k; D.stance[s.id] = 1; D.fire[s.id] = 1; D.r[s.id] = 1.2; D.sprint[s.id] = 0;
   }
 
   /** Tier 1 peek & feint: frontal push vs flank on an enemy holding an angle (posture through Q1–Q6). */

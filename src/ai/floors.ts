@@ -119,6 +119,18 @@ export class FloorRoutes {
     for (const S of this.stack) if (S) for (const L of S) if (L.usable) { this.stats.levels++; this.stats.posts += L.posts.length; if (L.k >= 2) this.stats.highLevels++; }
   }
 
+  /** A walkable point on building bi's level k (world x, z into out), away from the stairs: its first post, else a
+   *  free cell two metres past the top of the flight. False when the level is not usable. */
+  levelPoint(bi: number, k: number, out: Float32Array): boolean {
+    const L = this.level(bi, k), b = this.buildings[bi];
+    if (!L) return false;
+    if (L.posts.length) { const p = L.posts[(k * 7 + bi) % L.posts.length]; this.world(b, p.x, p.z, out, 0); return true; }
+    const c = this.nearestFree(L, L.xm + (L.xm < 0 ? 2 : -2), L.zt + 2, 2);
+    if (c < 0) return false;
+    this.world(b, L.gx0 + ((c % L.nx) + 0.5) * CELL, L.gz0 + (Math.floor(c / L.nx) + 0.5) * CELL, out, 0);
+    return true;
+  }
+
   /** Number of levels above the ground (0: none). */
   top(bi: number): number { const S = bi >= 0 ? this.stack[bi] : null; return S ? S.length : 0; }
 

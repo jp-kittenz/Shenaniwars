@@ -533,7 +533,7 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
   transportplane: {
     ...NO_DRIVE, type: 'transportplane', faction: 'torsa', kind: 'jet', label: 'IL-212 TRANSPORT', armor: 'jet', role: 'airlift', cargoVehicles: 1, accessZ: -7.4,
     // Il-212 (Milestone 4): twin-jet successor of the IL-112V, higher cruise and climb (scaled with the 75 % airframes).
-    mass: 15000, health: 1100, half: [1.65, 1.5, 12.0], ride: 2.85, maxSpeed: 105, turnRate: 0.35, padRadius: 14,
+    mass: 15000, health: 1100, half: [1.65, 1.5, 12.0], ride: 2.85, maxSpeed: 105, turnRate: 0.35, padRadius: 14, wingHalf: 11,
     // Hollow hold: belly under the floor, walls, roof, flight deck and tail; the hold and the opening under the
     // tail stay clear so troops walk and a light vehicle drives up the ramp (the ramp and floor are deck surfaces,
     // see VehicleSystem.updateDecks).

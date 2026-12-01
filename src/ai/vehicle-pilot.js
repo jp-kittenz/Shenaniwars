@@ -1258,3 +1258,110 @@ function taxiPursuit(a, L, p, look, out) {
   out[0] = L[k * 2]; out[1] = L[k * 2 + 1];
   return xte;
 }
+
+// ------------------------------------------------------------------ aircraft obstacle avoidance
+
+/** Half wingspan / rotor radius: what a fuselage half width misses (the wings of an Il-212 span ~18 m). */
+function spanOf(def) {
+  if (def.wingHalf) return def.wingHalf;
+  if (def.kind === 'heli') return Math.max(def.half[0], def.half[2] * 0.85);
+  if (def.kind === 'jet') return Math.max(def.half[0], def.half[2] * 0.75);
+  return Math.max(def.half[0], def.half[2] * 0.6);
+}
+
+const _gy = [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8];
+
+/**
+ * Clear distance ahead of a taxiing aircraft along heading `yaw`: a corridor its wings (plus a margin) sweep, against
+ * every vehicle (parked helicopters and aircraft by their rotor / wingspan, wrecks included), and people on foot.
+ * @returns metres from the nose to the first obstacle (Infinity when clear within `look`)
+ */
+function groundCorridor(g, v, yaw, look) {
+  const p = v.pos, fx = Math.sin(yaw), fz = Math.cos(yaw), own = spanOf(v.def) + 1.5, nose = v.def.half[2];
+  let clear = Infinity;
+  for (const o of g.vehicles.list) {
+    if (o === v || (!o.alive && !(o.wreckTimer > 0)) || o.cargoOf || o.altitude > 6) continue;
+    const dx = o.pos.x - p.x, dz = o.pos.z - p.z, r = o.isAircraft ? spanOf(o.def) : Math.max(o.def.half[0], o.def.half[2]);
+    if (dx * dx + dz * dz > (look + nose + r + own) ** 2) continue;
+    const along = dx * fx + dz * fz, lat = Math.abs(dx * fz - dz * fx);
+    if (along < -r || lat > own + r) continue;
+    // Within the fuselage line the nose meets it first; out on the wings, the wing's leading edge (near mid-ship).
+    const gap = along - r - (lat < v.def.half[0] + r ? nose : 2);
+    if (gap < clear) clear = Math.max(0, gap);
+  }
+  for (const s of g.soldiers) {
+    if (!s.alive || s.vehicle) continue;
+    const dx = s.pos.x - p.x, dz = s.pos.z - p.z;
+    if (dx * dx + dz * dz > (look + nose + own) ** 2) continue;
+    const along = dx * fx + dz * fz, lat = Math.abs(dx * fz - dz * fx);
+    if (along < 0 || lat > own) continue;
+    const gap = along - (lat < v.def.half[0] + 0.6 ? nose : 2) - 0.6;
+    if (gap < clear) clear = Math.max(0, gap);
+  }
+  return clear;
+}
+
+/**
+ * Runs after the aircraft's own pilot logic every frame (helicopters and fixed-wing alike):
+ *  - on the ground, rolling (taxi, roll-out, take-off below flying speed): the corridor its wings / rotor sweep
+ *    must be clear to its stopping distance plus a margin, or it brakes; held up by something that is not moving,
+ *    it creeps round it on the clearest heading (the taxi line pulls it back on afterwards);
+ *  - in the air: predicted closest approach to every other aircraft over the next 4 s; inside the two spans plus
+ *    8 m, the lower one descends and the higher one climbs, both turning away (no mid-air collisions on the
+ *    circuit, at the pads, or between convoy helicopters).
+ */
+export function aircraftGuard(a, v, dt) {
+  const g = a.game, c = v.controls, p = v.pos;
+  if (v.grounded > 0 && v.altitude < 1.5) {
+    const sp = Math.abs(v.speed);
+    if (sp > 45 || (v.def.kind === 'heli' && sp < 0.5)) { a.gBlockT = 0; return; }
+    const look = 10 + sp * sp / 6;
+    const clear = groundCorridor(g, v, v.yaw, look), stop = (sp * sp) / 8 + 4;
+    if (clear > stop + 3) { a.gBlockT = Math.max(0, (a.gBlockT || 0) - dt); return; }
+    c.throttle = 0; c.brake = true; c.pitch = Math.min(c.pitch || 0, 0); a.rotateT = 0; a.landed = false;
+    a.gBlockT = (a.gBlockT || 0) + dt;
+    if (!a.gBlockLog) { a.gBlockLog = true; g.ai && (g.ai.stats.taxiHolds = (g.ai.stats.taxiHolds || 0) + 1); }
+    // Held for 2 s by something standing still: creep round it on the clearest heading (pivot on the brakes).
+    if (a.gBlockT > 2 && sp < 1.2) {
+      let best = 0, bc = clear;
+      for (let k = 1; k < _gy.length; k++) { const cc = groundCorridor(g, v, v.yaw + _gy[k], look + 20); if (cc > bc + 4) { bc = cc; best = _gy[k]; } }
+      if (best !== 0 && bc > 12) {
+        c.yaw = Math.sign(best); c.brake = sp > 1; c.throttle = sp < 0.8 ? 0.12 : 0;
+        if (!a.gSideLog) { a.gSideLog = true; g.ai && (g.ai.stats.taxiSidesteps = (g.ai.stats.taxiSidesteps || 0) + 1); }
+      }
+    }
+    return;
+  }
+  a.gBlockT = 0; a.gBlockLog = false; a.gSideLog = false;
+  // Airborne: separation from other aircraft.
+  if (v.altitude < 2) return;
+  const lv = v.vel, own = spanOf(v.def);
+  let worst = null, wt = 0, wm = 1e9;
+  for (const o of g.vehicles.list) {
+    if (o === v || !o.alive || !o.isAircraft || o.altitude < 1.5) continue;
+    const rx = o.pos.x - p.x, ry = o.pos.y - p.y, rz = o.pos.z - p.z;
+    if (rx * rx + rz * rz > 200 * 200 || Math.abs(ry) > 40) continue;
+    const ov = o.vel || { x: 0, y: 0, z: 0 }, vx = ov.x - lv.x, vy = ov.y - lv.y, vz = ov.z - lv.z;
+    const vv = vx * vx + vy * vy + vz * vz;
+    const t = vv > 1e-3 ? clamp(-(rx * vx + ry * vy + rz * vz) / vv, 0, 4) : 0;
+    const mx = rx + vx * t, my = ry + vy * t, mz = rz + vz * t, miss = Math.hypot(mx, my * 2, mz);
+    const need = own + spanOf(o.def) + 8;
+    if (miss < need && miss < wm) { wm = miss; worst = o; wt = t; }
+  }
+  if (!worst) return;
+  const above = worst.pos.y > p.y || (Math.abs(worst.pos.y - p.y) < 1 && worst.id > v.id);
+  const ax = p.x - worst.pos.x, az = p.z - worst.pos.z, al = Math.hypot(ax, az) || 1;
+  const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
+  if (v.def.kind === 'heli') {
+    // Vertical first (descend under / climb over), and a sidestep away from it.
+    c.collective = clamp((c.collective || 0) + (above ? -0.6 : 0.7), -1, 1);
+    const ex = (ax / al) * 8, ez = (az / al) * 8;
+    c.pitch = clamp((c.pitch || 0) + (ex * fx + ez * fz) * 0.12, -1, 1);
+    c.roll = clamp((c.roll || 0) + (ex * -fz + ez * fx) * 0.12, -1, 1);
+  } else {
+    c.pitch = clamp((c.pitch || 0) + (above ? -0.35 : 0.5), -1, 1);
+    c.throttle = Math.max(c.throttle || 0, 0.8);
+  }
+  if (!a.airSepT || g.time - a.airSepT > 5) { a.airSepT = g.time; g.ai && (g.ai.stats.airSeparations = (g.ai.stats.airSeparations || 0) + 1); }
+  void wt;
+}
