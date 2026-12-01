@@ -241,6 +241,15 @@ condition-driven standard / special / logistic operations, terrain-adaptive loot
 insertion modes, NOE, MAYDAY / CSAR, the twin-jet Il-212, and diegetic signals (smoke colours, hand signals, tracers,
 vehicle lamps, squelch-only radio nets). Details: `docs/ai-architecture.md`.
 
+**Radio voice.** Calls are worded by who makes them — a steady, terse, chatty or anxious temperament, how stressed
+they are right now (suppression, morale, wounds) — and how much the call matters, from wording pools per kind of call
+that do not repeat back to back. Duplicate calls inside their cool-down are dropped and each channel has a small
+burst budget (urgent calls always go out). Besides requests and their answers, the nets carry contacts and shots heard
+without a visual, men down, kills, pinned squads and backup requests, panics and the leader steadying them, the
+leader's movement orders and his read on the flank they will come from, armour sightings, vehicle hits / losses /
+kills, mine strikes, carriers rolling with a squad, flags taken / lost / under attack, recon intel with its
+confidence, major kills, kill zones to avoid and expected counter-attacks.
+
 **Radio panel.** Next to the minimap: five touch toggles — minimise (a RADIO button with a count of unheard calls),
 INF (infantry net: contacts and danger-close calls near you or from your squad), VEH (ground vehicle net: MEDEVAC,
 escorts, battalion and truck resupply), AIR (tower, MAYDAY, CSAR, SEAD / recon calls, smoke marks) and SHARED

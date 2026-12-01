@@ -376,6 +376,23 @@ export class Hud {
       }
     }
 
+    // Prisoners: a "P" tag in the captors' colour (teal: held by Pampalona, a Torsan prisoner; orange: held by Torsa).
+    const FO = g.fieldOps;
+    if (FO && FO.pows && FO.pows.length) {
+      ctx.font = 'bold 8px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (const id of FO.pows) {
+        const p = g.soldiers[id];
+        if (!p || !p.alive || p.pow !== 1) continue;
+        const x = px(p.pos.x), z = pz(p.pos.z);
+        if (x < -6 || z < -6 || x > size + 6 || z > size + 6) continue;
+        const cap = FO.capTeam[id];
+        ctx.fillStyle = cap === 0 ? '#1fb8a8' : '#f2762e';
+        ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x - 4.5, z - 4.5, 9, 9, 2) : ctx.rect(x - 4.5, z - 4.5, 9, 9); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#0b1014'; ctx.fillText('P', x, z + 0.5);
+      }
+    }
+
     for (const f of g.capture.flags) {
       // Off-map flags are pinned to the edge so the player always knows where objectives are.
       const x = clamp(px(f.x), 9, size - 9), z = clamp(pz(f.z), 9, size - 9);

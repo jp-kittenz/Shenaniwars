@@ -365,6 +365,7 @@ export class FieldOps {
         this.panicUntil[o] = time + panicDuration(temper);
         this.stats.panics++;
         if (g.learning) g.learning.panic(s);
+        if (g.radioLog) g.radioLog.panic(s);
         if (this.stats.panics <= 40) this.note(`${this._who(s)} panics (morale ${st.morale[o].toFixed(2)}): smoke and a dash for hard cover, ${(this.panicUntil[o] - time).toFixed(1)} s`);
       } else if (this.panicUntil[o] > 0 && this.panicUntil[o] <= time) {
         // Sheltered (or rallied by the leader / a medic): back to SHAKEN, and not again for a while.
@@ -980,7 +981,7 @@ export class FieldOps {
         // Detonation.
         const y = g.map.terrain.height(this.mx[i], this.mz[i]);
         g.combat.blast(this.mx[i], y + 0.3, this.mz[i], at ? 5 : 3.5, at ? 160 : 120, null, at ? 'AT MINE' : 'AP MINE', true);
-        if (ids[k] >= S) e.damage(e.def.health * (e.def.armor === 'heavy' ? 0.45 : 0.75), null);
+        if (ids[k] >= S) { e.damage(e.def.health * (e.def.armor === 'heavy' ? 0.45 : 0.75), null); if (g.radioLog) g.radioLog.mineHit(e, this.mx[i], this.mz[i]); }
         if (g.nav.stampMine) g.nav.stampMine(team, this.mx[i], this.mz[i], at ? 4 : 2, -1);
         this.mteam[i] = -1;
         this.stats.mineHits++;

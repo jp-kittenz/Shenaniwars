@@ -165,21 +165,35 @@ export class LogisticOps {
         continue;
       }
     }
-    // POW Extraction / Relocation: escorts walking prisoners.
+    // POW Extraction / Relocation, in groups: prisoners being walked to the same holding point (same leg) form one
+    // operation. One or two prisoners are routine escort duty, not an operation.
+    const groups = this._pg || (this._pg = new Map());
+    groups.clear();
     for (let s = 0; s < FO.escortOf.length; s++) {
       const p = FO.escortOf[s];
       if (p < 0) continue;
       const pw = g.soldiers[p], es = g.soldiers[s], dst = FO._delivery(pw);
       if (!dst || !es.alive) continue;
-      const reloc = !!pw._leg2;
-      const o = this.touch(`${reloc ? 'pr' : 'p'}${p}`, reloc ? LogKind.POW_RELOCATION : LogKind.POW_EXTRACTION, es.team, dst.x, dst.z, `prisoner #${p}`, dst.name);
+      const reloc = !!pw._leg2, k = `${es.team}:${reloc ? 'r' : 'e'}:${dst.name}`;
+      let G = groups.get(k);
+      if (!G) groups.set(k, (G = { team: es.team, reloc, dst, people: [], prisoners: [], near: 0, d: 0, cap: 0 }));
+      G.people.push(s, p); G.prisoners.push(p);
+      if (Math.hypot(es.pos.x - pw.pos.x, es.pos.z - pw.pos.z) < 6) G.near++;
+      G.d += Math.hypot(dst.x - pw.pos.x, dst.z - pw.pos.z);
+      G.cap += Math.hypot(FO.capX[p] - dst.x, FO.capZ[p] - dst.z);
+    }
+    for (const [k, G] of groups) {
+      const n = G.prisoners.length;
+      if (n < 3) continue; // routine escort duty
+      const o = this.touch(`pg${k}`, G.reloc ? LogKind.POW_RELOCATION : LogKind.POW_EXTRACTION, G.team, G.dst.x, G.dst.z, `${n} prisoners`, G.dst.name);
       if (!o) continue;
-      o.people = [s, p]; o.vehicle = -1; o.esc = null;
-      o.reason = reloc ? `prisoner #${p} interrogated at a forward holding point — moved on to ${dst.name}` : `prisoner #${p} taken ${Math.round(Math.hypot(FO.capX[p] - dst.x, FO.capZ[p] - dst.z))} m from ${dst.name}, the nearest holding point`;
-      o.imp = reloc ? 0.4 : 0.5;
-      const near = Math.hypot(es.pos.x - pw.pos.x, es.pos.z - pw.pos.z) < 6, d = Math.hypot(dst.x - pw.pos.x, dst.z - pw.pos.z);
-      if (!near && o.stage <= LogStage.ASSEMBLING) this.stageOf(o, LogStage.ASSEMBLING, 0.5);
-      else if (d > 30) this.stageOf(o, LogStage.LOCATING, this.progress(o, pw.pos.x, pw.pos.z));
+      o.people = G.people; o.vehicle = -1; o.esc = null;
+      o.reason = G.reloc ? `${n} prisoners interrogated at forward holding points — moved on to ${G.dst.name}`
+        : `${n} prisoners taken on average ${Math.round(G.cap / n)} m from ${G.dst.name}, the nearest holding point`;
+      o.imp = Math.min(0.7, (G.reloc ? 0.35 : 0.45) + 0.03 * n);
+      const d = G.d / n;
+      if (G.near < n * 0.6 && o.stage <= LogStage.ASSEMBLING) this.stageOf(o, LogStage.ASSEMBLING, G.near / n);
+      else if (d > 30) { if (!(o.d0 > 0)) o.d0 = d; this.stageOf(o, LogStage.LOCATING, 1 - Math.min(1, d / o.d0)); }
       else this.stageOf(o, LogStage.EXECUTING, 1 - d / 30);
     }
     // 2) Escalate / close.

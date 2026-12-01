@@ -1770,3 +1770,45 @@ Measured (10 simulated minutes, seeds 1 / 2, before the POW-escalation fix): no 
 - Special-op aborts were mostly "target not found" at the observation point.
 - No standard stealth-window standby in these two runs (the conditions are narrow).
 - No Medical Relocation: it needs a threatened forward aid station.
+
+## Pre-Milestone-5 fixes: transports, special-op frequency, POW groups, radio voice
+
+- **Transports stalling at the pickup point** (measured with a stall probe: vehicles of a squad standing still in
+  one mode for 45 s or more). Four causes, all fixed in `vehicle-orchestrator.ts`:
+  - A light vehicle assigned to drive aboard an Il-212 that never lowered its ramp for it waited indefinitely. It is
+    now released when the aircraft no longer expects it, or after 90 s without a ramp.
+  - A ground vehicle left without a driver with bots aboard sat still. After 3 s a passenger takes the wheel
+    (`Vehicle.takeWheel`).
+  - A loaded carrier with no destination now lets its passengers out and is released.
+  - A carrier on standby for a squad that has dug in (holding / defending / garrison) is released after 150 s.
+    Before, the standby lasted up to 8 minutes.
+  - On seed 2, the longest wait went from 320 s to 62 s.
+- **Squad assassinations** (special-ops.js) only on a genuinely high-profile target: the commander of an enemy
+  battalion of four or more squads at half strength or better, or a notorious killer (5+ kills and an observed
+  reputation of 60+ across our squads, `Social.notoriety`). One attempt per target in 5 minutes; one assassination
+  launched per side in 3 minutes.
+- **POW transfers in groups** (logistic-ops.js): prisoners walked to the same holding point on the same leg form one
+  POW Extraction / Relocation operation. One or two prisoners are routine escort duty, not an operation.
+- **Minimap**: prisoners are shown as a "P" tag in the captors' colour (teal: a Torsan held by Pampalona; orange: a
+  Pampalonan held by Torsa).
+- **Radio voice** (`radio-voice.js`):
+  - Every kind of call has wording pools in a calm, an urgent and a terse register.
+  - The speaker's temperament (from his id: steady / terse / chatty / anxious), his stress (suppression, morale,
+    wounds) and the call's importance pick the register; a chatty speaker signs off requests and an anxious one
+    under fire hesitates.
+  - A wording is not reused for the same kind of call until three others have been.
+  - Distances and directions are spoken ("contact, north-east, two hundred and fifty metres").
+- **Radio flood control** (`radio-log.js`):
+  - A duplicate call inside its cool-down is dropped (same kind, same 200 m cell / squad / target).
+  - Each channel has a burst budget of 3–4 refilled every 3.5–5 s; calls of importance ≥ 0.75 always go out.
+  - Acknowledgements and outcomes are voiced only for requests that were.
+- **New radio sources**:
+
+  | Net | Calls |
+  |---|---|
+  | INF (near you or your squad) | Shots heard without a visual, men down, kills, pinned squads, panics with the leader's steadying reply, the leader's move / hold / regroup calls, his flank prediction from where the contacts are |
+  | VEH | Armour spotted, hits, vehicles lost, enemy vehicles knocked out, mine strikes, carriers rolling with a squad aboard |
+  | SHARED | Flags taken / lost / under attack, recon intel (composition and confidence), major kills (heavy armour, aircraft, battalion commanders), kill zones from the learned danger memory, expected counter-attacks (enemies building up at a flag we hold), garrisons asking for reinforcements |
+
+  Measured over 10 minutes with the player beside a fighting squad: 128 lines on his side (INF 25, VEH 14, AIR 22,
+  SHARED 67). Before the rework: 75 lines, all air / shared, with the same air-strike request 13 times.

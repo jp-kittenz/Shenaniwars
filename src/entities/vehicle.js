@@ -389,6 +389,16 @@ export class Vehicle {
   }
 
   /** Moves a soldier to the next free seat (cycling). */
+  /** A passenger moves into the empty driver's seat (AI: the driver was lost). @returns true when he did */
+  takeWheel(s) {
+    if (this.seats[0] || s.vehicle !== this || s.seat <= 0) return false;
+    this.seats[s.seat] = null;
+    this.seats[0] = s; s.seat = 0;
+    this.heading = this.yaw;
+    this.ctx.bus.emit('vehicle:enter', this, s, 0);
+    return true;
+  }
+
   switchSeat(s) {
     const n = this.seats.length;
     for (let k = 1; k < n; k++) {

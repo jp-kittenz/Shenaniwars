@@ -487,6 +487,7 @@ export class Game {
     this.fieldOps.update(dt);
     this.logisticOps.update(dt);
     this.learning.update(dt);
+    this.radioLog.update(dt);
     this.bus.flush();
 
     // 5) Presentation.

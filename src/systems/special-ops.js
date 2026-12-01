@@ -33,6 +33,7 @@ export class SpecialOps {
     this.stats = { launched: 0, byType: new Array(8).fill(0), completed: 0, aborted: 0, fallbacks: { holding: 0, retreating: 0, extracting: 0, replanning: 0 }, stages: new Array(SF_STAGE_COUNT).fill(0), eyesRequested: 0, standbyWindows: 0 };
     this.log = [];
     this.nextId = 1;
+    this.lastAssassination = [-1e9, -1e9];
     /** Finished operations (records). */
     this.history = [];
   }
@@ -77,17 +78,25 @@ export class SpecialOps {
       const p = g.soldiers[id];
       if (p && p.team === team && p.pow === 1) push(SfType.POW_RESCUE, 0.7, `prisoner #${id}`, p.pos.x, p.pos.z, { pow: id });
     }
-    // Squad assassination: an enemy battalion commander or an observed Nemesis.
-    const bm = g.ai.battalions;
-    if (bm) for (let b = 0; b < bm.active.length; b++) {
-      if (!bm.active[b] || bm.team[b] === team || bm.cmdSoldier[b] < 0) continue;
-      const s = g.soldiers[bm.cmdSoldier[b]];
-      if (s.alive && known(s.pos.x, s.pos.z, 40)) push(SfType.ASSASSINATION, 0.72, `${bm.names[b]} commander`, s.pos.x, s.pos.z, { victim: s.id });
-    }
-    for (const o of this.fo.squads) {
-      if (o.team !== team || o.nemesis === undefined || o.nemesis < 0 || o.nemesis >= g.soldiers.length) continue;
-      const s = g.soldiers[o.nemesis];
-      if (s.alive && known(s.pos.x, s.pos.z, 40)) push(SfType.ASSASSINATION, 0.68, `Nemesis ${s.callsign} ${s.id}`, s.pos.x, s.pos.z, { victim: s.id });
+    // Squad assassination — only a genuinely high-profile target: the commander of a large enemy battalion (4+
+    // squads, still half strength), or a notorious killer (5+ kills and a heavy reputation across our squads).
+    // One attempt per target in 5 minutes, and one assassination launched per side in 3 minutes.
+    const bm = g.ai.battalions, SO = this.fo.social, tried = this.tried || (this.tried = new Map());
+    const recent = (id) => time - (tried.get(id) ?? -1e9) < 300;
+    if (time - (this.lastAssassination[team] ?? -1e9) > 180) {
+      if (bm) for (let b = 0; b < bm.active.length; b++) {
+        if (!bm.active[b] || bm.team[b] === team || bm.cmdSoldier[b] < 0 || bm.nsq[b] < 4 || bm.strengthPct[b] < 0.5) continue;
+        const s = g.soldiers[bm.cmdSoldier[b]];
+        if (s.alive && !recent(s.id) && known(s.pos.x, s.pos.z, 40)) push(SfType.ASSASSINATION, Math.min(0.82, 0.7 + 0.02 * (bm.nsq[b] - 4)), `${bm.names[b]} commander`, s.pos.x, s.pos.z, { victim: s.id, why: `commands ${bm.names[b]} (${bm.nsq[b]} squads)` });
+      }
+      const seen = new Set();
+      for (const o of this.fo.squads) {
+        if (o.team !== team || o.nemesis === undefined || o.nemesis < 0 || o.nemesis >= g.soldiers.length || seen.has(o.nemesis)) continue;
+        seen.add(o.nemesis);
+        const s = g.soldiers[o.nemesis], note = SO ? SO.notoriety(team, s.id) : 0;
+        if (!s.alive || recent(s.id) || (s.kills || 0) < 5 || note < 60 || !known(s.pos.x, s.pos.z, 40)) continue;
+        push(SfType.ASSASSINATION, Math.min(0.8, 0.66 + 0.02 * ((s.kills || 0) - 5)), `Nemesis ${s.callsign} ${s.id}`, s.pos.x, s.pos.z, { victim: s.id, why: `${s.kills} kills, notoriety ${note.toFixed(0)}` });
+      }
     }
     // Capture: an enemy-held, empty objective deep in their rear.
     const F = g.ai.frontline;
@@ -123,8 +132,9 @@ export class SpecialOps {
     const g = this.fo.game;
     q.sfOp = c; c.stage = SfStage.PLANNING; c.pct = new Float32Array(SF_STAGE_COUNT); c.since = time; c.alive0 = q.alive; c.detected = false; c.done = false;
     c.id = this.nextId++; c.name = codename(q.team, 1, c.id); c.support = -1; c.lost = false;
+    if (c.type === SfType.ASSASSINATION) { this.lastAssassination[q.team] = time; (this.tried || (this.tried = new Map())).set(c.victim, time); }
     c.dist0 = Math.hypot(q.cx - c.x, q.cz - c.z);
-    c.reason = `${c.label}: ${SF_REASON[c.type]} (importance ${(c.imp * 100).toFixed(0)} %, ${c.dist0.toFixed(0)} m from the team)`;
+    c.reason = `${c.label}: ${SF_REASON[c.type]}${c.why ? ` — ${c.why}` : ''} (importance ${(c.imp * 100).toFixed(0)} %, ${c.dist0.toFixed(0)} m from the team)`;
     c.fallbackPlan = c.dist0 > 900 ? Fallback.EXTRACTION : c.type === SfType.SIEGE ? Fallback.ADAPT : Fallback.RETREAT;
     // Time window: a stealth operation not in a hurry waits for the dark if it is close.
     const env = g.environment;

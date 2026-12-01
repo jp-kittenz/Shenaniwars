@@ -249,6 +249,17 @@ export class Social {
     return att;
   }
 
+  /** Notoriety of an enemy with a side: the observed reputation all of that side's squads hold for him. */
+  notoriety(team, enemy) {
+    let n = 0;
+    for (const q of this.fo.squads) {
+      if (q.team !== team || q.id >= MAX_SQUADS) continue;
+      const b = q.id * REP_K;
+      for (let i = b; i < b + REP_K; i++) if (this.repId[i] === enemy) n += this.rep[i];
+    }
+    return n;
+  }
+
   addRep(qid, enemy, gain, time) {
     if (qid < 0 || qid >= MAX_SQUADS || gain <= 0) return;
     const b = qid * REP_K;
