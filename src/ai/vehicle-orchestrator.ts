@@ -3907,7 +3907,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
 
   /**
    * Level hover-supply (4–6 m AGL): an idle transport helicopter takes the side's emptiest supply truck (OST, CST,
-   * AT-CST below 35 % of its crates, at least 400 m from home, within 1.8 km) and restocks it from a level hover
+   * AT-CST below 35 % of its crates, at least 250 m from home, within 1.8 km) and restocks it from a level hover
    * beside it — the hover height follows the ground under the helicopter, so it works on uneven ground.
    */
   private takeTruckSupply(v: VehicleLike, man: VehicleManifest, time: number): boolean {
@@ -3918,7 +3918,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       const t = list[i] as any;
       if (!t.alive || t.team !== v.team || !t.occupied || truckClassOf(t.def.type) < 0 || (t.hoverBy >= 0 && t.hoverBy !== v.id)) continue;
       const fill = L.crates(t) / Math.max(1, t.cratesMax);
-      if (fill > 0.35 || Math.hypot(t.pos.x - t.spawn.x, t.pos.z - t.spawn.z) < 400) continue;
+      if (fill > 0.35 || Math.hypot(t.pos.x - t.spawn.x, t.pos.z - t.spawn.z) < 250) continue;
       const d = Math.hypot(t.pos.x - v.pos.x, t.pos.z - v.pos.z);
       if (d > 1800) continue;
       const s = fill * 1000 + d;

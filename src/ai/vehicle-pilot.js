@@ -1276,26 +1276,33 @@ const _gy = [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8];
  * every vehicle (parked helicopters and aircraft by their rotor / wingspan, wrecks included), and people on foot.
  * @returns metres from the nose to the first obstacle (Infinity when clear within `look`)
  */
+const _gids = new Int32Array(256);
+
 function groundCorridor(g, v, yaw, look) {
   const p = v.pos, fx = Math.sin(yaw), fz = Math.cos(yaw), own = spanOf(v.def) + 1.5, nose = v.def.half[2];
+  const S = g.soldiers.length, list = g.vehicles.list;
+  // Nearby entities from the AI's spatial grid (soldiers 0..S-1, vehicles S..), wide enough for a parked airliner.
+  const n = g.ai.grid.queryRadius(p.x, p.z, look + nose + own + 16, _gids, 0, S + list.length);
   let clear = Infinity;
-  for (const o of g.vehicles.list) {
-    if (o === v || (!o.alive && !(o.wreckTimer > 0)) || o.cargoOf || o.altitude > 6) continue;
+  for (let q = 0; q < n; q++) {
+    const id = _gids[q];
+    if (id < S) {
+      const s = g.soldiers[id];
+      if (!s.alive || s.vehicle) continue;
+      const dx = s.pos.x - p.x, dz = s.pos.z - p.z, along = dx * fx + dz * fz, lat = Math.abs(dx * fz - dz * fx);
+      if (along < 0 || lat > own) continue;
+      const gap = along - (lat < v.def.half[0] + 0.6 ? nose : 2) - 0.6;
+      if (gap < clear) clear = Math.max(0, gap);
+      continue;
+    }
+    const o = list[id - S];
+    if (!o || o === v || (!o.alive && !(o.wreckTimer > 0)) || o.cargoOf || o.altitude > 6) continue;
     const dx = o.pos.x - p.x, dz = o.pos.z - p.z, r = o.isAircraft ? spanOf(o.def) : Math.max(o.def.half[0], o.def.half[2]);
     if (dx * dx + dz * dz > (look + nose + r + own) ** 2) continue;
     const along = dx * fx + dz * fz, lat = Math.abs(dx * fz - dz * fx);
     if (along < -r || lat > own + r) continue;
     // Within the fuselage line the nose meets it first; out on the wings, the wing's leading edge (near mid-ship).
     const gap = along - r - (lat < v.def.half[0] + r ? nose : 2);
-    if (gap < clear) clear = Math.max(0, gap);
-  }
-  for (const s of g.soldiers) {
-    if (!s.alive || s.vehicle) continue;
-    const dx = s.pos.x - p.x, dz = s.pos.z - p.z;
-    if (dx * dx + dz * dz > (look + nose + own) ** 2) continue;
-    const along = dx * fx + dz * fz, lat = Math.abs(dx * fz - dz * fx);
-    if (along < 0 || lat > own) continue;
-    const gap = along - (lat < v.def.half[0] + 0.6 ? nose : 2) - 0.6;
     if (gap < clear) clear = Math.max(0, gap);
   }
   return clear;
@@ -1314,7 +1321,8 @@ export function aircraftGuard(a, v, dt) {
   const g = a.game, c = v.controls, p = v.pos;
   if (v.grounded > 0 && v.altitude < 1.5) {
     const sp = Math.abs(v.speed);
-    if (sp > 45 || (v.def.kind === 'heli' && sp < 0.5)) { a.gBlockT = 0; return; }
+    // Parked (no power asked, not rolling) or a helicopter sitting on its pad: nothing to guard.
+    if (sp > 45 || (v.def.kind === 'heli' && sp < 0.5) || (sp < 0.3 && (c.throttle || 0) < 0.05 && !(a.gBlockT > 0))) { a.gBlockT = 0; return; }
     const look = 10 + sp * sp / 6;
     const clear = groundCorridor(g, v, v.yaw, look), stop = (sp * sp) / 8 + 4;
     if (clear > stop + 3) { a.gBlockT = Math.max(0, (a.gBlockT || 0) - dt); return; }
@@ -1333,9 +1341,11 @@ export function aircraftGuard(a, v, dt) {
     return;
   }
   a.gBlockT = 0; a.gBlockLog = false; a.gSideLog = false;
-  // Airborne: separation from other aircraft.
+  // Airborne: separation from other aircraft (the conflict scan every 0.15 s; the manoeuvre every frame).
   if (v.altitude < 2) return;
   const lv = v.vel, own = spanOf(v.def);
+  if (g.time < (a.sepNext || 0)) { if (a.sepWith) separate(a, v, c, a.sepWith); return; }
+  a.sepNext = g.time + 0.15; a.sepWith = null;
   let worst = null, wt = 0, wm = 1e9;
   for (const o of g.vehicles.list) {
     if (o === v || !o.alive || !o.isAircraft || o.altitude < 1.5) continue;
@@ -1349,6 +1359,15 @@ export function aircraftGuard(a, v, dt) {
     if (miss < need && miss < wm) { wm = miss; worst = o; wt = t; }
   }
   if (!worst) return;
+  a.sepWith = worst;
+  separate(a, v, c, worst);
+  if (!a.airSepT || g.time - a.airSepT > 5) { a.airSepT = g.time; g.ai && (g.ai.stats.airSeparations = (g.ai.stats.airSeparations || 0) + 1); }
+  void wt;
+}
+
+function separate(a, v, c, worst) {
+  const p = v.pos;
+  if (!worst.alive) { a.sepWith = null; return; }
   const above = worst.pos.y > p.y || (Math.abs(worst.pos.y - p.y) < 1 && worst.id > v.id);
   const ax = p.x - worst.pos.x, az = p.z - worst.pos.z, al = Math.hypot(ax, az) || 1;
   const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
@@ -1362,6 +1381,4 @@ export function aircraftGuard(a, v, dt) {
     c.pitch = clamp((c.pitch || 0) + (above ? -0.35 : 0.5), -1, 1);
     c.throttle = Math.max(c.throttle || 0, 0.8);
   }
-  if (!a.airSepT || g.time - a.airSepT > 5) { a.airSepT = g.time; g.ai && (g.ai.stats.airSeparations = (g.ai.stats.airSeparations || 0) + 1); }
-  void wt;
 }

@@ -214,7 +214,9 @@ export class AIAgent {
     // Watchtower decks: a goal on a platform is reached by its ladder — the path goes to the ladder's foot, then he
     // walks straight up the ladder onto the deck (structures.js platforms).
     if (this.hasGoal && g.structures && g.structures.phash) {
-      const pl = g.structures.platformAt(gx, gz);
+      // (the lookup is cached per goal)
+      if (this._plX !== gx || this._plZ !== gz) { this._plX = gx; this._plZ = gz; this._pl = g.structures.platformAt(gx, gz); }
+      const pl = this._pl;
       if (pl && s.pos.y < pl.y - 0.8) {
         const df = Math.hypot(pl.fx - s.pos.x, pl.fz - s.pos.z);
         const onLadder = s.pos.y > pl.fy + 0.3 && Math.hypot(pl.topX - s.pos.x, pl.topZ - s.pos.z) < 3.2;

@@ -364,7 +364,12 @@ export class FloorRoutes {
    */
   steer(a: FloorAgent, out: Float32Array): number {
     const s = a.s, time = this.game.time;
-    if (a.flB < 0 && a.flMode === 0) this.detectUp(a);
+    // Fast path: a ground goal with no route — only a once-a-second look whether he is up a building (roof drop).
+    if (a.upB < 0 && a.flB < 0 && a.flMode === 0) {
+      const A = a as any;
+      if (time >= (A.duT || 0)) { A.duT = time + 1; this.detectUp(a); }
+      if (a.flB < 0) return 0;
+    } else if (a.flB < 0 && a.flMode === 0) this.detectUp(a);
     const tk = Math.max(1, Math.min(a.upK && a.upK > 0 ? a.upK : 1, this.top(a.upB)));
     const want = a.upB >= 0 && this.ok(a.upB, a, tk) ? a.upB : -1;
     const by = a.flB >= 0 ? (this.buildings[a.flB].y || 0) : 0;
