@@ -521,6 +521,19 @@ function fakeVehicle(id, type, seats, team = 0) {
     I.ROLE_CONCEAL[12] < 0.5 && I.ROLE_OPTICS[12] > 1.4 && I.roleConcealment(12, 1, new Float32Array([0.8]), true) === 1 && I.roleConcealment(12, 1, new Float32Array([0.8]), false) < 0.5);
 }
 
+// ---------------------------------------------------------------- Milestone 4: diegetic nets
+{
+  const { TacticalNet, NetType } = await import('../src/ai/nets.ts');
+  const N = new TacticalNet('ground');
+  let squelch = 0; N.squelch = () => squelch++;
+  const a = N.send(NetType.ESCORT_REQ, 1, 10, 50, 100, 100, 2, 5);
+  const again = N.send(NetType.ESCORT_REQ, 1, 10, 50, 120, 100, 3, 8);
+  const b = N.best(NetType.ESCORT_REQ, 1, 0, 0, 1e9, 10);
+  N.take(b, -2);
+  check('nets: typed packets with a squelch, no text; a repeat refreshes the packet; one nobody can answer is closed, not re-offered (no loop)',
+    a === again && squelch === 1 && b === a && N.best(NetType.ESCORT_REQ, 1, 0, 0, 1e9, 10) === -1 && N.best(NetType.ESCORT_REQ, 0, 0, 0, 1e9, 10) === -1);
+}
+
 // ---------------------------------------------------------------- Milestone 4: checkpoints
 {
   const C = await import('../src/ai/checkpoint.ts');

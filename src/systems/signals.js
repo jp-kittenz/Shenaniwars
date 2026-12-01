@@ -27,5 +27,7 @@ export class Signals {
     else sm.deploy(x, y + 1, z, 3.5, 30, g.time, c);
     this.stats[color] = (this.stats[color] || 0) + 1;
     if (thrower) g.bus.emit('signal:smoke', thrower, x, z, color);
+    // Coloured marks go out on the air net (SMOKE_MARK) so aircrews look for them.
+    if (c !== SmokeColor.WHITE && g.ai && g.ai.airNet) g.ai.airNet.send(g.ai.airNet.T.SMOKE_MARK, thrower ? thrower.team : 0, thrower ? thrower.id : -1, -1, x, z, c === SmokeColor.RED ? 3 : 4, g.time);
   }
 }

@@ -128,7 +128,9 @@ export class Hud {
   _airNet() {
     const g = this.game, atc = g.atc, p = g.player;
     if (!atc) return;
-    const show = this.debug || (p && p.vehicle && p.vehicle.isAircraft);
+    // Milestone 4: no text chatter on screen — the visual radio UI is quarantined to MM1 (?debug only). The nets
+    // carry typed packets (src/ai/nets.ts) heard as squelch.
+    const show = this.debug;
     if (!this._airEl) {
       const d = document.createElement('div');
       d.id = 'airnet';

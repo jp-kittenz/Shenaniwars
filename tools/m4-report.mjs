@@ -12,7 +12,7 @@ const page = await browser.newPage({ viewport: { width: 640, height: 300 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.stack || e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-await page.goto(`http://localhost:4186/?q=low${process.argv[3] ? '&seed=' + process.argv[3] : ''}`);
+await page.goto(`http://localhost:4186/?q=low${process.argv[3] ? '&seed=' + process.argv[3] : ''}${process.env.M4_QS ? '&' + process.env.M4_QS : ''}`);
 await page.waitForFunction(() => window.__game && window.__game.mode === 'menu', null, { timeout: 120000 }).catch((e) => { console.log('LOAD FAILED', errors.slice(0, 3).join('\n')); throw e; });
 await page.evaluate(() => {
   const g = window.__game;
@@ -20,6 +20,12 @@ await page.evaluate(() => {
   window.__aiT = []; window.__log = [];
   const upd = g.ai.update.bind(g.ai);
   g.ai.update = (dt) => { const t0 = performance.now(); upd(dt); window.__aiT.push(performance.now() - t0); };
+  // Per-subsystem AI time (ms total) for the budget check.
+  window.__prof = {};
+  const wrap = (obj, name, key) => { const f = obj[name].bind(obj); obj[name] = (...a) => { const t0 = performance.now(); const r = f(...a); window.__prof[key] = (window.__prof[key] || 0) + performance.now() - t0; return r; }; };
+  wrap(g.ai.battalions, 'tick', 'battalions'); wrap(g.ai.engine, 'perceive', 'perceive'); wrap(g.ai.engine, 'tactical', 'tactical');
+  wrap(g.ai.orchestrator, 'update', 'vehicles'); wrap(g.ai.squads, 'update', 'squads'); for (const c of g.ai.commanders) wrap(c, 'think', 'commanders');
+  wrap(g.ai.engine, 'processLos', 'los'); for (const a of g.ai.agents) if (a) wrap(a, 'update', 'actuators'); for (const k of ['rebuildGrid', 'updateFrontline', 'updateDanger', 'answerNets']) if (g.ai[k]) wrap(g.ai, k, k); wrap(g.ai.recon, 'decay', 'recon'); wrap(g.ai.radio, 'update', 'radio'); wrap(g.ai.smoke, 'update', 'smoke');
   g.bus.on('ai:op', (team, text) => window.__log.push(`${g.time.toFixed(0)}s [${team === 0 ? 'P' : 'T'}] ${text}`));
 });
 const t0 = Date.now();
@@ -44,6 +50,12 @@ for (let t = 0; t < total; t += 20) {
       window.__scen = out;
       return { squad: q.id, downed: out, ambulance: amb ? amb.id : -1, ambCrewed: !!amb, at: [q.cx | 0, q.cz | 0] };
     }
+    if (scen === 'reserves') { g.ai.commanders[1].importance = 0.9; g.ai.commanders[1].commitReserves(g.time); return 'Torsa reserves committed'; }
+    if (scen === 'mayday') {
+      const v = g.vehicles.list.find((v) => v.alive && v.def.kind === 'heli' && v.occupied && v.altitude > 15) || null;
+      if (!v) return 'no helicopter aloft';
+      v.health = v.def.health * 0.2; window.__heli = v.id; return { heli: v.id, type: v.def.type, alt: v.altitude | 0 };
+    }
     return 'unknown';
   }, scen)));
   await page.evaluate(() => { const g = window.__game; for (let i = 0; i < 600; i++) g._simulate(1 / 30); });
@@ -63,6 +75,8 @@ const r = await page.evaluate(() => {
   if (FO.m4Report) Object.assign(out, FO.m4Report());
   if (g.ai.m4Report) Object.assign(out, g.ai.m4Report());
   out.log = window.__log.slice(-25);
+  out.prof = Object.fromEntries(Object.entries(window.__prof).map(([k, v]) => [k, +(v / Math.max(1, window.__aiT.length)).toFixed(3)]));
+  if (window.__heli !== undefined) { const v = g.vehicles.list[window.__heli], m = g.ai.orchestrator.manifests[v.id]; out.heli = { alive: v.alive, alt: +v.altitude.toFixed(1), mode: m.mode, csar: !!v.csar || (g.fieldOps.stats.csar || 0) }; }
   if (window.__scen) out.scen = window.__scen.map((id) => { const s = g.soldiers[id]; return { id, alive: s.alive, downed: s.downed, hp: +s.health.toFixed(0), veh: s.vehicle ? s.vehicle.def.type : '', deaths: s.deaths }; });
   return out;
 });

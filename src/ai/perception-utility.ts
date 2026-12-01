@@ -392,6 +392,9 @@ export class PerceptionAndUtilityEngine {
     const conf = Math.min(1, RQ[0] + 0.15 * optics * (1 - Math.min(1, dist / 700)));
     const id = dist < 120 + 220 * optics ? t : -1;
     this.recon!.report(s.team, s.id, time, tx, tz, unc, conf, decay, strength, comp, posture, Math.atan2(vx, vz), Math.min(1, threat + (posture === RPosture.ADVANCING ? 0.2 : 0)), vuln, id, flags);
+    // Air defence or armour spotted: on the air net (SEAD target / recon) for the aircrews.
+    const net = (g as any).ai && (g as any).ai.airNet;
+    if (net && (comp & (Comp.AA_THREAT | Comp.ARMOR))) net.send(comp & Comp.AA_THREAT ? net.T.SEAD : net.T.RECON, s.team, s.id, t, tx, tz, comp & Comp.AA_THREAT ? 3 : 2, time);
     this.stats.reconReports++;
   }
 

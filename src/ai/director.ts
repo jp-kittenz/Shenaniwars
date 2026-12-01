@@ -14,6 +14,7 @@ import { ROLE_NAMES, SQUAD_CLASS_TAGS, MAX_SOLDIERS } from './roles.ts';
 import { MORALE_NAMES, moraleBand } from './emergent.ts';
 import { FrontlineGrid } from './frontline.ts';
 import { BattalionManager } from './battalion.ts';
+import { TacticalNet, NetType } from './nets.ts';
 import { TASK_NAMES, VMODE_NAMES, VehicleOrchestrator } from './vehicle-orchestrator.ts';
 import { ACTION_NAMES, AILod, AI_TUNING, CLASS_NAMES, MsgState, ORDER_NAMES, SoldierClass, clamp } from './types.ts';
 import type { AgentLike, FlagLike, GameLike, PropLike, SoldierLike, VehicleLike } from './types.ts';
@@ -73,16 +74,42 @@ export class AIDirector {
   readonly grid: SpatialGrid;
   readonly cover: CoverField;
   readonly floors: FloorRoutes;
+  /**
+   * Ground vehicle net (1 Hz): an escort request (a logistic convoy ambushed or crossing hot ground) is picked up
+   * by the nearest free infantry squad (or one riding a free carrier) within 700 m, which moves to the convoy.
+   */
+  private answerNets(time: number): void {
+    const G = this.groundNet;
+    for (let team = 0; team < 2; team++) {
+      for (;;) {
+        const i = G.best(NetType.ESCORT_REQ, team, 0, 0, 1e9, time, 40);
+        if (i < 0) break;
+        let best: any = null, bd = 700 * 700;
+        for (const q of this.squads.squads) {
+          if (q.team !== team || q.kind !== SquadKind.INFANTRY || q.alive < 3 || q.opId >= 0 || q.garrison >= 0 || (q as any).held || (q as any).reserveHeld) continue;
+          const d = (q.cx - G.x[i]) ** 2 + (q.cz - G.z[i]) ** 2;
+          if (d < bd) { bd = d; best = q; }
+        }
+        G.take(i, best ? best.id : -2);
+        if (best) { best.order = 3; best.destX = G.x[i]; best.destZ = G.z[i]; best.destR = 30; best.planTime = -100; best.escortT = time; }
+      }
+    }
+  }
+
   /** Milestone 4 summary (tools/m4-report.mjs): battalions, operations with phase percentages, reserves. */
   m4Report(): any {
     const ops: string[] = [];
     for (const c of this.commanders) ops.push(c.opsPanel());
-    return { battalions: this.battalions.summary(), operations: ops,
+    return { battalions: this.battalions.summary(), operations: ops, nets: { air: this.airNet.summary(), ground: this.groundNet.summary() },
       reserves: this.commanders.map((c) => ({ importance: +(c.importance * 100).toFixed(0), committed: c.reservesCommitted })),
       opStats: this.commanders.map((c) => ({ planned: c.stats.planned, succeeded: c.stats.succeeded, failed: c.stats.failed, cancelled: c.stats.cancelled })),
       opLog: this.commanders.map((c) => c.opLog.slice(-12)) };
   }
 
+  /** Milestone 4: the air net and the ground vehicle net. */
+  readonly airNet: TacticalNet;
+  readonly groundNet: TacticalNet;
+  private netT = 1;
   /** Milestone 4: emergent battalions. */
   readonly battalions: BattalionManager;
   private bnTimer = 2.5;
@@ -166,6 +193,10 @@ export class AIDirector {
       for (let i = 0; i < q.count; i++) if (!(game.soldiers[q.members[i]] as any).reserve) all = false;
       if (all) { (q as any).reserveHeld = true; (q as any).held = 'strategic reserve at HQ'; }
     }
+    // Diegetic nets (Milestone 4): typed packets heard as squelch, no text on screen.
+    this.airNet = new TacticalNet('air'); this.groundNet = new TacticalNet('ground');
+    const squelch = (x: number, z: number) => game.bus.emit('sound', 'squelch', x, game.map.terrain.height(x, z) + 2, z);
+    this.airNet.squelch = squelch; this.groundNet.squelch = squelch;
     // Emergent battalions (both sides; 16 slots, 4 active per side).
     this.battalions = new BattalionManager(game, () => this.squads.squads, (qid) => { const F = (game as any).fieldOps; return F && F.morale ? F.morale[qid] : 0.7; });
     this.commanders = [0, 1].map((team) =>
@@ -419,6 +450,7 @@ export class AIDirector {
     if ((this.dangerTimer -= dt) <= 0) { this.dangerTimer = 2; this.updateDanger(time); }
     if ((this.reconTimer -= dt) <= 0) { this.reconTimer = 1; this.recon.decay(1); }
     if ((this.bnTimer -= dt) <= 0) { this.bnTimer = 2.5; this.battalions.tick(time, this.radio); }
+    if ((this.netT -= dt) <= 0) { this.netT = 1; this.answerNets(time); }
 
     // Strategy: each commander thinks once a second, the two sides half a second apart.
     this.commanderTimer -= dt;

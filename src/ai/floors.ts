@@ -62,6 +62,7 @@ export class FloorRoutes {
   private readonly game: GameLike;
   readonly buildings: any[];
   readonly levels: (Level | null)[];
+  private _roofs: { bi: number; x: number; z: number; y: number }[] | null = null;
   readonly stats = { routesUp: 0, routesDown: 0, routesFloor: 0, arrived: 0, aborted: 0, stuckUp: 0, rebuilt: 0, levels: 0, posts: 0, invalidated: 0, noApproach: 0 };
 
   constructor(game: GameLike, buildings: any[]) {
@@ -429,6 +430,29 @@ export class FloorRoutes {
     if (a.flMode === 3 || this.level(a.flB!) === null) return this.startDown(a, out, time);
     a.flMode = 0;
     return this.steer(a, out);
+  }
+
+  /**
+   * ROOFTOP_DROP nodes (Milestone 4): flat roofs of buildings of three storeys or more (intact or lightly
+   * damaged) where a helicopter can hover 1.5–2.5 m above the deck and put a sniper, SF or breacher team on the
+   * roof. Computed once (layout), filtered by damage state when asked. Each: building, centre, roof height.
+   */
+  rooftopNodes(): { bi: number; x: number; z: number; y: number }[] {
+    if (!this._roofs) {
+      this._roofs = [];
+      for (let bi = 0; bi < this.buildings.length; bi++) {
+        const b = this.buildings[bi];
+        if (!b || b.deck || b.type === 'custom' || b.type === 'bridge' || b.roof !== 'flat' || (b.floors || 0) < 3 || b.w < 8 || b.d < 8) continue;
+        this._roofs.push({ bi, x: b.x, z: b.z, y: (b.y || 0) + b.floors * b.fh });
+      }
+    }
+    return this._roofs.filter((n) => (this.buildings[n.bi].state || 0) < 2);
+  }
+
+  /** The rooftop node within r of (x, z), or null. */
+  rooftopAt(x: number, z: number, r: number): { bi: number; x: number; z: number; y: number } | null {
+    for (const n of this.rooftopNodes()) if ((n.x - x) ** 2 + (n.z - z) ** 2 < r * r) return n;
+    return null;
   }
 
   /** Post of building bi's level k in world coordinates (x, z, outward normal x, z). */

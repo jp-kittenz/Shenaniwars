@@ -29,6 +29,7 @@ import { roleFor, roleWeapon, profileFor, profileSkin, callsign, Role, STRATEGIC
 import { LogisticsSystem } from './logistics.js';
 import { FieldOps } from './field-ops.js';
 import { LogisticOps } from './logistic-ops.js';
+import { VehicleSignals } from './vehicle-signals.js';
 import { AIAgent } from '../entities/ai-agent.js';
 import { AIDirector } from '../ai/director.ts';
 import { PlayerController } from '../entities/player.js';
@@ -167,6 +168,8 @@ export class Game {
     this.fieldOps = new FieldOps(this);
     /** Milestone 4: logistic operations (routine duty vs operational mission) read from what logistics is doing. */
     this.logisticOps = new LogisticOps(this);
+    /** Milestone 4: brake / turn / hazard lamps on ground vehicles (one instanced draw). */
+    this.vehicleSignals = new VehicleSignals(this);
     this.audio = new AudioSystem(this.bus);
     this.input = new InputSystem(touchLayer);
     this.playerCtl = new PlayerController(this, this.player);
@@ -460,7 +463,9 @@ export class Game {
         continue;
       }
       if (s.isPlayer && !playing) continue;
-      // Strategic reserves are permadeath: a reservist who has fallen is gone for good.
+      // Strategic reserves stay in the HQ's rear staging (off the map) until committed, and are permadeath: a
+      // reservist who has fallen is gone for good.
+      if (s.reserve && !s.committed) continue;
       if (s.permadeath && s.everSpawned) continue;
       s.respawnTimer -= dt;
       if (s.respawnTimer <= 0 && this.capture.tickets[s.team] > 0 && !this.capture.over) this.spawnSoldier(s);
@@ -481,6 +486,7 @@ export class Game {
     if (playing || this.mode === 'over') this.playerCtl.updateCamera(dt);
     else this._menuCamera(dt);
     this.vehicles.update(dt, cam.position);
+    this.vehicleSignals.update(dt, cam.position);
     this.environment.update(dt);
     this.flashlights.update(dt, cam);
     this.fires.update(dt, cam.position);

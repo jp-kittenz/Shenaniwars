@@ -90,8 +90,9 @@ export const AILod = { FULL: 0, REDUCED: 1, ABSTRACT: 2 } as const;
 export const Order = { NONE: 0, MOVE: 1, HOLD: 2, ATTACK: 3, SUPPORT: 4, DEFEND: 5, AIRLIFT: 6 } as const;
 export const ORDER_NAMES = ['free', 'move', 'hold', 'attack', 'support', 'defend', 'airlift'] as const;
 /** Helicopter insertion methods. */
-export const Insert = { LAND: 0, ROPE: 1, PARA: 2 } as const;
-export const INSERT_NAMES = ['land', 'fast-rope', 'parachute'] as const;
+/** Helicopter insertion / extraction modes (Milestone 4: six, chosen through Q1–Q6 from terrain and threat). */
+export const Insert = { LAND: 0, ROPE: 1, PARA: 2, QUICK: 3, HOVER_JUMP: 4, ROOFTOP: 5 } as const;
+export const INSERT_NAMES = ['full landing', 'fast-rope', 'parachute', 'quick landing', 'low hover jump', 'rooftop drop'] as const;
 export type AILod = (typeof AILod)[keyof typeof AILod];
 
 /** Perception memory slot flags. */

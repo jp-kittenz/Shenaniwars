@@ -531,8 +531,9 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     camDist: 15, camHeight: 4, crashDamage: 30,
   },
   transportplane: {
-    ...NO_DRIVE, type: 'transportplane', faction: 'torsa', kind: 'jet', label: 'IL-112V TRANSPORT', armor: 'jet', role: 'airlift', cargoVehicles: 1, accessZ: -7.4,
-    mass: 15000, health: 1100, half: [1.65, 1.5, 12.0], ride: 2.85, maxSpeed: 85, turnRate: 0.35, padRadius: 14,
+    ...NO_DRIVE, type: 'transportplane', faction: 'torsa', kind: 'jet', label: 'IL-212 TRANSPORT', armor: 'jet', role: 'airlift', cargoVehicles: 1, accessZ: -7.4,
+    // Il-212 (Milestone 4): twin-jet successor of the IL-112V, higher cruise and climb (scaled with the 75 % airframes).
+    mass: 15000, health: 1100, half: [1.65, 1.5, 12.0], ride: 2.85, maxSpeed: 105, turnRate: 0.35, padRadius: 14,
     // Hollow hold: belly under the floor, walls, roof, flight deck and tail; the hold and the opening under the
     // tail stay clear so troops walk and a light vehicle drives up the ramp (the ramp and floor are deck surfaces,
     // see VehicleSystem.updateDecks).
@@ -542,7 +543,7 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     // Main gear just behind the centre of mass (it sat ahead of it and the aircraft rocked back onto its tail).
     wheels: [{ x: 0, z: 9.5, steer: true }, { x: 1.9, z: -0.7 }, { x: -1.9, z: -0.7 }],
     wheelRadius: 0.45, suspRest: 0.4, suspSag: 0.1, suspDamp: 0.6, brakeForce: 95000, grip: 1.2, lateralGrip: 0.6, maxSteer: 0.3, rolling: 0.03,
-    flight: { stall: 30, thrust: 8.5, pitchRate: 1.0, rollRate: 1.4, yawRate: 0.35, assisted: true, maxBank: 0.75 },
+    flight: { stall: 30, thrust: 10.2, pitchRate: 1.0, rollRate: 1.4, yawRate: 0.35, assisted: true, maxBank: 0.75 },
     seats: [
       { role: 'driver', pos: [0.55, 2.92, 10.2] }, { role: 'passenger', pos: [-0.55, 2.92, 10.2] },
       ...pax([7.6, 6.5, 5.4, 4.3, 3.2, 2.1, 1.0, -0.1].flatMap((z) => [[1.12, 1.9, z], [-1.12, 1.9, z]])),

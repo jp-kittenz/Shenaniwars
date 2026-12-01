@@ -230,7 +230,22 @@ export class SpecialOps {
         break;
       }
       case SfPhase.INFILTRATION_ROUTE: case SfPhase.KIT_PREP: break;
-      case SfPhase.INSERTION: go(op.routeX, op.routeZ, 25); q.holdFireUntil = time + 3; if (Math.hypot(q.cx - op.routeX, q.cz - op.routeZ) < 40) op.inserted = true; break;
+      case SfPhase.INSERTION: {
+        // Far from the infiltration point and a helicopter free: an air insertion (mode by terrain and threat,
+        // rooftop drops allowed for SF); otherwise on foot.
+        if (op.heli === undefined) {
+          op.heli = -1;
+          const orch = g.ai.orchestrator, cmd = g.ai.commanders[q.team];
+          const heli = Math.hypot(q.cx - op.routeX, q.cz - op.routeZ) > 900 && orch.idleTransport ? orch.idleTransport(q.team) : -1;
+          if (heli >= 0 && cmd.insertionFor) {
+            const P = this._p || (this._p = new Float32Array(2)); P[0] = op.routeX; P[1] = op.routeZ;
+            const m = cmd.insertionFor(op.routeX, op.routeZ, false, true, P);
+            if (orch.requestInsertion(heli, q, P[0], P[1], m, time)) { op.heli = heli; op.heliT = time; this.stats.airInsertions = (this.stats.airInsertions || 0) + 1; }
+          }
+        }
+        if (op.heli >= 0) { if (q.vehicle < 0 && q.order !== Order.AIRLIFT && time - op.heliT > 8) op.inserted = true; break; }
+        go(op.routeX, op.routeZ, 25); q.holdFireUntil = time + 3; if (Math.hypot(q.cx - op.routeX, q.cz - op.routeZ) < 40) op.inserted = true; break;
+      }
       case SfPhase.STALK: go(op.x, op.z, 15); q.holdFireUntil = time + 3; break;
       case SfPhase.GO_LOUD: case SfPhase.STRIKE: go(op.x, op.z, 12, Order.ATTACK); break;
       case SfPhase.EXECUTION: this.execute(q, op, time, dist, tgtV, victim); break;

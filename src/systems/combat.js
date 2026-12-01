@@ -138,12 +138,12 @@ export class CombatSystem {
     if (!def.drop && !(shooter.isPlayer && !shooter.vehicle)) {
       g.particles.muzzleFlash(origin.x + _d.x * 0.3, origin.y + _d.y * 0.3, origin.z + _d.z * 0.3, _d.x, _d.y, _d.z, big);
     }
-    if (def.type === 'hitscan') this._hitscan(shooter, def, origin, _d, exclude);
+    if (def.type === 'hitscan') this._hitscan(shooter, def, origin, _d, exclude, weapon);
     else this._launch(shooter, def, origin, _d, exclude, vehicle, opts);
     return true;
   }
 
-  _hitscan(shooter, def, o, d, exclude) {
+  _hitscan(shooter, def, o, d, exclude, weapon = null) {
     const g = this.game;
     const res = g.physics.castRay(o.x, o.y, o.z, d.x, d.y, d.z, def.range, MASK_SHOT, exclude);
     let best = res.toi;
@@ -181,7 +181,9 @@ export class CombatSystem {
     }
     const hx = o.x + d.x * best, hy = o.y + d.y * best, hz = o.z + d.z * best;
     // Offset the streak slightly so the player's own tracers do not start inside the camera.
-    g.particles.tracer(o.x + d.x * 1.2, o.y + d.y * 1.2 - (shooter.isPlayer && !shooter.vehicle ? 0.12 : 0), o.z + d.z * 1.2, d.x, d.y, d.z, best - 1.2);
+    // Tracer every fifth round of an automatic weapon (belts and magazines loaded 1-in-5); single-shot rifles fire
+    // ball (the player's own shots always streak, as aiming feedback).
+    if (shooter.isPlayer || (def.auto && weapon && ((weapon.shot | 0) % 5) === 0)) g.particles.tracer(o.x + d.x * 1.2, o.y + d.y * 1.2 - (shooter.isPlayer && !shooter.vehicle ? 0.12 : 0), o.z + d.z * 1.2, d.x, d.y, d.z, best - 1.2);
     if (victim) {
       g.particles.impact(hx, hy, hz, -d.x, 0.4, -d.z, 0.45, 0.06, 0.05);
       this.damageSoldier(victim, def.damage * (head ? def.headMul : 1), shooter, d.x, d.y, d.z, head, def.name);

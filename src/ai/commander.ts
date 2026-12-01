@@ -1601,7 +1601,7 @@ export class TheaterCommander implements VehicleTasking {
     for (const q of this.squads.squads) {
       if (q.team !== this.team || !(q as any).reserveHeld) continue;
       (q as any).reserveHeld = false; (q as any).held = ''; q.order = Order.NONE; sq++;
-      for (let i = 0; i < q.count; i++) { const s: any = this.game.soldiers[q.members[i]]; s.committed = true; if (s.alive) n++; }
+      for (let i = 0; i < q.count; i++) { const s: any = this.game.soldiers[q.members[i]]; s.committed = true; s.respawnTimer = Math.min(s.respawnTimer, 1 + i * 0.3); n++; }
     }
     this.reservesCommitted = true;
     if (sq) this.note(`STRATEGIC RESERVE committed (importance ${(this.importance * 100).toFixed(0)} %): ${n} reservists in ${sq} squads leave the HQ — no replacements after them`);
@@ -2234,24 +2234,58 @@ export class TheaterCommander implements VehicleTasking {
    * high, one fast pass), fast-rope into a hot or cluttered zone (no
    * touchdown), land on open, flat, quiet ground.
    */
-  private chooseInsert(x: number, z: number, hot: boolean): number {
-    const list = this.game.vehicles.list;
+  /**
+   * Insertion mode (Milestone 4: six), each option through Q1–Q5 from the LZ's terrain and threat:
+   *  FULL_LANDING   safe LZ (danger ≤ 2, slope ≤ 10°): skids down;
+   *  QUICK_LANDING  contested LZ (danger 2–5, slope ≤ 12°): 3.5 s on the skids under the door guns;
+   *  LOW_HOVER_JUMP rough ground (slope 12–24°): hover 2.5–3.5 m and jump;
+   *  FAST_ROPE      forest / street / obstacles: hover 10–16 m, twin ropes;
+   *  ROOFTOP_DROP   a flat roof of 3+ storeys near the objective, for snipers / SF / breachers;
+   *  PARACHUTE_DROP known air defence near, or too hot to hover: one high pass.
+   */
+  private chooseInsert(x: number, z: number, hot: boolean, specialists = false, out: Float32Array | null = null): number {
+    const list = this.game.vehicles.list, t = this.game.map.terrain;
+    let aa = false;
     for (let i = 0; i < list.length; i++) {
       const v = list[i], a = this.orch.manifests[i].archetype;
       if (!v.alive || !v.occupied || v.team !== this.enemy || (a !== Archetype.SAM && a !== Archetype.SPAAG)) continue;
-      if (this.knownEnemy(this.S + i) && Math.hypot(v.pos.x - x, v.pos.z - z) < 650) return Insert.PARA;
+      if (this.knownEnemy(this.S + i) && Math.hypot(v.pos.x - x, v.pos.z - z) < 650) { aa = true; break; }
     }
-    // Enemies reported near the zone: no hovering there, one fast high pass instead.
-    if (this.enemiesNearPoint(x, z, 150) > 0) return Insert.PARA;
-    if (hot) return Insert.ROPE;
-    const t = this.game.map.terrain;
-    if (t.inBounds(x, z, 30) && !this.game.nav.blocked(x, z, true) && this.foliage.at(x, z) < 0.15) {
-      let flat = true;
-      for (let k = 0; k < 6 && flat; k++) { const a = k * 1.047; if (Math.abs(t.height(x + Math.cos(a) * 9, z + Math.sin(a) * 9) - t.height(x, z)) > 1.6) flat = false; }
-      if (flat) return Insert.LAND;
+    const B = (this.game as any).ai && (this.game as any).ai.board, F = (this.game as any).ai && (this.game as any).ai.frontline;
+    const zone = F ? F.zoneAt(this.team, x, z) : 0;
+    const danger = Math.min(10, (zone === 2 ? 3 : zone === 3 ? 5 : zone === 4 ? 4 : 0) + 0.6 * (B ? B.strengthNear(this.team, x, z, 150, this.game.time, 30) : this.enemiesNearPoint(x, z, 150)) + (hot ? 2.5 : 0));
+    let dh = 0;
+    const h0 = t.height(x, z);
+    for (let k = 0; k < 6; k++) { const a = k * 1.047; dh = Math.max(dh, Math.abs(t.height(x + Math.cos(a) * 9, z + Math.sin(a) * 9) - h0)); }
+    const slope = Math.atan(dh / 9) * 180 / Math.PI;
+    const urban = (this.game as any).ai && (this.game as any).ai.urban ? (this.game as any).ai.urban.at(x, z) : 0;
+    const obstacles = !t.inBounds(x, z, 30) || this.game.nav.blocked(x, z, true) || this.foliage.at(x, z) >= 0.15 || urban > 0.3;
+    const fr = (this.game as any).floors, roof = specialists && fr && fr.rooftopAt ? fr.rooftopAt(x, z, 120) : null;
+    const D = this.delib.begin(this.team + 7700, this.game.time, 0.55, 0);
+    D.propose(Insert.LAND, 0.9); D.propose(Insert.QUICK, 0.8); D.propose(Insert.HOVER_JUMP, 0.7); D.propose(Insert.ROPE, 0.6);
+    D.propose(Insert.ROOFTOP, roof ? 0.95 : 0); D.propose(Insert.PARA, 0.4 + (aa ? 0.7 : 0));
+    for (let m = D.next(); m >= 0; m = D.next()) {
+      let r = 1;
+      switch (m) {
+        case Insert.LAND: r = D.check(!aa, danger <= 2, 1 - slope / 20, slope <= 10 && !obstacles, true); break;
+        case Insert.QUICK: r = D.check(!aa, danger > 2 && danger <= 5, 1 - slope / 24, slope <= 12 && !obstacles, true); break;
+        case Insert.HOVER_JUMP: r = D.check(!aa && slope > 10, danger <= 5, 0.7, slope <= 24 && this.foliage.at(x, z) < 0.5, true); break;
+        case Insert.ROPE: r = D.check(!aa, danger <= 5, 0.7, true, true); break;
+        case Insert.ROOFTOP: r = D.check(!!roof, danger <= 5, 0.9, !!roof, true); break;
+        case Insert.PARA: r = D.check(aa || danger > 5, true, 0.6, true, true); break;
+      }
+      if (r === 0) { D.choose(m); if (out && roof && m === Insert.ROOFTOP) { out[0] = roof.x; out[1] = roof.z; } this.insertStats[m]++; return m; }
     }
+    D.none();
+    this.insertStats[Insert.ROPE]++;
     return Insert.ROPE;
   }
+
+  /** Public: insertion mode for a special-forces team (rooftop drops allowed); `out` gets a roof point. */
+  insertionFor(x: number, z: number, hot: boolean, specialists: boolean, out: Float32Array | null): number { return this.chooseInsert(x, z, hot, specialists, out); }
+
+  /** Insertion modes chosen so far (Insert.* order). */
+  readonly insertStats = new Int32Array(6);
 
   /** Has any of our squads reported this target recently? */
   private knownEnemy(t: number): boolean {

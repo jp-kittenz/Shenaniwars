@@ -27,7 +27,9 @@ const CEILING = 150;
 export function stepHelicopter(v, dt) {
   const body = v.body, c = v.controls, def = v.def;
   const piloted = v.alive && v.seats[0] !== null;
-  v.rotorSpeed = damp(v.rotorSpeed, piloted ? 1 : 0, piloted ? 1.2 : 0.5, dt);
+  // IDLE_STANDBY (Milestone 4): an AI crew parked with nothing to do shuts the rotors down; a human pilot never.
+  const spin = piloted && !(v.idleStandby && !v.seats[0].isPlayer);
+  v.rotorSpeed = damp(v.rotorSpeed, spin ? 1 : 0, spin ? 1.2 : 0.5, dt);
   if (v.rotorSpeed < 0.02) return;
   if (body.isSleeping()) body.wakeUp();
 

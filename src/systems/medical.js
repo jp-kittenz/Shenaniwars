@@ -272,6 +272,7 @@ export class Medical {
       D.choose(k);
       M.state = MSTATE.OUTBOUND; M.x = c.s.pos.x; M.z = c.s.pos.z; M.hold = false; M.target = c.s.id; M.since = time;
       M.why = `${c.n} casualt${c.n > 1 ? 'ies' : 'y'} ${c.d.toFixed(0)} m away, ${c.danger.toFixed(0)} enemy known near`;
+      const net = g.ai.groundNet; if (net) net.send(net.T.MEDEVAC, team, v.driver ? v.driver.id : -1, v.id, M.x, M.z, 3, time);
       return true;
     }
     if (cand.length) { D.none(); this.stats.medevacDeclined++; }

@@ -362,6 +362,7 @@ export class BattalionManager {
       if (radio && this.supplyPct[b] < 45 && time > this.nextSupplyReq[b]) {
         this.nextSupplyReq[b] = time + 60;
         if (radio.publish(RadioType.LOGISTICS_REQUEST, this.team[b], this.cmdSoldier[b], this.cmdSquad[b], this.cx[b], 0, this.cz[b], -1, 2, time, Logistics.AMMO)) this.stats.supplyRequests++;
+        const net = (g as any).ai && (g as any).ai.groundNet; if (net) net.send(net.T.RESUPPLY_REQ, this.team[b], this.cmdSoldier[b], b, this.cx[b], this.cz[b], 2, time);
       }
       if (radio && this.armorReadinessPct[b] < 50 && time > this.nextRepairReq[b]) {
         this.nextRepairReq[b] = time + 75;

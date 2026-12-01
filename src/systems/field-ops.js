@@ -186,7 +186,7 @@ export class FieldOps {
     if (!this._cpSeeded && time > 1) { this._cpSeeded = true; this.cps.seed(); }
     this.cps.update(dt);
     this._m4T -= dt;
-    if (this._m4T <= 0) { this._m4T = 0.5; this.overwatch.tick(time); this.medical.update(time); }
+    if (this._m4T <= 0) { this._m4T = 0.5; this.overwatch.tick(time); this.medical.update(time); this._airDuties(time); }
     // Freed prisoners recover their pace on friendly ground (or after two minutes).
     if ((this._freeT = (this._freeT || 0) - dt) <= 0) {
       this._freeT = 2;
@@ -244,12 +244,56 @@ export class FieldOps {
   /** Milestone 4 summary for tools/m4-report.mjs and the battle report. */
   m4Report() {
     const g = this.game, R = g.ai.recon;
-    const out = { social: this.social.report(), signals: this.signals.stats, checkpoints: this.cps.report(),
+    const out = { social: this.social.report(), signals: { ...this.signals.stats, handSignals: this.stats.handSignals || 0, lamps: g.vehicleSignals ? g.vehicleSignals.stats : null }, checkpoints: this.cps.report(),
       recon: R ? { ...R.stats, liveP: R.live(0), liveT: R.live(1) } : null };
     if (this.medical) out.medical = this.medical.report();
     out.special = this.special.report();
     if (g.logisticOps) out.logistic = g.logisticOps.report();
+    const O = g.ai.orchestrator.stats;
+    out.air = { noe: O.noe, mayday: O.mayday, maydayLanded: O.maydayLanded, heliConvoys: O.heliConvoys, heliEscorts: O.heliEscorts, hoverSupply: O.hoverSupply, hoverCrates: O.hoverCrates,
+      quickLandings: O.quickLandings, hoverJumps: O.hoverJumps, rooftopDrops: O.rooftopDrops, idleStandby: O.idleStandby, forwardRefits: O.forwardRefits, preflightWaits: O.preflightWaits,
+      preflights: this.stats.preflights || 0, csar: this.stats.csar || 0, cargoLinks: O.cargoLinks, cargoLinked: O.cargoLinked, batchedTakeoffs: g.atc.stats.batched || 0,
+      insertModes: Array.from(g.ai.commanders[0].insertStats).map((n, i) => n + g.ai.commanders[1].insertStats[i]) };
     return out;
+  }
+
+  /**
+   * Air duties (Milestone 4): PRE_FLIGHT_PREP — the nearest free aviation mechanic (Mech, Air.) within 400 m of a
+   * helicopter asking for its check walks out and works 6 s at the airframe; CSAR — after a MAYDAY landing the
+   * crew lies low near the wreck and the nearest free squad within 700 m goes to secure the site.
+   */
+  _airDuties(time) {
+    const g = this.game, D = this.duty;
+    if (!this.dutyHandlers[Duty.PREFLIGHT]) this.dutyHandlers[Duty.PREFLIGHT] = (o) => { if (D.work[o] >= 6) { const v = g.vehicles.list[D.ref[o]]; if (v) v.prepDone = g.time; this.stats.preflights = (this.stats.preflights || 0) + 1; D.clear(o); } };
+    for (const v of g.vehicles.list) {
+      if (!v.alive || !v.isAircraft) continue;
+      if (v.prepWanted && time - v.prepWanted < 25 && !(v.prepDone >= v.prepWanted)) {
+        let busy = false;
+        for (const s of g.soldiers) if (D.kind[s.id] === Duty.PREFLIGHT && D.ref[s.id] === v.id) { busy = true; break; }
+        if (!busy) {
+          let best = null, bd = 400 * 400;
+          for (const s of g.soldiers) {
+            if (!s.alive || s.profile !== 13 || s.vehicle || s.isPlayer || s.team !== (v.occupied ? v.team : v.spawn.team) || D.active(s.id, time)) continue;
+            const d = (s.pos.x - v.pos.x) ** 2 + (s.pos.z - v.pos.z) ** 2;
+            if (d < bd) { bd = d; best = s; }
+          }
+          if (best) { D.offer(best.id, Duty.PREFLIGHT, v.pos.x + 3, v.pos.z + 3, 0.8, time + 30, 1, 1, 0.9, 1, 1, v.id); D.sprint[best.id] = 1; D.stance[best.id] = 1; D.fire[best.id] = 0; D.r[best.id] = 3; }
+        }
+      }
+      const c = v.csar;
+      if (c && time - c.t < 240) {
+        // Crew: lie low within 25 m of the wreck until picked up.
+        for (const s of g.soldiers) if (s.alive && !s.vehicle && !s.isPlayer && (s.cls === 6 || s.cls === 5) && s.team === c.team && (s.pos.x - c.x) ** 2 + (s.pos.z - c.z) ** 2 < 40 * 40 && !D.active(s.id, time)) {
+          const cp = s.squad ? this._coverPoint(c.x, c.z, s.squad) : null;
+          D.offer(s.id, Duty.MAYDAY_WAIT, cp ? cp.x : c.x + 6, cp ? cp.z : c.z, 0.85, time + 60, 1, 1, 1, 1, 1, v.id); D.stance[s.id] = 2; D.fire[s.id] = 1; D.r[s.id] = 3;
+        }
+        if (!c.squad) {
+          let best = null, bd = 700 * 700;
+          for (const q of this.squads) { if (q.team !== c.team || q.kind !== 0 || q.alive < 3 || q.opId >= 0 || q.held || q.reserveHeld) continue; const d = (q.cx - c.x) ** 2 + (q.cz - c.z) ** 2; if (d < bd) { bd = d; best = q; } }
+          if (best) { c.squad = best.id; best.order = Order.ATTACK; best.destX = c.x; best.destZ = c.z; best.destR = 25; best.planTime = -100; this.stats.csar = (this.stats.csar || 0) + 1; this.note(`CSAR: squad ${best.id} sent to secure the crash site of a downed ${v.def.label}`); }
+        }
+      } else if (c) v.csar = null;
+    }
   }
 
   /** Squad has a fresh known enemy within r of its centre. */
@@ -269,6 +313,12 @@ export class FieldOps {
   // ================================================================= morale, panic, classification (per squad)
 
   _squadTick(q, time) {
+    // Hand signal (Milestone 4): the leader shows a posture change with his arm toward the new direction.
+    if (q.posture !== q._sigPosture) {
+      q._sigPosture = q.posture;
+      const L = q.leader >= 0 ? this.game.soldiers[q.leader] : null;
+      if (L && L.alive && !L.vehicle && !L.isPlayer) { L.signalUntil = time + 1.4; L.signalYaw = Math.atan2(q.destX - L.pos.x, q.destZ - L.pos.z) || q.threatYaw || 0; this.stats.handSignals = (this.stats.handSignals || 0) + 1; }
+    }
     const g = this.game, st = this.st, id = q.id;
     if (id >= 256 || q.kind !== SquadKindInfantry || q.alive === 0) return;
     const dt = Math.min(3, time - (this.sqT[id] || time - 1)); this.sqT[id] = time;

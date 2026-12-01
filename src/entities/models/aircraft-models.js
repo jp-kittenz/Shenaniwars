@@ -415,7 +415,7 @@ export const AIRCRAFT_MODELS = {
   },
 
   /** Il-112V: glazed flight deck with framed panes, hollow cargo hold (side seats, floor rollers, frames, overhead
-   * services) closed by the rear ramp, high wing with two turboprops and six-blade propellers, T-tail, gear
+   * services) closed by the rear ramp, high wing with two underwing turbofan pods (Il-212, Milestone 4), T-tail, gear
    * sponsons, paratroop doors. */
   transportplane: (def) => {
     // Boxy-round cargo section (the hold floor sits a third of a metre above the belly, so the walls stand
@@ -435,8 +435,13 @@ export const AIRCRAFT_MODELS = {
       ...mirror([
         fuselage([[1.9, 0.12, 1.0, 1.7], [1.3, 0.42, 0.78, 2.0], [-2.2, 0.42, 0.78, 2.0], [-3.3, 0.12, 1.0, 1.75]], PAINT, 1.62, 18, 2.4),
         wing(W), wingLine(W, 0.72, 0.03, 0.5), wingLine(W, 0.72, 0.52, 0.95), wingLine(W, 0.12, 0.05, 0.95, 0x5e6866),
-        fuselage([[5.25, 0.45, 3.6, 4.2], [4.6, 0.62, 3.4, 4.5], [1.0, 0.62, 3.5, 4.6], [-1.6, 0.35, 3.9, 4.5]], PAINT, 4.3, 22),
-        tubeZ(0.22, 0.22, -1.7, -1.4, 4.75, 3.9, 10, DARK), box(0.4, 0.2, 0.4, 4.3, 3.55, 4.6, DARK), // exhaust, oil cooler
+        // Il-212 (Milestone 4): twin PD-8 high-bypass turbofans on pylons under the wings (in place of the IL-112V's
+        // turboprop nacelles): round pod with an intake lip, a dark fan face behind a spinner, a tapering core and
+        // nozzle, a swept pylon to the wing.
+        box(0.2, 1.05, 2.6, 5.4, 4.05, 4.3, PAINT),
+        fuselage([[6.9, 0.66, 2.48, 3.82], [6.55, 0.8, 2.34, 3.96], [3.8, 0.8, 2.34, 3.96], [2.7, 0.58, 2.57, 3.73], [2.05, 0.42, 2.73, 3.57]], PAINT, 5.4, 22),
+        tubeZ(0.62, 0.62, 6.78, 6.84, 5.4, 3.15, 18, DARK), tubeZ(0.05, 0.2, 6.95, 6.7, 5.4, 3.15, 10, STEEL),
+        tubeZ(0.4, 0.3, 1.6, 2.1, 5.4, 3.15, 14, DARK), tubeZ(0.6, 0.6, 6.88, 6.92, 5.4, 3.15, 18, 0x1c1e20),
         box(0.14, 0.7, 0.14, 1.9, 0.7, -0.7, STEEL), tubeX(0.45, 0.32, 1.9, 0.45, -0.2, 14, RUBBER), tubeX(0.45, 0.32, 1.9, 0.45, -1.2, 14, RUBBER),
         wing({ x0: 0.2, x1: 5.0, le0: -11.0, c0: 1.8, le1: -11.7, c1: 0.9, y0: 8.85, y1: 8.85, t0: 0.12, t1: 0.1 }), box(0.06, 0.12, 0.7, 5.02, 8.85, -12.0, TEAM),
         box(0.04, 0.45, 1.6, 1.79, 3.3, 6.8, TEAM),
@@ -461,7 +466,6 @@ export const AIRCRAFT_MODELS = {
     for (const g of hull) if (g.attributes.position.count > 200) smoothNormals(g);
     return {
       scheme: { base: [0x6d7774], belly: 0x9eaab0, panels: true }, glass: H.glass, hull, cabin: H.cabin,
-      rotors: [4.3, -4.3].map((x) => ({ pos: [x, 4.0, 5.6], axis: 'z', dir: x > 0 ? 1 : -1, rate: 40, geos: propeller(6, 1.95, 0.42) })),
     };
   },
 };

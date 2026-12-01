@@ -321,6 +321,14 @@ export function poseSoldier(s, faction, time, out, off, joints) {
       }
     }
   }
+  // Hand signal (Milestone 4 diegetic intent): a leader changing the squad's posture raises his left arm toward
+  // where he wants it to go for a moment (the rifle stays in his right hand).
+  if (handsOnWeapon && !rider && s.signalUntil > time) {
+    const sy = s.signalYaw - s.yaw, k = Math.min(1, (s.signalUntil - time) * 2.5);
+    _frame.copy(_root); tr(_frame, 0, RIG.seatHip + RIG.waist + RIG.shoulderY + 0.75, 0);
+    const tx = leftHand.clone().set(0.18 + Math.sin(sy) * 0.55, 0.3, Math.cos(sy) * 0.55).applyMatrix4(_frame);
+    leftHand.lerp(tx, k);
+  }
   const down = V[5].set(0, -1, 0);
   for (const [sh, hand, ub, fb, side] of [[shL, leftHand, BONE.UARM_L, BONE.FARM_L, 1], [shR, rightHand, BONE.UARM_R, BONE.FARM_R, -1]]) {
     const pole = V[6].copy(sh).addScaledVector(down, 0.7).addScaledVector(_x, side * 0.45).addScaledVector(fwd, -0.15);

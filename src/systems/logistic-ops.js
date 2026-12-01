@@ -111,6 +111,7 @@ export class LogisticOps {
       const ambushed = !!man && time - man.hitT < 3;
       if (o.mode === LogMode.ROUTINE_DUTY && (o.danger > DANGER_ESCALATE || ambushed)) {
         o.mode = LogMode.OPERATIONAL_MISSION; o.escalated = time; this.stats.escalated[o.type]++;
+        if (v) v.hazard = time + 20; // hazard flashers on: the convoy is in trouble
         if (ambushed) { this.stats.ambushEscalations++; o.danger = Math.max(o.danger, DANGER_ESCALATE + 0.5); }
         o.support = supportFactors(o.type, o.danger, false);
         this.support(o, v, time, ambushed);

@@ -187,7 +187,11 @@ export class AirTraffic {
           if (landed && !onStrip) { free = true; this._once(team, h, 'vacate', 60, this.callsign(h), `${this.callsign(h)} clear of the runway, taxiing to parking.`); }
           if (!S.landQ.has(h) && !(h.grounded > 0)) free = true; // went round / diverted
         } else if (S.kind === 'dep') {
-          if (h.altitude > 30 && !(h.grounded > 0)) { free = true; this._once(team, h, 'airborne', 60, this.callsign(h), `${this.callsign(h)} airborne.`); }
+          if (h.altitude > 30 && !(h.grounded > 0)) {
+            free = true; this._once(team, h, 'airborne', 60, this.callsign(h), `${this.callsign(h)} airborne.`);
+            // Batched sequential take-offs (Milestone 4): the next departure rolls 4–6 s behind this one.
+            S.nextDep = t + 4 + ((h.id * 7) % 3); this.stats.batched = (this.stats.batched || 0) + 1;
+          }
           if (!S.depQ.has(h) && h.grounded > 0 && Math.abs(h.speed) < 2 && t - S.since > 20) free = true; // stood down
           // Cleared but not moving (blocked on the way out): give the slot up and ask again later.
           if (loading) S.stillSince = 0;
@@ -200,7 +204,8 @@ export class AirTraffic {
       if (!S.holder) {
         let bestL = null, bl = -1, bestD = null, bd = -1;
         for (const [v, e] of S.landQ) { const p = this._landPriority(v) + (t - e.t0) * 0.3; if (p > bl) { bl = p; bestL = v; } }
-        for (const [v, e] of S.depQ) { const p = this._depPriority(v, t - e.t0); if (p > bd) { bd = p; bestD = v; } }
+        // (departures wait out the 4–6 s spacing behind the previous take-off)
+        if (!(S.nextDep > t)) for (const [v, e] of S.depQ) { const p = this._depPriority(v, t - e.t0); if (p > bd) { bd = p; bestD = v; } }
         if (S.emergency) { bestL = S.emergency; bl = 1e9; }
         if (bestL && (bl >= bd || !bestD)) {
           S.holder = bestL; S.kind = 'land'; S.since = t; this.stats.landClear++;
