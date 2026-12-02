@@ -798,7 +798,10 @@ export class FieldOps {
     if (!s || s.done) return;
     const sol = this.game.soldiers[o];
     if (!sol || (sol.pos.x - s.x) ** 2 + (sol.pos.z - s.z) ** 2 > 7 * 7) return;
-    s.work += dt;
+    // Milestone 5: an IMR-2 engineering vehicle working the site halves the build time.
+    let rate = 1;
+    if (s.kind === Build.TRENCH) for (const v of this.game.vehicles.list) if (v.alive && v.def.type === 'cev' && v.team === s.team && (v.pos.x - s.x) ** 2 + (v.pos.z - s.z) ** 2 < 25 * 25) { rate = 2; if (this.game.trenches) this.game.trenches.stats.imrAssists++; break; }
+    s.work += dt * rate;
     const per = BUILD_WORK[s.kind] / Math.max(1, BUILD_CREW[s.kind]);
     if (s.work >= per * (s.stage + 1) * (s.kind === Build.TRENCH ? 1 : 1)) this._advance(s);
   }
@@ -806,7 +809,12 @@ export class FieldOps {
   _advance(s) {
     const g = this.game;
     s.stage++;
-    if (s.kind === Build.TRENCH) { this.stats.trenchStages++; this.note(`${CONFIG.teams[s.team].name} trench stage ${s.stage}/3: ${TRENCH_STAGE_NAMES[s.stage - 1]}`); }
+    if (s.kind === Build.TRENCH) {
+      this.stats.trenchStages++; this.note(`${CONFIG.teams[s.team].name} trench stage ${s.stage}/3: ${TRENCH_STAGE_NAMES[s.stage - 1]}`);
+      // Milestone 5: the first stage lays out a whole trench network (ProceduralTrenchBuilder); later stages add to it.
+      const TB = g.trenches;
+      if (TB) { if (s.stage === 1) { const net = TB.dig(s); if (net) this.note(`${CONFIG.teams[s.team].name} engineers cut a ${['reverse-slope fire trench', 'beach anti-landing belt', 'checkpoint outwork ring', 'siege sap', 'hull-down redoubt'][net.kind]} (${net.segs.length} legs)`); } else TB.stage(s); }
+    }
     this._visual(s);
     if (s.stage < s.stages) return;
     s.done = true;
@@ -902,6 +910,9 @@ export class FieldOps {
 
   /** Damage taken in a finished trench (by stage): parapet 0.75, sandbags 0.55, overhead cover 0.4. */
   protection(s) {
+    // Milestone 5: inside a dug trench network (or under its overhead bunker).
+    const TB = this.game.trenches;
+    if (TB && TB.n) { const p = TB.protection(s); if (p < 1) return p; }
     for (const t of this.sites) {
       if (t.kind !== Build.TRENCH || t.dead || t.stage === 0 || t.team !== s.team) continue;
       if ((s.pos.x - t.x) ** 2 + (s.pos.z - t.z) ** 2 < 6 * 6) return t.stage >= 3 ? 0.4 : t.stage >= 2 ? 0.55 : 0.75;

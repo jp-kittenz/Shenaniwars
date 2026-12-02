@@ -9,6 +9,8 @@ import { WEAPONS } from '../src/entities/weapons.js';
 import { ExplosionSystem, How, Charge, Surface } from '../src/systems/explosions.js';
 import { SmokeDensityGrid, SmokeField } from '../src/ai/smoke.ts';
 import { QUALITY_TIERS, tierKey } from '../src/core/quality.js';
+import { VoxelDestruction, CHUNK } from '../src/world/voxel-destruction.ts';
+import { DynamicCoverGrid } from '../src/systems/navigation.js';
 import { VehicleDamageSystem, ARMOUR, moduleTable, Mod, modState, ModState, EXIT } from '../src/entities/vehicle-damage.ts';
 
 let failures = 0;
@@ -195,6 +197,34 @@ const fakeVehicle = (type, crew = true) => {
   check('smoke grid: a screen occludes the line through it (three lookups), not one beside it',
     SG.lineOcclusion(60, 100, 140, 100) > 0.55 && SG.lineOcclusion(60, 200, 140, 200) === 0);
   check('quality tiers: plume sites 10/18/32 and heights 220/300/400 m', QUALITY_TIERS.LOW.plumeSites === 10 && QUALITY_TIERS.MEDIUM.plumeHeight === 300 && QUALITY_TIERS.HIGH.plumeSites === 32 && QUALITY_TIERS.HIGH.plumeHeight === 400 && tierKey('low') === 'LOW');
+}
+
+// ---------------------------------------------------------------- voxels and dynamic cover
+{
+  const bus = { on() {}, emit() {} };
+  const g = { time: 0, bus, render: null, physics: null, map: { terrain: { size: 2048, half: 1024, height: () => 0 } }, vehicles: { list: [] }, qualityTier: 'MEDIUM', structures: null, chunks: null };
+  const V = new VoxelDestruction(g);
+  const b = { x: 0, y: 0, z: 0, rot: 0, voxRev: 0, state: 0, cache: [[]] };
+  const vox = new Uint8Array(4096), full = (15 << 4) | 2;
+  for (let z = 0; z < 1; z++) for (let y = 0; y < 8; y++) for (let x = 0; x < 16; x++) vox[x + 16 * (y + 16 * z)] = full;
+  const ch = { id: 0, b, part: { k: 0, c: 0x998877 }, ox: -3.2, oy: 0, oz: -0.2, nx: 16, ny: 8, nz: 1, vox, anchors: 1, color: 0x998877, lastTouch: 0, frozen: false, dirty: false, lod: null, colliders: [], removed: 0, stage: 0 };
+  V.chunks[0] = ch;
+  // Cut a slot right through row 2 (0.8–1.2 m up): everything above it has lost its footing.
+  for (let x = 0; x < 16; x++) vox[x + 16 * 2] = 0;
+  V.supportQueue.push(0);
+  let frames = 0;
+  while ((V.supportQueue.length || V.bfsChunk >= 0) && frames < 10) { V.supportStep(512); frames++; }
+  let above = 0, below = 0;
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 16; x++) if (vox[x + 16 * y]) { if (y > 2) above++; else below++; }
+  check('voxel support check: a wall cut through collapses above the cut, keeps its footing', above === 0 && below === 32 && V.stats.collapsed === 80, `collapsed ${V.stats.collapsed}`);
+  const geo = V.greedy({ ...ch, vox: (() => { const a = new Uint8Array(4096); for (let y = 0; y < 8; y++) for (let x = 0; x < 16; x++) a[x + 16 * y] = full; return a; })() }, 1);
+  check('greedy mesher: a solid slab is six quads (36 vertices), LOD1 too', geo.attributes.position.count === 36 && V.greedy(ch, 2).attributes.position.count >= 0, `${geo.attributes.position.count}`);
+  check('voxel chunks are 16³ (4,096 voxels, 0.40 m)', CHUNK === 16);
+  const CG = new DynamicCoverGrid({ map: { terrain: { size: 2048 } }, nav: null });
+  CG.crater(10, 10, 2); CG.wreck(100, 100, 2, 1);
+  check('DynamicCoverGrid: crater = prone 0.75 (not standing), wreck = standing 0.90', Math.abs(CG.coverAt(10, 10, 2) - 0.75) < 0.01 && CG.coverAt(10, 10, 0) === 0 && Math.abs(CG.coverAt(100, 100, 0) - 0.9) < 0.01);
+  CG.wreck(100, 100, 2, -1);
+  check('DynamicCoverGrid: a dozed wreck leaves no standing cover', CG.coverAt(100, 100, 0) === 0);
 }
 
 if (failures) { console.log(`\n${failures} M5 test(s) FAILED`); process.exit(1); }

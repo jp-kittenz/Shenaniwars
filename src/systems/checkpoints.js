@@ -249,7 +249,8 @@ export class Checkpoints {
 
   medicalTents(team) {
     const out = this._mt || (this._mt = []); out.length = 0;
-    for (const c of this.list) if (!c.dead && c.team === team && (c.primaryFn === CpFn.MEDICAL_CENTER || c.secondaryFn.includes(CpFn.MEDICAL_CENTER))) out.push({ x: (c.tent || c).x, z: (c.tent || c).z, name: `${c.name} Medical Tent` });
+    // Milestone 5: a medical tent knocked out by a blast is out of action until engineers repair it.
+    for (const c of this.list) if (!c.dead && c.team === team && !(c.disabledFn && c.disabledFn.has(CpFn.MEDICAL_CENTER)) && (c.primaryFn === CpFn.MEDICAL_CENTER || c.secondaryFn.includes(CpFn.MEDICAL_CENTER))) out.push({ x: (c.tent || c).x, z: (c.tent || c).z, name: `${c.name} Medical Tent` });
     return out;
   }
 

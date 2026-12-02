@@ -176,7 +176,7 @@ export class LogisticsSystem {
   }
 
   /** Side holding a location: the HQ's own side, else the owner of its flag (-1 nobody). */
-  owner(L) { return L.hq >= 0 ? L.hq : L.flag >= 0 ? this.game.capture.flags[L.flag].owner : L.cpTeam ?? -1; }
+  owner(L) { if (L.offline) return -1; return L.hq >= 0 ? L.hq : L.flag >= 0 ? this.game.capture.flags[L.flag].owner : L.cpTeam ?? -1; }
 
   _buildVisuals() {
     const scene = this.game.render && this.game.render.scene;

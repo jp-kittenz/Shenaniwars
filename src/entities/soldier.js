@@ -235,13 +235,18 @@ export class Soldier {
     const pos = this.pos, st = physics.structures;
     const ground0 = groundAt(terrain, st, pos.x, pos.z, pos.y);
     // On the rope the soldier slides straight down; under a canopy he steers.
-    let nx = this.rappel ? pos.x : pos.x + this.moveX * dt, nz = this.rappel ? pos.z : pos.z + this.moveZ * dt;
+    // Milestone 5 littoral layer: the wet tidal surf (down to 0.8 m) slows him to 0.75×, the shallow shelf (to 1.6 m:
+    // wading, then swimming) to 0.45×; deeper water is refused.
+    const wl = CONFIG.world.waterLevel, depth0 = wl - ground0;
+    const wade = !_onStructure && depth0 > 0.1 ? (depth0 > 0.8 ? 0.45 : 0.75) : 1;
+    let nx = this.rappel ? pos.x : pos.x + this.moveX * dt * wade, nz = this.rappel ? pos.z : pos.z + this.moveZ * dt * wade;
     const step = Math.hypot(nx - pos.x, nz - pos.z);
     if (step > 1e-5 && this.grounded) {
       const h1 = groundAt(terrain, st, nx, nz, pos.y);
       // Refuse terrain cliffs and deep water (stairs, ladders and floors are fine); everything else is walkable.
-      if ((!_onStructure && (h1 - ground0) / step > 1.25) || h1 < CONFIG.world.waterLevel - 1.1) { nx = pos.x; nz = pos.z; }
+      if ((!_onStructure && (h1 - ground0) / step > 1.25) || h1 < wl - 1.6) { nx = pos.x; nz = pos.z; }
     }
+    this.wading = wade < 1 ? depth0 : 0;
     // Inside a parked aircraft's hold the walls hold the player in: he leaves only down the ramp, off its lip.
     if (this.isPlayer && step > 1e-5 && terrain.deckAt) {
       const d0 = terrain.deckAt(pos.x, pos.z);

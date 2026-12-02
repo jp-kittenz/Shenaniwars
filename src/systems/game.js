@@ -1,6 +1,9 @@
 import { VehicleDamageSystem } from '../entities/vehicle-damage.ts';
-import { IndirectFire, AmmoPools } from './ballistics.ts';
+import { IndirectFire, AmmoPools, GearPickups } from './ballistics.ts';
 import { tierKey } from '../core/quality.js';
+import { VoxelDestruction } from '../world/voxel-destruction.ts';
+import { DynamicCoverGrid } from './navigation.js';
+import { ProceduralTrenchBuilder } from './trenches.js';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { EventBus } from '../core/event-bus.js';
@@ -169,6 +172,14 @@ export class Game {
     this.indirect = new IndirectFire(this);
     /** Milestone 5 tracked ammunition per soldier (MM1 capacity, mirrored at the MLP's 2 Hz). */
     this.ammoPools = new AmmoPools();
+    /** Ground gear of the fallen (fixed 128-slot ring): battlefield scavenging. */
+    this.gear = new GearPickups();
+    this.bus.on('kill', (_a, v) => { if (v && v.kind === 'soldier' && v.rifle) this.gear.drop(v.pos.x, v.pos.z, Math.max(0, (v.rifle.ammo | 0) + Math.min(400, v.rifle.reserve === Infinity ? 0 : v.rifle.reserve | 0)), v.launcher ? Math.max(0, (v.launcher.ammo | 0) + (v.launcher.reserve | 0)) : 0, v.team, this.time); });
+    /** Milestone 5: 4 m dynamic cover (craters, rubble, felled trees, wrecks) and voxel destruction. */
+    this.coverGrid = new DynamicCoverGrid(this);
+    this.voxels = new VoxelDestruction(this);
+    /** Milestone 5: procedural trench networks dug from engineers' trench sites. */
+    this.trenches = new ProceduralTrenchBuilder(this);
     this.vehicles.ctx.vdmg = this.vdmg;
     this.capture = new CaptureSystem(this);
     /** Autonomous base SAM sites, bridge repairs by engineers. */
@@ -494,6 +505,7 @@ export class Game {
     // 4) Combat resolution and match rules.
     this.combat.update(dt);
     this.vdmg.update(dt);
+    this.voxels.update(dt);
     this.baseDefence.update(dt);
     this.capture.update(dt);
     this.logistics.update(dt);

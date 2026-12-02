@@ -151,7 +151,7 @@ export class ExplosionSystem {
     const F = this.game.fieldOps;
     if (!F || !F.sites) return false;
     for (const t of F.sites) if (t.kind === 0 && !t.dead && t.stage > 0 && (t.x - x) ** 2 + (t.z - z) ** 2 < 36) return true;
-    if (this.game.trenches && this.game.trenches.at && this.game.trenches.at(x, z)) return true;
+    if (this.game.trenches && this.game.trenches.n && this.game.trenches.at(x, z)) return true;
     return false;
   }
 

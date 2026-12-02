@@ -42,7 +42,7 @@ const r = await page.evaluate(() => {
     ai: { p50: +q(0.5).toFixed(3), p95: +q(0.95).toFixed(3), mean: +(a.reduce((x, y) => x + y, 0) / Math.max(1, a.length)).toFixed(3) },
     prof: Object.fromEntries(Object.keys(window.__prof).map((k) => [k, per(k)])),
     combat: pick(g.combat), vdmg: pick(g.vdmg), modRed, orch: g.ai.orchestrator ? { bailCookoff: g.ai.orchestrator.stats.bailCookoff, radarMasked: g.ai.orchestrator.stats.radarMasked, opticsBlind: g.ai.orchestrator.stats.opticsBlind, smokePainted: g.ai.orchestrator.stats.smokePainted, smokeMkill: g.ai.orchestrator.stats.smokeMkill, mayday: g.ai.orchestrator.stats.mayday, fireShifted: g.ai.orchestrator.stats.fireShifted, fireAborts: g.ai.orchestrator.stats.fireAborts } : null,
-    indirect: pick(g.indirect), explosions: pick(g.explosions), smokeGrid: pick(g.smokeGrid), stimuli: pick(g.stimuli), coverGrid: pick(g.coverGrid), voxels: pick(g.voxels), trenches: pick(g.trenches), plumes: pick(g.fires),
+    indirect: pick(g.indirect), explosions: pick(g.explosions), smokeGrid: pick(g.smokeGrid), stimuli: pick(g.stimuli), coverGrid: pick(g.coverGrid), voxels: g.voxels ? { ...pick(g.voxels), chunks: g.voxels.activeChunks(), debris: pick(g.voxels.debris), trees: pick(g.voxels.trees), wrecks: { ...pick(g.voxels.wrecks), live: g.voxels.wrecks.live() } } : null, gear: pick(g.gear), trenches: pick(g.trenches), plumes: pick(g.fires),
     tactics: g.ai.tactics ? { stats: pick(g.ai.tactics), strategy: Array.from(g.ai.tactics.strategy), distinct: [g.ai.tactics.distinct(0), g.ai.tactics.distinct(1)],
       seen: [g.ai.tactics.summary(0), g.ai.tactics.summary(1)] } : null,
     investigation: g.ai.investigation ? pick(g.ai.investigation) : null,

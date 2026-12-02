@@ -99,6 +99,16 @@ export class AirTraffic {
    */
   mayLand(v) {
     const team = this._team(v), S = this.side[team], t = this.game.time;
+    // Milestone 5: a cratered home runway is closed — hold (or divert, chosen by the pilot) until it is graded.
+    const own = (this.game.map.runways || []).find((r) => r.team === team);
+    if (own && own.craters && own.craters.length) {
+      const al = (v.pos.x - own.x0) * own.dx + (v.pos.z - own.z0) * own.dz, lat = (v.pos.x - own.x0) * -own.dz + (v.pos.z - own.z0) * own.dx;
+      if (Math.abs(lat) < 900 && al > -1500 && al < own.len + 1500) {
+        this._once(team, v, 'cratered', 60, 'Tower', `${this.callsign(v)}, runway closed, cratered. Hold, or divert to an open strip.`);
+        this.stats.cratered = (this.stats.cratered || 0) + 1;
+        return false;
+      }
+    }
     if (!S.landQ.has(v)) {
       S.landQ.set(v, { t0: t, seen: t });
       const hp = v.health / v.def.health;

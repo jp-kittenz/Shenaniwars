@@ -181,7 +181,7 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     camDist: 12.5, camHeight: 4.4,
   },
   apc: {
-    ...GROUND, type: 'apc', faction: 'torsa', kind: 'ground', label: 'BTR-90 APC', armor: 'light', role: 'armor',
+    ...GROUND, type: 'apc', faction: 'torsa', kind: 'ground', label: 'BTR-90 APC', armor: 'light', role: 'armor', amphibious: true,
     mass: 7000, health: 900, half: [1.45, 0.8, 3.75], ride: 1.35,
     wheels: axles(1.3, [2.45, 0.95, -0.95, -2.45], 2), wheelRadius: 0.6, suspRest: 0.5, suspSag: 0.18,
     engineForce: 30000, brakeForce: 60000, maxSpeed: 19, reverseSpeed: 7, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.5,

@@ -186,6 +186,7 @@ export class FloorRoutes {
   private rebuild(L: Level): void {
     const b = this.buildings[L.bi];
     L.state = b.state;
+    (L as any).voxRev = (b as any).voxRev | 0;
     L.free.fill(0);
     L.usable = false;
     if (b.state >= 2 || L.cut) return;
@@ -202,8 +203,14 @@ export class FloorRoutes {
       }
     }
     if (!flight0 || !slabs.length) return;
+    // Milestone 5: a slab holed by voxel destruction no longer carries anyone where the hole is.
+    const vs = (b as any).voxSolid as ((x: number, y: number, z: number) => boolean) | undefined;
+    const c0 = Math.cos(b.rot), s0 = Math.sin(b.rot);
     const supported = (x: number, z: number): boolean => {
-      for (const p of slabs) if (partSurface(p, x, z) !== -Infinity) return true;
+      for (const p of slabs) if (partSurface(p, x, z) !== -Infinity) {
+        if (vs && b.voxParts && b.voxParts.has(p) && !vs(b.x + x * c0 + z * s0, b.y + y - 0.15, b.z - x * s0 + z * c0)) continue;
+        return true;
+      }
       return false;
     };
     for (let j = 0; j < L.nz; j++) for (let i = 0; i < L.nx; i++) {
@@ -228,7 +235,8 @@ export class FloorRoutes {
   level(bi: number, k = 1): Level | null {
     const S = bi >= 0 ? this.stack[bi] : null, L = S && k >= 1 && k <= S.length ? S[k - 1] : null;
     if (!L) return null;
-    if (L.state !== this.buildings[bi].state) {
+    const bb = this.buildings[bi] as any;
+    if (L.state !== bb.state || (L as any).voxRev !== (bb.voxRev | 0)) {
       const was = L.usable;
       this.rebuild(L); this.stats.rebuilt++;
       if (was && !L.usable) this.stats.invalidated++;

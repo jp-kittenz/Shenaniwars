@@ -519,7 +519,9 @@ export class CombatSystem {
       const F = this._facts;
       let ch = 1;
       if (F && F.channel > 1 && dist < radius * 0.7 && g.explosions) ch = F.interior ? (g.explosions._inside(s.pos.x, s.pos.y + 1, s.pos.z) ? 1.6 : 1) : (g.explosions._inTrench(s.pos.x, s.pos.z) ? 1.4 : 1);
-      this.damageSoldier(s, Math.min(damage, 260) * k * ch * (s === shooter ? 0.5 : 1), shooter, dx * inv * 2.5, 1.2, dz * inv * 2.5, false, cause);
+      // Battle-made cover (DynamicCoverGrid): down in a crater, behind rubble or a wreck, fragments mostly pass over.
+      const cg = g.coverGrid, cv = cg ? cg.coverAt(s.pos.x, s.pos.z, s.stance | 0) : 0;
+      this.damageSoldier(s, Math.min(damage, 260) * k * ch * (1 - 0.6 * cv) * (s === shooter ? 0.5 : 1), shooter, dx * inv * 2.5, 1.2, dz * inv * 2.5, false, cause);
     }
     const props = g.physics.propsNear(x, z);
     for (let i = 0; i < props.length; i++) {
@@ -542,6 +544,15 @@ export class CombatSystem {
     if ((this.craters = (this.craters || 0)) >= 600 || x < -t.half || x > t.half || z < -t.half || z > t.half) return;
     if (t.baseHeight(x, z) < 0.6) return; // not in water
     this.craters++;
+    // Milestone 5: a crater on a runway (or its taxiway shoulders) closes the strip until it is graded.
+    for (const rw of g.map.runways || []) {
+      const al = (x - rw.x0) * rw.dx + (z - rw.z0) * rw.dz, lat = (x - rw.x0) * -rw.dz + (z - rw.z0) * rw.dx;
+      if (al < -r || al > rw.len + r || Math.abs(lat) > rw.width / 2 + r + 6) continue;
+      (rw.craters || (rw.craters = [])).push({ x, z, r, depth, work: 0 });
+      g.bus.emit('runway:cratered', rw);
+      if (g.atc && g.atc.say) g.atc.say(rw.team >= 0 ? rw.team : 0, 'Tower', 'Runway cratered — runway closed, all traffic divert or hold.');
+      break;
+    }
     const n = t.n, res = t.res, R = r * 1.5;
     const i0 = Math.max(0, Math.floor((x - R + t.half) / res)), i1 = Math.min(n - 1, Math.ceil((x + R + t.half) / res));
     const j0 = Math.max(0, Math.floor((z - R + t.half) / res)), j1 = Math.min(n - 1, Math.ceil((z + R + t.half) / res));
@@ -551,6 +562,25 @@ export class CombatSystem {
       else if (d < 1.5) t.heights[j * n + i] += depth * 0.3 * Math.sin((d - 1) / 0.5 * Math.PI);
     }
     if (g.chunks && g.chunks.markDirtyAt) g.chunks.markDirtyAt(x, z);
+    // A crater is prone cover (DynamicCoverGrid).
+    if (g.coverGrid) g.coverGrid.crater(x, z, r);
+  }
+
+  /** Grades crater k of a runway back to the surface it had (the exact inverse of the crater stamp). */
+  fillCrater(rw, k) {
+    const c = rw.craters && rw.craters[k];
+    if (!c) return;
+    rw.craters.splice(k, 1);
+    const g = this.game, t = g.map.terrain, n = t.n, res = t.res, R = c.r * 1.5;
+    const i0 = Math.max(0, Math.floor((c.x - R + t.half) / res)), i1 = Math.min(n - 1, Math.ceil((c.x + R + t.half) / res));
+    const j0 = Math.max(0, Math.floor((c.z - R + t.half) / res)), j1 = Math.min(n - 1, Math.ceil((c.z + R + t.half) / res));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const sx = -t.half + i * res, sz = -t.half + j * res, d = Math.hypot(sx - c.x, sz - c.z) / c.r;
+      if (d < 1) t.heights[j * n + i] += c.depth * (1 - d * d);
+      else if (d < 1.5) t.heights[j * n + i] -= c.depth * 0.3 * Math.sin((d - 1) / 0.5 * Math.PI);
+    }
+    if (g.chunks && g.chunks.markDirtyAt) g.chunks.markDirtyAt(c.x, c.z);
+    if (!rw.craters.length && g.atc && g.atc.say) g.atc.say(rw.team >= 0 ? rw.team : 0, 'Tower', 'Runway graded and open.');
   }
 
   /**
@@ -637,6 +667,14 @@ export class CombatSystem {
     if (def.structureMul && g.structures) g.structures.blast(x, y, z, radius * 0.7, def.damage * (def.structureMul - 1));
     if (def.crater && y - g.map.terrain.height(x, z) < 2.5 && !(F && F.midair)) this._crater(x, z, def.crater, 0.9);
     if (F && F.midair && EX.wilsonRing) EX.wilsonRing(x, y, z, radius);
+    // Milestone 5: blasts carve voxels out of nearby buildings, fell or scorch trees, knock out checkpoint assets.
+    const VX = g.voxels;
+    if (VX && !(F && F.midair)) {
+      if (g.structures) { const near = g.structures.near(x, z); for (let k = 0; k < near.length; k++) { const b = g.map.buildings[near[k]]; if (b && (b.x - x) ** 2 + (b.z - z) ** 2 < (radius + Math.max(b.w, b.d)) ** 2) VX.impact(b, x, y, z, (this._lastDir || _up).x, (this._lastDir || _up).y, (this._lastDir || _up).z, def.damage * energy * (def.structureMul || 1) * 0.5, radius); } }
+      VX.trees.blast(x, z, radius, F ? F.incendiary : 0.1);
+      VX.checkpointBlast(x, z, radius, def.damage * energy);
+    }
+    if (g.trenches && g.trenches.bunkers.length) g.trenches.blast(x, z, radius, def.damage * energy * (def.structureMul || 1));
     // Overpressure sets off mines, stocked supply dumps and loaded OST vaults nearby.
     if (F && EX.sympathetic && radius >= 5) EX.sympathetic(x, z, Math.max(F.rBlast * 1.5, radius * 0.6), null);
     this._facts = null;

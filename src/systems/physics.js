@@ -42,6 +42,8 @@ export class PhysicsSystem {
     this.world.timestep = CONFIG.fixedDt;
     /** @type {Map<number, {kind:'terrain'|'prop'|'vehicle', ref:any}>} */
     this.userData = new Map();
+    /** Collision groups of static world geometry (voxel chunk and wreck colliders use the same). */
+    this.worldGroups = groups(GROUP.WORLD, 0xffff);
     this._ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
     /** @type {RayResult} */
     this.result = { hit: false, toi: 0, nx: 0, ny: 1, nz: 0, target: null };

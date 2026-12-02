@@ -147,6 +147,8 @@ export class VehicleManifest {
   servicing = false; svcX = 0; svcZ = 0; svcAt = -100;
   /** Milestone 5 tow & winch: the immobilised friendly vehicle being recovered (-1 none), phase, start time. */
   towJob = -1; towPhase = 0; towAt = 0;
+  /** Milestone 5: runway crater being graded by this IMR-2 (index into runway.craters of `fillRw`; -1 none). */
+  fillRw: any = null; fillAt = 0;
   /** Resupply run (finite stowage): heading for a Bay 1 / supply truck until rearmed, and when it last weighed one. */
   rearming = false; rearmT = -100;
   /** Supply truck logistics: 0 idle, 1 loading at HQ, 2 en route, 3 offloading, 4 returning; target location. */
@@ -255,7 +257,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   readonly stats = {
     /** Milestone 4 air operations. */
     /** Milestone 5: crews out on an ammunition cook-off or a flooding hull; 81 mm smoke on paint / mobility kill. */
-    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, holdBailouts: 0, holdParaDrops: 0,
+    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, holdBailouts: 0, holdParaDrops: 0,
     cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayFixedWing: 0, ejections: 0, csarBeacons: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, truckHoverSupply: 0, truckHoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
     reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
@@ -547,6 +549,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     let best = null, bd = maxD * maxD;
     for (const rw of (this.game.map as any).runways) {
       const cx = (rw.x0 + rw.x1) / 2, cz = (rw.z0 + rw.z1) / 2;
+      // Milestone 5: a cratered strip is closed until IMR-2 / engineers grade it.
+      if (rw.craters && rw.craters.length) continue;
       if (rw.team !== team) {
         if (rw.team >= 0) continue;
         let nf = null, nd = 1e12;
@@ -1103,6 +1107,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (man.escortOf >= 0 && this.ctlEscort(v, man, a, time)) { this.squads.applySlot(v, a); this.trackTask(v, man, time); return; }
     // Maintenance before duties: a badly damaged ground vehicle with nobody to deliver goes to be repaired.
     if (v.def.kind === 'ground' && man.towJob >= 0) { this.ctlTow(v, man, a, time); return; }
+    if (v.def.kind === 'ground' && man.fillRw) { this.ctlFill(v, man, a, time); return; }
     if (v.def.kind === 'ground' && this.needsService(v, man, time)) { this.ctlService(v, man, a, time); this.squads.applySlot(v, a); this.trackTask(v, man, time); return; }
     // A vehicle stolen by a special-forces team (Milestone 4 vehicle capture): straight back to friendly lines.
     const sfDrive = (v as any).sfDrive as { x: number; z: number } | null;
@@ -1763,6 +1768,37 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (m.msg && this.radio.holds(m.msg, list[best].id, m.msgId)) this.radio.release(m.msg, 'tasked to tow');
     m.msg = null; m.towJob = v.id; m.towPhase = 0; m.towAt = time; m.objective = null;
     this.stats.towJobs++;
+  }
+
+  /** A runway was cratered: the side that uses it sends its nearest free IMR-2 to grade it. */
+  onRunwayCratered(rw: any): void {
+    const g: any = this.game, list = g.vehicles.list;
+    if (!rw.craters || !rw.craters.length) return;
+    const c = rw.craters[0], teams = rw.team >= 0 ? [rw.team] : [0, 1];
+    for (const team of teams) {
+      let best = -1, bd = 1e12;
+      for (let i = 0; i < list.length; i++) {
+        const o = list[i], m = this.manifests[i];
+        if (!o.alive || o.def.type !== 'cev' || o.team !== team || !o.driver || !o.driver.ai || m.fillRw || m.towJob >= 0 || m.squadId >= 0) continue;
+        const d = (o.pos.x - c.x) ** 2 + (o.pos.z - c.z) ** 2;
+        if (d < bd) { bd = d; best = i; }
+      }
+      if (best >= 0) { const m = this.manifests[best]; m.fillRw = rw; m.fillAt = this.game.time; m.objective = null; this.stats.fillJobs++; }
+    }
+  }
+
+  /** IMR-2 grading a cratered runway: drive to the first crater, blade it for 10 s, move on to the next. */
+  private ctlFill(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
+    const rw = man.fillRw, g: any = this.game;
+    if (!rw || !rw.craters || !rw.craters.length || time - man.fillAt > 400) { man.fillRw = null; man.setMode(VMode.PARKED, time); man.idleSince = time; return; }
+    man.setMode(VMode.SERVICE, time);
+    const c = rw.craters[0];
+    this.drive(a, c.x, c.z);
+    if (Math.hypot(c.x - v.pos.x, c.z - v.pos.z) < 7) {
+      a.holdVehicle = true;
+      c.work = (c.work || 0) + Math.min(0.5, time - (c.lastT ?? time)); c.lastT = time;
+      if (c.work >= 10 && g.combat && g.combat.fillCrater) { g.combat.fillCrater(rw, 0); this.stats.runwayFills++; man.fillAt = time; }
+    }
   }
 
   /** An ATGM is guided onto `v` (laser / command line): armour pops 81 mm smoke toward the launcher. */
@@ -3743,7 +3779,10 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       let rw: any = null;
       for (let i = D.next(); i >= 0; i = D.next()) {
         const r = runways[i];
-        const ok = r === homeRw ? D.check(true, true, true, true, true)
+        // Milestone 5: a cratered runway fails Q4 (outcome) — divert to another strip if there is one.
+        const cratered = !!(r.craters && r.craters.length);
+        if (cratered) this.stats.runwayDiverts++;
+        const ok = r === homeRw ? D.check(true, true, true, !cratered, true)
           : D.check(true, hurt || dHome - dist(r) > 500, this.enemiesNear(v.team, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2, 300) < 2,
             r.len >= (man.archetype === A.TRANSPORT_PLANE ? 380 : 340), true);
         if (ok === 0) { rw = r; D.choose(i); break; }

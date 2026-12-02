@@ -667,6 +667,8 @@ export function emitParts(b, parts, lod, out) {
   for (const p of parts) {
     if (lod === 1 && p.lod === 0) continue;
     if (p.k === K.GLASS && (b.glassBroken >> p.g) & 1) continue;
+    // Milestone 5: voxelised parts are drawn by their own chunk meshes.
+    if (b.voxParts && b.voxParts.has(p)) continue;
     emitBox(out, p, b.x, b.y, b.z, c, s);
   }
 }

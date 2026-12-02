@@ -93,6 +93,8 @@ export class StructureSystem {
     const c = Math.cos(b.rot), s = Math.sin(b.rot);
     for (const p of parts) {
       if (!SOLID.has(p.k)) continue;
+      // Milestone 5: a voxelised part has its own chunk colliders (voxel-destruction.ts).
+      if (b.voxParts && b.voxParts.has(p)) continue;
       // Thin decorative slabs under 6 cm are not worth a collider.
       if (p.hy < 0.03 && p.k !== K.FLOOR) continue;
       let qx = 0, qy = sy, qz = 0, qw = cy;
@@ -111,6 +113,9 @@ export class StructureSystem {
       b.colliders.push(col);
     }
   }
+
+  /** Rebuilds a building's box colliders (after a part was voxelised). */
+  rebuildColliders(b) { this._removeColliders(b); this._addColliders(b); }
 
   _removeColliders(b) {
     const ph = this.game.physics;

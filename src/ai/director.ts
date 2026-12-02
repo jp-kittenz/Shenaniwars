@@ -247,6 +247,7 @@ export class AIDirector {
     bus.on('vehicle:mkill', (v: VehicleLike) => this.orchestrator.onMobilityKill(v));
     bus.on('vehicle:holdCritical', (v: VehicleLike) => this.orchestrator.onHoldCritical(v));
     bus.on('vehicle:painted', (v: VehicleLike, x: number, z: number) => this.orchestrator.onPainted(v, x, z));
+    bus.on('runway:cratered', (rw: any) => this.orchestrator.onRunwayCratered(rw));
     bus.on('missile:launch', (target: SoldierLike | VehicleLike, shooter?: SoldierLike) => {
       if (target && target.kind === 'vehicle') this.orchestrator.onMissileLaunch(target, shooter);
     });

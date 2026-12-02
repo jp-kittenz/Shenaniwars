@@ -99,6 +99,22 @@ const FORD_H = 0.6;
  * @param {number} seed
  * @returns {GameMap}
  */
+/**
+ * Coast profile (height above the waterline) at `d` metres inland of it: Coastal Dunes +2.5..+8 m, Dry Upper Beach
+ * +0.6..+2.5 m, Wet Tidal Surf −0.8..+0.6 m, Shallow Littoral Shelf −3.5..−0.8 m, Continental Seabed −3.5..−35 m.
+ */
+export function coastProfile(d, x, z, seed) {
+  const dune = 0.5 + 0.5 * fbm(x / 38, z / 38, seed + 61, 2);
+  if (d >= 45) return lerp(2.5 + 5.5 * dune, 6 + 4 * dune, smoothstep(45, 120, d));
+  if (d >= 26) return lerp(2.5, 2.5 + 5.5 * dune, smoothstep(26, 45, d));
+  if (d >= 8) return lerp(0.6, 2.5, (d - 8) / 18);
+  if (d >= -12) return lerp(-0.8, 0.6, (d + 12) / 20);
+  if (d >= -80) return lerp(-3.5, -0.8, (d + 80) / 68);
+  return lerp(-35, -3.5, smoothstep(-260, -80, d));
+}
+/** Coastal band of a point by its height above the water (for the explosion evaluator / navigation / speeds). */
+export const COAST = { SEABED: -3.5, SHELF: -0.8, SURF: 0.6, BEACH: 2.5, DUNES: 8 };
+
 export function generateMap(seed = CONFIG.seed) {
   const { size, heightRes: res, waterLevel } = CONFIG.world;
   const terrain = new Terrain(size, res);
@@ -129,7 +145,10 @@ export function generateMap(seed = CONFIG.seed) {
     let h = low + 6 * fbm(x / 70, z / 70, seed + 3, 3) + 5 * ridge * ridge * smoothstep(8, 30, low);
     // Mainland coast: the original 1344 m coastline profile, run along the spread mainland's edges.
     const edge = Math.max(Math.abs(x) - (MAINLAND.hx - 672), Math.abs(z - MAINLAND.oz) - (MAINLAND.hz - 672)) + 16 * fbm(x / 95, z / 95, seed + 55, 2);
-    h -= smoothstep(672 - 95, 672 - 30, edge) * 52;
+    // Milestone 5: organic coast instead of edge cliffs — coastal dunes, dry upper beach, wet tidal surf, the shallow
+    // littoral shelf (down to 3.5 m) and the continental seabed (to 35 m). `d`: metres inland of the waterline.
+    const d = 650 - edge;
+    if (d < 170) h = lerp(coastProfile(d, x, z, seed) + waterLevel, h, smoothstep(70, 170, d));
     // The offshore island NOVEMBER rises out of the sound: a low plateau with beaches.
     const ie = Math.hypot((x - ISLAND.x) / ISLAND.ax, (z - ISLAND.z) / ISLAND.az) + 0.06 * fbm(x / 60, z / 60, seed + 91, 2);
     if (ie < 1.35) h = Math.max(h, lerp(-6, ISLAND.h + 1.5 * fbm(x / 80, z / 80, seed + 93, 2), smoothstep(1.3, 0.92, ie)));

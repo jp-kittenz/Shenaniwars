@@ -656,8 +656,15 @@ export class VehicleDamageSystem {
   private flooding(v: any, dt: number, time: number): void {
     const g = this.game, T = g.map.terrain, wl = CONFIG.world.waterLevel;
     const depth = wl - T.height(v.pos.x, v.pos.z);
-    if (depth <= 0.3) { if (v.dmgState) v.dmgState.flood = Math.max(0, v.dmgState.flood - dt * 0.2); return; }
     const prof = armourOf(v.def.type);
+    // Littoral speeds (M5 §7): dry upper beach −15 % for wheels; surf 0.75×; snorkelling tanks 0.5×; amphibious hulls
+    // swim at 12–16 km/h.
+    const tracked = v.def.maxSteer === 0;
+    if (depth <= -0.6 && depth > -2.5) v.wadeMul = tracked ? 1 : (T.surfAt && T.surfAt(v.pos.x, v.pos.z) === 0 ? 0.85 : 1);
+    else if (depth <= 0.3) v.wadeMul = depth > -0.6 ? 0.75 : 1;
+    else if (v.def.amphibious && depth > 1.2) v.wadeMul = Math.min(1, (v.def.type === 'brdm' ? 3.3 : v.def.type === 'apc' ? 4.2 : 3.9) / Math.max(1, v.def.maxSpeed));
+    else v.wadeMul = prof.ford >= 2.4 && depth > 1 ? 0.5 : 0.75;
+    if (depth <= 0.3) { if (v.dmgState) v.dmgState.flood = Math.max(0, v.dmgState.flood - dt * 0.2); return; }
     if (v.def.amphibious) return;
     const S = this.state(v);
     if (depth > prof.ford) {

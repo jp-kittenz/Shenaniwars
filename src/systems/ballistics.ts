@@ -439,3 +439,53 @@ export class IndirectFire {
   }
 }
 const SPOT_IDS = new Int32Array(64);
+
+// ------------------------------------------------------------------ ground gear (battlefield scavenging)
+
+/**
+ * Dropped gear of the fallen in a fixed 128-slot ring (oldest overwritten): rifle rounds and rockets a soldier short
+ * of ammunition can pick up when nothing better is near (ammoScarcity → Q5 resources).
+ */
+export class GearPickups {
+  readonly cap = 128;
+  readonly x = new Float32Array(128); readonly z = new Float32Array(128); readonly t = new Float32Array(128).fill(-1e9);
+  readonly rounds = new Uint16Array(128); readonly rockets = new Uint8Array(128); readonly team = new Int8Array(128);
+  private next = 0;
+  readonly stats = { dropped: 0, taken: 0, overwritten: 0 };
+
+  drop(x: number, z: number, rounds: number, rockets: number, team: number, time: number): void {
+    if (rounds <= 0 && rockets <= 0) return;
+    const i = this.next; this.next = (i + 1) % this.cap;
+    if (this.rounds[i] > 0 || this.rockets[i] > 0) this.stats.overwritten++;
+    this.x[i] = x; this.z[i] = z; this.t[i] = time; this.rounds[i] = Math.min(65535, rounds); this.rockets[i] = Math.min(255, rockets); this.team[i] = team;
+    this.stats.dropped++;
+  }
+
+  /** Nearest pickup with something in it within r of (x, z), or −1. */
+  nearest(x: number, z: number, r: number): number {
+    let best = -1, bd = r * r;
+    for (let i = 0; i < this.cap; i++) {
+      if (this.rounds[i] === 0 && this.rockets[i] === 0) continue;
+      const d = (this.x[i] - x) ** 2 + (this.z[i] - z) ** 2;
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
+
+  /** Takes what fits into the soldier's rifle reserve and launcher; returns true if anything was taken. */
+  take(i: number, s: any): boolean {
+    let took = false;
+    const rf = s.rifle;
+    if (rf && this.rounds[i] > 0 && rf.reserve !== Infinity) {
+      const room = Math.max(0, rf.def.reserve - rf.reserve), n = Math.min(room, this.rounds[i]);
+      if (n > 0) { rf.reserve += n; this.rounds[i] -= n; took = true; }
+    }
+    const L = s.launcher;
+    if (L && this.rockets[i] > 0) {
+      const room = Math.max(0, L.def.reserve - L.reserve), n = Math.min(room, this.rockets[i]);
+      if (n > 0) { L.reserve += n; this.rockets[i] -= n; took = true; }
+    }
+    if (took) this.stats.taken++;
+    return took;
+  }
+}

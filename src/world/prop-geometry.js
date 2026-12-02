@@ -140,17 +140,18 @@ export function buildPropGeometry(props, lod) {
   let total = 0;
   for (const p of props) {
     const t = T[p.type] && T[p.type][lod];
-    if (t && !lodSkip(p, lod)) total += t.count;
+    if (t && !lodSkip(p, lod) && !p.felled) total += t.count;
   }
   if (total === 0) return null;
   const pos = new Float32Array(total * 3), nrm = new Float32Array(total * 3), col = new Float32Array(total * 3);
   let o = 0;
   for (const p of props) {
     const t = T[p.type] && T[p.type][lod];
-    if (!t || lodSkip(p, lod)) continue;
+    // Milestone 5: felled trees are drawn as logs (voxel-destruction.ts), scorched ones charred.
+    if (!t || lodSkip(p, lod) || p.felled) continue;
     const { sx, sy, sz, oy } = placement(p, _pl);
     const c = Math.cos(p.rot), s = Math.sin(p.rot);
-    const tint = 0.82 + hash(p.id * 3 + 1) * 0.36;
+    const tint = (0.82 + hash(p.id * 3 + 1) * 0.36) * (p.scorched ? 0.3 : 1);
     const paint = p.hue !== undefined ? tintOf(p.hue) : null;
     for (let i = 0; i < t.count; i++, o += 3) {
       const i3 = i * 3;

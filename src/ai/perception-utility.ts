@@ -161,7 +161,7 @@ export class PerceptionAndUtilityEngine {
   private readonly delib = new Deliberation(Domain.SOLDIER);
   /** Last deliberation per soldier: up to 4 (action, failed question) pairs, 0xff = end. For the debug overlay. */
   readonly traceBuf = new Uint8Array(4096 * 4);
-  readonly stats = { rays: 0, raysQueued: 0, perceptions: 0, tactical: 0, cohesionWaits: 0, circleHolds: 0, aheadWaits: 0, dropRegrouped: 0, upperMoves: 0, gateHeld: 0, feintSmoke: 0, fireLaneSteps: 0, roofAssaults: 0, concealedSkips: 0, crateUses: 0, repairs: 0, panicSmoke: 0, fragPrep: 0, predictions: 0, cautionChecks: 0, cautionBounds: 0, threatAiming: 0, reportsDeduped: 0, reconReports: 0, coneSweeps: 0, centerPeel: 0 };
+  readonly stats = { rays: 0, raysQueued: 0, perceptions: 0, tactical: 0, cohesionWaits: 0, circleHolds: 0, aheadWaits: 0, dropRegrouped: 0, upperMoves: 0, gateHeld: 0, feintSmoke: 0, fireLaneSteps: 0, roofAssaults: 0, concealedSkips: 0, crateUses: 0, repairs: 0, panicSmoke: 0, fragPrep: 0, predictions: 0, cautionChecks: 0, cautionBounds: 0, threatAiming: 0, reportsDeduped: 0, reconReports: 0, coneSweeps: 0, centerPeel: 0, scavenged: 0 };
   /** Sensory backbone (intel.ts): built-up / ruin field with per-side cleared cells, side-wide observations. */
   urban: UrbanField | null = null;
   board: ObservationBoard | null = null;
@@ -1227,6 +1227,13 @@ export class PerceptionAndUtilityEngine {
           if ((C2[0] - s.pos.x) ** 2 + (C2[1] - s.pos.z) ** 2 < 3.6 * 3.6) { if (LG.useCrate(ci, s)) this.stats.crateUses++; a.hasGoal = false; }
           else this.go(a, C2[0], C2[1], !visible);
         } else {
+          // Milestone 5 battlefield scavenging: the gear of the fallen within 60 m, before a long walk to a truck.
+          const GP = (g as any).gear, gi = GP ? GP.nearest(s.pos.x, s.pos.z, 60) : -1;
+          if (gi >= 0) {
+            if ((GP.x[gi] - s.pos.x) ** 2 + (GP.z[gi] - s.pos.z) ** 2 < 2.5 * 2.5) { if (GP.take(gi, s)) this.stats.scavenged++; a.hasGoal = false; }
+            else this.go(a, GP.x[gi], GP.z[gi], !visible);
+            break;
+          }
           const truck = this.hooks ? this.hooks.nearestSupply(s.team, s.pos.x, s.pos.z, 220) : null;
           if (truck) this.go(a, truck.pos.x + 4, truck.pos.z + 4, true);
           else { const f = this.nearestFriendlyFlag(s); if (f) this.go(a, f.x, f.z, true); }

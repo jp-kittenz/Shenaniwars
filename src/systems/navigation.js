@@ -68,6 +68,10 @@ export class NavigationSystem {
     this.propI = new Uint8Array(count);
     this.propV = new Uint8Array(count);
     this.cost = new Float32Array(count);
+    /** Milestone 5: wadeable littoral cells (surf and shallow shelf, ≤ 1.6 m deep for infantry). */
+    this.littoral = new Uint8Array(count);
+    /** Milestone 5: trench cells (sub-cell waypoint layer at −1.4 m): cheaper for infantry, who keep inside them. */
+    this.trench = new Uint8Array(count);
     this.costV = new Float32Array(count);
 
     // A* scratch (allocated once).
@@ -95,11 +99,14 @@ export class NavigationSystem {
           Math.abs(h - t.baseHeight(x + navCell, z)), Math.abs(h - t.baseHeight(x - navCell, z)),
           Math.abs(h - t.baseHeight(x, z + navCell)), Math.abs(h - t.baseHeight(x, z - navCell))) / navCell;
         const border = cx < 2 || cz < 2 || cx >= n - 2 || cz >= n - 2;
-        this.terrainI[i] = border || h < waterLevel + 0.15 || s > 0.9 ? 1 : 0;
+        // Milestone 5 littoral layer: infantry wade the surf and the shallow shelf down to 1.6 m (slow, so routes keep
+        // to dry land where they can); vehicles keep to dry ground (amphibious hulls swim where they are driven).
+        this.terrainI[i] = border || h < waterLevel - 1.6 || s > 0.9 ? 1 : 0;
+        if (h < waterLevel + 0.15) this.littoral[i] = 1;
         // Vehicles: nothing steeper than ~22°, and gentle ground / roads strongly preferred.
         this.terrainV[i] = border || h < waterLevel + 0.5 || s > 0.4 ? 1 : 0;
         const road = t.roadAt(x, z);
-        this.cost[i] = 1 + s * 2.5 - road * 0.25;
+        this.cost[i] = 1 + s * 2.5 - road * 0.25 + (h < waterLevel + 0.15 ? 2.5 + (waterLevel - h) * 2 : 0);
         this.costV[i] = 1 + s * 14 - road * 0.6;
       }
     }
@@ -554,6 +561,14 @@ export class NavigationSystem {
     for (const [k, o] of this.dyn) if (o.until < time) this.clearDyn(k);
   }
 
+  /** A trench passes through (x, z): infantry route cost there drops (they move inside the trench). */
+  markTrench(x, z) {
+    const i = this.toCell(z) * this.n + this.toCell(x);
+    if (i < 0 || i >= this.trench.length || this.trench[i]) return;
+    this.trench[i] = 1;
+    this.cost[i] = Math.max(0.55, this.cost[i] - 0.45);
+  }
+
   blockedCell(i, vehicle) {
     const water = vehicle ? this.terrainV[i] : this.terrainI[i];
     return vehicle ? ((water && !this.deck[i]) || this.propV[i] !== 0 || this.dynV[i] !== 0) : ((water && !this.deck[i]) || (this.propI[i] !== 0 && this.carve[i] === 0) || this.dynI[i] !== 0);
@@ -843,5 +858,85 @@ export class NavigationSystem {
       ax = out[i * 2]; az = out[i * 2 + 1];
     }
     return written;
+  }
+}
+
+/**
+ * Milestone 5: 4 m DynamicCoverGrid. Cover that the battle itself creates: craters (prone cover 0.75), collapsed
+ * rubble (crouch cover 0.70), felled trunks (prone 0.55) and vehicle wrecks (standing cover 0.90, plus a navigation
+ * obstacle) — until IMR-2 dozers clear them. Uint8 layers 0..255; reads are one lookup.
+ */
+export class DynamicCoverGrid {
+  /** @param {any} game */
+  constructor(game) {
+    this.game = game;
+    const T = game.map.terrain;
+    this.cell = 4;
+    this.n = Math.ceil(T.size / 4);
+    this.half = T.size / 2;
+    const N = this.n * this.n;
+    this.prone = new Uint8Array(N);
+    this.crouch = new Uint8Array(N);
+    this.standing = new Uint8Array(N);
+    this.obstacle = new Uint8Array(N);
+    this.stats = { craters: 0, rubble: 0, felled: 0, wrecks: 0, cleared: 0, reads: 0 };
+  }
+
+  /** @param {number} x @param {number} z */
+  index(x, z) {
+    const cx = Math.floor((x + this.half) / 4), cz = Math.floor((z + this.half) / 4);
+    if (cx < 0 || cz < 0 || cx >= this.n || cz >= this.n) return -1;
+    return cz * this.n + cx;
+  }
+
+  /** Max-blends `v` (0..1) into `layer` over a disc. */
+  _stamp(layer, x, z, r, v) {
+    const k = Math.round(v * 255), c = Math.ceil(r / 4);
+    const cx = Math.floor((x + this.half) / 4), cz = Math.floor((z + this.half) / 4);
+    for (let j = -c; j <= c; j++) for (let i = -c; i <= c; i++) {
+      const X = cx + i, Z = cz + j;
+      if (X < 0 || Z < 0 || X >= this.n || Z >= this.n) continue;
+      if ((i * 4) ** 2 + (j * 4) ** 2 > (r + 2) ** 2) continue;
+      const id = Z * this.n + X;
+      if (layer[id] < k) layer[id] = k;
+    }
+  }
+
+  crater(x, z, r) { this._stamp(this.prone, x, z, Math.max(2, r), 0.75); this.stats.craters++; }
+  rubble(x, z, v = 0.7) { this._stamp(this.crouch, x, z, 3, Math.min(0.7, v)); this._stamp(this.prone, x, z, 3, Math.min(0.6, v)); this.stats.rubble++; }
+  felled(x, z) { this._stamp(this.prone, x, z, 3, 0.55); this.stats.felled++; }
+
+  /** A wreck appears (sign +1) or is dozed away (−1): standing cover and a navigation obstacle. */
+  wreck(x, z, r, sign) {
+    const id = this.index(x, z);
+    if (sign > 0) {
+      this._stamp(this.standing, x, z, r + 1, 0.9); this._stamp(this.crouch, x, z, r + 2, 0.9); this._stamp(this.obstacle, x, z, r, 1);
+      this.stats.wrecks++;
+    } else {
+      const c = Math.ceil((r + 2) / 4), n = this.n;
+      if (id >= 0) for (let j = -c; j <= c; j++) for (let i = -c; i <= c; i++) {
+        const k = id + j * n + i;
+        if (k >= 0 && k < this.standing.length) { this.standing[k] = 0; this.obstacle[k] = 0; this.crouch[k] = Math.min(this.crouch[k], 100); }
+      }
+      this.stats.cleared++;
+    }
+    const nav = this.game.nav;
+    if (nav && nav.stampProp) nav.stampProp({ type: 'tankwreck', x, z, hx: r * 0.8, hz: r * 0.8, rot: 0, r: 0 }, sign);
+  }
+
+  /** Cover (0..1) a soldier at (x, z) gets in stance 0 stand / 1 crouch / 2 prone. */
+  coverAt(x, z, stance) {
+    const id = this.index(x, z);
+    this.stats.reads++;
+    if (id < 0) return 0;
+    const s = this.standing[id] / 255, c = this.crouch[id] / 255, p = this.prone[id] / 255;
+    return stance === 2 ? Math.max(p, c, s) : stance === 1 ? Math.max(c, s) : s;
+  }
+
+  /** `localCoverIntegrity` for the Micro-MLP: the best of the dynamic cover here and the static cover estimate. */
+  integrityAt(x, z, fallback = 0) {
+    const id = this.index(x, z);
+    if (id < 0) return fallback;
+    return Math.max(fallback, this.standing[id] / 255, this.crouch[id] / 255 * 0.9, this.prone[id] / 255 * 0.8);
   }
 }
