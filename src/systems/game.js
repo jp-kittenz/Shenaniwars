@@ -45,6 +45,8 @@ import { Hud } from '../ui/hud.js';
 
 const _v = new THREE.Vector3();
 const _qi = new THREE.Quaternion();
+/** Soldier ids near one vehicle (_roadkill): filled from the AI spatial grid, no allocation. */
+const _rk = new Int32Array(1024);
 /** Shortest gap between rendered frames (ms): 60 Hz screens draw every refresh, faster ones every other. */
 const MIN_FRAME_MS = 1000 / 72;
 const IDLE_FRAME_MS = 1000 / 32;
@@ -470,6 +472,7 @@ export class Game {
     }
     this.ai.update(dt);
     this.atc.update(dt);
+    this.nav.now = this.time;
     this.nav.update();
 
     // 2) Fixed-step rigid-body simulation, interpolated for rendering.
@@ -582,11 +585,11 @@ export class Game {
 
   /** Vehicle-vs-infantry contact: fast hulls run enemies over, otherwise soldiers are pushed clear. */
   /** Soldiers ahead of a moving vehicle (in its corridor, a couple of seconds out) move off its line. */
-  _dodge(v) {
+  _dodge(v, ids, n) {
     const fx = Math.sin(v.yaw) * Math.sign(v.speed || 1), fz = Math.cos(v.yaw) * Math.sign(v.speed || 1);
     const reach = v.def.half[2] + 3 + Math.abs(v.speed) * 2, half = v.def.half[0] + 1.3, dt = 1 / 60;
-    for (let k = 0; k < this.soldiers.length; k++) {
-      const s = this.soldiers[k];
+    for (let j = 0; j < n; j++) {
+      const s = this.soldiers[ids[j]];
       if (!s.alive || s.vehicle || s.isPlayer || s.transT > 0) continue;
       const dx = s.pos.x - v.pos.x, dz = s.pos.z - v.pos.z;
       if (dx * dx + dz * dz > reach * reach) continue;
@@ -602,19 +605,26 @@ export class Game {
   }
 
   _roadkill() {
-    const vehicles = this.vehicles.list;
+    const vehicles = this.vehicles.list, S = this.soldiers.length, grid = this.ai && this.ai.grid;
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
       if (v.wreckTimer <= 0 && !v.alive) continue; // removed wreck awaiting respawn
       this._crush(v);
       const lethal = v.alive && v.driver !== null && v.def.kind === 'ground' && Math.abs(v.speed) > 5;
+      // Soldiers near the hull, from the AI's spatial grid (rebuilt every frame) instead of all 600 (MM1: this loop
+      // ran vehicles × soldiers three times a step). The 2 m margin covers a frame of movement.
+      const moving = v.alive && v.def.kind === 'ground' && Math.abs(v.speed) > 1.5;
+      const r = Math.max(8, moving ? v.def.half[2] + 3 + Math.abs(v.speed) * 2 : 0) + 2;
+      let n = 0;
+      if (grid) n = grid.queryRadius(v.pos.x, v.pos.z, r, _rk, 0, S);
+      else { for (let k = 0; k < S && n < _rk.length; k++) _rk[n++] = k; }
       // Soldiers in the path of a moving vehicle step aside (they hear and see it coming), sideways away from the
       // hull's line, unless they are pinned in place by something else (seated, climbing, ragdoll).
-      if (v.alive && v.def.kind === 'ground' && Math.abs(v.speed) > 1.5) this._dodge(v);
+      if (moving) this._dodge(v, _rk, n);
       const hx = v.def.half[0] + 0.4, hz = v.def.half[2] + 0.4;
       _qi.copy(v.quat).invert();
-      for (let k = 0; k < this.soldiers.length; k++) {
-        const s = this.soldiers[k];
+      for (let j = 0; j < n; j++) {
+        const s = this.soldiers[_rk[j]];
         if (!s.alive || s.vehicle) continue;
         _v.set(s.pos.x - v.pos.x, s.pos.y + 0.9 - v.pos.y, s.pos.z - v.pos.z);
         if (_v.lengthSq() > 64) continue;

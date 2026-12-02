@@ -59,6 +59,8 @@ export class NavigationSystem {
   constructor(map) {
     const { size, navCell, waterLevel } = CONFIG.world;
     this.terrain = map.terrain;
+    /** Game time (set each frame by the game; the route cache's clock). */
+    this.now = 0;
     this.cell = navCell;
     this.n = Math.round(size / navCell);
     this.half = size / 2;
@@ -673,13 +675,51 @@ export class NavigationSystem {
       this._team = nav.team ?? -1;
       this._logi = !!nav.logistics;
       this._memD = !!nav.memDanger; this._memO = !!nav.memOpp;
-      nav.len = this.findPath(nav.sx, nav.sz, nav.tx, nav.tz, nav.vehicle, nav.path);
+      // MM1 path cache: squadmates and convoys asking for the same route within 4 s share one search.
+      const key = this._cacheKey(nav);
+      const hit = this._cacheGet(key, nav.path);
+      if (hit >= 0) { nav.len = hit; this.stats.cacheHits = (this.stats.cacheHits || 0) + 1; budget++; }
+      else { nav.len = this.findPath(nav.sx, nav.sz, nav.tx, nav.tz, nav.vehicle, nav.path); this._cachePut(key, nav.path, nav.len, this._partial); }
       this._team = -1; this._logi = false; this._memD = false; this._memO = false;
       if (own) this._stampDyn(own.x, own.z, own.yaw, own.hx, own.hz, 1);
       nav.idx = 0;
       nav.failed = nav.len === 0;
       nav.partial = this._partial && nav.len > 0;
     }
+  }
+
+  /** Route cache key: 4 m start cell, 2 m goal cell, vehicle / team / logistics / memory flags. */
+  _cacheKey(nav) {
+    const n = this.n, inv = 1 / this.cell;
+    const sx = Math.floor((nav.sx + this.half) * inv) >> 1, sz = Math.floor((nav.sz + this.half) * inv) >> 1;
+    const tx = Math.floor((nav.tx + this.half) * inv), tz = Math.floor((nav.tz + this.half) * inv);
+    const flags = (nav.vehicle ? 1 : 0) | ((this._team + 1) << 1) | (this._logi ? 8 : 0) | (this._memD ? 16 : 0) | (this._memO ? 32 : 0);
+    return ((((sz * (n >> 1) + sx) * 2654435761) ^ ((tz * n + tx) * 40503) ^ (flags * 97)) >>> 0);
+  }
+
+  /** Copies a cached route into out; returns its length, or -1 when there is no fresh entry. */
+  _cacheGet(key, out) {
+    const C = this._pc || this._initCache(), i = key & (C.slots - 1);
+    if (C.key[i] !== key || this.now - C.t[i] > 4 || C.len[i] * 2 > out.length) return -1;
+    const L = C.len[i], o = i * C.stride;
+    for (let k = 0; k < L * 2; k++) out[k] = C.pts[o + k];
+    this._partial = C.partial[i] === 1;
+    return L;
+  }
+
+  _cachePut(key, path, len, partial) {
+    const C = this._pc || this._initCache(), i = key & (C.slots - 1);
+    if (len * 2 > C.stride) return;
+    C.key[i] = key; C.t[i] = this.now; C.len[i] = len; C.partial[i] = partial ? 1 : 0;
+    const o = i * C.stride;
+    for (let k = 0; k < len * 2; k++) C.pts[o + k] = path[k];
+  }
+
+  /** Fixed pool (no per-frame allocation): 512 direct-mapped slots of up to 96 waypoints. */
+  _initCache() {
+    const slots = 512, stride = 192;
+    this._pc = { slots, stride, key: new Uint32Array(slots), t: new Float32Array(slots).fill(-1e9), len: new Uint16Array(slots), partial: new Uint8Array(slots), pts: new Float32Array(slots * stride) };
+    return this._pc;
   }
 
   _push(i) {
@@ -758,7 +798,8 @@ export class NavigationSystem {
     let found = false, expansions = 0, bestNode = start, bestH = 1e9;
     const heapCap = this._heap.length - 9;
 
-    const budget = noCorr ? 140000 : 40000;
+    // (the corridor-free retry used to allow 140 000 expansions: 80+ ms spikes at 250 v 250)
+    const budget = noCorr ? 60000 : 40000;
     while (this._heapLen > 0 && expansions++ < budget && this._heapLen < heapCap) {
       const cur = this._pop();
       if (cur === goal) { found = true; break; }

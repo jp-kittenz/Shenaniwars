@@ -23,7 +23,7 @@ import { Signals } from './signals.js';
 import { Medical } from './medical.js';
 import { SpecialOps } from './special-ops.js';
 import { Checkpoints } from './checkpoints.js';
-import { MAX_SOLDIERS } from '../ai/roles.ts';
+import { SOLDIER_CAPACITY } from '../ai/roles.ts';
 
 /**
  * Field operations (Milestone 3, stages 2–4): what infantry does beyond shooting, all of it decided through the
@@ -115,7 +115,7 @@ export class FieldOps {
     this._buildVisualBases();
     this._initSquads();
     // Milestone 4: field duties (one slot per soldier, MM1 capacity) and their providers.
-    this.duty = new DutyBoard(Math.max(MAX_SOLDIERS, S));
+    this.duty = new DutyBoard(Math.max(SOLDIER_CAPACITY, S));
     /** Per duty kind: what doing it for dt seconds does (set by the providers). */
     this.dutyHandlers = new Array(DUTY_NAMES.length).fill(null);
 

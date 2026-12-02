@@ -227,6 +227,7 @@ const AV_ON = new Uint8Array(AV_MAX), AV_SX = new Float32Array(AV_MAX), AV_SZ = 
  * every feeler is short the driver backs out toward the clearer side.
  * Writes a.avoidYaw, a.clearAhead, a.boxedIn, a.escapeSide.
  */
+const AV_VIDS = new Int32Array(128);
 function avoid(a, v, want) {
   const g = a.game, nav = g.nav, def = v.def;
   const speed = Math.abs(v.speed);
@@ -241,8 +242,11 @@ function avoid(a, v, want) {
   // Candidates gathered once per call (not once per feeler): vehicles within reach, with their predicted offsets,
   // and friendly infantry on foot within the longest feeler. Same tests as before, a fraction of the iterations.
   let nv = 0, oncomingAny = 0;
-  for (let i = 0; i < vehicles.length && nv < AV_MAX; i++) {
-    const o = vehicles[i];
+  // (vehicles from the AI grid within reach: MM1, not the whole list per driver per frame)
+  const vg = g.ai && g.ai.grid, S0 = soldiers.length;
+  const nvc = vg ? vg.queryRadius(ox, oz, look + 25 + 15, AV_VIDS, S0, 0x7fffffff) : vehicles.length;
+  for (let j = 0; j < nvc && nv < AV_MAX; j++) {
+    const o = vg ? vehicles[AV_VIDS[j] - S0] : vehicles[j];
     if (o === v || o === into || (!o.alive && o.wreckTimer <= 0) || o.cargoOf) continue;
     // Where it will be when we get there (moving traffic is avoided ahead of it, not where it is now).
     const d0 = Math.hypot(o.pos.x - ox, o.pos.z - oz);

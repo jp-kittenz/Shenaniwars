@@ -11,7 +11,7 @@ import { CoverField, FoliageField } from './terrain-analysis.ts';
 import { FloorRoutes } from './floors.ts';
 import { ObservationBoard, ObsCat, UrbanField, ReconIntelPool, MAX_OBSERVATIONS_PER_SIDE, InvestigationSystem, Stim } from './intel.ts';
 import { FRONT_PENALTY } from './logistics.ts';
-import { ROLE_NAMES, SQUAD_CLASS_TAGS, MAX_SOLDIERS } from './roles.ts';
+import { ROLE_NAMES, SQUAD_CLASS_TAGS, SOLDIER_CAPACITY } from './roles.ts';
 import { MORALE_NAMES, moraleBand } from './emergent.ts';
 import { FrontlineGrid } from './frontline.ts';
 import { BattalionManager } from './battalion.ts';
@@ -75,6 +75,7 @@ const INV_IDS = new Int32Array(256), INV_IDS2 = new Int32Array(128);
 export class AIDirector {
   readonly st: AgentStateBuffers;
   readonly grid: SpatialGrid;
+  readonly teamGrids: SpatialGrid[];
   readonly cover: CoverField;
   readonly floors: FloorRoutes;
   /**
@@ -169,8 +170,10 @@ export class AIDirector {
     const S = (this.S = game.soldiers.length), V = (this.V = game.vehicles.list.length);
     const terrain = game.map.terrain;
     // Pre-allocated at MM1 capacity (500 soldiers): moving to 250 v 250 flips head counts, not buffer sizes.
-    this.st = new AgentStateBuffers(Math.max(S, MAX_SOLDIERS), opts.seed);
+    this.st = new AgentStateBuffers(Math.max(S, SOLDIER_CAPACITY), opts.seed);
     this.grid = new SpatialGrid(terrain.size, GRID_CELL, S + V);
+    // MM1: one grid per side (soldiers + its crewed vehicles), so a perception tick scans only the enemy.
+    this.teamGrids = [new SpatialGrid(terrain.size, GRID_CELL, S + V), new SpatialGrid(terrain.size, GRID_CELL, S + V)];
     // Upper floors: stair routes and posts on the upper level of buildings (read by the agents' movement).
     this.floors = new FloorRoutes(game, (game.map as any).buildings || []);
     (game as any).floors = this.floors;
@@ -181,11 +184,12 @@ export class AIDirector {
     this.radio = new TacticalRadioBus(64, S);
     this.squads = new SquadAndConvoyManager(game, this.st, this.radio, this.cover, this.foliage);
     this.engine = new PerceptionAndUtilityEngine(game, this.st, this.grid, this.cover, this.foliage, this.smoke, this.radio);
+    this.engine.enemyGrids = this.teamGrids;
     this.urban = new UrbanField((game.map as any).buildings || [], terrain.size);
     // Milestone 4: observation records at MM1 capacity (128 per side) and the epistemic recon reports.
     this.board = new ObservationBoard(MAX_OBSERVATIONS_PER_SIDE, 35);
-    this.investigation = new InvestigationSystem(terrain.size, Math.max(S, MAX_SOLDIERS));
-    this.physical = new PhysicalActionBuffers(Math.max(S, MAX_SOLDIERS));
+    this.investigation = new InvestigationSystem(terrain.size, Math.max(S, SOLDIER_CAPACITY));
+    this.physical = new PhysicalActionBuffers(Math.max(S, SOLDIER_CAPACITY));
     this.tactics = new WarTactics(game);
     this.recon = new ReconIntelPool(MAX_OBSERVATIONS_PER_SIDE);
     this.engine.urban = this.urban; this.engine.board = this.board; this.engine.recon = this.recon;
@@ -423,17 +427,22 @@ export class AIDirector {
   // ================================================================= frame
 
   private rebuildGrid(): void {
-    const g = this.game, grid = this.grid;
-    grid.begin();
+    const g = this.game, grid = this.grid, T0 = this.teamGrids[0], T1 = this.teamGrids[1];
+    grid.begin(); T0.begin(); T1.begin();
     for (let i = 0; i < this.S; i++) {
       const s = g.soldiers[i];
-      if (s.alive) grid.insert(i, s.pos.x, s.pos.z);
+      if (!s.alive) continue;
+      grid.insert(i, s.pos.x, s.pos.z);
+      if (s.team === 0) T0.insert(i, s.pos.x, s.pos.z); else if (s.team === 1) T1.insert(i, s.pos.x, s.pos.z);
     }
     for (let i = 0; i < this.V; i++) {
-      const v = g.vehicles.list[i];
-      if (v.alive) grid.insert(this.S + i, v.pos.x, v.pos.z);
+      const v = g.vehicles.list[i] as any;
+      // (wrecks still standing stay in the main grid: drivers steer round them)
+      if (!v.alive) { if (v.wreckTimer > 0) grid.insert(this.S + i, v.pos.x, v.pos.z); continue; }
+      grid.insert(this.S + i, v.pos.x, v.pos.z);
+      if (v.occupied) { if (v.team === 0) T0.insert(this.S + i, v.pos.x, v.pos.z); else if (v.team === 1) T1.insert(this.S + i, v.pos.x, v.pos.z); }
     }
-    grid.finish();
+    grid.finish(); T0.finish(); T1.finish();
   }
 
   /**
@@ -545,7 +554,16 @@ export class AIDirector {
   /** Killzones on each side's route planning (telemetry). */
   readonly dangerZones = [0, 0];
   private invAcc = 0;
-  private readonly stimAt = new Float32Array(MAX_SOLDIERS);
+  private readonly stimAt = new Float32Array(SOLDIER_CAPACITY);
+  /** Half-rate actuators for soldiers on foot: frame parity and the time each one has accumulated since its last update. */
+  private actFrame = 0;
+  private readonly actDt = new Float32Array(SOLDIER_CAPACITY);
+  /** Smoothed AI step time (ms) for the adaptive ray budget. */
+  private stepMsAvg = 0;
+  maxRaysPerFrame(): number {
+    const base = Math.min(48, Math.max(AI_TUNING.raysPerFrame, Math.round(AI_TUNING.raysPerFrame * this.game.soldiers.length / 240)));
+    return this.stepMsAvg > 1.75 ? Math.max(AI_TUNING.raysPerFrame, base >> 1) : base;
+  }
   private physAcc = 0;
 
   update(dt: number): void {
@@ -577,8 +595,9 @@ export class AIDirector {
         this.engine.tactical(o);
       }
     }
-    // Global line-of-sight budget for this rendered frame.
-    this.engine.processLos(AI_TUNING.raysPerFrame);
+    // Global line-of-sight budget for this rendered frame (maxRaysPerFrame): 20 rays per 200 soldiers, 20..48, halved
+    // while the AI step is running over its 1.75 ms budget (the queue is prioritised, so the cut drops the least urgent).
+    this.engine.processLos(this.maxRaysPerFrame());
 
     // Territory: the frontline grid every 1.5 s; the vehicles' danger layers (verified killzones) every 2 s.
     if ((this.frontTimer -= dt) <= 0) { this.frontTimer = 1.5; this.updateFrontline(time); }
@@ -599,20 +618,29 @@ export class AIDirector {
     this.siegeTimer -= dt;
     if (this.siegeTimer <= 0) { this.siegeTimer = 0.5; this.siegeTargets(time); }
 
-    // Actuators: intent → motion / aim / fire / vehicle controls.
+    // Actuators: intent → motion / aim / fire / vehicle controls. Vehicle crews (driving, flying, gun laying) run
+    // every frame; soldiers on foot alternate frames with the elapsed time (MM1: 30 Hz motion / aim / trigger is
+    // plenty for infantry, physics still integrates their motion every frame). The same for every soldier, wherever
+    // the camera is.
+    const parity = ++this.actFrame & 1;
     for (let o = 0; o < S; o++) {
       const a = this.agents[o];
       if (!a) continue;
       const s = g.soldiers[o];
-      if (!s.alive) continue;
+      if (!s.alive) { this.actDt[o] = 0; continue; }
       if (s.vehicle) {
         a.state = s.seat === 0 ? VMODE_NAMES[this.orchestrator.manifests[s.vehicle.id].mode] : 'crew';
-      } else a.state = ACTION_NAMES[this.st.action[o]];
-      a.update(dt);
+        a.update(dt + this.actDt[o]); this.actDt[o] = 0;
+        continue;
+      }
+      if (((o + parity) & 1) && !s.isPlayer) { this.actDt[o] += dt; continue; }
+      a.state = ACTION_NAMES[this.st.action[o]];
+      a.update(dt + this.actDt[o]); this.actDt[o] = 0;
     }
 
     const ms = performance.now() - t0;
     this.msAvg = this.msAvg * 0.95 + ms * 0.05;
+    this.stepMsAvg = this.msAvg;
     this.statT += dt;
     if (this.statT >= 1) {
       const es = this.engine.stats;

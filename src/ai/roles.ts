@@ -180,10 +180,15 @@ export function callsign(profile: number, role: number, leader = false): string 
   return PROFILE_PREFIX[profile] ?? 'Pvt.';
 }
 
-/** Soldier capacity the AI's typed arrays are allocated for (MM1: 250 v 250). */
+/** Active soldier capacity (MM1: 250 v 250 = 500, indices 0..499; also the Micro-MLP's slot count). */
 export const MAX_SOLDIERS = 500;
-/** Strategic reserves per side (Milestone 4): held at the HQ, committed at IMPORTANCE ≥ 80 %, never replaced. */
-export const STRATEGIC_RESERVE_PER_SIDE = 20;
+/** Strategic reserves per side (MM1: 50): held at the HQ, committed at IMPORTANCE ≥ 80 %, never replaced. */
+export const STRATEGIC_RESERVE_PER_SIDE = 50;
+/**
+ * Every soldier object the match creates: the 500 active plus the 100 reserves (indices 500..599). Per-soldier typed
+ * arrays are allocated at this size; the Micro-MLP keeps its 500-slot layout (reserves decide at neutral 1×).
+ */
+export const SOLDIER_CAPACITY = MAX_SOLDIERS + 2 * STRATEGIC_RESERVE_PER_SIDE;
 
 /** Soldier classes (mirrors types.ts SoldierClass, kept local so this module has no imports). */
 const C = { LEADER: 0, RIFLEMAN: 1, AT: 2, SUPPORT: 3, SPOTTER: 4, CREWMAN: 5, PILOT: 6 };

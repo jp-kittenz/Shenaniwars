@@ -13,7 +13,7 @@ import type { GameLike } from './types.ts';
 import { Deliberation, Domain } from './deliberation.ts';
 
 export const MAX_BATTALIONS = 16;
-export const ACTIVE_BATTALIONS_PER_SIDE = 4;
+export const ACTIVE_BATTALIONS_PER_SIDE = 8;
 export const MAX_BN_SQUADS = 5;
 export const MAX_SQUADS = 64;
 /** Affinity that, held for 12 s, makes a battalion; operational bubble; splinter distance. */

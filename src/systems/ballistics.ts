@@ -17,7 +17,8 @@
  */
 
 /** Pre-allocated headroom for the MM1 scale (250 v 250); M5 uses indices 0..199 (+ 200..239 reserves). */
-export const MM1_CAPACITY = 500;
+/** Per-soldier ammunition pools: every soldier object (500 active + 100 strategic reserves). */
+export const MM1_CAPACITY = 600;
 
 // ------------------------------------------------------------------ materials
 

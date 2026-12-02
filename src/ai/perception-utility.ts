@@ -9,7 +9,7 @@ import { SmokeField } from './smoke.ts';
 import { SpatialGrid } from './spatial-grid.ts';
 import { SquadBlackboard, SquadKind, squadGoal } from './squad-convoy.ts';
 import { CoverField, FoliageField, ThreatSet } from './terrain-analysis.ts';
-import { Cap, Role, can, repairCeiling, repairRate, MAX_SOLDIERS } from './roles.ts';
+import { Cap, Role, can, repairCeiling, repairRate, SOLDIER_CAPACITY } from './roles.ts';
 import { ObservationBoard, ObsCat, UrbanField, concealment, roleConcealment, ROLE_OPTICS, ReconIntelPool, Comp, RPosture, RFlag, reporterQuality, sightingUncertainty } from './intel.ts';
 import {
   ACTION_COMMIT, ACTION_COUNT, ACTION_NAMES, AI_TUNING, Action, Archetype, ARCHETYPE_OF, Logistics, Order, PF, Posture,
@@ -122,7 +122,7 @@ export interface InfantryVehicleHooks {
 
 // ---------------------------------------------------------------- scratch (module-level, reused)
 
-const CAND = new Int32Array(256);
+const CAND = new Int32Array(1024);
 /** Milestone 5: a module at ORANGE or worse (vehicle-damage.ts). */
 function modulesDamaged(v: any): boolean {
   const S = v.dmgState;
@@ -132,7 +132,7 @@ function modulesDamaged(v: any): boolean {
 }
 const IDS = new Int32Array(128);
 /** Milestone 5: per-soldier investigation point on the LKP cone (set by the tactical tick). */
-const INV_X = new Float32Array(MAX_SOLDIERS), INV_Z = new Float32Array(MAX_SOLDIERS), INV_ON = new Uint8Array(MAX_SOLDIERS);
+const INV_X = new Float32Array(SOLDIER_CAPACITY), INV_Z = new Float32Array(SOLDIER_CAPACITY), INV_ON = new Uint8Array(SOLDIER_CAPACITY);
 const SCORES = new Float32Array(ACTION_COUNT);
 /** Field duty scratch: [x, z, building (-1 ground), stance, may fire, sprint, arrive radius, look yaw]; Q1–Q5 answers. */
 const DUTY_POS = new Float32Array(9);
@@ -176,6 +176,8 @@ export class PerceptionAndUtilityEngine {
   private readonly game: GameLike;
   private readonly st: AgentStateBuffers;
   private readonly grid: SpatialGrid;
+  /** Per-side grids (soldiers + crewed vehicles of that side), set by the director (MM1). */
+  enemyGrids: SpatialGrid[] | null = null;
   private readonly cover: CoverField;
   private readonly foliage: FoliageField;
   private readonly smoke: SmokeField;
@@ -188,7 +190,7 @@ export class PerceptionAndUtilityEngine {
     this.S = game.soldiers.length;
     this.acuteAt = new Float32Array(game.soldiers.length).fill(-1e3);
     this.V = game.vehicles.list.length;
-    this.memory = new PerceptionMemory(Math.max(this.S, MAX_SOLDIERS), AI_TUNING.memorySlots);
+    this.memory = new PerceptionMemory(Math.max(this.S, SOLDIER_CAPACITY), AI_TUNING.memorySlots);
     this.nextNoise = new Float32Array(this.S);
   }
 
@@ -267,7 +269,9 @@ export class PerceptionAndUtilityEngine {
     }
 
     // 2) Candidates near the observer (+ aircraft at long range).
-    let n = this.grid.queryRadius(ex, ez, range, CAND);
+    // (the enemy side's grid when the director provides it: no friendlies to discard one by one)
+    const eg = this.enemyGrids && (s.team === 0 || s.team === 1) ? this.enemyGrids[1 - s.team] : this.grid;
+    let n = eg.queryRadius(ex, ez, range, CAND);
     if (airRange > range) {
       const list = g.vehicles.list;
       for (let i = 0; i < list.length && n < CAND.length; i++) {

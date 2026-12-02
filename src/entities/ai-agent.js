@@ -25,6 +25,9 @@ const STANCE_SPREAD = [1, 0.8, 0.62];
  */
 const FT = new Float32Array(2);
 
+/** Own-side vehicle ids near one soldier (_watchTraffic), no allocation. */
+const _traffic = new Int32Array(128);
+
 export class AIAgent {
   /**
    * @param {import('../systems/game.js').Game} game
@@ -162,7 +165,13 @@ export class AIAgent {
     const s = this.s, g = this.game;
     if (g.time < this.trafficAt) return;
     this.trafficAt = g.time + 0.4 + (s.id % 5) * 0.03;
-    for (const v of g.vehicles.list) {
+    // Own side's vehicles within 45 m, from the AI's per-side grid (MM1: not the whole vehicle list per soldier).
+    const ai = g.ai, TG = ai && ai.teamGrids, S = g.soldiers.length;
+    let n = 0;
+    if (TG && (s.team === 0 || s.team === 1)) n = TG[s.team].queryRadius(s.pos.x, s.pos.z, 45, _traffic, S, 0x7fffffff);
+    else { const L = g.vehicles.list; for (let i = 0; i < L.length && n < _traffic.length; i++) _traffic[n++] = S + i; }
+    for (let j = 0; j < n; j++) {
+      const v = g.vehicles.list[_traffic[j] - S];
       if (!v.alive || v.def.kind !== 'ground' || v.def.static || v.team !== s.team || Math.abs(v.speed) < 2.5) continue;
       const dx = s.pos.x - v.pos.x, dz = s.pos.z - v.pos.z;
       // Cheap reject before the heading: out of reach of the swept box in any direction.

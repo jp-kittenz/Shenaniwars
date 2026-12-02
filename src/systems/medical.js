@@ -1,6 +1,6 @@
 import { Deliberation, Domain } from '../ai/deliberation.ts';
 import { treatmentCap, TIER1_CAP, TIER2_CAP, CPR_WINDOW, CPR_WORK, cprAnswers, playDeadAnswers, medevacAnswers } from '../ai/emergent.ts';
-import { Cap, can, Profile, MAX_SOLDIERS } from '../ai/roles.ts';
+import { Cap, can, Profile, SOLDIER_CAPACITY } from '../ai/roles.ts';
 import { BondTier } from '../ai/social.ts';
 import { Duty } from './field-duty.js';
 
@@ -25,7 +25,7 @@ const MSTATE_NAMES = ['standing by', 'outbound to casualties', 'loading litters'
 export class Medical {
   constructor(fo) {
     this.fo = fo;
-    const g = fo.game, cap = Math.max(MAX_SOLDIERS, g.soldiers.length);
+    const g = fo.game, cap = Math.max(SOLDIER_CAPACITY, g.soldiers.length);
     this.arrestT = new Float32Array(cap).fill(-1);
     this.cprWork = new Float32Array(cap);
     this.cprBy = new Int16Array(cap).fill(-1);

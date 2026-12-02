@@ -52,7 +52,7 @@ export const CONFIG = {
   ],
   match: {
     /** Soldiers per side, the human included. `?bots=N` overrides it for testing. */
-    soldiersPerTeam: 100,
+    soldiersPerTeam: 250,
     tickets: 900,
     captureRadius: 16,
     captureTime: 9,       // seconds for one uncontested soldier to flip a neutral flag

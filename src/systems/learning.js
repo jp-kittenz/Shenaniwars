@@ -1,6 +1,6 @@
 import { CONFIG } from '../core/config.js';
 import {
-  MicroMLP, MA, inp, actionMult, scaleUtility, roleRow, combatRow, SECTORS, SECTOR_N, N_OUT, OpResult, CmdCat, cmdCatMult, eta, ROLE_AXES, N_IN_M5,
+  MicroMLP, MAX_SLOTS, MA, inp, actionMult, scaleUtility, roleRow, combatRow, SECTORS, SECTOR_N, N_OUT, OpResult, CmdCat, cmdCatMult, eta, ROLE_AXES, N_IN_M5,
 } from '../ai/micro-mlp.ts';
 import { Action, Archetype, ARCHETYPE_OF } from '../ai/types.ts';
 import { Duty } from './field-duty.js';
@@ -54,7 +54,7 @@ export class LearningSystem {
     this.pendingOps = [[], []];
     this.stats = { eligible: 0, modulated: 0, rewardsByKind: {}, peerShares: 0, gadgets: 0, gadgetResolved: [0, 0, 0, 0], roleSwitches: 0, deathWrites: 0, vetWrites: 0, ops: 0, opsResolved: 0, pathMem: 0, maxActionMult: 1, minActionMult: 1 };
     for (const s of game.soldiers) this._initSoldier(s);
-    this.slotsOf = [0, 1].map((f) => Int32Array.from(game.soldiers.filter((s) => s.team === f).map((s) => s.id)));
+    this.slotsOf = [0, 1].map((f) => Int32Array.from(game.soldiers.filter((s) => s.team === f && s.id < MAX_SLOTS).map((s) => s.id)));
     const bus = game.bus;
     bus.on('spawn', (s) => this.onSpawn(s));
     bus.on('kill', (attacker, victim) => this.onKill(attacker, victim));
@@ -84,7 +84,8 @@ export class LearningSystem {
 
   /** Contract eligibility: alive, on foot on the ground, not surrendering / prisoner, grace elapsed. */
   isEligibleLearningInfantry(s) {
-    return s.alive && !s.isPlayer && !s.vehicle && s.grounded !== false && !s.parachute && !s.pow && !s.downed && s.learningGraceTimer <= 0;
+    // (the network's 500 slots are the 500 active soldiers; reserves, indices 500..599, decide at neutral 1×)
+    return s.id < MAX_SLOTS && s.alive && !s.isPlayer && !s.vehicle && s.grounded !== false && !s.parachute && !s.pow && !s.downed && s.learningGraceTimer <= 0;
   }
 
   // ------------------------------------------------------------------ lifecycle
@@ -94,7 +95,7 @@ export class LearningSystem {
     s.tAlive = 0; s.tRoleTenure = 0; s.timeSinceLastCheckpoint = 0; s.hasCompletedSpecialistAction = false; s.roleBlendRemaining = 0;
     s.learningGraceTimer = 0; s._mlpProfile = s.profile | 0; s._mlpShots = this._shots(s);
     // Respawn inheritance: the faction's living doctrine for his role.
-    if (this.enabled && !s.isPlayer) this.mlp.inherit(s.id, s.team, roleRow(s.profile | 0));
+    if (this.enabled && !s.isPlayer && s.id < MAX_SLOTS) this.mlp.inherit(s.id, s.team, roleRow(s.profile | 0));
   }
 
   _shots(s) { let n = 0; for (const w of s.weapons) n += w.shot | 0; return n; }
@@ -112,7 +113,7 @@ export class LearningSystem {
       s._mlpPrevChute = !!s.parachute; s._mlpPrevVeh = !!s.vehicle; s._mlpPrevPow = !!s.pow;
       s.learningGraceTimer = Math.max(0, s.learningGraceTimer - dt);
       s.tAlive += dt; s.tRoleTenure += dt; s.timeSinceLastCheckpoint += dt;
-      if (!this.enabled) continue;
+      if (!this.enabled || s.id >= MAX_SLOTS) continue;
       // Mid-life role switch: outgoing role's write-back, then a 5 s target-tracking blend toward the new doctrine.
       const prof = s.profile | 0;
       if (prof !== s._mlpProfile) {
@@ -237,7 +238,7 @@ export class LearningSystem {
 
   /** Synchronous reward on soldier s (only while he is eligible), with 25 m peer sharing for big lessons. */
   reward(s, kind, outcome, efficiency, exposure, tactical, objective, wasEligible = s._mlpElig) {
-    if (!this.enabled || !s || s.isPlayer || !wasEligible) return 0;
+    if (!this.enabled || !s || s.isPlayer || !wasEligible || s.id >= MAX_SLOTS) return 0;
     const M = this.mlp, id = M.nextEventId();
     const R = M.reward(s.id, s._mlpMA, outcome, efficiency, exposure, tactical, objective, s._mlpFront, s.roleBlendRemaining > 0, id, this.skipUpdates);
     if (R !== 0) this.stats.rewardsByKind[kind] = (this.stats.rewardsByKind[kind] || 0) + 1;
@@ -266,7 +267,7 @@ export class LearningSystem {
       const f = victim.team, c = this.sector(victim.pos.x, victim.pos.z);
       M.impulse(f, 0, c, 1.0);
       if (attacker && attacker.team !== f) M.impulse(1 - f, 1, c, 0.6);
-      if (!victim.isPlayer && this.enabled) {
+      if (!victim.isPlayer && this.enabled && victim.id < MAX_SLOTS) {
         this.reward(victim, 'death', -1.0, 0, -0.3 * (1 - victim._mlpCover), 0, 0);
         // Death write-back into the faction's doctrine for his role.
         const a = MicroMLP.alpha(victim.tAlive, victim.hasCompletedSpecialistAction);
@@ -354,7 +355,7 @@ export class LearningSystem {
 
   /** Snapshot the placer's traces onto a gadget entity (mine, mortar volley, checkpoint). */
   registerGadget(ent, s, kind) {
-    if (!this.enabled || !s || s.isPlayer) return;
+    if (!this.enabled || !s || s.isPlayer || s.id >= MAX_SLOTS) return;
     this.mlp.snapshotGadget(s.id, s.lifeGeneration, G3);
     ent.gadgetSlot = G3[0]; ent.savedLifeGen = G3[1]; ent.savedEventEpoch = G3[2]; ent.savedFaction = s.team; ent.savedRoleProfile = s.profile | 0;
     ent.gadgetResolved = false; ent.gadgetOwner = s.id; ent.gadgetKind = kind; ent.gadgetT = this.game.time;
@@ -568,7 +569,7 @@ export class LearningSystem {
   }
 
   /** ?debug readout for a soldier. */
-  telemetry(id) { return this.enabled ? this.mlp.telemetry(id) : '[NN: off]'; }
+  telemetry(id) { return !this.enabled ? '[NN: off]' : id >= MAX_SLOTS ? '[NN: reserve, neutral 1×]' : this.mlp.telemetry(id); }
 
   /** FNV-1a hash of the whole learning buffer (determinism checks). */
   hash() {

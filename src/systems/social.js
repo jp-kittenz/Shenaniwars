@@ -5,7 +5,7 @@ import {
 import { ROLE_OPTICS } from '../ai/intel.ts';
 import { hash01, Action, PF, RadioType } from '../ai/types.ts';
 import { Deliberation, Domain } from '../ai/deliberation.ts';
-import { MAX_SOLDIERS } from '../ai/roles.ts';
+import { SOLDIER_CAPACITY } from '../ai/roles.ts';
 import { Duty } from './field-duty.js';
 
 /** Pre-allocated capacities (MM1). */
@@ -31,7 +31,7 @@ const NEM_NAMES = ['fire mission on its last known position', 'white smoke acros
 export class Social {
   constructor(fo) {
     this.fo = fo;
-    const g = fo.game, cap = Math.max(MAX_SOLDIERS, g.soldiers.length), n = cap * BOND_SLOTS;
+    const g = fo.game, cap = Math.max(SOLDIER_CAPACITY, g.soldiers.length), n = cap * BOND_SLOTS;
     this.cap = cap;
     this.mate = new Int16Array(n).fill(-1);
     this.aff = new Int8Array(n); this.trust = new Uint8Array(n); this.grat = new Uint8Array(n); this.expo = new Uint8Array(n);
