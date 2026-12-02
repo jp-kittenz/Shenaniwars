@@ -399,10 +399,14 @@ export class IndirectFire {
   private readonly lastTrack = new Float32Array(256).fill(-1e9);
   constructor(game: any) { this.game = game; }
 
+  /** Last artillery launch per side (special operations weigh batteries that are firing). */
+  readonly lastLaunchAt = new Float32Array([-1e9, -1e9]);
+
   /** combat.js: an artillery round left vehicle `v`. */
   onLaunch(v: any): void {
     const g = this.game, time = g.time;
     this.stats.launches++;
+    if (v && (v.team === 0 || v.team === 1)) { this.lastLaunchAt[v.team] = time; v._lastFireT = time; }
     if (!v || v.id >= 256 || time - this.lastTrack[v.id] < 20) return;
     const list = g.vehicles.list;
     for (let i = 0; i < list.length; i++) {

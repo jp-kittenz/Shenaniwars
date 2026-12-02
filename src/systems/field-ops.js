@@ -992,7 +992,7 @@ export class FieldOps {
         // Detonation.
         const y = g.map.terrain.height(this.mx[i], this.mz[i]);
         g.combat.blast(this.mx[i], y + 0.3, this.mz[i], at ? 5 : 3.5, at ? 160 : 120, null, at ? 'AT MINE' : 'AP MINE', true);
-        if (ids[k] >= S) { e.damage(e.def.health * (e.def.armor === 'heavy' ? 0.45 : 0.75), null); if (g.radioLog) g.radioLog.mineHit(e, this.mx[i], this.mz[i]); }
+        if (ids[k] >= S) { if (g.vdmg) g.vdmg.mine(e, at); else e.damage(e.def.health * 0.75, null, 'mine'); if (g.radioLog) g.radioLog.mineHit(e, this.mx[i], this.mz[i]); }
         if (g.nav.stampMine) g.nav.stampMine(team, this.mx[i], this.mz[i], at ? 4 : 2, -1);
         this.mteam[i] = -1;
         this.stats.mineHits++;

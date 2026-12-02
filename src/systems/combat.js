@@ -593,7 +593,9 @@ export class CombatSystem {
   /** What an explosion hit: 'huge' | 'water' | 'vehicle' | 'building' | 'hard' | 'vegetation' | 'dirt'. */
   _blastKind(x, y, z, radius) {
     const g = this.game, T = g.map.terrain, gy = T.height(x, z);
-    if ((this._lastDef && this._lastDef.vls) || radius >= 25) return 'huge';
+    if ((this._lastDef && this._lastDef.vls) || radius >= 25) return this._facts && this._facts.midair ? 'air' : 'huge';
+    // Milestone 5: a burst well clear of ground, water and buildings (Q5 MIDAIR) is an airburst, not a wall hit.
+    if (this._facts && this._facts.midair) return 'air';
     if (gy < CONFIG.world.waterLevel - 0.3 && y < CONFIG.world.waterLevel + 1.5) return 'water';
     if (this._lastDirect) return 'vehicle';
     if (y - gy > 1.2 || g.nav.blocked(x, z)) return 'building';
@@ -666,7 +668,6 @@ export class CombatSystem {
     // Heavy rockets: extra structural damage (collapses bunkers and buildings faster) and a crater.
     if (def.structureMul && g.structures) g.structures.blast(x, y, z, radius * 0.7, def.damage * (def.structureMul - 1));
     if (def.crater && y - g.map.terrain.height(x, z) < 2.5 && !(F && F.midair)) this._crater(x, z, def.crater, 0.9);
-    if (F && F.midair && EX.wilsonRing) EX.wilsonRing(x, y, z, radius);
     // Milestone 5: blasts carve voxels out of nearby buildings, fell or scorch trees, knock out checkpoint assets.
     const VX = g.voxels;
     if (VX && !(F && F.midair)) {
@@ -772,7 +773,9 @@ export class CombatSystem {
   /** @param {import('../entities/vehicle.js').Vehicle} v */
   _onVehicleDestroyed(v, attacker) {
     const g = this.game;
-    if (g.explosions) g.explosions.blast(v.pos.x, v.pos.y, v.pos.z, 9, 'vehicle', null); else g.particles.explosionCtx(v.pos.x, v.pos.y, v.pos.z, 9, 'vehicle');
+    // Knocked out (the whole crew dead) or burnt out: no fireball, the hulk smokes; anything else goes up.
+    if (v.knockedOut) { g.particles.smoke(v.pos.x, v.pos.y + 1, v.pos.z, 2.2); }
+    else if (g.explosions) g.explosions.blast(v.pos.x, v.pos.y, v.pos.z, 9, 'vehicle', null); else g.particles.explosionCtx(v.pos.x, v.pos.y, v.pos.z, 9, 'vehicle');
     // The wreck burns.
     if (g.fires && !v.isAircraft) g.fires.ignite(v.pos.x, v.pos.y, v.pos.z, Math.min(2.4, v.def.half[0] + 0.4), 45 + Math.random() * 30);
     g.bus.emit('sound', 'explosion', v.pos.x, v.pos.y, v.pos.z);

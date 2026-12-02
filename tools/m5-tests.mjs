@@ -63,13 +63,16 @@ const fakeGame = () => {
   };
   return g;
 };
+let D_REF = null;
 const fakeVehicle = (type, crew = true) => {
   const def = VEHICLE_DEFS[type];
   const v = {
     def, id: 1, alive: true, team: 1, health: def.health, pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, yaw: 0, isAircraft: def.kind !== 'ground',
     occupied: crew, lastAttacker: null, weapons: def.mounts.map((m) => ({ def: { type: 'projectile', mag: 1, reserve: 30 }, ammo: 1, reserve: 30, jammed: false })),
     seats: def.seats.map((sd) => (crew && !sd.exterior ? { alive: true, health: 100, team: 1 } : null)),
-    damage(a) { this.health -= a; if (this.health <= 0) this.alive = false; },
+    damage(a, att, kind) { if (a >= this.def.health * 1.5) this.destroy(); else D_REF.generic(this, a, att, kind || 'blast'); },
+    noteHit() {}, destroy() { this.alive = false; },
+    get occupied() { return this.seats.some((x) => x && x.alive); },
   };
   return v;
 };
@@ -83,6 +86,7 @@ const fakeVehicle = (type, crew = true) => {
   check('Ka-52 coaxial rotors: no tail rotor module', !moduleTable(VEHICLE_DEFS.attackheli).type.includes(Mod.TAIL_ROTOR) && moduleTable(VEHICLE_DEFS.transportheli).type.includes(Mod.TAIL_ROTOR));
 
   const g = fakeGame(), D = new VehicleDamageSystem(g);
+  D_REF = D;
   const apfsds = VEHICLE_DEFS.mbt.mounts[0] ? { id: 'cannon125hv', damage: 1150 } : null;
   // T-90 side shot at 400 m by a 125 mm APFSDS: penetrates, kills or wounds crew through core + spall.
   let crewDown = 0, pens = 0;
@@ -142,6 +146,23 @@ const fakeVehicle = (type, crew = true) => {
     const v = fakeVehicle('ifv'), S = D.state(v);
     D.damageModule(v, S, S.table.type.indexOf(Mod.FUEL_TANK), 1e4, null);
     check('FUEL_TANK red: internal fire with 2 extinguisher charges', S.fireUntil > 0 && S.fireCharges === 2);
+  }
+  // No hit points: what is left is modules and crew.
+  {
+    const v = fakeVehicle('mbt');
+    for (let k = 0; k < 200; k++) D.hit(v, { id: 'ak47', damage: 34 }, 0, null, v.def.half[0], 0, 0, -1, 0, 0, 1, 0, 0, 50, 0, null);
+    check('no hit points: 200 rifle rounds into a T-90 side leave it alive', v.alive);
+    const u = fakeVehicle('uaz');
+    for (let k = 0; k < 6 && u.alive; k++) D.generic(u, u.def.health * 0.4, null, 'blast');
+    check('generic blast damage wrecks a soft UAZ through its modules and crew', !u.alive || D.condition(u) < 0.5, `cond ${D.condition(u).toFixed(2)}`);
+    const t = fakeVehicle('apc');
+    for (const sx of t.seats) if (sx) { sx.health = 1; }
+    D.hit(t, { id: 'cannon125', damage: 950 }, 950, null, t.def.half[0], 0.2, 0, -1, 0, 0, 1, 0, 0, 100, 0, null);
+    const any = t.seats.some((x) => x && x.alive);
+    check('crew knock-out: when every crewman inside is dead the vehicle is out', any || !t.alive);
+    const f = fakeVehicle('ifv'), FS = D.state(f);
+    D.damageModule(f, FS, FS.table.type.indexOf(Mod.FUEL_TANK), 1e4, null);
+    check('a fire caps the condition at 20 %', D.condition(f) <= 0.2);
   }
   // Helicopter tail rotor → flight critical.
   {

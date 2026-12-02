@@ -102,7 +102,6 @@ export class Vehicle {
     this._air = def.kind !== 'ground';
     this._yq = new Float64Array([NaN, 0, 0, 0]); this._yaw = 0;
     this.team = spawn.team;
-    this.health = def.health;
     this.alive = true;
     this.wreckTimer = 0;
     this.respawnTimer = 0;
@@ -586,30 +585,43 @@ export class Vehicle {
 
   // --- Damage -----------------------------------------------------------------
 
-  /** @param {number} amount @param {any} [attacker] */
-  damage(amount, attacker) {
-    if (!this.alive || amount <= 0) return;
-    this.health -= amount;
+  /**
+   * Milestone 5 (no hit points): what a vehicle can still do is its modules and its crew (vehicle-damage.ts). `health`
+   * is only a read-only summary of their condition (def.health × 0..1) for the HUD and the AI's judgements.
+   */
+  get health() { return this.alive ? this.def.health * (this.ctx.vdmg ? this.ctx.vdmg.condition(this) : 1) : 0; }
+  set health(_v) { /* derived from modules; nothing to store */ }
+
+  /** Records a hit (combat clock, last attacker) without damaging anything by itself. */
+  noteHit(attacker) {
     this._combatT = 20;
-    if (attacker) this._hitT = this.ctx.time || 0;
-    if (attacker) this.lastAttacker = attacker;
-    if (this.health <= 0) this.destroy();
+    if (attacker) { this._hitT = this.ctx.time || 0; this.lastAttacker = attacker; }
   }
 
-  /** @param {number} amount hit points restored */
+  /**
+   * Damage that is not a resolved penetration (blast, fragments, a crash, a fire, a proximity warhead): spread over
+   * the modules and, for soft-skinned vehicles, the crew (vehicle-damage.ts `generic`). Only an overwhelming amount
+   * (≥ 1.5× the vehicle's rating: drowned, off the map, demolition) wrecks it outright.
+   * @param {number} amount @param {any} [attacker] @param {string} [kind] 'blast' | 'crash' | 'fire' | 'mine'
+   */
+  damage(amount, attacker, kind = 'blast') {
+    if (!this.alive || amount <= 0) return;
+    this.noteHit(attacker);
+    if (amount >= this.def.health * 1.5) { this.destroy(); return; }
+    const V = this.ctx.vdmg;
+    if (V) V.generic(this, amount, attacker, kind);
+  }
+
+  /** @param {number} amount repair work (in the vehicle's rating units): mends modules, worst first */
   repair(amount) {
     if (!this.alive) return false;
-    // Milestone 5: damaged modules are mended (worst first) alongside the hull.
-    const V = this.ctx.vdmg, mods = V && this.dmgState ? V.repairModules(this, amount) : false;
-    if (this.health >= this.def.health) return mods;
-    this.health = Math.min(this.def.health, this.health + amount);
-    return true;
+    const V = this.ctx.vdmg;
+    return V ? V.repairModules(this, amount) : false;
   }
 
   destroy() {
     if (!this.alive) return;
     this.alive = false;
-    this.health = 0;
     this.wreckTimer = 14;
     this.visual.material.color.setScalar(0.22);
     this.ctx.bus.emit('vehicle:destroyed', this, this.lastAttacker);
@@ -625,8 +637,8 @@ export class Vehicle {
       this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
       this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     }
-    this.health = this.def.health;
     this.alive = true;
+    this.knockedOut = false;
     this.team = s.team;
     this.rotorSpeed = 0;
     this.hatchOpen.fill(0); this._combatT = 0; this._doorT = 0; this.seatView = false; this.doorManual = null; this.hatchPref = null; this.hatchHold = -1;
@@ -904,14 +916,17 @@ export class Vehicle {
         // Collision: counted for the driving statistics (unless a blast just threw it: a hit in the last 0.3 s).
         const now = this.ctx.time || 0;
         if (now - (this._hitT || -1e9) > 0.3) { this.crashes = (this.crashes || 0) + 1; this.crashT = now; }
-        this.damage((dv - threshold) * this.def.crashDamage);
+        // An aircraft hitting the ground hard, or a vehicle in a violent smash, is wrecked; lesser knocks damage the
+        // running gear / airframe modules.
+        if (dv > (this.def.kind === 'heli' ? 14 : this.def.kind === 'jet' ? 22 : 18)) this.destroy();
+        else this.damage((dv - threshold) * this.def.crashDamage, null, 'crash');
       }
       const half = this.terrain.half;
       const lost = this.isAircraft
         ? Math.max(Math.abs(t.x), Math.abs(t.z)) > half + CONFIG.match.airLimit
         : !this.terrain.inBounds(t.x, t.z, 3);
       // Drowned in deep water, or flown / driven off the edge of the world.
-      if ((t.y < -3 && !this.def.amphibious) || lost) this.damage(1e6);
+      if ((t.y < -3 && !this.def.amphibious) || lost) this.destroy();
     }
     this._lastVel.set(lv.x, lv.y, lv.z);
   }
@@ -1101,14 +1116,15 @@ export class Vehicle {
 
   serialize() {
     const p = this.curPos, q = this.curQuat;
-    return { id: this.id, p: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w], hp: this.health, alive: this.alive, team: this.team, rt: this.respawnTimer };
+    return { id: this.id, p: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w], mods: this.dmgState ? Array.from(this.dmgState.integ) : null, alive: this.alive, team: this.team, rt: this.respawnTimer };
   }
 
   deserialize(d) {
     this.reset();
     this.body.setTranslation({ x: d.p[0], y: d.p[1], z: d.p[2] }, true);
     this.body.setRotation({ x: d.q[0], y: d.q[1], z: d.q[2], w: d.q[3] }, true);
-    this.health = d.hp; this.team = d.team; this.respawnTimer = d.rt || 0;
+    this.team = d.team; this.respawnTimer = d.rt || 0;
+    if (d.mods && this.ctx.vdmg) { const S = this.ctx.vdmg.state(this); S.integ.set(d.mods); this.ctx.vdmg.refresh(this); }
     if (!d.alive) { this.alive = false; this.wreckTimer = 3; this.visual.material.color.setScalar(0.22); }
     this.teleported();
   }

@@ -197,6 +197,8 @@ export class VehicleDamageState {
   towedBy = -1; towing = -1;
   smokeAt = -1e9;
   hits = 0; pens = 0; ricochets = 0;
+  /** Cached overall condition (see VehicleDamageSystem.condition); it had a crew when last hit. */
+  cond = 1; condDirty = true; hadCrew = false;
   constructor(def: any) {
     this.table = moduleTable(def);
     this.integ = new Float32Array(this.table.n).fill(1);
@@ -210,6 +212,7 @@ export class VehicleDamageState {
     this.era.fill(0); this.era[0] = p.era[0]; this.era[1] = p.era[1]; this.era[4] = p.era[2]; this.era[5] = p.era[3];
     this.cookAt = 0; this.cookTnt = 0; this.fireUntil = 0; this.fireCharges = 2; this.fireNext = 0; this.flood = 0;
     this.towedBy = -1; this.towing = -1; this.smokeAt = -1e9; this.cage = 0;
+    this.cond = 1; this.condDirty = false; this.hadCrew = false;
   }
   /** Lowest integrity of modules of type `m` (1 if it has none). */
   worst(m: number): number {
@@ -272,6 +275,7 @@ function boxExit(px: number, py: number, pz: number, dx: number, dy: number, dz:
 export const EXIT = { ok: false, x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, frac: 0, p: 0 };
 
 const _seat = { x: 0, y: 0, z: 0 } as any;
+const PICK: number[] = new Array(16).fill(0);
 
 // ------------------------------------------------------------------ the system
 
@@ -283,7 +287,7 @@ export class VehicleDamageSystem {
   game: any;
   readonly stats = {
     hits: 0, pens: 0, overpens: 0, nonPens: 0, ricochets: 0, eraUsed: 0, cageSaves: 0, spallRays: 0, crewHits: 0, crewKills: 0,
-    moduleRed: 0, mKills: 0, cookoffs: 0, cookoffInert: 0, fires: 0, fireOut: 0, exits: 0, cargoHits: 0, smoke: 0, floods: 0,
+    moduleRed: 0, mKills: 0, knockedOut: 0, wrecked: 0, burntOut: 0, cookoffs: 0, cookoffInert: 0, fires: 0, fireOut: 0, exits: 0, cargoHits: 0, smoke: 0, floods: 0,
     tows: 0, towDone: 0, maydays: 0, fuzeDud: 0, bursts: 0, modRepairs: 0,
   };
   readonly byModuleRed = new Uint16Array(12);
@@ -342,13 +346,16 @@ export class VehicleDamageSystem {
     this.exterior(v, S, lx, ly, lz, a, base, R.outcome);
     if (R.outcome === Outcome.RICOCHET) {
       this.stats.ricochets++; S.ricochets++;
-      v.damage(base * 0.02, attacker);
+      v.noteHit(attacker);
       return R.outcome;
     }
     if (R.outcome === Outcome.NON_PEN) {
       this.stats.nonPens++;
-      // Shock only; a heavy kinetic round still rattles the crew and the hull.
-      v.damage(base * (a.kind === AmmoKind.APFSDS ? 0.1 : a.kind === AmmoKind.HE ? 0.15 : 0.05), attacker);
+      // Nothing inside is hurt (the exterior modules above took what they took); a heavy hit still shakes the crew.
+      v.noteHit(attacker);
+      if (a.kind === AmmoKind.APFSDS || a.kind === AmmoKind.HEAT || a.kind === AmmoKind.HE) v._bigHit = true;
+      if (a.kind === AmmoKind.APFSDS || a.kind === AmmoKind.HE) for (let k = 0; k < v.seats.length; k++) { const s0 = v.seats[k]; if (s0 && s0.alive && this.game.ai) this.game.ai.onSuppress(s0.id, 0.4, hx - dx, hz - dz); }
+      this.refresh(v);
       return R.outcome;
     }
     // Through the armour.
@@ -356,8 +363,9 @@ export class VehicleDamageSystem {
     if (R.outcome === Outcome.OVERPEN) this.stats.overpens++;
     if (R.burst) this.stats.bursts++;
     else if ((a.kind === AmmoKind.APHE || a.kind === AmmoKind.HE) && a.minFuze > 0) this.stats.fuzeDud++;
-    v.damage(base * R.coreMul, attacker);
-    if (!v.alive) return R.outcome;
+    v.noteHit(attacker);
+    v._bigHit = true;
+    S.hadCrew = v.occupied;
     // Core path: kinetic rounds travel the whole interior unless spent; HEAT jets reach coreLen.
     const inside = boxExit(lx, ly, lz, ldx, ldy, ldz, h);
     const kin = isKinetic(a.kind);
@@ -398,6 +406,7 @@ export class VehicleDamageSystem {
       }
     }
     this.refresh(v);
+    this.checkKill(v, attacker);
     return R.outcome;
   }
 
@@ -459,8 +468,121 @@ export class VehicleDamageSystem {
     const C = this.game.combat;
     if (!C || dmg <= 0) return;
     this.stats.crewHits++;
+    const S = this.state(v);
+    if (v.occupied) S.hadCrew = true;
     C.damageSoldier(s, dmg, attacker && attacker.team !== s.team ? attacker : null, 0, 1, 0, false, `${v.def.label} spall`);
-    if (!s.alive) this.stats.crewKills++;
+    if (!s.alive) {
+      this.stats.crewKills++;
+      // Every crewman inside is dead: the vehicle is knocked out (a kill, as in War Thunder).
+      if (S.hadCrew && !v.occupied && v.alive) { this.stats.knockedOut++; v.knockedOut = true; if (attacker) v.lastAttacker = attacker; v.destroy(); }
+    }
+  }
+
+  // ---------------------------------------------------------------- condition, generic damage, kills
+
+  /** Module weights in the vehicle's overall condition. */
+  private static readonly W = new Float32Array([3, 1.5, 1.5, 1, 1.5, 2, 1.5, 0.5, 3, 2, 3, 2]);
+
+  /**
+   * Overall condition 0..1 from module integrity (weighted), capped by a fire (0.2), a cook-off (0.03) or flooding.
+   * Cached; recomputed when a module changes. This is what `Vehicle.health` reports — there are no hit points.
+   */
+  condition(v: any): number {
+    const S = v.dmgState as VehicleDamageState | undefined;
+    if (!S) return 1;
+    if (S.condDirty) {
+      const T = S.table, W = VehicleDamageSystem.W;
+      let sw = 0, si = 0;
+      for (let i = 0; i < T.n; i++) { const w = W[T.type[i]]; sw += w; si += w * S.integ[i]; }
+      S.cond = sw > 0 ? si / sw : 1;
+      S.condDirty = false;
+    }
+    let c = S.cond;
+    const time = this.game.time;
+    if (S.cookAt > 0) c = Math.min(c, 0.03);
+    else if (S.fireUntil > time) c = Math.min(c, 0.2);
+    if (S.flood > 0.3) c = Math.min(c, 1 - S.flood);
+    return c;
+  }
+
+  /**
+   * Generic damage (blast fragments, a crash, a fire, a proximity warhead, mines): `amount` is in the vehicle's
+   * rating units (fraction f = amount / def.health of a full write-off). Armour keeps most of it to the outside
+   * (running gear, sights, rotors); soft skins let it into every module and to the crew.
+   */
+  generic(v: any, amount: number, attacker: any, kind: string): void {
+    if (!v.alive || amount <= 0) return;
+    const S = this.state(v), T = S.table, prof = armourOf(v.def.type);
+    const air = prof.layout === 'heli' || prof.layout === 'jet';
+    const soft = v.def.armor === 'soft' || air;
+    const f = amount / v.def.health;
+    let tot = 0;
+    for (let i = 0; i < T.n; i++) tot += MOD_HP[T.type[i]];
+    const share = kind === 'crash' ? 0.9 : kind === 'fire' ? 1 : v.def.armor === 'heavy' ? 0.35 : v.def.armor === 'light' ? 0.7 : 1;
+    let pts = f * tot * share;
+    const picks = Math.max(1, Math.min(6, 1 + Math.round(f * 8)));
+    for (let k = 0; k < picks && pts > 0; k++) {
+      const i = this.pickModule(T, kind, soft, air);
+      if (i < 0) break;
+      const d = pts / (picks - k);
+      this.damageModule(v, S, i, d, attacker);
+      pts -= d;
+      if (!v.alive) return;
+    }
+    // Fragments through a thin skin / an open cab reach the crew.
+    if ((soft || v.def.openSeats) && kind !== 'crash' && kind !== 'fire') {
+      for (let k = 0; k < v.seats.length; k++) { const s0 = v.seats[k]; if (s0 && s0.alive && !v.def.seats[k].exterior && Math.random() < 0.5) this.crewHit(v, s0, amount * 0.15, attacker); }
+    }
+    this.refresh(v);
+    this.checkKill(v, attacker);
+  }
+
+  /** A module for generic damage: crashes hit running gear / airframe; armour shields the interior. */
+  private pickModule(T: ModuleTable, kind: string, soft: boolean, air: boolean): number {
+    const r = Math.random();
+    let want = -1;
+    if (kind === 'crash') want = air ? (r < 0.4 ? Mod.CONTROL_SURFACES : r < 0.7 ? Mod.MAIN_ROTOR : Mod.ENGINE) : (r < 0.6 ? Mod.TRACKS_OR_WHEELS : r < 0.85 ? Mod.TRANSMISSION : Mod.ENGINE);
+    else if (kind === 'fire') want = r < 0.4 ? Mod.FUEL_TANK : r < 0.7 ? Mod.ENGINE : Mod.AMMO_RACK;
+    else if (kind === 'mine') want = r < 0.65 ? Mod.TRACKS_OR_WHEELS : r < 0.85 ? Mod.TRANSMISSION : Mod.ENGINE;
+    else if (!soft) want = r < 0.55 ? Mod.TRACKS_OR_WHEELS : r < 0.8 ? Mod.OPTICS_RADAR : r < 0.9 ? Mod.GUN_BREECH_BARREL : -2;
+    if (want >= 0) { const a: number[] = PICK; let n = 0; for (let i = 0; i < T.n; i++) if (T.type[i] === want && (T.r[i] > 0 || want === Mod.TRACKS_OR_WHEELS)) a[n++] = i; if (n) return a[(Math.random() * n) | 0]; }
+    // Anything (soft skins, or the odd fragment that finds a way into an armoured hull).
+    for (let tries = 0; tries < 6; tries++) { const i = (Math.random() * T.n) | 0; if (T.r[i] > 0 || T.type[i] === Mod.TRACKS_OR_WHEELS) return i; }
+    return 0;
+  }
+
+  /**
+   * How a vehicle dies without hit points: its ammunition goes up (detonate), a fire nobody put out burns it out,
+   * its crew is all dead (crewHit), it is wrecked beyond use (overall condition < 12 %), or an aircraft hits the
+   * ground hard (Vehicle.capture).
+   */
+  checkKill(v: any, attacker: any): void {
+    if (!v.alive) return;
+    const S = v.dmgState as VehicleDamageState | undefined;
+    if (!S) return;
+    if (S.condDirty) this.condition(v);
+    if (S.cond < 0.12) { this.stats.wrecked++; if (attacker) v.lastAttacker = attacker; v.destroy(); }
+  }
+
+  /** A mine under the hull: running gear gone, the belly blast reaches light / soft vehicles' crew. */
+  mine(v: any, at: boolean): void {
+    if (!v.alive) return;
+    const S = this.state(v), T = S.table;
+    for (let i = 0; i < T.n; i++) if (T.type[i] === Mod.TRACKS_OR_WHEELS) this.damageModule(v, S, i, at ? 1e4 : 200, null);
+    const heavy = v.def.armor === 'heavy';
+    this.damageType(v, S, Mod.TRANSMISSION, at ? (heavy ? 150 : 400) : 60, null);
+    if (!heavy) for (let k = 0; k < v.seats.length; k++) { const s0 = v.seats[k]; if (s0 && s0.alive) this.crewHit(v, s0, at ? (v.def.armor === 'soft' ? 120 : 60) : 25, null); }
+    this.refresh(v); this.checkKill(v, null);
+  }
+
+  /** SF demolition charge on the engine deck / ammunition: engine and rack destroyed (the rack cooks off if loaded). */
+  demolish(v: any, by: any): void {
+    if (!v.alive) return;
+    const S = this.state(v);
+    this.damageType(v, S, Mod.ENGINE, 1e4, by);
+    this.damageType(v, S, Mod.FUEL_TANK, 1e4, by);
+    this.damageType(v, S, Mod.AMMO_RACK, 1e4, by);
+    this.refresh(v); this.checkKill(v, by);
   }
 
   private exterior(v: any, S: VehicleDamageState, lx: number, ly: number, lz: number, a: AmmoProfile, base: number, outcome: number): void {
@@ -485,6 +607,7 @@ export class VehicleDamageSystem {
     if (dmg <= 0 || S.integ[i] <= 0) return;
     const m = S.table.type[i];
     S.integ[i] = Math.max(0, S.integ[i] - dmg / MOD_HP[m]);
+    S.condDirty = true;
     if (S.integ[i] > 0) return;
     this.stats.moduleRed++; this.byModuleRed[m]++;
     const g = this.game, time = g.time;
@@ -590,6 +713,7 @@ export class VehicleDamageSystem {
     if (i < 0) return false;
     // Fires go out and cook-offs cannot be stopped by a spanner.
     S.integ[i] = Math.min(1, S.integ[i] + amount / MOD_HP[S.table.type[i]] * 1.5);
+    S.condDirty = true;
     if (S.table.type[i] === Mod.FUEL_TANK && S.integ[i] > 0) S.fireUntil = 0;
     this.stats.modRepairs++;
     this.refresh(v);
@@ -624,12 +748,21 @@ export class VehicleDamageSystem {
         continue;
       }
       if (S.fireUntil > time) {
-        v.damage(12 * dt, v.lastAttacker);
+        // The fire eats engine, fuel and ammunition (12 points a second) and scorches the crew compartment.
+        if ((this.tick & 7) === 0) {
+          this.damageType(v, S, Mod.ENGINE, 12 * dt * 8, null); this.damageType(v, S, Mod.FUEL_TANK, 12 * dt * 8, null);
+          this.damageType(v, S, Mod.AMMO_RACK, 6 * dt * 8, null);
+          for (let k = 0; k < v.seats.length; k++) { const s0 = v.seats[k]; if (s0 && s0.alive && !v.def.seats[k].exterior) this.crewHit(v, s0, 2.5 * dt * 8, v.lastAttacker); }
+          S.condDirty = true;
+          if (!v.alive) continue;
+        }
         if (g.particles && (this.tick % 6) === 0) g.particles.smoke(v.pos.x, v.pos.y + v.def.half[1], v.pos.z, 1.2);
         if (time >= S.fireNext && S.fireCharges > 0) {
           S.fireCharges--; S.fireNext = time + 3;
           if (Math.random() < 0.65) { S.fireUntil = 0; this.stats.fireOut++; }
         }
+        // Both charges spent and still burning when the fire has run its course: the vehicle is burnt out.
+        if (S.fireUntil > 0 && S.fireUntil - time < dt * 1.5 && S.fireCharges === 0) { this.stats.burntOut++; S.fireUntil = 0; v.destroy(); continue; }
       }
       if (S.towing >= 0 || S.towedBy >= 0) this.tow(v, S, dt);
     }
@@ -649,7 +782,7 @@ export class VehicleDamageSystem {
     }
     // Sympathetic detonation of neighbouring racks.
     if (g.explosions && g.explosions.sympathetic) g.explosions.sympathetic(v.pos.x, v.pos.z, R, v);
-    v.damage(1e6, v.lastAttacker);
+    v.destroy();
   }
 
   /** Water at the hull: non-amphibious engines flood past their fording depth; deeper still and the crew get out. */

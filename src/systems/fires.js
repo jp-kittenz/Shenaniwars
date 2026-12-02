@@ -14,7 +14,8 @@ import { tierOf } from '../core/quality.js';
  *  - every burning fire stamps its smoke into the AI's 8 m SmokeDensityGrid (smoke.ts).
  */
 const MAX = 48;
-const EMBERS = 256;
+const EMBERS = 640;
+const _UP = new THREE.Vector3(0, 1, 0);
 /** sRGB of a 2,100 K blackbody (normalised), the colour of wood / fuel fire. */
 export const FIRE_RGB_2100K = [1.0, 0.56, 0.17];
 
@@ -41,11 +42,32 @@ export class FireSystem {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(this.ePos, 3).setUsage(THREE.DynamicDrawUsage));
       geo.setAttribute('color', new THREE.BufferAttribute(this.eCol, 3).setUsage(THREE.DynamicDrawUsage));
-      const mat = new THREE.PointsMaterial({ size: 0.22, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
+      const mat = new THREE.PointsMaterial({ size: 0.34, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
       this.points = new THREE.Points(geo, mat);
       this.points.frustumCulled = false;
       for (let i = 0; i < EMBERS; i++) this.ePos[i * 3 + 1] = -1e4;
       scene.add(this.points);
+      // Rising flame glow: a soft vertical gradient billboard per fire (turned to face the camera about the vertical
+      // axis), bright 2,100 K orange at the ground fading upward and toward its edges. Additive, one instanced draw.
+      const cv = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+      let tex = null;
+      if (cv) {
+        cv.width = 64; cv.height = 128;
+        const c2 = cv.getContext('2d'), img = c2.createImageData(64, 128);
+        for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) {
+          const u = (x - 31.5) / 32, v = y / 127; // v: 0 top … 1 bottom
+          const a = Math.exp(-u * u * 4.5) * Math.pow(v, 2.2) * (0.35 + 0.65 * Math.exp(-u * u * 12));
+          const o = (y * 64 + x) * 4;
+          img.data[o] = 255; img.data[o + 1] = Math.round(120 + 70 * v * v); img.data[o + 2] = Math.round(30 + 40 * v * v * v); img.data[o + 3] = Math.round(255 * Math.min(1, a));
+        }
+        c2.putImageData(img, 0, 0);
+        tex = new THREE.CanvasTexture(cv);
+      }
+      const plane = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+      this.glowMesh = new THREE.InstancedMesh(plane, new THREE.MeshBasicMaterial({ map: tex, color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: true }), MAX);
+      this.glowMesh.count = 0; this.glowMesh.frustumCulled = false;
+      scene.add(this.glowMesh);
+      this._m = new THREE.Matrix4(); this._p = new THREE.Vector3(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3();
     }
   }
 
@@ -107,18 +129,19 @@ export class FireSystem {
       const every = far ? 0.5 : 0.12;
       if (f.acc >= every && k > 0.05) {
         f.acc = 0; P.fire(f.x, f.y, f.z, f.size * (0.4 + 0.6 * k));
-        if (!far) this._ember(f);
+        if (!far) { const n = 1 + Math.round(f.size * 1.5 * k); for (let e = 0; e < n; e++) this._ember(f); }
       }
       if (this.nGlow < MAX) { const o = this.nGlow * 4; this.glow[o] = f.x; this.glow[o + 1] = f.y + f.size * 0.8; this.glow[o + 2] = f.z; this.glow[o + 3] = f.size * k; this.nGlow++; }
       // Sky-reaching column: dark puffs rising at a steady 6 m/s to the tier's ceiling, sheared by the wind.
       if (f.plume && fx && k > 0.1) {
         f.pAcc += dt * tier.plumeQuads;
-        const period = 1.1;
+        const period = 0.75;
         while (f.pAcc > period) {
           f.pAcc -= period;
-          const vy = 6, lifeP = tier.plumeHeight / vy, d = 0.06 + Math.random() * 0.05, sz = 2 + f.size * 2;
-          fx._emit(f.x + (Math.random() - 0.5) * f.size, f.y + 2, f.z + (Math.random() - 0.5) * f.size, 0, vy, 0, lifeP, sz, sz + tier.plumeHeight * 0.16,
-            0.35, 0.55 * k, d * 1.1, d, d * 0.9, 0, 0, 0, 0.4);
+          // Column mode (rocket-fx.js): stays dense until the top of the column, leans over with height.
+          const vy = 5 + Math.random() * 2, lifeP = tier.plumeHeight / vy, d = 0.045 + Math.random() * 0.04, sz = 2.5 + f.size * 2.2;
+          fx._emit(f.x + (Math.random() - 0.5) * f.size, f.y + 2.5, f.z + (Math.random() - 0.5) * f.size, (Math.random() - 0.5) * 0.6, vy, (Math.random() - 0.5) * 0.6, lifeP,
+            sz, sz + tier.plumeHeight * 0.14, 0.3, 0.78 * k, d * 1.1, d, d * 0.92, 0, 0, 0, 0.5, 1);
           this.stats.plumePuffs++;
         }
       }
@@ -127,6 +150,7 @@ export class FireSystem {
     }
     if (removed) this._assignPlumes();
     this._embersStep(dt);
+    this._glowStep(t, cam);
     // EnvironmentState: at night a fire lights up whoever stands near it (AI detection, like a searchlight beam).
     this._litAcc = (this._litAcc || 0) + dt;
     const env = g.environment;
@@ -140,13 +164,33 @@ export class FireSystem {
     }
   }
 
+  /** The rising flame glow above every burning fire (one instanced draw), flickering. */
+  _glowStep(t, cam) {
+    const m = this.glowMesh;
+    if (!m) return;
+    let n = 0;
+    for (const f of this.list) {
+      const life = f.until - f.t0, age = t - f.t0;
+      const k = Math.min(1, age / 4) * Math.min(1, (f.until - t) / (life * 0.25));
+      if (k < 0.05 || (f.x - cam.x) ** 2 + (f.z - cam.z) ** 2 > 1500 * 1500) continue;
+      const fl = 0.85 + 0.15 * Math.sin(t * 13 + f.x) * Math.sin(t * 7.3 + f.z);
+      const w = (2.5 + f.size * 3) * k, h = (4 + f.size * 5.5) * k * fl;
+      // Cylindrical billboard: face the camera, stay upright.
+      this._q.setFromAxisAngle(_UP, Math.atan2(cam.x - f.x, cam.z - f.z));
+      this._m.compose(this._p.set(f.x, f.y - 0.3, f.z), this._q, this._s.set(w, h, 1));
+      m.setMatrixAt(n++, this._m);
+    }
+    m.count = n;
+    m.instanceMatrix.needsUpdate = true;
+  }
+
   _ember(f) {
     const i = this._eNext;
     this._eNext = (i + 1) % EMBERS;
     const i3 = i * 3;
     this.ePos[i3] = f.x + (Math.random() - 0.5) * f.size; this.ePos[i3 + 1] = f.y + 0.4 + Math.random() * f.size; this.ePos[i3 + 2] = f.z + (Math.random() - 0.5) * f.size;
-    this.eVel[i3] = (Math.random() - 0.5) * 1.5; this.eVel[i3 + 1] = 2 + Math.random() * 3.5; this.eVel[i3 + 2] = (Math.random() - 0.5) * 1.5;
-    this.eLife[i] = 1.2 + Math.random() * 1.6;
+    this.eVel[i3] = (Math.random() - 0.5) * 2.2; this.eVel[i3 + 1] = 3 + Math.random() * 5 + f.size; this.eVel[i3 + 2] = (Math.random() - 0.5) * 2.2;
+    this.eLife[i] = 1.6 + Math.random() * 2.6;
     this.stats.embers++;
   }
 
@@ -157,7 +201,8 @@ export class FireSystem {
       const i3 = i * 3;
       if (this.eLife[i] <= 0) { if (p[i3 + 1] > -1e3) p[i3 + 1] = -1e4; continue; }
       this.eLife[i] -= dt;
-      v[i3 + 1] -= 0.8 * dt;
+      v[i3 + 1] -= 0.45 * dt;
+      v[i3] += (Math.random() - 0.5) * 3 * dt; v[i3 + 2] += (Math.random() - 0.5) * 3 * dt;
       p[i3] += (v[i3] + (wind ? wind.x * 0.6 : 0)) * dt; p[i3 + 1] += v[i3 + 1] * dt; p[i3 + 2] += (v[i3 + 2] + (wind ? wind.z * 0.6 : 0)) * dt;
       const k = Math.max(0, Math.min(1, this.eLife[i] / 2));
       c[i3] = FIRE_RGB_2100K[0] * (0.4 + 0.6 * k); c[i3 + 1] = FIRE_RGB_2100K[1] * k; c[i3 + 2] = FIRE_RGB_2100K[2] * k * k;
@@ -168,6 +213,7 @@ export class FireSystem {
 
   /** WebGL context restored: the ember buffers are re-uploaded on the next frame. */
   rebuild() {
+    if (this.glowMesh) this.glowMesh.instanceMatrix.needsUpdate = true;
     if (!this.points) return;
     const geo = this.points.geometry;
     geo.attributes.position.needsUpdate = true; geo.attributes.color.needsUpdate = true;

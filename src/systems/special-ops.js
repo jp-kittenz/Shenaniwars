@@ -8,7 +8,9 @@ import {
 } from '../ai/op-records.ts';
 import { ARCHETYPE_NAMES, Order, RadioType } from '../ai/types.ts';
 
-const HV = { radar: 0.85, tel: 0.95, mlrs: 0.75, smerch: 0.8, grad: 0.7, sam: 0.7, howitzer: 0.65 };
+const HV = { radar: 0.85, tel: 0.95, mlrs: 0.75, smerch: 0.8, grad: 0.7, sam: 0.72, howitzer: 0.68 };
+/** Importance bar for a special operation, and the minimum gap between two launches of one side (s). */
+const SF_BAR = 0.75, SF_GAP = 150;
 const STEAL = { mbt: 0.8, ht: 0.78, sam: 0.72, ost: 0.7, transportheli: 0.7, spaag: 0.68, ifv: 0.66 };
 /** Why each operating type is worth doing (the record's REASON, with the target and its importance). */
 const SF_REASON = ['a prisoner of ours held where we can reach him', 'an empty enemy objective deep in their rear', 'an enemy checkpoint that feeds their front',
@@ -17,7 +19,7 @@ const SF_REASON = ['a prisoner of ours held where we can reach him', 'an empty e
 
 /**
  * Special operations (Milestone 4): the named SF teams (Spetkrill, TSB Omega Group / Alpha Force, Viper Team-8)
- * stand by at their HQ and launch only on an operation worth ≥ 65 % — eight operating types (POW rescue, capture,
+ * stand by at their HQ and launch only on an operation worth ≥ 75 % (one launch per side every 150 s) — eight operating types (POW rescue, capture,
  * siege, squad assassination, destruction, raids, vehicle capture, advanced ambush) built from what their side has
  * observed. Each runs through eleven condition-driven phases (target selection → intel deep-scan (SF recon
  * confidence ≥ 0.70 unless urgent) → infiltration route (most concealed approach) → kit & transport prep →
@@ -30,12 +32,20 @@ export class SpecialOps {
   constructor(fo) {
     this.fo = fo;
     this.D = new Deliberation(Domain.SQUAD);
-    this.stats = { launched: 0, byType: new Array(8).fill(0), completed: 0, aborted: 0, fallbacks: { holding: 0, retreating: 0, extracting: 0, replanning: 0 }, stages: new Array(SF_STAGE_COUNT).fill(0), eyesRequested: 0, standbyWindows: 0 };
+    this.stats = { launched: 0, byType: new Array(8).fill(0), completed: 0, aborted: 0, fallbacks: { holding: 0, retreating: 0, extracting: 0, replanning: 0 }, stages: new Array(SF_STAGE_COUNT).fill(0), eyesRequested: 0, standbyWindows: 0, declined: 0 };
     this.log = [];
     this.nextId = 1;
     this.lastAssassination = [-1e9, -1e9];
+    /** Last special-operation launch per side (SF_GAP). */
+    this.lastLaunch = [-1e9, -1e9];
     /** Finished operations (records). */
     this.history = [];
+  }
+
+  /** Our side was shelled in the last two minutes (artillery / rocket impacts near our troops). */
+  recentShelling(team, time) {
+    const IF = this.fo.game.indirect;
+    return !!(IF && IF.lastLaunchAt && time - IF.lastLaunchAt[1 - team] < 120);
   }
 
   note(t) { this.log.push(`t${this.fo.game.time.toFixed(0)} ${t}`); if (this.log.length > 80) this.log.shift(); this.fo.note(t); }
@@ -54,29 +64,61 @@ export class SpecialOps {
     }
   }
 
-  /** Candidates of the eight types from what the side knows (observations, battalions, nemeses, prisoners, convoys). */
+  /**
+   * Candidates of the eight types from what the side knows (observations, battalions, nemeses, prisoners, convoys).
+   * Importance is the operation's real worth to the war, not its mere possibility: a special operation is a scarce,
+   * risky asset, so only targets that change something pass the 75 % bar (see SF_BAR) — a battery that is firing or
+   * a strategic launcher, a radar while our aircraft fly, a group of our prisoners or a valuable one, an objective
+   * the enemy front depends on, a checkpoint that heals / supplies / relays for their front line.
+   */
   contemplate(q, time, cmd) {
     const g = this.fo.game, B = g.ai.board, team = q.team, cand = this._c || (this._c = []);
     cand.length = 0;
     const known = (x, z, r = 60) => { let seen = false; B.each(team, time, 60, (i) => { if (!seen && (B.x[i] - x) ** 2 + (B.z[i] - z) ** 2 < r * r) seen = true; }); return seen; };
     const push = (type, imp, label, x, z, extra) => cand.push({ type, imp, label, x, z, t: time, ...extra });
+    const dist = (x, z) => Math.hypot(x - q.cx, z - q.cz);
+    let ourAir = 0;
+    for (const v of g.vehicles.list) if (v.alive && v.occupied && v.team === team && v.isAircraft) ourAir++;
     for (const v of g.vehicles.list) {
       if (!v.alive || v.isAircraft && v.altitude > 3) continue;
       const enemyOwned = v.occupied ? v.team !== team : v.spawn.team !== team;
       if (!enemyOwned || !known(v.pos.x, v.pos.z)) continue;
       const hv = HV[v.def.type];
-      if (hv) push(SfType.DESTRUCTION, hv, v.def.label, v.pos.x, v.pos.z, { vehicle: v.id });
+      if (hv) {
+        // Worth it when it is hurting us now: a battery that fired in the last two minutes, a TEL, a radar or SAM
+        // while our aircraft are flying. A parked, silent battery is a job for counter-battery fire, not SF.
+        const firing = v.weapons && v.weapons[0] && g.time - (v.lastShotT || v._lastFireT || -1e9) < 120;
+        let imp = hv * 0.82;
+        if (v.def.type === 'tel') imp = hv;
+        else if ((v.def.type === 'radar' || v.def.type === 'sam') && ourAir >= 2) imp = hv + 0.05;
+        else if (firing || (v.def.role === 'artillery' && this.recentShelling(team, time))) imp = hv + 0.08;
+        push(SfType.DESTRUCTION, Math.min(0.95, imp), v.def.label, v.pos.x, v.pos.z, { vehicle: v.id, why: firing ? 'firing on us' : '' });
+      }
+      // Stealing: only a prize (heavy armour / an air-defence system), parked, intact and close.
       const st = STEAL[v.def.type];
-      if (st && !v.occupied && v.health > v.def.health * 0.6) push(SfType.VEHICLE_CAPTURE, st, v.def.label, v.pos.x, v.pos.z, { vehicle: v.id, steal: true });
-      // A supply run on the move: an ambush ahead of it on its road.
-      if (v.occupied && (v.def.role === 'supply' || v.def.medical === undefined && v.def.type === 'ost') && v.speed > 3) {
+      if (st && !v.occupied && v.health > v.def.health * 0.8 && dist(v.pos.x, v.pos.z) < 500) push(SfType.VEHICLE_CAPTURE, st - 0.04, v.def.label, v.pos.x, v.pos.z, { vehicle: v.id, steal: true });
+      // A supply column on the move toward a front the enemy is losing supply at: an ambush ahead of it.
+      if (v.occupied && (v.def.type === 'ost' || v.def.role === 'supply') && v.speed > 3) {
+        let column = 0;
+        for (const o of g.vehicles.list) if (o !== v && o.alive && o.occupied && o.team === v.team && (o.def.role === 'supply' || o.def.type === 'ost') && Math.hypot(o.pos.x - v.pos.x, o.pos.z - v.pos.z) < 80) column++;
         const yaw = v.yaw, x = v.pos.x + Math.sin(yaw) * 180, z = v.pos.z + Math.cos(yaw) * 180;
-        push(SfType.AMBUSH, 0.66, `${v.def.label} route`, x, z, { vehicle: v.id, ambush: true });
+        push(SfType.AMBUSH, v.def.type === 'ost' || column >= 1 ? 0.76 : 0.6, `${v.def.label} route`, x, z, { vehicle: v.id, ambush: true, why: column ? `${column + 1}-truck column` : '' });
       }
     }
+    // POW rescue: a group of our prisoners in one place, or a valuable one (leader, SF, pilot, specialist).
+    const groups = this._pg || (this._pg = new Map());
+    groups.clear();
     for (const id of this.fo.pows) {
       const p = g.soldiers[id];
-      if (p && p.team === team && p.pow === 1) push(SfType.POW_RESCUE, 0.7, `prisoner #${id}`, p.pos.x, p.pos.z, { pow: id });
+      if (!p || p.team !== team || p.pow !== 1) continue;
+      const key = `${Math.round(p.pos.x / 60)},${Math.round(p.pos.z / 60)}`;
+      const e = groups.get(key) || { n: 0, x: p.pos.x, z: p.pos.z, id, vip: false };
+      e.n++; if (p.cls === 0 || p.role === 10 || p.role === 12 || p.pilot) e.vip = true;
+      groups.set(key, e);
+    }
+    for (const e of groups.values()) {
+      const imp = e.n >= 3 ? 0.8 : e.vip ? 0.77 : e.n === 2 ? 0.68 : 0.55;
+      push(SfType.POW_RESCUE, imp, `${e.n} prisoner${e.n > 1 ? 's' : ''}`, e.x, e.z, { pow: e.id, why: e.vip ? 'a leader / specialist among them' : '' });
     }
     // Squad assassination — only a genuinely high-profile target: the commander of a large enemy battalion (4+
     // squads, still half strength), or a notorious killer (5+ kills and a heavy reputation across our squads).
@@ -104,13 +146,18 @@ export class SpecialOps {
       if (f.base || f.owner === team || f.owner < 0) continue;
       if (F && F.zoneAt(1 - team, f.x, f.z) !== 1) continue;
       if (cmd && cmd.enemyEst[g.capture.flags.indexOf(f)] > 1.5) continue;
-      push(SfType.CAPTURE, 0.66, f.name, f.x, f.z, { flag: f.id });
+      // Worth it when it flips the ticket bleed (we hold fewer flags) or the flag is an airfield / supply hub.
+      const behind = g.capture.owned(team) < g.capture.owned(1 - team);
+      const hub = /airfield|harbor|depot|supply/.test(f.kind || '');
+      push(SfType.CAPTURE, behind ? 0.78 : hub ? 0.74 : 0.6, f.name, f.x, f.z, { flag: f.id, why: behind ? 'ends their ticket bleed on us' : hub ? 'a hub their front leans on' : '' });
     }
     // Raids and sieges on enemy checkpoints (relief / quick-stop sites raided; depots and relays besieged).
     if (this.fo.checkpoints) for (const c of this.fo.checkpoints) {
       if (c.dead || c.team === team || !known(c.x, c.z, 80)) continue;
       const raid = c.primary === 'QUICK_STOP' || c.primary === 'RELIEF_ZONE';
-      push(raid ? SfType.RAID : SfType.SIEGE, raid ? 0.68 : 0.66, `${c.name}`, c.x, c.z, { checkpoint: c.id });
+      // Only a checkpoint that keeps their front going: medical centre, supply depot or communications relay.
+      const vital = /MEDICAL|SUPPLY|COMMUN/.test(String(c.primary || ''));
+      push(raid ? SfType.RAID : SfType.SIEGE, vital ? 0.76 : 0.6, `${c.name}`, c.x, c.z, { checkpoint: c.id, why: vital ? `their ${String(c.primary).toLowerCase().replace(/_/g, ' ')}` : '' });
     }
     cand.sort((a, b) => b.imp - a.imp);
     const D = this.D.begin(q.id + 3100, time, 0.7, 0);
@@ -119,8 +166,11 @@ export class SpecialOps {
       const c = cand[k];
       // One team per target.
       if (this.fo.squads.some((o) => o !== q && o.team === team && o.sfOp && Math.hypot(o.sfOp.x - c.x, o.sfOp.z - c.z) < 60)) { D.check(true, false, 0, 0, 0); continue; }
-      // Q1 a target · Q2 importance ≥ 65 % (never routine tasking) · Q3 benefit · Q4 reachable on its landmass · Q5 team fit.
-      if (D.check(true, c.imp >= 0.65, c.imp, g.nav.sameLandmass ? g.nav.sameLandmass(q.cx, q.cz, c.x, c.z) : true, q.alive >= 3) !== 0) continue;
+      // Q1 a target · Q2 importance ≥ 75 % (never routine tasking) · Q3 benefit · Q4 reachable on its landmass · Q5 team
+      // fit. One launch per side every 150 s, and a second team only for a target worth ≥ 85 %.
+      const busy = this.fo.squads.some((o) => o !== q && o.team === team && o.sfOp);
+      const gap = time - (this.lastLaunch[team] ?? -1e9) < SF_GAP;
+      if (D.check(true, c.imp >= SF_BAR && !gap && (!busy || c.imp >= 0.85), c.imp, g.nav.sameLandmass ? g.nav.sameLandmass(q.cx, q.cz, c.x, c.z) : true, q.alive >= 3) !== 0) { this.stats.declined++; continue; }
       D.choose(k);
       this.launch(q, c, time, cmd);
       return;
@@ -147,6 +197,7 @@ export class SpecialOps {
     // Back-compat fields read elsewhere (POW rescue in field-ops, one team per target).
     c.kind = SF_TYPE_NAMES[c.type];
     this.stats.launched++; this.stats.byType[c.type]++; this.fo.stats.sfOps++;
+    this.lastLaunch[q.team] = time;
     if (g.learning) g.learning.opLaunched(q.team, c, 5); // CmdCat.SPECIAL_OP
     if (cmd && cmd.note) cmd.note(`special operation: ${q.sfName} — ${SF_TYPE_NAMES[c.type]} on ${c.label}`);
     this.note(`${q.sfName} (${CONFIG.teams[q.team].name} SF) launched: ${SF_TYPE_NAMES[c.type]} → ${c.label} (importance ${(c.imp * 100).toFixed(0)} %)`);
@@ -400,7 +451,7 @@ export class SpecialOps {
       case SfType.DESTRUCTION: {
         q.order = Order.ATTACK; q.destX = op.x; q.destZ = op.z; q.destR = 10;
         const s = tgtV && near(tgtV.pos.x, tgtV.pos.z, 9);
-        if (s && tgtV.alive) { tgtV.damage(tgtV.def.health * 0.6, s); g.combat.blast(tgtV.pos.x, tgtV.pos.y, tgtV.pos.z, 5, 60, s, 'DEMOLITION', true); this.fo.stats.sfStrikes++; }
+        if (s && tgtV.alive) { if (g.vdmg) g.vdmg.demolish(tgtV, s); else tgtV.damage(tgtV.def.health * 0.6, s); g.combat.blast(tgtV.pos.x, tgtV.pos.y, tgtV.pos.z, 5, 60, s, 'DEMOLITION', true); this.fo.stats.sfStrikes++; }
         break;
       }
       case SfType.POW_RESCUE: q.order = Order.ATTACK; q.destX = op.x; q.destZ = op.z; q.destR = 8; break; // freed in field-ops _powFreedom
@@ -461,6 +512,8 @@ export class SpecialOps {
       this.history.push(r); if (this.history.length > 16) this.history.shift();
     }
     q.sfOp = null; q.sfStatus = XStatus.STANDBY; q.held = `${q.sfName} on HQ standby`; q.holdFireUntil = 0;
+    // Back to HQ to rest and refit before the next one (two minutes).
+    q.sfT = this.fo.game.time + 120;
     const bf = g.capture.flags.find((f) => f.base && f.owner === q.team) || null;
     if (bf) { q.order = Order.MOVE; q.destX = bf.x; q.destZ = bf.z; q.destR = 30; q.planTime = -100; }
     void time;

@@ -288,7 +288,46 @@ export class ExplosionSystem {
     return best;
   }
 
-  /** Midair burst: an unoccluded spherical fireball and a Wilson condensation ring. */
+  /**
+   * Midair burst (Q5 MIDAIR): a spherical fireball that is gone in a fraction of a second, a hot core flash, a ball of
+   * black smoke that hangs and drifts off with the wind, and fragments flying out in every direction — no ground
+   * ejecta, no dust, no crater, no column.
+   */
+  airburst(x, y, z, radius, dir) {
+    const g = this.game, fx = g.rocketFX, P = g.particles, det = fx.detail;
+    this.stats.airbursts = (this.stats.airbursts || 0) + 1;
+    const s = Math.max(0.5, radius / 7);
+    fx.flashAt(x, y, z, s * 1.4);
+    const sph = (out) => { let ax, ay, az, l; do { ax = R() * 2 - 1; ay = R() * 2 - 1; az = R() * 2 - 1; l = ax * ax + ay * ay + az * az; } while (l > 1 || l < 0.05); l = Math.sqrt(l); out[0] = ax / l; out[1] = ay / l; out[2] = az / l; return out; };
+    const c = [0, 0, 0];
+    // Fireball.
+    const nF = Math.round(10 * Math.min(1.6, det + 0.4)) + 5;
+    for (let i = 0; i < nF; i++) {
+      sph(c);
+      const v = (2 + R() * 5) * s;
+      fx._emit(x + c[0] * s * 0.5, y + c[1] * s * 0.5, z + c[2] * s * 0.5, c[0] * v + (dir ? dir.x * 6 : 0), c[1] * v + (dir ? dir.y * 6 : 0), c[2] * v + (dir ? dir.z * 6 : 0),
+        0.25 + R() * 0.35, radius * 0.35, radius * (0.8 + R() * 0.4), 5, 1, 2.8, 1.0 + R() * 0.3, 0.2, 1, 3.5, 0);
+    }
+    fx._emit(x, y, z, 0, 0, 0, 0.12, radius * 0.5, radius * 1.1, 6, 1, 3.6, 3.0, 1.8, 1, 2, 0);
+    // Black smoke ball that hangs and drifts.
+    const nS = Math.round(16 * det) + 8;
+    for (let i = 0; i < nS; i++) {
+      sph(c);
+      const r0 = (0.3 + R() * 0.9) * s * 2, v = (1.5 + R() * 3) * s, d = 0.06 + R() * 0.09;
+      fx._emit(x + c[0] * r0, y + c[1] * r0 * 0.7, z + c[2] * r0, c[0] * v, c[1] * v * 0.6 + 0.4, c[2] * v, 8 + R() * 9, radius * (0.3 + R() * 0.3), radius * (1.2 + R() * 0.9), 1.2, 0.6 + R() * 0.2,
+        d * 1.08, d, d * 0.92, 0, 1.4, 0.3, 0.6);
+    }
+    // Fragments radiating out (short hot streaks, no smoke trail).
+    P.sparks(x, y, z, Math.round(12 + 10 * s));
+    for (let i = 0; i < Math.round(10 * s) + 4; i++) {
+      sph(c);
+      const v = 25 + R() * 35;
+      P.emit(x, y, z, c[0] * v, c[1] * v, c[2] * v, 0.25 + R() * 0.3, 0.06 + R() * 0.05, 0.1, 5, 2.6, 0.7, 1, 1, 4, 0.05);
+    }
+    if (radius >= 12) this.wilsonRing(x, y, z, radius);
+  }
+
+  /** Midair burst of a heavy warhead: a faint Wilson condensation ring. */
   wilsonRing(x, y, z, radius) {
     const fx = this.game.rocketFX;
     if (!fx) return;
@@ -296,7 +335,7 @@ export class ExplosionSystem {
     const n = Math.round(24 * Math.min(1.5, fx.detail + 0.3));
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2, v = 10 + radius * 1.4;
-      fx._emit(x, y, z, Math.cos(a) * v, (R() - 0.5) * 1.5, Math.sin(a) * v, 0.9 + R() * 0.5, radius * 0.25, radius * 0.9, 0.6, 0.35, 0.92, 0.94, 0.96, 0, 2.6, 0, 0);
+      fx._emit(x, y, z, Math.cos(a) * v, (R() - 0.5) * 1.5, Math.sin(a) * v, 0.6 + R() * 0.4, radius * 0.2, radius * 0.7, 0.6, 0.16, 0.92, 0.94, 0.96, 0, 2.6, 0, 0);
     }
   }
 
@@ -310,6 +349,7 @@ export class ExplosionSystem {
     const g = this.game, fx = g.rocketFX, P = g.particles;
     if (!fx) { P.explosionCtx(x, y, z, radius, kind); return; }
     this.stats.blasts++;
+    if (kind === 'air') { this.airburst(x, y, z, radius, dir); return; }
     const huge = kind === 'huge';
     const s = Math.max(0.45, radius / 7) * (huge ? 2.2 : 1);
     const det = fx.detail;
@@ -430,7 +470,9 @@ export class ExplosionSystem {
     // Q1: the plume leans down the slope it sits on.
     const F = this.facts, tilt = F && !F.midair ? 3 : 0;
     this.plumes.push({ x, y: y + 0.5, z, t: 0, dur, rate: (huge ? 3 : 1.4) * vSmoke, acc: 0, s, linger, tx: F ? F.nx * tilt : 0, tz: F ? F.nz * tilt : 0,
-      dark: (kind === 'vehicle' ? 0.05 : kind === 'building' ? 0.15 : 0.11) * vDark, dust: kind === 'dirt' || kind === 'vegetation' || kind === 'hard' });
+      dark: (kind === 'vehicle' ? 0.05 : kind === 'building' ? 0.15 : 0.11) * vDark, dust: kind === 'dirt' || kind === 'vegetation' || kind === 'hard',
+      // Heavy warheads, vehicles and big blasts leave a tall column (rocket-fx column puffs): 60–250 m.
+      tall: huge || kind === 'vehicle' || radius >= 12 ? (huge ? 250 : kind === 'vehicle' ? 140 : 70 + radius * 2) : 0 });
   }
 
   /** Smoke streaks and plumes. @param {number} dt */
@@ -470,6 +512,12 @@ export class ExplosionSystem {
         p.acc -= 1;
         const s = p.s, d = p.dark * (0.85 + R() * 0.3), dusty = p.dust && R() < 0.35;
         const c = dusty ? 0.26 + R() * 0.06 : d;
+        if (p.tall && !dusty && R() < 0.6) {
+          const vy = 4 + R() * 2;
+          fx._emit(p.x + (R() - 0.5) * 2 * s, p.y + R() * s, p.z + (R() - 0.5) * 2 * s, (p.tx || 0) * 0.5, vy, (p.tz || 0) * 0.5, p.tall / vy,
+            (1.5 + R()) * s, (3 + R() * 2) * s + p.tall * 0.12, 0.3, (0.45 + 0.35 * k), c * 1.1, c, c * 0.9, 0, 0, 0, k > 0.7 ? 0.6 : 0, 1);
+          continue;
+        }
         fx._emit(p.x + (R() - 0.5) * 2 * s, p.y + R() * s, p.z + (R() - 0.5) * 2 * s, (R() - 0.5) * 1.2 + (p.tx || 0), 1.2 + R() * 1.4, (R() - 0.5) * 1.2 + (p.tz || 0),
           (12 + R() * 10) * Math.sqrt(p.linger || 1), (1.2 + R()) * s, (6 + R() * 5) * s * Math.sqrt(p.linger || 1), 0.45, (0.28 + 0.3 * k) * (dusty ? 0.7 : 1),
           c * 1.12, c * (dusty ? 0.95 : 1), c * (dusty ? 0.8 : 0.85), 0, 0.8, 0.9 + R() * 0.6, k > 0.7 ? 0.6 : 0);

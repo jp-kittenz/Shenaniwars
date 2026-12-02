@@ -15,6 +15,9 @@ const MAP_SPAN = 320; // metres shown across the minimap
  * the HUD never forces layout unless something actually changed, and the
  * minimap redraws at 8 Hz rather than per frame.
  */
+/** Short labels of the twelve vehicle modules (vehicle-damage.ts Mod order). */
+const MOD_SHORT = ['ENG', 'TRN', 'TRK', 'RING', 'GUN', 'AMMO', 'FUEL', 'OPT', 'ROTOR', 'TAIL', 'TURB', 'CTRL'];
+
 export class Hud {
   /** @param {import('../systems/game.js').Game} game */
   constructor(game) {
@@ -24,7 +27,7 @@ export class Hud {
       tk: [$('tk0'), $('tk1')], tb: [$('tb0'), $('tb1')], flags: $('flags'),
       capture: $('capture'), captureLabel: $('capture-label'), captureBar: $('capture-bar'),
       feed: $('feed'), hit: $('hitmarker'), prompt: $('prompt'), notice: $('notice'),
-      vehicle: $('vehicle'), vehicleName: $('vehicle-name'), vehicleBar: $('vehicle-bar'),
+      vehicle: $('vehicle'), vehicleName: $('vehicle-name'), vehicleMods: $('vehicle-mods'),
       health: $('health'), healthBar: $('health-bar'), healthNum: $('health-num'),
       weapon: $('weapon-name'), ammo: $('ammo-num'), respawn: $('respawn'), respawnNum: $('respawn-num'),
       crosshair: $('crosshair'), debug: $('debug'), flight: $('flight'), warn: $('warn'),
@@ -201,7 +204,24 @@ export class Hud {
     if (v) {
       const role = v.def.kind !== 'ground' && s.seat === 0 ? 'PILOT' : v.def.seats[s.seat].role.toUpperCase();
       this._set('vn', e.vehicleName, 'text', `${v.def.label} · ${role}`);
-      this._set('vb', e.vehicleBar, 'scale', clamp(v.health / v.def.health, 0, 1).toFixed(2));
+      // Module states instead of a hit-point bar (vehicle-damage.ts): one chip per module type, worst state.
+      const V = g.vdmg, S = V ? V.state(v) : null;
+      if (S) {
+        const key = S.integ.join(',') + (S.fireUntil > g.time ? 'F' : '') + (S.cookAt > 0 ? 'C' : '');
+        if (key !== this._modKey) {
+          this._modKey = key;
+          const worst = new Float32Array(12).fill(2), T = S.table;
+          for (let i = 0; i < T.n; i++) worst[T.type[i]] = Math.min(worst[T.type[i]], S.integ[i]);
+          let html = '';
+          for (let m = 0; m < 12; m++) {
+            if (worst[m] > 1.5) continue;
+            const st = worst[m] > 0.75 ? 0 : worst[m] >= 0.4 ? 1 : worst[m] > 0 ? 2 : 3;
+            const fire = (m === 6 && S.fireUntil > g.time) || (m === 5 && S.cookAt > 0);
+            html += `<s class="m${st}${fire ? ' fire' : ''}">${MOD_SHORT[m]}</s>`;
+          }
+          e.vehicleMods.innerHTML = html;
+        }
+      }
     }
     this._set('ch', e.crosshair, 'hidden', !s.alive || (ctl.adsT > 0.6 && !v) || (!!v && ctl.mount < 0));
     const near = g.playerCtl.nearVehicle;

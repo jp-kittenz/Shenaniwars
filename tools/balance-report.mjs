@@ -60,7 +60,10 @@ const r = await page.evaluate(() => {
   const g = window.__game, B = window.__bal, cap = g.capture;
   const cmd = g.ai.commanders.map((c) => ({ planned: c.stats.planned, ok: c.stats.succeeded, failed: c.stats.failed, cancelled: c.stats.cancelled, causes: c.stats.failCauses,
     hist: c.history.slice(-12).map((r) => `${r.type}@${r.area}: ${(r.outcome || '').slice(0, 70)}`) }));
-  return { ...B, endTickets: cap.tickets, over: cap.over, winner: cap.winner, capStats: cap.capStats, cmd, ops: g.ai.commanders.map((c) => c.ops.filter((o) => o.active).length) };
+  const SO = g.fieldOps.special, O = g.ai.orchestrator.stats, V = g.vdmg ? g.vdmg.stats : {};
+  const sf = SO ? { launched: SO.stats.launched, byType: SO.stats.byType, declined: SO.stats.declined, history: SO.history.map((r) => `${r.type || r.kind || ''} ${(r.reason || '').slice(0, 90)} → ${(r.outcome || '').slice(0, 40)}`) } : null;
+  return { ...B, endTickets: cap.tickets, over: cap.over, winner: cap.winner, capStats: cap.capStats, cmd, ops: g.ai.commanders.map((c) => c.ops.filter((o) => o.active).length),
+    sf, selfTask: { liftOffers: O.liftOffers, selfFires: O.selfFires, selfCas: O.selfCas }, vdmg: { knockedOut: V.knockedOut, wrecked: V.wrecked, burntOut: V.burntOut, cookoffs: V.cookoffs, mKills: V.mKills } };
 });
 const bl = r.timeline;
 console.log('tickets every 2 min:', bl.filter((_, i) => i % 24 === 0).map((s) => `${s.t}s P${s.tickets[0]}/T${s.tickets[1]} flags ${s.own[0]}-${s.own[1]} alive ${s.alive[0]}-${s.alive[1]}`).join(' | '));
@@ -77,6 +80,8 @@ console.log('\ncrewed share of samples:', crew.join(', '));
 console.log('modes (crewed samples):', JSON.stringify(Object.entries(r.modes).sort((a, b) => b[1] - a[1]).slice(0, 24)));
 console.log('flag events:', r.flagEvents.length, r.flagEvents.slice(0, 40).join(', '));
 console.log('contested seconds by flag:', JSON.stringify(r.contested), 'capStats', JSON.stringify(r.capStats));
+console.log('special ops:', JSON.stringify(r.sf));
+console.log('self-tasking:', JSON.stringify(r.selfTask), ' vehicle kills by cause:', JSON.stringify(r.vdmg));
 console.log('errors', errors.length, errors.slice(0, 2).join(' | '));
 if (process.env.BAL_OUT) writeFileSync(process.env.BAL_OUT, JSON.stringify(r));
 await browser.close(); await server.close();

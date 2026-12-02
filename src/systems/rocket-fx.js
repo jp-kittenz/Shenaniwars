@@ -173,6 +173,8 @@ export class RocketFX {
     this.fire = new Uint8Array(n);
     /** How much a smoke puff is lit by fire at birth (1 motor / fireball smoke, 0 dust, spray). */
     this.warm = new Float32Array(n);
+    /** Milestone 5 smoke columns: 1 = a sky-reaching plume puff (stays dense until near the top, shears with height). */
+    this.column = new Uint8Array(n);
     this._next = 0;
     this._alive = 0;
 
@@ -341,8 +343,9 @@ export class RocketFX {
   }
 
   /** One particle (ring buffer: the oldest is reused when full). */
-  _emit(x, y, z, vx, vy, vz, life, s0, s1, grow, a0, r, g, b, fire, drag, buoy, warm = 1) {
+  _emit(x, y, z, vx, vy, vz, life, s0, s1, grow, a0, r, g, b, fire, drag, buoy, warm = 1, column = 0) {
     this.warm[this._next] = warm;
+    this.column[this._next] = column;
     const i = this._next;
     this._next = (i + 1) % this.capacity;
     const i3 = i * 3;
@@ -467,17 +470,32 @@ export class RocketFX {
       alive++;
       const i3 = i * 3, k = age / life[i];
       const f = Math.max(0, 1 - this.drag[i] * dt);
+      if (this.column[i]) {
+        // Smoke column: keeps rising; the higher it gets, the harder the wind leans it over (wind shear).
+        const shear = 0.3 + 2.2 * k;
+        vel[i3] += (wx * shear - vel[i3]) * dt * 0.4;
+        vel[i3 + 2] += (wz * shear - vel[i3 + 2]) * dt * 0.4;
+      } else {
       // the wind takes over as the puff slows down; it rises a little (warm exhaust) and the rise dies away
       const w = Math.min(1, age * 0.35);
       vel[i3] = vel[i3] * f + (wx - vel[i3]) * w * dt * 0.5;
       vel[i3 + 1] = vel[i3 + 1] * f + this.buoy[i] * (1 - k) * dt;
       vel[i3 + 2] = vel[i3 + 2] * f + (wz - vel[i3 + 2]) * w * dt * 0.5;
+      }
       pos[i3] += vel[i3] * dt; pos[i3 + 1] += vel[i3 + 1] * dt; pos[i3 + 2] += vel[i3 + 2] * dt;
       const s0 = this.s0[i], s1 = this.s1[i];
       if (this.fire[i]) {
         data[i4] = s0 + (s1 - s0) * k;
         data[i4 + 1] = this.a0[i] * (1 - k);
         col[i4] = base[i3]; col[i4 + 1] = base[i3 + 1] * (1 - k * 0.4); col[i4 + 2] = base[i3 + 2] * (1 - k * 0.7);
+      } else if (this.column[i]) {
+        // A column puff grows steadily, stays dense most of the way up and only thins in its last quarter; it turns
+        // from near-black at the base to a lighter grey as it cools and mixes.
+        data[i4] = s0 + (s1 - s0) * Math.sqrt(k);
+        const fadeIn = Math.min(1, age / 1.2), fadeOut = k < 0.72 ? 1 : Math.max(0, 1 - (k - 0.72) / 0.28);
+        data[i4 + 1] = this.a0[i] * fadeIn * fadeOut;
+        const lift = 0.16 * k;
+        col[i4] = base[i3] + lift; col[i4 + 1] = base[i3 + 1] + lift; col[i4 + 2] = base[i3 + 2] + lift * 1.05;
       } else {
         // fast initial expansion, then slow spreading; thins as it spreads and fades out over its life
         const g = 1 - Math.exp(-age * this.grow[i] * 2.2);

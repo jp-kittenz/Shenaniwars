@@ -93,8 +93,11 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 #health span { display: block; height: 100%; background: #e9eef0; transform-origin: left; }
 #health.low span { background: #ff4b3a; }
 #vehicle { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); text-align: center; font-size: 10px; white-space: nowrap; }
-#vehicle i { margin: 3px auto 0; width: 150px; height: 5px; }
-#vehicle i span { display: block; height: 100%; background: #ffd35a; transform-origin: left; }
+/* Milestone 5: no hit points — module states (GREEN / YELLOW / ORANGE / RED), War Thunder style. */
+#vehicle-mods { display: flex; gap: 3px; justify-content: center; margin-top: 3px; font-weight: 600; font-size: 9px; letter-spacing: 0.02em; }
+#vehicle-mods s { text-decoration: none; padding: 1px 4px; border-radius: 3px; background: rgba(0, 0, 0, 0.45); border-bottom: 2px solid #4fd16a; color: #e9f1e9; }
+#vehicle-mods s.m1 { border-color: #f1d34a; } #vehicle-mods s.m2 { border-color: #f08a2c; } #vehicle-mods s.m3 { border-color: #e23a2e; color: #ff9b92; }
+#vehicle-mods s.fire { background: rgba(200, 60, 20, 0.55); }
 #ammo { text-align: right; min-width: 120px; }
 #ammo span { display: block; font-size: 10px; color: var(--dim); }
 #ammo b { font-size: 20px; }

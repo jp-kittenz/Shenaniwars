@@ -147,6 +147,10 @@ export class VehicleManifest {
   servicing = false; svcX = 0; svcZ = 0; svcAt = -100;
   /** Milestone 5 tow & winch: the immobilised friendly vehicle being recovered (-1 none), phase, start time. */
   towJob = -1; towPhase = 0; towAt = 0;
+  /** Self-tasking: next look for a squad to lift (trucks), next self-called fire mission (batteries). */
+  liftLookAt = 0; selfFireAt = 0;
+  /** Idle probe: a new firing position round the objective after a long, empty hold. */
+  probeX = 0; probeZ = 0; probeUntil = 0; probeSide = 1;
   /** Milestone 5: runway crater being graded by this IMR-2 (index into runway.craters of `fillRw`; -1 none). */
   fillRw: any = null; fillAt = 0;
   /** Resupply run (finite stowage): heading for a Bay 1 / supply truck until rearmed, and when it last weighed one. */
@@ -257,7 +261,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   readonly stats = {
     /** Milestone 4 air operations. */
     /** Milestone 5: crews out on an ammunition cook-off or a flooding hull; 81 mm smoke on paint / mobility kill. */
-    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, holdBailouts: 0, holdParaDrops: 0,
+    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, holdBailouts: 0, holdParaDrops: 0,
     cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayFixedWing: 0, ejections: 0, csarBeacons: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, truckHoverSupply: 0, truckHoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
     reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
@@ -953,6 +957,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     this.sweepTickets(time);
     if (this.ejected.length) this.tickEjections(time);
     this.park.update(dt, (id) => this.manifests[id].mode === VMode.RETURN);
+    this.selfTaskAir(0, time); this.selfTaskAir(1, time);
     // Who can answer which request on each side right now (crewed providers); requests nobody can answer are turned down.
     if ((this.capTimer -= dt) <= 0) {
       this.capTimer = 1;
@@ -1057,7 +1062,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     // Damage monitor: rate of incoming damage and "mobility hits".
     const lost = man.lastHealth - v.health;
     man.damageRate = man.damageRate * 0.8 + Math.max(0, lost) * 0.8;
-    const bigHit = lost > v.def.health * 0.08;
+    // A heavy round that did not get through still tells the crew they are being engaged (vehicle-damage.ts flags it).
+    const bigHit = lost > v.def.health * 0.08 || !!(v as any)._bigHit;
+    (v as any)._bigHit = false;
     if (lost > 0.5) man.hitT = this.game.time;
     man.lastHealth = v.health;
     if (!v.alive) return;
@@ -1746,6 +1753,99 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
 
   // ================================================================= Milestone 5: damage reactions
 
+  /**
+   * A friendly infantry squad on foot with a long walk ahead (> 350 m to its objective, attacking or moving up, not
+   * already refused a ride lately) within 600 m of the truck, on the same landmass: the one an idle truck goes for.
+   */
+  private walkingSquad(v: VehicleLike, time: number): SquadBlackboard | null {
+    let best: SquadBlackboard | null = null, bs = 0;
+    const nav: any = this.game.nav;
+    for (const q of this.squads.squads) {
+      if (!q.alive || q.team !== v.team || q.kind !== SquadKind.INFANTRY || q.vehicle >= 0 || (q as any).sfName || (q as any).pow) continue;
+      if (time < q.noRideUntil || time < q.noLiftUntil || !q.objective) continue;
+      // Attacking, moving up, or on its own initiative toward an objective it does not hold.
+      if (q.order !== Order.ATTACK && q.order !== Order.MOVE && !(q.order === Order.NONE && q.objective.owner !== q.team)) continue;
+      const left = Math.hypot(q.objective.x - q.cx, q.objective.z - q.cz), d = Math.hypot(q.cx - v.pos.x, q.cz - v.pos.z);
+      if (left < 350 || d > 600 || d > left) continue;
+      if (nav.sameLandmass && !nav.sameLandmass(v.pos.x, v.pos.z, q.cx, q.cz)) continue;
+      if (this.manifests.some((m: VehicleManifest) => m.squadId === q.id)) continue;
+      const sc = left - d * 0.5;
+      if (sc > bs) { bs = sc; best = q; }
+    }
+    return best;
+  }
+
+  /**
+   * Self-tasked fires: an idle battery with no fire mission open picks the strongest fresh enemy observation in its
+   * range band (well clear of friendlies) and calls a mission on it — preparatory fire instead of waiting at the park.
+   * The strategic TEL only fires at a big concentration.
+   */
+  private selfTaskFires(v: VehicleLike, man: VehicleManifest, time: number, minR: number, maxR: number): void {
+    if (time < man.selfFireAt) return;
+    man.selfFireAt = time + (v.def.type === 'tel' ? 120 : 25);
+    const B: any = (this.game as any).ai && (this.game as any).ai.board;
+    if (!B) return;
+    let best = -1, bs = 0;
+    B.each(v.team, time, 25, (i: number) => {
+      const d = Math.hypot(B.x[i] - v.pos.x, B.z[i] - v.pos.z);
+      if (d < Math.max(minR, 120) || d > maxR) return;
+      const sc = B.estimatedCount(i) * B.confidence(i, time) * (B.cat[i] === 3 ? 2 : B.cat[i] === 2 ? 1.4 : 1);
+      if (sc > bs && this.friendliesNear(v.team, B.x[i], B.z[i], 90) === 0) { bs = sc; best = i; }
+    });
+    if (best < 0 || bs < (v.def.type === 'tel' ? 8 : 2.2)) return;
+    const x = B.x[best], z = B.z[best];
+    if (this.radio.publish(RadioType.FIRE_MISSION, v.team, v.driver ? v.driver.id : -1, -1, x, this.game.map.terrain.height(x, z), z, -1, 1, time, 0, false)) this.stats.selfFires++;
+  }
+
+  /**
+   * Idle strike aircraft and attack helicopters (parked, armed, nothing asked of them): every 30 s per side the air
+   * component puts in a CAS request on the best fresh enemy vehicle observation away from our own troops, so the
+   * existing strike pipeline flies a sortie instead of the aircraft sitting at the airfield.
+   */
+  private selfTaskAir(team: number, time: number): void {
+    if (time < this.airSelfAt[team]) return;
+    this.airSelfAt[team] = time + 30;
+    const list = this.game.vehicles.list;
+    let idle = 0;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i], m = this.manifests[i];
+      if (!v.alive || !v.occupied || v.team !== team || !v.isAircraft) continue;
+      if ((m.archetype === A.STRIKE_JET || m.archetype === A.ATTACK_HELI) && m.mode === VMode.PARKED && !m.msg && time - m.idleSince > 60) idle++;
+    }
+    if (!idle) return;
+    const B: any = (this.game as any).ai && (this.game as any).ai.board;
+    if (!B) return;
+    let best = -1, bs = 0;
+    B.each(team, time, 30, (i: number) => {
+      if (B.cat[i] !== 2 && B.cat[i] !== 3) return;
+      const sc = B.confidence(i, time) * (B.cat[i] === 3 ? 2 : 1) * B.estimatedCount(i);
+      if (sc > bs && this.friendliesNear(team, B.x[i], B.z[i], 120) === 0) { bs = sc; best = i; }
+    });
+    if (best < 0 || bs < 0.6) return;
+    const x = B.x[best], z = B.z[best];
+    if (this.radio.publish(RadioType.CAS_REQUEST, team, -1, -1, x, this.game.map.terrain.height(x, z), z, -1, 1, time, 0, false)) this.stats.selfCas++;
+  }
+
+  /**
+   * Holding at a standoff point with nothing in sight is not overwatch any more after a while: after 75 s holding and
+   * a minute without a target, the vehicle moves to a new firing position 40° round the objective and a fifth
+   * closer (alternating sides) — looking for a line of sight instead of idling. Not while the commander has it on
+   * an operation's firing position.
+   */
+  private idleProbe(v: VehicleLike, man: VehicleManifest, f: { x: number; z: number }, time: number): void {
+    if (man.opPhase >= 0 || man.hasFire || time < man.probeUntil) return;
+    if (man.mode !== VMode.HOLD || time - man.modeTime < 75) return;
+    const gun = this.agentOfMount(v, 0) as any;
+    if (gun && time - (gun.lastSeenTime || -1e9) < 60) return;
+    const dx = v.pos.x - f.x, dz = v.pos.z - f.z, d = Math.max(60, Math.hypot(dx, dz) * 0.8);
+    man.probeSide = -man.probeSide || 1;
+    const a = Math.atan2(dx, dz) + 0.7 * man.probeSide;
+    let px = f.x + Math.sin(a) * d, pz = f.z + Math.cos(a) * d;
+    if ((this.game.nav as any).blocked(px, pz, true)) { px = f.x + Math.sin(a) * d * 1.25; pz = f.z + Math.cos(a) * d * 1.25; }
+    man.probeX = px; man.probeZ = pz; man.probeUntil = time + 70;
+    this.stats.idleProbes++;
+  }
+
   /** A friendly vehicle has been immobilised: its crew fires 81 mm smoke, and the nearest free tow-capable vehicle is sent. */
   onMobilityKill(v: VehicleLike): void {
     const g: any = this.game, V = g.vdmg, time = g.time;
@@ -2103,6 +2203,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     let gx = P2[0], gz = P2[1];
     // Commander's firing position: line of sight onto the objective, hull-down where possible, clear of known AT.
     if (man.hasFire) { gx = man.fireX; gz = man.fireZ; }
+    this.idleProbe(v, man, f, time);
+    if (time < man.probeUntil) { gx = man.probeX; gz = man.probeZ; }
     const dist = Math.hypot(f.x - v.pos.x, f.z - v.pos.z);
     if (heavy) {
       a.speedCap = v.def.maxSpeed * 0.85;
@@ -2187,6 +2289,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (man.mode === VMode.SCOOT && time - man.modeTime < 6) { this.drive(a, man.tx, man.tz); return; }
     this.standoffPoint(v, f, STANDOFF[A.LT], P2);
     if (man.hasFire) { P2[0] = man.fireX; P2[1] = man.fireZ; }
+    this.idleProbe(v, man, f, time);
+    if (time < man.probeUntil) { P2[0] = man.probeX; P2[1] = man.probeZ; }
     this.drive(a, P2[0], P2[1]);
     const there = Math.hypot(P2[0] - v.pos.x, P2[1] - v.pos.z) < 12;
     man.setMode(there ? VMode.HOLD : VMode.TRANSIT, time);
@@ -2256,12 +2360,18 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         return;
       }
     }
+    // Nobody to carry: an idle truck / jeep offers a lift to a squad with a long walk ahead.
+    if (arch === A.TRUCK && aboard === 0 && man.squadId < 0 && man.supports < 0 && man.opPhase < 0 && !man.servicing &&
+      (man.mode === VMode.PARKED || man.mode === VMode.HOLD || man.mode === VMode.OVERWATCH) && time - man.idleSince > 20 && time > man.liftLookAt) {
+      man.liftLookAt = time + 8;
+      const q = this.walkingSquad(v, time);
+      if (q) { this.stats.liftOffers++; this.startPickup(v, man, q, time, 'offering a lift to the front'); return; }
+    }
     switch (man.mode) {
       case VMode.PARKED:
         a.holdVehicle = true;
         // Waiting somewhere that is not a parking slot (a lane, the field): go and take a slot at home.
         if (aboard === 0 && man.squadId < 0 && man.supports < 0 && time - man.idleSince > 12 && !this.park.inSlot(v)) { man.setMode(VMode.RETURN, time); return; }
-        // Nobody to carry: armed carriers go and fight, trucks wait at home.
         if (v.def.passengers === 0 || (time - man.idleSince > 25 && arch !== A.TRUCK)) man.setMode(arch === A.IFV ? VMode.SUPPORT : VMode.OVERWATCH, time);
         if (aboard > 0 && f) this.startTransit(v, man, time);
         return;
@@ -2859,7 +2969,11 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
           man.spotted = IF ? IF.spotted(v.team, man.msg.x, man.msg.z) : false; man.spotAt = time;
           man.missionErr = cepFor(w.def, rng, man.spotted, man.msg.lased);
         }
-        else man.fireWhy = minR > 0 ? `no fire mission open between ${minR.toFixed(0)} and ${(w.def.range * 0.95).toFixed(0)} m` : 'no fire mission open in range';
+        else {
+          man.fireWhy = minR > 0 ? `no fire mission open between ${minR.toFixed(0)} and ${(w.def.range * 0.95).toFixed(0)} m` : 'no fire mission open in range';
+          // Nobody is asking: the battery's own fire direction picks a target off the side's observations.
+          this.selfTaskFires(v, man, time, minR, w.def.range * 0.95);
+        }
       }
     }
     if (!man.msg || man.mode !== VMode.FIRE || !gunner) {
@@ -4019,6 +4133,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
 
   /** Crews that ejected from fixed-wing aircraft, until they are on the ground (CSAR beacon at the landing point). */
   private readonly ejected: { s: any; v: number; team: number }[] = [];
+  private readonly airSelfAt = new Float32Array(2);
 
   private declareFixedWingMayday(v: VehicleLike, man: VehicleManifest, time: number): void {
     man.mayday = true; this.stats.mayday++; this.stats.maydayFixedWing++;
