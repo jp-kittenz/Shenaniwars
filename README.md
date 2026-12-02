@@ -310,7 +310,7 @@ resets each match (`src/ai/micro-mlp.ts`, `src/systems/learning.js`).
 - Single-player only; the interpolation layer is local fixed-step smoothing, not netcode.
 - Pampalona has no Linza ambulance or Il-212 yet.
 - The radio panel shows text renderings of the real net traffic; there are no spoken voice lines.
-- Milestone 5: the AI step median measures 1.8–1.9 ms in headless software (budget 1.85). Trenches are cut into the
+- Milestone 5: the AI step median measures 1.5–1.6 ms in headless software (budget 1.85). Trenches are cut into the
   2 m terrain grid, so they render wider than the nominal 1.1 m. Vehicle routes stay on dry land (amphibious hulls swim
   only where driven). The Mi-24 and LUV-1 of the M5 roster are not in the game. Soldier actions are semantic arrays
   for the future active ragdoll, not new animations.

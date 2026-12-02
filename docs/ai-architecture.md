@@ -2082,8 +2082,8 @@ Same machine and seeds for the pre-M5 build (`a22eb6b`) and the M5 build:
 | AI step p50 / p95 / mean (ms) | 1.6 / 2.7 / 1.75 | 1.9 / 3.0 / 1.96 | 1.7 / 2.8 / 1.84 | 1.8 / 3.0 / 1.96 |
 | errors | 0 | 0 | 0 | 0 |
 
-- **AI step against the budget:** the AI step's median is 1.8–1.9 ms against the 1.85 ms budget, about 0.15 ms above
-  the same machine's pre-M5 build.
+- **AI step against the budget:** before the performance pass below, the AI step's median was 1.8–1.9 ms against the
+  1.85 ms budget, about 0.15 ms above the same machine's pre-M5 build.
   - With the per-system wrappers on, the M5 code inside the AI step measures about 0.03 ms a frame: smoke grid
     0.0035, tactics 0.004, physical actions 0.0025, investigation 0.001, stimuli 0.005.
   - The rest comes from changed behaviour: longer-lasting suppression means more cover searches (tactical +0.03 ms)
@@ -2092,6 +2092,24 @@ Same machine and seeds for the pre-M5 build (`a22eb6b`) and the M5 build:
   stage each.
 - **Biggest costs in the whole simulation** (CPU profile): vehicle obstacle avoidance 9 %, pathfinding 4 %, roadkill
   checks 4 %, perception 3 %. All of these predate M5.
+
+#### Performance pass (after M5)
+
+A CPU profile of just the AI step showed the vehicle drivers' obstacle-avoidance feelers (`avoid`, vehicle-pilot.js)
+at 19 % of it: each of the 11 feelers looped over every vehicle and soldier.
+
+- **`avoid`:** now gathers its candidates once per call, using the AI spatial grid for infantry, and runs the 11
+  feelers over that short list. The results are the same; its share of the AI step fell to 3 %.
+- **`_watchTraffic`:** rejects far vehicles before computing their heading.
+- **`Vehicle.yaw` and `isAircraft`:** are cached. The heading is recomputed only when the quaternion changes.
+
+| | seed 1 | seed 2 |
+|---|---|---|
+| AI step p50 / p95 / mean (ms), M5 before the pass | 1.9 / 3.0 / 1.96 | 1.8 / 3.0 / 1.96 |
+| AI step p50 / p95 / mean (ms), after the pass | **1.5 / 2.5 / 1.58** | **1.6 / 2.7 / 1.72** |
+| pre-M5 build, same machine | 1.6 / 2.7 / 1.75 | 1.7 / 2.8 / 1.84 |
+
+The AI step is now under the 1.85 ms budget, and below the pre-M5 build.
 - **Sample counts per seed** (seed 1 / seed 2):
 
   | Measure | Seed 1 | Seed 2 |

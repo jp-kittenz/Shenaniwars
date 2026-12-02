@@ -98,6 +98,9 @@ export class Vehicle {
     this.spawn = spawn;
     this.id = id;
     this.kind = 'vehicle';
+    /** Cached flags / heading (hot getters). */
+    this._air = def.kind !== 'ground';
+    this._yq = new Float64Array([NaN, 0, 0, 0]); this._yaw = 0;
     this.team = spawn.team;
     this.health = def.health;
     this.alive = true;
@@ -227,7 +230,7 @@ export class Vehicle {
     return Math.max(this.terrain.height(x, z), CONFIG.world.waterLevel - 0.4) + this.def.ride + 0.02;
   }
 
-  get isAircraft() { return this.def.kind !== 'ground'; }
+  get isAircraft() { return this._air; }
 
   /** Height of the hull bottom above the terrain. */
   get altitude() { return this.pos.y - this.def.ride - Math.max(this.terrain.height(this.pos.x, this.pos.z), CONFIG.world.waterLevel); }
@@ -570,8 +573,12 @@ export class Vehicle {
 
   /** Chassis yaw (heading of local +Z). */
   get yaw() {
-    _fwd.set(0, 0, 1).applyQuaternion(this.quat);
-    return Math.atan2(_fwd.x, _fwd.z);
+    // Cached against the quaternion it was computed from (read hundreds of times a frame by the AI).
+    const q = this.quat;
+    if (q.x === this._yq[0] && q.y === this._yq[1] && q.z === this._yq[2] && q.w === this._yq[3]) return this._yaw;
+    _fwd.set(0, 0, 1).applyQuaternion(q);
+    this._yq[0] = q.x; this._yq[1] = q.y; this._yq[2] = q.z; this._yq[3] = q.w;
+    return (this._yaw = Math.atan2(_fwd.x, _fwd.z));
   }
 
   /** World forward vector. @param {THREE.Vector3} out */

@@ -213,6 +213,10 @@ function hash2(a, b) {
 const FEELERS = 11;
 const FEELER_STEP = 0.26;
 const _fc = new Float32Array(FEELERS);
+/** avoid() scratch: nearby vehicles (predicted offsets, half-length, clearance radius, oncoming) and infantry. */
+const AV_MAX = 96;
+const AV_PX = new Float32Array(AV_MAX), AV_PZ = new Float32Array(AV_MAX), AV_HZ = new Float32Array(AV_MAX), AV_R = new Float32Array(AV_MAX);
+const AV_ON = new Uint8Array(AV_MAX), AV_SX = new Float32Array(AV_MAX), AV_SZ = new Float32Array(AV_MAX), AV_IDS = new Int32Array(AV_MAX);
 
 /**
  * Obstacle avoidance for ground vehicles. Casts feelers in ±70° around the
@@ -231,6 +235,41 @@ function avoid(a, v, want) {
   const ox = v.pos.x + fx * def.half[2] * 0.8, oz = v.pos.z + fz * def.half[2] * 0.8;
   const width = def.half[0] + 0.8;
   const vehicles = g.vehicles.list, soldiers = g.soldiers;
+  // (driving into a cargo aircraft's hold: its parked footprint on the planning grid is where it is going)
+  const into = a.boardInto >= 0 ? vehicles[a.boardInto] : null;
+  const checkNav = !into || Math.hypot(into.pos.x - v.pos.x, into.pos.z - v.pos.z) > 40;
+  // Candidates gathered once per call (not once per feeler): vehicles within reach, with their predicted offsets,
+  // and friendly infantry on foot within the longest feeler. Same tests as before, a fraction of the iterations.
+  let nv = 0, oncomingAny = 0;
+  for (let i = 0; i < vehicles.length && nv < AV_MAX; i++) {
+    const o = vehicles[i];
+    if (o === v || o === into || (!o.alive && o.wreckTimer <= 0) || o.cargoOf) continue;
+    // Where it will be when we get there (moving traffic is avoided ahead of it, not where it is now).
+    const d0 = Math.hypot(o.pos.x - ox, o.pos.z - oz);
+    if (d0 > look + 25) continue;
+    const tc = Math.min(2, d0 / Math.max(4, speed + Math.abs(o.speed || 0)));
+    AV_PX[nv] = o.pos.x + (o.vel ? o.vel.x * tc : 0) - ox; AV_PZ[nv] = o.pos.z + (o.vel ? o.vel.z * tc : 0) - oz;
+    AV_HZ[nv] = o.def.half[2]; AV_R[nv] = width + o.def.half[0] + 0.6;
+    AV_ON[nv] = o.speed > 1 && (Math.sin(o.yaw) * fx + Math.cos(o.yaw) * fz) < -0.3 ? 1 : 0;
+    oncomingAny |= AV_ON[nv];
+    nv++;
+  }
+  let ns = 0;
+  const grid = g.ai && g.ai.grid;
+  if (grid) {
+    const n = grid.queryRadius(ox, oz, look + 2, AV_IDS, 0, soldiers.length);
+    for (let k = 0; k < n && ns < AV_MAX; k++) {
+      const s = soldiers[AV_IDS[k]];
+      if (!s.alive || s.vehicle || s.team !== v.team) continue;
+      AV_SX[ns] = s.pos.x - ox; AV_SZ[ns] = s.pos.z - oz; ns++;
+    }
+  } else for (let i = 0; i < soldiers.length && ns < AV_MAX; i++) {
+    const s = soldiers[i];
+    if (!s.alive || s.vehicle || s.team !== v.team) continue;
+    const px = s.pos.x - ox, pz = s.pos.z - oz;
+    if (px * px + pz * pz > (look + 2) * (look + 2)) continue;
+    AV_SX[ns] = px; AV_SZ[ns] = pz; ns++;
+  }
   let oncoming = false;
   let best = 0, bestScore = -1e9, bestClear = look;
   for (let k = 0; k < FEELERS; k++) {
@@ -238,31 +277,19 @@ function avoid(a, v, want) {
     const yaw = want + off;
     const dx = Math.sin(yaw), dz = Math.cos(yaw);
     let clear = look;
-    // (driving into a cargo aircraft's hold: its parked footprint on the planning grid is where it is going)
-    const into = a.boardInto >= 0 ? vehicles[a.boardInto] : null;
-    if (!into || Math.hypot(into.pos.x - v.pos.x, into.pos.z - v.pos.z) > 40) for (let d = 2; d < clear; d += 2) if (nav.blocked(ox + dx * d, oz + dz * d, true)) { clear = d - 1; break; }
-    for (let i = 0; i < vehicles.length; i++) {
-      const o = vehicles[i];
-      if (o === v || o === into || (!o.alive && o.wreckTimer <= 0) || o.cargoOf) continue;
-      // Where it will be when we get there (moving traffic is avoided ahead of it, not where it is now).
-      const d0 = Math.hypot(o.pos.x - ox, o.pos.z - oz);
-      if (d0 > look + 25) continue;
-      const tc = Math.min(2, d0 / Math.max(4, speed + Math.abs(o.speed || 0)));
-      const px = o.pos.x + (o.vel ? o.vel.x * tc : 0) - ox, pz = o.pos.z + (o.vel ? o.vel.z * tc : 0) - oz;
+    if (checkNav) for (let d = 2; d < clear; d += 2) if (nav.blocked(ox + dx * d, oz + dz * d, true)) { clear = d - 1; break; }
+    for (let i = 0; i < nv; i++) {
+      const px = AV_PX[i], pz = AV_PZ[i];
       const along = px * dx + pz * dz;
-      if (along <= 0 || along > clear + o.def.half[2]) continue;
-      const lat = Math.abs(px * dz - pz * dx);
-      const r = width + o.def.half[0] + 0.6;
-      if (lat < r) {
-        clear = Math.max(0, along - o.def.half[2]);
+      if (along <= 0 || along > clear + AV_HZ[i]) continue;
+      if (Math.abs(px * dz - pz * dx) < AV_R[i]) {
+        clear = Math.max(0, along - AV_HZ[i]);
         // Moving toward us: traffic, pass on the right.
-        if (o.speed > 1 && (Math.sin(o.yaw) * fx + Math.cos(o.yaw) * fz) < -0.3) oncoming = true;
+        if (AV_ON[i]) oncoming = true;
       }
     }
-    for (let i = 0; i < soldiers.length; i++) {
-      const s = soldiers[i];
-      if (!s.alive || s.vehicle || s.team !== v.team) continue;
-      const px = s.pos.x - ox, pz = s.pos.z - oz;
+    for (let i = 0; i < ns; i++) {
+      const px = AV_SX[i], pz = AV_SZ[i];
       if (px * px + pz * pz > (clear + 2) * (clear + 2)) continue;
       const along = px * dx + pz * dz;
       if (along <= 0 || along > clear) continue;
@@ -270,6 +297,7 @@ function avoid(a, v, want) {
     }
     _fc[k] = clear;
   }
+  void oncomingAny;
   for (let k = 0; k < FEELERS; k++) {
     const off = (k - (FEELERS - 1) / 2) * FEELER_STEP;
     let s = (_fc[k] / look) * 1.1 + Math.cos(off) * 0.9 - Math.abs(off) * 0.05;

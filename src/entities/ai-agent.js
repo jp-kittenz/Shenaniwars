@@ -164,8 +164,12 @@ export class AIAgent {
     this.trafficAt = g.time + 0.4 + (s.id % 5) * 0.03;
     for (const v of g.vehicles.list) {
       if (!v.alive || v.def.kind !== 'ground' || v.def.static || v.team !== s.team || Math.abs(v.speed) < 2.5) continue;
+      const dx = s.pos.x - v.pos.x, dz = s.pos.z - v.pos.z;
+      // Cheap reject before the heading: out of reach of the swept box in any direction.
+      const reach = v.def.half[2] + 6 + Math.abs(v.speed) * 1.2 + v.def.half[0] + 1.6;
+      if (dx * dx + dz * dz > reach * reach) continue;
       const dir = v.speed > 0 ? 1 : -1, fx = Math.sin(v.yaw) * dir, fz = Math.cos(v.yaw) * dir;
-      const dx = s.pos.x - v.pos.x, dz = s.pos.z - v.pos.z, along = dx * fx + dz * fz;
+      const along = dx * fx + dz * fz;
       if (along < v.def.half[2] || along > v.def.half[2] + 6 + Math.abs(v.speed) * 1.2) continue;
       const lat = dx * fz - dz * fx;
       if (Math.abs(lat) > v.def.half[0] + 1.6) continue;
