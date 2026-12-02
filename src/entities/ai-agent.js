@@ -1,4 +1,6 @@
-import { suppressionSpread, allyInCone, ammoOf } from '../systems/ballistics.ts';
+import { suppressionSpread, allyInCone, ammoOf, propArmour, buildingArmour } from '../systems/ballistics.ts';
+import { MODULE_AIM, moduleAimPoint, canWallBang, capabilityStats } from '../ai/capability.ts';
+import { MASK_LOS } from '../systems/physics.js';
 const FF_IDS = new Int32Array(96);
 import { AA_SHOULDER_SLEW, aaTrack, isAircraft } from '../ai/aa-aim.js';
 import * as THREE from 'three';
@@ -27,6 +29,7 @@ const FT = new Float32Array(2);
 
 /** Own-side vehicle ids near one soldier (_watchTraffic), no allocation. */
 const _traffic = new Int32Array(128);
+const _map = new Float32Array(3);
 
 export class AIAgent {
   /**
@@ -121,6 +124,8 @@ export class AIAgent {
   aimPoint(out) {
     const t = this.target;
     if (this.fireMode === 2 || !t) return out.set(this.lastSeenX, this.lastSeenY + 1.1, this.lastSeenZ);
+    // MM1 module hunting (0.65 ≤ ρ < 1.05): running gear, rear deck or optics instead of the plate (ai/capability.ts).
+    if (t.kind === 'vehicle' && MODULE_AIM[this.s.id] && !t.isAircraft) { moduleAimPoint(t, this.s.pos.x, this.s.pos.z, _map); return out.set(_map[0], _map[1], _map[2]); }
     const h = t.kind === 'vehicle' ? 0.2 : t.stance === 2 ? 0.3 : t.stance === 1 ? 0.85 : 1.15;
     return out.set(t.pos.x, t.pos.y + h, t.pos.z);
   }
@@ -384,6 +389,17 @@ export class AIAgent {
     const st = g.fireStats || (g.fireStats = { checks: 0, blocked: 0, aimedBlocked: 0, suppressBlocked: 0, gaveUp: 0 });
     st.checks++;
     if (clear) { this.lofBlocked = 0; this.lofOkUntil = g.time + 0.5; return true; }
+    // MM1 wall-bang (ai/capability.ts): the first obstacle is one this round perforates (fence, tent, crate, sheet
+    // steel at close range): fire through it instead of holding the burst.
+    {
+      const L = Math.hypot(dx, dy, dz) * k || 1, w = s.weapon && s.weapon.def;
+      const hit = w ? g.physics.castRay(_eye.x, _eye.y, _eye.z, dx * k / L, dy * k / L, dz * k / L, L, MASK_LOS) : null;
+      if (hit && hit.hit && hit.target && (hit.target.kind === 'prop' || hit.target.kind === 'building')) {
+        const ref = hit.target.ref, packed = hit.target.kind === 'prop' ? propArmour(ref.type) : buildingArmour(ref.type);
+        const cosT = Math.abs((dx * hit.nx + dy * hit.ny + dz * hit.nz) * k / L);
+        if (canWallBang(packed, w.id, hit.toi, cosT)) { capabilityStats.wallBangs++; this.lofBlocked = 0; this.lofOkUntil = g.time + 0.5; return true; }
+      }
+    }
     st.blocked++;
     if (this.fireMode === 2) st.suppressBlocked++; else { st.aimedBlocked++; this.lofBlockedAt = g.time; this.targetVisible = false; }
     if (++this.lofBlocked >= 3) { this.noLineUntil = g.time + 8; this.lofBlocked = 0; st.gaveUp++; }

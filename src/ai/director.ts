@@ -555,9 +555,11 @@ export class AIDirector {
   readonly dangerZones = [0, 0];
   private invAcc = 0;
   private readonly stimAt = new Float32Array(SOLDIER_CAPACITY);
-  /** Half-rate actuators for soldiers on foot: frame parity and the time each one has accumulated since its last update. */
+  /** Actuator cadence: frame counter, the time each one has accumulated since its last update, its next frame. */
   private actFrame = 0;
+  private gridFrame = 0;
   private readonly actDt = new Float32Array(SOLDIER_CAPACITY);
+  private readonly actNext = new Int32Array(SOLDIER_CAPACITY);
   /** Smoothed AI step time (ms) for the adaptive ray budget. */
   private stepMsAvg = 0;
   maxRaysPerFrame(): number {
@@ -569,7 +571,9 @@ export class AIDirector {
   update(dt: number): void {
     const t0 = performance.now();
     const g = this.game, time = g.time, S = this.S;
-    this.rebuildGrid();
+    // Spatial grids every other frame (MM1): 8 cm of infantry / 0.7 m of fast vehicle movement between rebuilds is
+    // inside every query's margin (grid cells are 16 m; queries add 2 m and more).
+    if ((this.gridFrame++ & 1) === 0) this.rebuildGrid();
     this.radio.update(time);
     this.smoke.update(dt, time, g);
     this.smokeGrid.update(dt, time, this.smoke, g);
@@ -585,7 +589,11 @@ export class AIDirector {
       const f = ++this.frame;
       const pSlice = f % PERCEPTION_SLICES;
       for (let o = pSlice; o < S; o += PERCEPTION_SLICES) {
-        if (!this.agents[o] || !g.soldiers[o].alive) continue;
+        const ps = g.soldiers[o];
+        if (!this.agents[o] || !ps.alive) continue;
+        // Passengers shut inside a hull (no gun, no open hatch or exterior seat) see nothing outside: no sweep.
+        const pv = ps.vehicle;
+        if (pv && ps.seat > 0 && !pv.seatExposed(ps.seat) && pv.mountList(ps.seat).length === 0) continue;
         this.updateLod(o);
         this.engine.perceive(o);
       }
@@ -618,23 +626,39 @@ export class AIDirector {
     this.siegeTimer -= dt;
     if (this.siegeTimer <= 0) { this.siegeTimer = 0.5; this.siegeTargets(time); }
 
-    // Actuators: intent → motion / aim / fire / vehicle controls. Vehicle crews (driving, flying, gun laying) run
-    // every frame; soldiers on foot alternate frames with the elapsed time (MM1: 30 Hz motion / aim / trigger is
-    // plenty for infantry, physics still integrates their motion every frame). The same for every soldier, wherever
-    // the camera is.
-    const parity = ++this.actFrame & 1;
+    // Actuators: intent → motion / aim / fire / vehicle controls, on a cadence set by what each one is doing, never by
+    // where the camera is (MM1: 500 actuators inside the 1.75 ms AI budget):
+    //   every frame  aircraft pilots below 25 m (take-off, landing, NOE)
+    //   30 Hz        pilots above that; soldiers firing; engaged gunners; drivers manoeuvring or near obstacles
+    //   20 Hz        soldiers aiming or on the move; idle gunners; drivers on open road
+    //   15 Hz        idle soldiers; parked or holding drivers
+    // Each update gets the time elapsed since its last; physics integrates every frame with the last controls.
+    const fr = ++this.actFrame, AN = this.actNext;
     for (let o = 0; o < S; o++) {
       const a = this.agents[o];
       if (!a) continue;
       const s = g.soldiers[o];
       if (!s.alive) { this.actDt[o] = 0; continue; }
-      if (s.vehicle) {
-        a.state = s.seat === 0 ? VMODE_NAMES[this.orchestrator.manifests[s.vehicle.id].mode] : 'crew';
-        a.update(dt + this.actDt[o]); this.actDt[o] = 0;
-        continue;
+      if (fr < AN[o] && !s.isPlayer) { this.actDt[o] += dt; continue; }
+      const sv = s.vehicle, engaged = a.target !== null && a.targetVisible;
+      let period: number;
+      if (sv) {
+        const k = sv.def.kind;
+        if (s.seat === 0 && (k === 'heli' || k === 'jet')) period = sv.altitude < 25 ? 1 : 2; // flight control: every frame near the ground
+        else if (s.seat === 0) {
+          // parked / holding 15 Hz; open road (20 m+ clear ahead, no manoeuvre under way) 20 Hz; otherwise 30 Hz
+          const d = a as any;
+          period = a.holdVehicle || a.speedCap < 0.5 ? 4 : d.clearAhead > 20 && !(d.reverseTimer > 0) && !(d.turnRev > 0) ? 3 : 2;
+        }
+        else period = engaged ? 2 : 3;
+        a.state = s.seat === 0 ? VMODE_NAMES[this.orchestrator.manifests[sv.id].mode] : 'crew';
+      } else {
+        // Firing 30 Hz; aiming or on the move 20 Hz; standing with nowhere to go 15 Hz.
+        period = a.fireMode !== 0 ? 2 : engaged || a.hasGoal || (a as any).walkTo || (a as any).dodgeUntil > time ? 3 : 4;
+        a.state = ACTION_NAMES[this.st.action[o]];
       }
-      if (((o + parity) & 1) && !s.isPlayer) { this.actDt[o] += dt; continue; }
-      a.state = ACTION_NAMES[this.st.action[o]];
+      // (staggered by id so each cadence spreads evenly over the frames)
+      AN[o] = fr + period - (AN[o] === 0 ? o % period : 0);
       a.update(dt + this.actDt[o]); this.actDt[o] = 0;
     }
 

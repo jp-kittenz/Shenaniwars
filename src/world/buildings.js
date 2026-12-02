@@ -749,6 +749,8 @@ export function buildingPortals(b) {
   if (b.type === 'custom' || b.type === 'bridge') return out;
   const { w, d } = b;
   if (b.roof === 'open') { out.push({ x: 0.9, z: -5.4, nx: 0, nz: -1, w: 1 }); return out; }
+  // MM1 deliberate breaches: holes blown through an outer wall are entries like the doors (field-ops.js).
+  if (b.breaches) for (const br of b.breaches) out.push(br);
   for (const op of b.openings) {
     if (op.kind !== 'door' || op.floor !== 0) continue;
     if (op.side === 0) out.push({ x: op.u, z: d / 2, nx: 0, nz: 1, w: op.w });

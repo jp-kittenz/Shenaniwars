@@ -4,8 +4,10 @@ import { clamp } from '../core/math.js';
 
 /** Packs Rapier interaction groups. */
 export const groups = (member, filter) => ((member << 16) | filter) >>> 0;
-export const MASK_LOS = groups(0xffff, GROUP.WORLD);
-export const MASK_SHOT = groups(0xffff, GROUP.WORLD | GROUP.VEHICLE);
+export const MASK_LOS = groups(0xffff, GROUP.WORLD | GROUP.TERRAIN);
+export const MASK_SHOT = groups(0xffff, GROUP.WORLD | GROUP.TERRAIN | GROUP.VEHICLE);
+/** Static props and structures only (no heightfield): losClear marches the terrain itself. */
+export const MASK_PROPS = groups(0xffff, GROUP.WORLD);
 
 const HASH_CELL = 16;
 /** Props without collision (foliage soldiers and vehicles push through). */
@@ -72,7 +74,7 @@ export class PhysicsSystem {
       }
     }
     const desc = RAPIER.ColliderDesc.heightfield(nr, nr, heights, { x: t.size, y: 1, z: t.size })
-      .setCollisionGroups(groups(GROUP.WORLD, 0xffff)).setFriction(0.9);
+      .setCollisionGroups(groups(GROUP.TERRAIN, 0xffff)).setFriction(0.9);
     const col = this.world.createCollider(desc);
     this.userData.set(col.handle, { kind: 'terrain', ref: null });
   }
@@ -171,10 +173,18 @@ export class PhysicsSystem {
     const dx = bx - ax, dy = by - ay, dz = bz - az;
     const len = Math.hypot(dx, dy, dz);
     if (len < 0.5) return true;
+    // Terrain first, in JS (MM1: a Rapier ray through the 2 m heightfield cost ~20 µs over 300 m): sample the ground
+    // under the segment every 2 m; a sample 5 cm above the line blocks it. Only a clear profile casts the ray, and
+    // that ray only tests props and structures.
+    const T = this.map.terrain, steps = Math.ceil(Math.hypot(dx, dz) / 2);
+    for (let i = 1; i < steps; i++) {
+      const f = i / steps;
+      if (T.baseHeight(ax + dx * f, az + dz * f) > ay + dy * f + 0.05) return false;
+    }
     const ray = this._ray;
     ray.origin.x = ax; ray.origin.y = ay; ray.origin.z = az;
     ray.dir.x = dx / len; ray.dir.y = dy / len; ray.dir.z = dz / len;
-    return this.world.castRay(ray, len - 0.4, true, undefined, MASK_LOS) === null;
+    return this.world.castRay(ray, len - 0.4, true, undefined, MASK_PROPS) === null;
   }
 
   /**

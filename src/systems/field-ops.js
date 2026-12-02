@@ -24,6 +24,8 @@ import { Medical } from './medical.js';
 import { SpecialOps } from './special-ops.js';
 import { Checkpoints } from './checkpoints.js';
 import { SOLDIER_CAPACITY } from '../ai/roles.ts';
+import { breachChargeKg, canBreach, capabilityStats } from '../ai/capability.ts';
+import { buildingArmour } from './ballistics.ts';
 
 /**
  * Field operations (Milestone 3, stages 2–4): what infantry does beyond shooting, all of it decided through the
@@ -66,6 +68,8 @@ export class FieldOps {
   constructor(game) {
     this.game = game;
     const S = game.soldiers.length;
+    /** MM1 deliberate breaches in progress (charges on their fuze, vehicle breaches waiting for the wall to hole). */
+    this.breaches = [];
     this.D = new Deliberation(Domain.SQUAD);
     this.Ds = new Deliberation(Domain.SOLDIER);
     this.A5 = new Float32Array(5); this.A2 = new Float32Array(2);
@@ -175,6 +179,7 @@ export class FieldOps {
     this._downed(time);
     this._drags(dt, time);
     this._powsTick(dt, time);
+    if (this.breaches.length) this._breachTick(time);
     this._mineT -= dt;
     if (this._mineT <= 0) { this._mineT = 0.25; this._minesTick(time); }
     // Squads round-robin: a share every frame, each squad about once per second.
@@ -480,6 +485,9 @@ export class FieldOps {
       if (s.role === Role.BREACHER || (!lead && s.role === Role.SHOCK)) lead = s;
     }
     if (!lead) return;
+    // MM1 deliberate voxel breach: a defended brick / concrete building is opened through a wall of our own choosing
+    // (charge or a supporting IFV / MBT's cannon) instead of the stack queueing in its doorway.
+    if (this._breachWall(q, bi, time)) return;
     this._laneStep(lead, bi, 1, time);
     this.stats.breachLanes = (this.stats.breachLanes || 0) + 1;
     if (this.stats.breachLanes <= 20) this.note(`${this._who(lead)} leads a floor-by-floor clearance of a ${fl.top(bi)}-level building`);
@@ -489,6 +497,98 @@ export class FieldOps {
       this.stats.floorsCleared = (this.stats.floorsCleared || 0) + 1;
       if (k < fl.top(b) && fl.ok(b, s.ai, k + 1)) this._laneStep(s, b, k + 1, g.time); else D.clear(o);
     };
+  }
+
+  /**
+   * MM1 structural hardness & voxel breach (ai/capability.ts): a hot building of brick, concrete or HVM fence gets a
+   * new entry blown through the wall facing the squad, away from its doors. A friendly IFV / MBT within 350 m with a
+   * breaching gun and a line to the wall fires on it (the endgame siege mechanism); otherwise the squad's breacher,
+   * sapper or engineer plants a charge (3 s), steps back and fires it 5 s later. Either way the hole becomes a nav
+   * entry (buildings.js breaches) once the wall is holed. Returns true while the breach is being made.
+   */
+  _breachWall(q, bi, time) {
+    const g = this.game, b = g.map.buildings[bi], D = this.duty;
+    if (!b || b.state >= 2 || (b.breachSide && b.breachSide[q.team] > time)) return false;
+    const packed = buildingArmour(b.type), kg = breachChargeKg(packed);
+    if (kg <= 0) return false;
+    // Wall facing the squad: the face of the footprint its centroid is on, at the point nearest it, kept 2.5 m clear
+    // of the corners and of any door on that face.
+    const c = Math.cos(b.rot), sn = Math.sin(b.rot), dx = q.cx - b.x, dz = q.cz - b.z;
+    const lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+    let nx = 0, nz = 0, px, pz;
+    if (Math.abs(lx) / b.w > Math.abs(lz) / b.d) { nx = Math.sign(lx) || 1; px = nx * b.w / 2; pz = Math.max(-b.d / 2 + 2.5, Math.min(b.d / 2 - 2.5, lz)); }
+    else { nz = Math.sign(lz) || 1; pz = nz * b.d / 2; px = Math.max(-b.w / 2 + 2.5, Math.min(b.w / 2 - 2.5, lx)); }
+    for (const op of b.openings || []) {
+      if (op.kind !== 'door' || op.floor !== 0) continue;
+      const onFace = (op.side === 0 && nz > 0) || (op.side === 1 && nz < 0) || (op.side === 2 && nx > 0) || (op.side === 3 && nx < 0);
+      if (!onFace) continue;
+      const u = nz !== 0 ? px : pz;
+      if (Math.abs(u - op.u) < op.w / 2 + 2.5) return false; // the door is where we are anyway: use it
+    }
+    const wx = b.x + px * c + pz * sn, wz = b.z - px * sn + pz * c, wy = (b.y || 0) + 1.1;
+    const ox = wx + (nx * c + nz * sn) * 1.1, oz = wz + (-nx * sn + nz * c) * 1.1;
+    (b.breachSide || (b.breachSide = [0, 0]))[q.team] = time + 90;
+    const pend = { b, bi, team: q.team, x: wx, y: wy, z: wz, lx: px, lz: pz, nx, nz, ox, oz, rev: b.voxRev | 0, until: time + 25, fireAt: -1, s: null };
+    // A supporting hull with a breaching gun and a line to the wall.
+    const S0 = g.soldiers.length;
+    for (const v of g.vehicles.list) {
+      if (!v.alive || v.team !== q.team || v.isAircraft || v.def.static || (v.pos.x - wx) ** 2 + (v.pos.z - wz) ** 2 > 350 * 350) continue;
+      let gunner = null;
+      for (let k = 1; k < v.seats.length && !gunner; k++) { const o = v.seats[k]; if (o && o.ai && !o.isPlayer) { const list = v.mountList(k); for (let j = 0; j < list.length; j++) if (canBreach(v.weapons[list[j]].def.id, packed)) { gunner = o; break; } } }
+      if (!gunner || !g.physics.losClear(v.pos.x, v.pos.y + 2, v.pos.z, ox, wy, oz)) continue;
+      gunner.ai.siegeUntil = time + 12; gunner.ai.siegeX = wx; gunner.ai.siegeY = wy; gunner.ai.siegeZ = wz;
+      capabilityStats.breachVehicle++;
+      this.breaches.push(pend);
+      if (capabilityStats.breachVehicle <= 15) this.note(`${v.def.label} fires a breach into a defended ${b.type} for squad ${q.id} (${(packed & 0xffff)} cm wall)`);
+      void S0;
+      return true;
+    }
+    // Otherwise the breacher (or sapper / engineer) with a charge.
+    let who = null;
+    for (let i = 0; i < q.count; i++) {
+      const s = g.soldiers[q.members[i]];
+      if (!s.alive || s.isPlayer || s.vehicle || s.pow || s.downed || D.active(s.id, time)) continue;
+      if (s.role === Role.BREACHER) { who = s; break; }
+      if (!who && (s.role === Role.SAPPER || s.role === Role.ENGINEER)) who = s;
+    }
+    if (!who) return false;
+    pend.s = who;
+    this.breaches.push(pend);
+    // Q1 a defended building to enter · Q2 the squad is in CQB · Q3 a new entry beats the defended door · Q4 he
+    // leads the stack · Q5 he carries a charge.
+    D.offer(who.id, Duty.BREACH_WALL, ox, oz, 0.78, time + 30, 1, 1, 0.85, 0.8, 1, bi);
+    D.r[who.id] = 0.9; D.stance[who.id] = 1; D.fire[who.id] = 0; D.sprint[who.id] = 1;
+    capabilityStats.breachCharges++;
+    if (capabilityStats.breachCharges <= 15) this.note(`${this._who(who)} plants a ${kg.toFixed(1)} kg breaching charge on a defended ${b.type}`);
+    if (!this.dutyHandlers[Duty.BREACH_WALL]) this.dutyHandlers[Duty.BREACH_WALL] = (o) => {
+      if (D.work[o] < 3) return;
+      for (const p of this.breaches) if (p.s && p.s.id === o && p.fireAt < 0) p.fireAt = g.time + 5;
+      D.clear(o);
+    };
+    return true;
+  }
+
+  /** Timed charges and vehicle breaches: fire, then open the hole as a nav entry once the wall is holed. */
+  _breachTick(time) {
+    const g = this.game, VX = g.voxels, nav = g.nav;
+    for (let i = this.breaches.length - 1; i >= 0; i--) {
+      const p = this.breaches[i], b = p.b;
+      if (p.fireAt > 0 && time >= p.fireAt) {
+        p.fireAt = 0;
+        const dx = -(p.nx * Math.cos(b.rot) + p.nz * Math.sin(b.rot)), dz = -(-p.nx * Math.sin(b.rot) + p.nz * Math.cos(b.rot));
+        g.combat.blast(p.ox, p.y, p.oz, 2.2, 60, p.s, 'BREACHING CHARGE', true);
+        if (VX) VX.impact(b, p.x, p.y, p.z, dx, 0, dz, 420, 2.4);
+      }
+      const holed = (b.voxRev | 0) > p.rev || b.state >= 1;
+      if (holed && b.state < 2) {
+        if (nav) nav.stampBuilding(b, -1);
+        (b.breaches || (b.breaches = [])).push({ x: p.lx, z: p.lz, nx: p.nx, nz: p.nz, w: 1.6 });
+        if (nav) nav.stampBuilding(b, 1);
+        capabilityStats.breachesOpened++;
+        if (capabilityStats.breachesOpened <= 15) this.note(`breach opened in a ${b.type}: a new entry away from its doors`);
+        this.breaches.splice(i, 1);
+      } else if (time > p.until + 10) this.breaches.splice(i, 1);
+    }
   }
 
   _laneStep(s, bi, k, time) {

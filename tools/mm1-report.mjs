@@ -8,6 +8,8 @@ import { preview } from 'vite';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const total = +(process.argv[2] || 300), seed = process.argv[3] || '1', extra = process.argv[4] || '';
 const outDir = process.env.MM1_DIST || 'dist';
+// Frame rate of the simulated frames (MM1 budget is per 60 Hz frame; MM1_HZ=30 reproduces the M5 method).
+const hz = +(process.env.MM1_HZ || 60);
 const server = await preview({ build: { outDir }, preview: { port: 4193, strictPort: true }, logLevel: 'error' });
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 480, height: 240 } });
@@ -27,7 +29,15 @@ await page.evaluate((split) => {
     const f = obj[name].bind(obj);
     obj[name] = (...a) => { const t = performance.now(); const r = f(...a); T[label] = (T[label] || 0) + performance.now() - t; return r; };
   };
-  wrap(g.ai, 'update', 'ai/director.ts (AI step)');
+  // The AI step, timed every frame (median / p95 over all frames after a 30 s warm-up).
+  {
+    const f = g.ai.update.bind(g.ai), lbl = 'ai/director.ts (AI step)';
+    window.__aiFrames = [];
+    g.ai.update = (dt) => {
+      const t = performance.now(); f(dt); const ms = performance.now() - t;
+      T[lbl] = (T[lbl] || 0) + ms; if (g.time > 30) window.__aiFrames.push(ms);
+    };
+  }
   wrap(g.atc, 'update', 'systems/air-traffic.js');
   wrap(g.nav, 'update', 'systems/navigation.js');
   wrap(g.combat, 'update', 'systems/combat.js');
@@ -61,7 +71,7 @@ await page.evaluate((split) => {
     const au = proto.update;
     proto.update = function (dt) {
       const t = performance.now(), veh = !!this.s.vehicle, drv = veh && this.s.seat === 0; const r = au.call(this, dt);
-      const k = drv ? '  ai: ai-agent.js actuators (drivers / pilots)' : veh ? '  ai: ai-agent.js actuators (gunners / riders)' : '  ai: ai-agent.js actuators (on foot)';
+      const k = drv ? '  ai: ai-agent.js actuators (' + (this.s.vehicle.def.kind === 'ground' ? 'drivers' : 'pilots ' + this.s.vehicle.def.kind) + ')' : veh ? '  ai: ai-agent.js actuators (gunners / riders)' : '  ai: ai-agent.js actuators (on foot)';
       T[k] = (T[k] || 0) + performance.now() - t; return r;
     };
   }
@@ -72,15 +82,11 @@ await page.evaluate((split) => {
 }, process.env.MM1_SPLIT === '1');
 const t0 = Date.now();
 for (let t = 0; t < total; t += 10) {
-  await page.evaluate(() => {
+  await page.evaluate((hz) => {
     const g = window.__game;
-    for (let i = 0; i < 300; i++) {
-      const a = performance.now();
-      g._simulate(1 / 30);
-      void a;
-    }
+    for (let i = 0; i < 10 * hz; i++) g._simulate(1 / hz);
     window.__aiMs.push(g.ai.stats.ms);
-  });
+  }, hz);
 }
 const r = await page.evaluate(() => {
   const g = window.__game, ai = g.ai, B = ai.board;
@@ -91,21 +97,23 @@ const r = await page.evaluate(() => {
   const obsUsed = [0, 1].map((t) => { let n = 0; B.each(t, g.time, 1e9, () => { n++; }); return n; });
   const L = g.learning;
   return {
-    t: g.time, steps: window.__N.steps, T: window.__T, aiMs: window.__aiMs, stepMs: window.__stepMs,
+    t: g.time, steps: window.__N.steps, T: window.__T, aiMs: window.__aiMs, aiFrames: window.__aiFrames, stepMs: window.__stepMs,
     stats: ai.stats, active, reserves, committed, alive: [0, 1].map((t) => soldiers.filter((s) => s.team === t && s.alive).length),
     bnSide, bnStats: bn.stats, obsUsed, obsCap: B.cap || null, mlp: L ? { enabled: L.enabled, eligible: L.stats.eligible, modulated: L.stats.modulated } : null,
-    flags: g.capture.flags.filter((f) => !f.base).map((f) => f.owner), tickets: g.capture.tickets,
+    flags: g.capture.flags.filter((f) => !f.base).map((f) => f.owner), tickets: g.capture.tickets, cap: g.capability ? { ...g.capability } : null,
+    kills: [0, 1].map((t) => soldiers.filter((s) => s.team !== t && !s.alive).length),
   };
 });
 const sorted = (a) => a.slice().sort((x, y) => x - y), q = (a, p) => a.length ? sorted(a)[Math.min(a.length - 1, Math.floor(p * a.length))] : 0;
-console.log(`250v250 MM1 report — ${r.t.toFixed(0)} s simulated in ${((Date.now() - t0) / 1000).toFixed(0)} s wall, ${r.steps} steps`);
+console.log(`250v250 MM1 report — ${r.t.toFixed(0)} s simulated in ${((Date.now() - t0) / 1000).toFixed(0)} s wall, ${r.steps} frames at ${hz} Hz`);
 console.log(`soldiers: ${r.active} active + ${r.reserves} reserves (${r.committed} committed); alive ${r.alive.join(' / ')}`);
-console.log(`AI step (director msAvg samples): median ${q(r.aiMs, 0.5).toFixed(2)} ms, p95 ${q(r.aiMs, 0.95).toFixed(2)} ms (budget 1.75)`);
+console.log(`AI step per frame (${r.aiFrames.length} frames after 30 s): median ${q(r.aiFrames, 0.5).toFixed(2)} ms, mean ${(r.aiFrames.reduce((a, b) => a + b, 0) / Math.max(1, r.aiFrames.length)).toFixed(2)} ms, p95 ${q(r.aiFrames, 0.95).toFixed(2)} ms (budget 1.75 median)`);
 console.log(`whole simulation step: median ${q(r.stepMs, 0.5).toFixed(2)} ms, p95 ${q(r.stepMs, 0.95).toFixed(2)} ms`);
 console.log(`scheduler: perception ${r.stats.perceptionHz?.toFixed(0)} Hz, tactical ${r.stats.tacticalHz?.toFixed(0)} Hz, rays ${r.stats.raysHz?.toFixed(0)} Hz, LoS queue ${r.stats.losQueue}`);
 console.log('per system, ms per simulation step:');
 for (const [k, v] of Object.entries(r.T).sort((a, b) => b[1] - a[1])) console.log(`  ${k.padEnd(34)} ${(v / r.steps).toFixed(3)}`);
 console.log(`battalions active per side: ${r.bnSide.join(' / ')} (cap 8 / 8); ObservationBoard records in use: ${r.obsUsed.join(' / ')} (cap 256 / 256)`);
 console.log(`Micro-MLP: ${JSON.stringify(r.mlp)}; flags ${r.flags.map((o) => (o < 0 ? '·' : o ? 'T' : 'P')).join('')}; tickets ${r.tickets.map(Math.round).join(' / ')}`);
+if (r.cap) console.log(`destructive capability: ${JSON.stringify(r.cap)}`);
 console.log(errors.length ? `errors (${errors.length}): ${errors.slice(0, 3).join('\n')}` : 'no errors');
 await browser.close(); await server.close();

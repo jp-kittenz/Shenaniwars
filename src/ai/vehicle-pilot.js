@@ -1,4 +1,5 @@
 import { aaTrack } from './aa-aim.js';
+import { rhoPen, rhoUtility, capabilityStats, MODULE_AIM } from './capability.ts';
 import { CrewState, crewBB, crewState, precisionWeapon, setCrewState } from './vehicle-crew.js';
 import * as THREE from 'three';
 import { clamp, angleDelta, smoothstep } from '../core/math.js';
@@ -35,6 +36,16 @@ function effectiveness(def, t) {
  * Chooses the best weapon a seat can bring to bear on the agent's target and
  * selects it on the vehicle. Returns the mount index (or -1).
  */
+/**
+ * MM1 destructive capability (ai/capability.ts): ρ_pen of a direct-fire mount on a ground vehicle from where this hull
+ * stands, as a Q5 utility factor (0 futile, 0.55 module hunting, 1.15 decisive); 1 for anything else.
+ */
+function mountCap(v, def, t) {
+  if (!t || t.kind !== 'vehicle' || t.isAircraft || def.artillery || def.homing === 'air' || def.vls) return 1;
+  const d = Math.hypot(t.pos.x - v.pos.x, t.pos.z - v.pos.z);
+  return rhoUtility(rhoPen(def.id, d, t, v.pos.x, v.pos.z));
+}
+
 export function pickMount(v, seat, target, wantArtillery) {
   const list = v.mountList(seat);
   if (!list || !list.length) return -1;
@@ -43,6 +54,7 @@ export function pickMount(v, seat, target, wantArtillery) {
     const i = list[k], w = v.weapons[i], def = w.def;
     if (w.ammo <= 0 && w.reserve <= 0) continue;
     let score = wantArtillery ? (def.artillery ? 1 : 0) : effectiveness(def, target);
+    if (score > 0 && !wantArtillery) score *= mountCap(v, def, target);
     if (w.reloading) score *= 0.3;
     if (score > bestScore) { bestScore = score; best = k; }
   }
@@ -93,6 +105,18 @@ export function operateMount(a, v, dt) {
     return;
   }
   if (visible && effectiveness(def, t) <= 0) return;
+  // MM1: ρ_pen < 0.65 from here (a 12.7 mm on an MBT's plate): keep the gun on it, but no futile fire.
+  let capF = 1;
+  if (visible) {
+    capF = mountCap(v, def, t);
+    MODULE_AIM[a.s.id] = capF > 0 && capF < 1 ? 1 : 0;
+    if (capF === 0) {
+      if (m.turnRate > 0) { v.getMuzzle(idx, _pos, _dir); v.aimYaw[seat] = Math.atan2(t.pos.x - _pos.x, t.pos.z - _pos.z); }
+      if (a.capHeldAt === undefined || a.game.time - a.capHeldAt > 5) { a.capHeldAt = a.game.time; capabilityStats.mountsSkipped++; }
+      return;
+    }
+    if (capF < 1 && (a.capModAt === undefined || a.game.time - a.capModAt > 5)) { a.capModAt = a.game.time; capabilityStats.mountsModule++; }
+  }
   v.getMuzzle(idx, _pos, _dir);
   if (visible) a.aimPoint(_aim); else if (siege) _aim.set(a.siegeX, a.siegeY, a.siegeZ); else _aim.set(a.artyX, a.artyY, a.artyZ);
   let dx = _aim.x - _pos.x, dy = _aim.y - _pos.y, dz = _aim.z - _pos.z;

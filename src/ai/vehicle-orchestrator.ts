@@ -1,3 +1,4 @@
+import { tntOf, targetValue, ordnanceProportionate } from './capability.ts';
 import { cepFor, DANGER_CLOSE_MUL } from '../systems/ballistics.ts';
 // @ts-ignore -- plain JS module
 import { CrewState, crewBB, crewState, setCrewState } from './vehicle-crew.js';
@@ -298,6 +299,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   private readonly lzMarks = Array.from({ length: 6 }, () => ({ x: 0, z: 0, until: -1, night: false, next: 0 }));
   private capTimer = 0;
   private vehiclePhase = 0;
+  private vehicleAcc = 0;
   private readonly game: GameLike;
   private readonly st: AgentStateBuffers;
   private readonly radio: TacticalRadioBus;
@@ -984,7 +986,10 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if ((this.airGroupT -= dt) <= 0) { this.airGroupT = 2; this.airGroups(time); this.cargoLinks(time); }
     // Controllers: 4 Hz per vehicle, staggered by id.
     const n = list.length;
-    const perFrame = Math.max(1, Math.ceil(n * AI_TUNING.vehicleHz * dt));
+    // (fractional accumulator: exactly vehicleHz per vehicle, not rounded up every frame)
+    this.vehicleAcc = Math.min(this.vehicleAcc + n * AI_TUNING.vehicleHz * dt, n);
+    const perFrame = this.vehicleAcc | 0;
+    this.vehicleAcc -= perFrame;
     for (let k = 0; k < perFrame; k++) {
       this.vehiclePhase = (this.vehiclePhase + 1) % n;
       this.tickVehicle(list[this.vehiclePhase], time);
@@ -1016,7 +1021,13 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       r = D.check(true, !q || (q.alive > 0 && q.dismounted > 0), hot < (air ? 4 : 3) ? 1 : 0.2, !q || q.alive > 0,
         hp > (air ? 0.45 : 0.35) && this.freePassengerSeats(v, man) > 0);
     } else if (type === RadioType.FIRE_MISSION) {
-      r = D.check(true, true, true, true, ammo);
+      // MM1 ordnance proportionality (ai/capability.ts): the warhead's tntEquivalentKg and the asset's rarity against
+      // the value of what is known to be there — no TBM / Hurricane / heavy rocket on a lone scout (Q3 benefit).
+      let tnt = 0;
+      for (const w of v.weapons) if (w && w.def.artillery) { tnt = Math.max(tnt, tntOf(w.def.id)); }
+      const B: any = (this.game as any).ai && (this.game as any).ai.board;
+      const worth = B && tnt > 0 ? ordnanceProportionate(tnt, targetValue(this.game, B, v.team, m.x, m.z, 70, time) + (m.priority >= 3 ? 3 : 0)) : 1;
+      r = D.check(true, true, worth, true, ammo);
     } else if (type === RadioType.CAS_REQUEST) {
       r = D.check(true, true, hp > 0.35 ? 1 : 0.2, true, ammo && hp > 0.3);
     } else {
@@ -1024,7 +1035,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     }
     if (r) {
       D.none();
-      this.radio.release(m, `declined by ${v.def.label} (${Q_NAMES[r]})`);
+      this.radio.release(m, `declined by ${v.def.label} (${Q_NAMES[r]}${type === RadioType.FIRE_MISSION && r === 3 ? ': disproportionate ordnance' : ''})`);
       man.declineUntil = time + 8;
       this.stats.declinedJobs++;
       return null;

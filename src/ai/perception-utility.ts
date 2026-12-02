@@ -1,4 +1,5 @@
 import { SUPPRESSION } from '../systems/ballistics.ts';
+import { Cap as CapClass, RHO_DECISIVE, RHO_INEFFECTIVE, rhoPen, classify, capabilityStats, FUTILE_UNTIL, MODULE_AIM } from './capability.ts';
 import { THERMAL_TYPES } from './smoke.ts';
 // @ts-ignore -- plain JS module
 import { inCaptureVolume } from '../world/flag-volume.js';
@@ -123,6 +124,8 @@ export interface InfantryVehicleHooks {
 // ---------------------------------------------------------------- scratch (module-level, reused)
 
 const CAND = new Int32Array(1024);
+/** MM1: next time each soldier may designate futile armour (ai/capability.ts). */
+const DESIGNATE_AT = new Float32Array(SOLDIER_CAPACITY);
 /** Milestone 5: a module at ORANGE or worse (vehicle-damage.ts). */
 function modulesDamaged(v: any): boolean {
   const S = v.dmgState;
@@ -289,8 +292,17 @@ export class PerceptionAndUtilityEngine {
       let tx: number, ty: number, tz: number, vis: number, isAir = false;
       if (t < this.S) {
         const e = g.soldiers[t];
-        if (!e.alive || e.team === s.team || (e.vehicle && !e.vehicle.seatExposed(e.seat))) continue;
-        tx = e.pos.x; tz = e.pos.z; ty = e.pos.y + (e.stance === Stance.PRONE ? 0.35 : e.stance === Stance.CROUCH ? 1.0 : 1.35);
+        if (!e.alive || e.team === s.team) continue;
+        tx = e.pos.x; tz = e.pos.z;
+        // Cheap rejects first (MM1: hundreds of candidates at 250 v 250): out of range, or outside the field of view
+        // and not the current target — before the vehicle seat, foliage and concealment lookups.
+        if (t !== current) {
+          const qx = tx - ex, qz = tz - ez, q2 = qx * qx + qz * qz;
+          if (q2 > range * range) continue;
+          if (q2 >= 64) { const qd = Math.sqrt(q2), qc = (qx * fx + qz * fz) / qd; if (qc <= periph) continue; }
+        }
+        if (e.vehicle && !e.vehicle.seatExposed(e.seat)) continue;
+        ty = e.pos.y + (e.stance === Stance.PRONE ? 0.35 : e.stance === Stance.CROUCH ? 1.0 : 1.35);
         // Unified stealth model (intel.ts): stance, motion, foliage, ruins / buildings, light and weather, and
         // the signatures that give a man away (muzzle flash, a lit flashlight, a searchlight beam: `spotted`).
         vis = concealment(e.stance === Stance.PRONE ? 2 : e.stance === Stance.CROUCH ? 1 : 0, e.speed, this.foliage.at(tx, tz),
@@ -550,7 +562,12 @@ export class PerceptionAndUtilityEngine {
       for (let i = 0; i < list.length; i++) {
         const def = v.weapons[list[i]].def;
         if (e.kind === 'soldier') { if (def.homing !== 'air' && (def.type === 'hitscan' || (def.radius || 0) > 0)) return true; continue; }
-        if (def.homing === 'air' ? e.isAircraft && e.altitude > 3 : def.vsVehicle[armor] > 0.05) return true;
+        if (def.homing === 'air') { if (e.isAircraft && e.altitude > 3) return true; continue; }
+        if (!(def.vsVehicle[armor] > 0.05)) continue;
+        // MM1: a direct-fire gun that cannot perforate the face it sees (ρ_pen < 0.65) is no threat to that hull: the
+        // crew picks something it can hurt (artillery fires on areas and is exempt).
+        if (!e.isAircraft && !def.artillery && rhoPen(def.id, Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z), e, v.pos.x, v.pos.z) < RHO_INEFFECTIVE) continue;
+        return true;
       }
       return false;
     }
@@ -920,6 +937,32 @@ export class PerceptionAndUtilityEngine {
         }
       }
     }
+    // --- MM1 Destructive Capability Assessment (Q1 + Q5, ai/capability.ts): ρ_pen = P(d) / T_eff of the face he sees.
+    MODULE_AIM[o] = 0;
+    if (t !== null && t.kind === 'vehicle' && !(t as VehicleLike).isAircraft && (visible || time - a.lastSeenTime < 6)) {
+      const tv = t as VehicleLike;
+      const rr = rhoPen(rifle.def.id, tdist, tv, s.pos.x, s.pos.z);
+      const rl = launcherReady ? rhoPen((s.launcher as any).def.id, tdist, tv, s.pos.x, s.pos.z) : 0;
+      const cls = classify(Math.max(rr, rl));
+      if (cls === CapClass.INEFFECTIVE) {
+        // Nothing he carries hurts it from here (a rifle on an MBT's plate): no small-arms waste.
+        sc[Action.ENGAGE] = 0; sc[Action.SUPPRESS] = 0;
+        const fresh = FUTILE_UNTIL[o] < time; // (counted once per hold, not per evaluation)
+        if (fresh) capabilityStats.smallArmsHeld++;
+        FUTILE_UNTIL[o] = time + 2.5;
+        // Designate it for the assets that can (ReconIntelReport + a CAS / anti-armour call), once per 20 s.
+        if (visible && time >= DESIGNATE_AT[o]) { DESIGNATE_AT[o] = time + 20; this.designate(s, tv, time); }
+        const closing = aspect < 1.2 && tdist < 160; // its front toward us, inside its killing range
+        if (closing && tdist < 110) { const was = st.smokeReadyAt[o]; this.maybeSmoke(o, true, tv.pos.x, tv.pos.z); if (st.smokeReadyAt[o] !== was) capabilityStats.smoked++; }
+        if (closing && tdist < 90) { sc[Action.RETREAT] = Math.max(sc[Action.RETREAT], 0.72); if (fresh) capabilityStats.peeled++; }  // break contact (Centre Peel)
+        else { sc[Action.TAKE_COVER] = Math.max(sc[Action.TAKE_COVER], 0.58); if (fresh) capabilityStats.ambush++; }               // hold the ambush, concealed
+      } else if (cls === CapClass.MODULE_HUNT) {
+        // Marginal: running gear, rear deck, optics, ERA plates — not the frontal plate. The AT gunner waits for a
+        // flank or rear shot unless it is about to roll over him.
+        MODULE_AIM[o] = 1;
+        if (s.cls === SoldierClass.AT && launcherReady && aspect < 0.7 && tdist > 40 && visible) sc[Action.AMBUSH] = Math.max(sc[Action.AMBUSH], 0.8);
+      } else if (rl >= RHO_DECISIVE && visible) sc[Action.ENGAGE] = Math.max(sc[Action.ENGAGE], 0.62);              // decisive: high Q3
+    }
     // Screening armour is for squads on the move or attacking, never for a garrison holding its positions.
     const mobile = !q || q.order === Order.NONE || q.order === Order.ATTACK || q.order === Order.MOVE;
     if (!visible && !crew && mobile && this.findScreenTank(s) !== null) sc[Action.SCREEN] = 0.5;
@@ -958,6 +1001,7 @@ export class PerceptionAndUtilityEngine {
     st.actionScore[o] = sc[best];
     a.state = ACTION_NAMES[best];
     this.execute(o, best, dtT, hasThreat, tcx, tcz, tdist, visible, armorTarget, aspect, launcherReady, danger, heardSlot, ticket);
+    if (FUTILE_UNTIL[o] > time && a.weaponPref === 0) a.fireMode = 0;
     // (Cover posts are reserved per soldier, so only open-ground moves are spaced.)
     if (q && (best === Action.ADVANCE || best === Action.FLANK || best === Action.REGROUP) && !((a.upB ?? -1) >= 0)) this.spaceGoal(o, q, s, a);
     // Taking a flag: a soldier at the capture circle does not step out of it for cover or a better shot (a capture
@@ -1713,6 +1757,18 @@ export class PerceptionAndUtilityEngine {
     const n = st.coverNode[o];
     if (n >= 0) this.go(a, this.cover.x[n], this.cover.z[n], true);
     else this.go(a, x, z, false);
+  }
+
+  /**
+   * MM1: mark armour this soldier cannot hurt for the assets that can — a ReconIntelReport (armour, verified by sight)
+   * and a close-air-support call on it (the AT teams and armour of the side pick it up off the board).
+   */
+  private designate(s: SoldierLike, tv: VehicleLike, time: number): void {
+    const q = s.squad as SquadBlackboard | null, idx = this.index(tv);
+    if (this.recon) this.fileRecon(s, idx, tv.pos.x, tv.pos.z, tv.vel ? tv.vel.x : 0, tv.vel ? tv.vel.z : 0, 1, time);
+    if (this.board) this.board.observe(s.team, idx, ObsCat.ARMOUR, tv.pos.x, tv.pos.z, tv.vel ? tv.vel.x : 0, tv.vel ? tv.vel.z : 0, s.id, time);
+    this.radio.publish(RadioType.CAS_REQUEST, s.team, s.id, q ? q.id : -1, tv.pos.x, tv.pos.y, tv.pos.z, idx, 2, time, 0, false);
+    capabilityStats.designated++;
   }
 
   private maybeSmoke(o: number, hasThreat: boolean, tcx: number, tcz: number): void {

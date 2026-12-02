@@ -1,4 +1,5 @@
-import { VehicleDamageSystem } from '../entities/vehicle-damage.ts';
+import { VehicleDamageSystem, armourOfDef, ERA_KE, ERA_CE } from '../entities/vehicle-damage.ts';
+import { setArmourSource, capabilityStats } from '../ai/capability.ts';
 import { IndirectFire, AmmoPools, GearPickups } from './ballistics.ts';
 import { tierKey } from '../core/quality.js';
 import { VoxelDestruction } from '../world/voxel-destruction.ts';
@@ -170,6 +171,8 @@ export class Game {
     this.combat = new CombatSystem(this);
     /** Milestone 5: module damage, crew seats, cook-offs, fires, flooding, smoke launchers, tows (vehicle-damage.ts). */
     this.vdmg = new VehicleDamageSystem(this);
+    setArmourSource(armourOfDef, ERA_KE, ERA_CE); // MM1 destructive capability assessment (ai/capability.ts)
+    this.capability = capabilityStats;
     /** Milestone 5 indirect fire: CEP, forward-observer correction, 96L6E counter-battery (ballistics.ts). */
     this.indirect = new IndirectFire(this);
     /** Milestone 5 tracked ammunition per soldier (MM1 capacity, mirrored at the MLP's 2 Hz). */

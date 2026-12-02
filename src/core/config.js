@@ -91,6 +91,8 @@ export const GROUP = {
   WORLD: 0x0001,
   VEHICLE: 0x0002,
   WRECK: 0x0004,
+  /** The terrain heightfield (inside the vehicles' 0xfff0 filter; line-of-sight checks march it in JS instead). */
+  TERRAIN: 0x0010,
 };
 
 /**
