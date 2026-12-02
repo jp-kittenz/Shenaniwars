@@ -91,6 +91,8 @@ export class WarTactics {
     this._was.set(this.active);
   }
   private readonly _was = new Uint8Array(2 * TACTIC_COUNT);
+  private readonly byFlag = new Int8Array(64);
+  private readonly yaws = new Float32Array(32);
 
   private mark(team: number, k: number): void { if (team === 0 || team === 1) this.active[team * TACTIC_COUNT + k] = 1; }
 
@@ -153,7 +155,7 @@ export class WarTactics {
   private geometry(team: number, time: number): void {
     const g = this.game, C = g.ai.commanders[team], flags = g.capture.flags, squads = g.ai.squads.squads;
     if (!C) return;
-    const byFlag = new Int8Array(flags.length); // small, once a second
+    const byFlag = this.byFlag; byFlag.fill(0);
     let defend = 0, pressure = 0, attackLeft = 0, attackRight = 0;
     const base = flags.find((f: any) => f.base && f.owner === team);
     const enemyBase = flags.find((f: any) => f.base && f.owner === 1 - team);
@@ -175,19 +177,19 @@ export class WarTactics {
       if (byFlag[f] === 0) continue;
       let n = 0, sx = 0, sz = 0, minC = 1, bearings = 0;
       const fl = flags[f];
-      const yaws: number[] = [];
+      const yaws = this.yaws; let ny = 0;
       for (const q of squads) {
         if (!q.alive || q.team !== team || q.kind !== 0 || q.opId < 0) continue;
         const d = Math.hypot(q.cx - fl.x, q.cz - fl.z);
         if (d > 260 || d < 5) continue;
         const ux = (q.cx - fl.x) / d, uz = (q.cz - fl.z) / d;
         n++; sx += ux; sz += uz;
-        yaws.push(Math.atan2(ux, uz));
+        if (ny < yaws.length) yaws[ny++] = Math.atan2(ux, uz);
       }
       if (n < 2) continue;
-      for (let i = 0; i < yaws.length; i++) for (let j = i + 1; j < yaws.length; j++) { let d = Math.abs(yaws[i] - yaws[j]); if (d > Math.PI) d = 2 * Math.PI - d; minC = Math.min(minC, Math.cos(d)); }
+      for (let i = 0; i < ny; i++) for (let j = i + 1; j < ny; j++) { let d = Math.abs(yaws[i] - yaws[j]); if (d > Math.PI) d = 2 * Math.PI - d; minC = Math.min(minC, Math.cos(d)); }
       // distinct bearings (60° bins)
-      let bins = 0; for (const y of yaws) bins |= 1 << (((y + Math.PI) / (Math.PI / 3)) | 0); for (let b = bins; b; b &= b - 1) bearings++;
+      let bins = 0; for (let i = 0; i < ny; i++) bins |= 1 << (((yaws[i] + Math.PI) / (Math.PI / 3)) | 0); for (let b = bins; b; b &= b - 1) bearings++;
       const spreadDeg = Math.acos(Math.max(-1, Math.min(1, minC))) * 57.3;
       if (n >= 4 && bearings >= 3) this.mark(team, Tactic.SWARMING);
       else if (spreadDeg > 110) this.mark(team, Tactic.PINCER);

@@ -12,9 +12,10 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 const page = await browser.newPage({ viewport: { width: 480, height: 240 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message + ' @ ' + (e.stack || '').split('\n').slice(1, 3).join(' ')));
-await page.goto(`http://localhost:4197/?q=low${process.argv[3] ? '&simseed=' + process.argv[3] + '&learn=1' : ''}`);
+await page.goto(`http://localhost:4197/?q=low${process.argv[3] ? '&simseed=' + process.argv[3] + (process.env.M5_LEARN ? '&learn=1' : '') : ''}`);
 await page.waitForFunction(() => window.__game && window.__game.mode === 'menu', null, { timeout: 120000 });
-await page.evaluate(() => {
+await page.evaluate((noprof) => {
+  window.__noprof = noprof;
   const g = window.__game; g.stop(); g.render.render = () => {};
   window.__aiT = []; window.__prof = {};
   const upd = g.ai.update.bind(g.ai);
@@ -25,10 +26,17 @@ await page.evaluate(() => {
   wrap(g.vdmg, 'update', 'vdmg.update');
   wrap(g.vdmg, 'hit', 'vdmg.hit');
   for (const k of ['smokeGrid', 'stimuli', 'coverGrid', 'voxels', 'trenches', 'indirect', 'plumes']) { const o = g[k]; if (o && o.update) wrap(o, 'update', k + '.update'); }
+  // AI-side M5 pieces (inside the AI step). M5_PROF=0 leaves them unwrapped (cleaner AI step timing).
+  if (!window.__noprof) {
+    wrap(g.ai.smokeGrid, 'update', 'ai.smokeGrid'); wrap(g.ai.investigation, 'decay', 'ai.investigation');
+    wrap(g.ai, 'bodiesTick', 'ai.bodies'); wrap(g.ai, 'physicalTick', 'ai.physical'); wrap(g.ai.tactics, 'update', 'ai.tactics');
+    wrap(g.ai, 'onNoise', 'ai.onNoise'); wrap(g.ai.engine, 'tactical', 'ai.tactical'); wrap(g.ai.engine, 'processLos', 'ai.los');
+    wrap(g.ai.orchestrator, 'update', 'ai.orchestrator'); if (g.learning) wrap(g.learning, '_forward', 'mlp.forward');
+  }
   window.__kills = { soldiers: [0, 0], vehicles: [0, 0], causes: {} };
   g.bus.on('kill', (a, v, cause) => { if (v && v.kind === 'soldier') { window.__kills.soldiers[v.team]++; const k = cause || '?'; window.__kills.causes[k] = (window.__kills.causes[k] || 0) + 1; } });
   g.bus.on('vehicle:destroyed', (v) => { window.__kills.vehicles[v.team]++; });
-});
+}, process.env.M5_PROF === '0');
 const t0 = Date.now();
 for (let t = 0; t < total; t += 10) await page.evaluate(() => { const g = window.__game; for (let i = 0; i < 300; i++) g._simulate(1 / 30); });
 const r = await page.evaluate(() => {

@@ -1849,3 +1849,271 @@ the same code, and no side was buffed.
   Garrisons inside the 16 m capture circle keep it contested, and the contest rule needs 3:1 local power to
   overrun. Closing that gap means changing a game rule (circle size, the overrun ratio, or bleed), which is a design
   decision rather than a bug fix.
+
+## Milestone 5: ballistics, module damage, destruction, investigation, war tactics
+
+Scale: 100 v 100 (bots and reserves as before). Every new per-soldier buffer is allocated at the MM1 capacity of 500
+(`MAX_SOLDIERS`); M5 uses indices 0..199 (+ reserves). Only visuals scale with the quality tier
+(`src/core/quality.js`); ballistics, cover, navigation and every AI decision are identical on LOW, MEDIUM and HIGH.
+
+### Ballistics (`src/systems/ballistics.ts`)
+
+- **Ammunition profiles** per weapon: ball, AP, APFSDS, APHE (30 / 23 mm belts), HEAT, HE, proximity. Each has a
+  penetration at the muzzle, an air-drag constant and, for bursting rounds, a fuze threshold (`minFuzeRhaMm`).
+- **Penetration and drag:**
+  - Kinetic rounds: P(d) = P0·(v/v0)^1.45 with v = v0·e^(−k·d).
+  - Chemical rounds keep their penetration at any range.
+  - Under water the drag is 45× and the round tumbles (0.6 m stability length), so a rifle round is spent within
+    1.8 m of water (4 % lethality).
+- **Impact on armour** (`resolveImpact`):
+  - Effective armour: T_eff = T·M/cos(min θ, 78°) + add-ons.
+  - Ricochet thresholds: APFSDS 72°, AP / ball 68°, HEAT 78°. A ricochet carries on along the reflected path with
+    45 % of its energy.
+  - ERA bricks add 110 mm against APFSDS or 380 mm against HEAT, once per brick.
+  - Sapper cope cages add 140 mm against top-attack HEAT and mortars, and collapse under heavy hits.
+- **Spall and over-penetration:** r = T_eff / P.
+  - r < 0.08 is a clean over-penetration: 1–3 fragments and the full core.
+  - Otherwise f(r) = min(1, 0.2 + 2.1·r·(1.35 − r)), which peaks at r ≈ 0.45. The spall cone is 22° (APFSDS, up to 18
+    rays) or 42° (HEAT, up to 24 rays); each fragment does (14 + 0.12·P_rem)·S_mat·f.
+  - Bursting rounds arm only on armour at least `minFuzeRhaMm` thick; on a thinner skin they pass through as a
+    kinetic slug.
+- **Far-side exit:** a kinetic core that still has penetration after the far wall leaves as a new ray, deflected
+  1°–4° by r. This is how 12.7 mm rounds and APFSDS go through light vehicles and hit what is behind them.
+- **Material table:** composite, RHA, aluminium, glass, airframe, concrete, earth / sandbags, brick, timber, tent, and
+  titanium (added for cockpits). Composite figures in the armour table are already KE-equivalent, so composite is
+  applied as KE 1.0 / CE 1.3 (the blueprint's 1.85 / 2.40 ratio) with spall 0.35.
+- **Hitscan rounds** run as up to four segments: a soldier, a vehicle (resolved as above), a thin obstacle they can
+  punch through (timber, tents, sheet metal, or brick for 30 mm rounds), or anything else.
+- **Tank guns** fire APFSDS at armour (a dart: no blast) and HE-FRAG at soft targets and infantry.
+- **Suppression:**
+  - `AgentStateBuffers.suppression` is the M5 `suppressionPct` buffer, not a copy.
+  - Rounds add suppression within 2.5 m (the supersonic crack); blasts add it within 2.2 × R_blast.
+  - It decays linearly at 0.14 /s in cover or prone, and 0.06 /s in the open.
+  - Above 0.55 it forces the stance down and widens dispersion from 1.5× up to 3.5×.
+- **Tracked ammunition (`AmmoPools`):** magazines, rockets, frags and smoke per soldier, and a 0..1 scarcity value.
+  Dry soldiers scavenge the gear of the fallen from a fixed 128-slot ground ring (`GearPickups`) before walking to a
+  truck.
+- **Friendly-fire cone:** before a burst, a 3° cone check along the aim, using the AI spatial grid. If an ally is in
+  the line, the shooter holds and side-steps.
+- **Indirect fire:**
+  - CEP grows with range: 0.6 % + 6 m for tube artillery, 1.2 % + 10 m for rockets, 0.3 % + 5 m for missiles.
+  - A forward observer (Scout, Sniper, SF, BRDM-2 or Mi-2) with line of sight to the target zone tightens it by
+    60 %; observers also walk the rounds in.
+  - Fire missions fly the plunging high arc (45°–75°) where the mount allows, so they come down on roofs.
+  - **96L6E counter-battery:** any launch is back-traced by a healthy enemy radar in range. Its side gets a
+    ReconIntelReport, a fire mission on the battery and a CAS request.
+  - **DANGER_CLOSE** is R_blast × 1.35 plus the mission error. A last stand (3:1 or worse at the aim point) overrides
+    it.
+
+### Module damage (`src/entities/vehicle-damage.ts`)
+
+- **Coverage:** all 40 vehicle types (the 34-vehicle roster plus Sprut-SD, MiG-31, the three Pampalona placeholders
+  and the emplacements) have armour profiles and module layouts. The roster's Mi-24 and LUV-1 are not in the game.
+- **Armour profiles:** hull and turret front / side / rear / roof in mm, material, ERA bricks, and flags for
+  amphibious, smoke launchers, tow cable and cargo hold.
+- **Modules:** twelve types laid out as spheres in body space, plus crew seats as two-sphere hitboxes. Unmanned
+  turrets keep their crew out of reach.
+- **States:** GREEN > 75 %, YELLOW 40–75 %, ORANGE 1–39 %, RED 0 %. What RED does:
+
+  | Module | When it goes RED |
+  |---|---|
+  | Engine / transmission / tracks | Mobility kill. Tracks are an exterior band, so non-penetrating hits damage them too |
+  | Turret ring | Traverse stops |
+  | Breech | Main gun jammed |
+  | Optics | Blind beyond 120 m, no thermal, radar dark |
+  | Fuel tank | Fire at 12 hp/s, with two automatic extinguisher charges at 65 % each |
+  | Ammo rack | A 3 s cook-off: the crew bails out, then a blast sized by the rounds left (R = 2.4·W^0.38). An empty rack only scorches |
+  | Turbines | One of two lost: 55 % thrust. Both lost, or control surfaces lost: MAYDAY |
+  | Rotors | Tail rotor lost (except the coaxial Ka-52), or main rotor lost: MAYDAY with autorotation |
+
+- **Repair:** mechanics mend the worst module first (`Vehicle.repair`). A module at ORANGE or worse calls a mechanic
+  even when the hull is healthy.
+- **Holds:** penetrations into a transport's hold spall its passengers and any carried vehicle. A critically holed
+  aircraft drops its troops by parachute; a holed ground carrier dismounts them.
+- **81 mm smoke:** fired when an ATGM is laid on the vehicle (laser / command line) or when it is mobility-killed.
+  The smoke is multispectral, so it blinds thermal sights too.
+- **Countermeasures:** the dispenser throws flares and chaff together. Radar SAMs are spoofed by chaff, infrared
+  missiles by flares.
+- **Radar horizon:** radar SAMs cannot lock a target under 22 m AGL that is masked by terrain or trees.
+- **Water:** non-amphibious engines flood past their fording depth (trucks 1.2 m, tanks with snorkels 2.5 m), and a
+  flooding crew gets out. BMP-2, BTR-90 and BRDM-2 swim at 12–16 km/h.
+- **Tow and winch:** an immobilised vehicle gets the nearest free IMR-2, Kamaz, OST or BMP-2. It hooks a 6 m tether
+  and drags the vehicle at 0.45× to a repair point.
+
+### Explosions, fires and smoke (`explosions.js`, `fires.js`, `src/ai/smoke.ts`)
+
+- **The seven questions** are answered into one shared record per detonation:
+  1. Where: slope normal, enclosed room (overpressure 1.6×) or trench (1.4×).
+  2. Origin: the incoming vector (plunging or grazing).
+  3. Mass: kg TNT, giving R_blast = 2.4·W^0.38 and crater = 0.65·W^0.33. The weapon's own radius stays the lethal
+     fragment radius.
+  4. How: impact, airburst, penetration, cook-off, fuel, breach.
+  5. Surface or midair: a midair burst skips question 6 and gets a Wilson ring.
+  6. Surface: beach, surf (a 2.2× spray column), deep sea, soil, mud, concrete, building, forest, armour.
+  7. Charge: HE, HEAT, thermobaric, incendiary, smoke, with incendiary and smoke factors.
+- **Sympathetic detonation:** blasts set off mines (an HE barrage clears a mine lane), stocked supply dumps (60 % of
+  the stock is lost) and loaded OST vaults.
+- **UXO:** 3 % of grazing impacts and 5 % of wet or muddy ones are duds. They lie as live UXO (64-slot ring, drawn
+  half-buried). A sapper disarms one in 8 s; anyone stepping on one or driving over it may set it off.
+- **Fires:**
+  - Flames and pooled THREE.Points embers are coloured as a 2,100 K blackbody.
+  - The biggest fires carry sky-reaching smoke columns: 10 / 18 / 32 sites at most, 220 / 300 / 400 m high by tier.
+    The columns rise at 6 m/s and the wind shears them.
+  - Rain burns fires out 2.5× faster.
+  - At night a fire reveals soldiers near it, the same way a searchlight beam does.
+- **SmokeDensityGrid:** an 8 m Uint8 grid rasterised at 5 Hz from smoke screens, explosion plumes and fires. Line of
+  sight is three lookups; thermal sights see through plume smoke but not through screens.
+- **Sound** travels at 343 m/s, so a distant blast is seen before it is heard.
+
+### Investigation and environment (`src/ai/intel.ts`, `perception-utility.ts`, `director.ts`)
+
+- **Stimuli:** each side has a fixed 256-event stimulus ring with four kinds:
+  - AUDIO: gunfire and blasts.
+  - VISUAL_CUE: muzzle flashes at night.
+  - FORENSIC: a body found by its own side.
+  - SOCIAL_CUE: a BATTLE_BUDDY or SWORN friend found dead. This triggers the existing vengeance / grief bereavement.
+- **Suspicion:** each stimulus raises suspicion (0..1, decaying 0.05 /s) in the soldiers who perceive it, and points
+  them at the cue.
+- **Behaviour:** with nothing in sight, a suspicious soldier sweeps the last-known-position cone, which widens at
+  1.6 m/s. Each investigator takes his own point on the cone, so they do not form a conga line through one doorway.
+  A steady gunner facing a tight cone reconnoitres it by fire instead.
+- **Acoustic masking:** suppressors 0.28×, a shooter indoors 0.65×, and the local din (blasts, sustained fire) up to
+  −45 %.
+- **EnvironmentState:** thermal night and smoke vision only on equipped types (T-90, T-80U, Kurganets, Ka-52, Mi-17,
+  Su-25, the Pampalona MBT and gunship, plus air defence), and only while their OPTICS_RADAR survives.
+- **POWs under fire** go prone, and shelling by their own side feeds a breakout (REVOLT).
+
+### Micro-MLP inputs (`src/ai/micro-mlp.ts`, `src/systems/learning.js`)
+
+- **The nine M5 channels:** localCoverIntegrity, breachFlankExposure, suppressionPct, investigationSuspicion,
+  lkpConeAge, smokeConcealmentFactor, vehicleCriticalDanger, waterDepthPenalty, ammoScarcity.
+- **Where they live:** a separate pre-allocated `MicroMLPInputBuffer` (500 × 9) with frozen seeded first-layer rows
+  (`W1_M5`). They add to the same eight hidden units.
+- **The v6.5 contract is untouched:** the 325,864-byte buffer and its offsets are unchanged, and all-zero M5 inputs
+  reproduce v6.5 exactly. The contract tests still pass.
+
+### The 25 war tactics (`src/ai/tactics.ts`)
+
+- **Nothing is scripted.** Once a second the module recognises, per side, which tactics the Q1–Q6 behaviour amounts
+  to:
+  - Micro: Bounding Overwatch, Marching Fire, Center Peel, Recon by Fire, Tank Desant, Shoot and Scoot, Trench
+    Raiding, SOSRA Breaching, Creeping Barrage.
+  - Geometry: from the approach bearings of each operation's squads and the spread of attacks along the front —
+    envelopment / pincer / swarming, oblique order, inverted wedge, defeat in detail, skirmishing, defence in depth,
+    air interdiction.
+- **The glue the rest needs to emerge:**
+  - Each side picks a grand strategy every 60 s through Q1–Q6, with hysteresis: Maneuver, Attrition, Fabian, BSIA,
+    Inkspot, Countermeasure, Guerrilla. The strategy leans the commander's operation utilities by ×0.85–1.2.
+  - Executing assaults walk a creeping barrage 60 m ahead of the lead squad.
+  - Known enemy minefields in an assault's way get SOSRA: a barrage that clears them sympathetically, plus smoke.
+  - Center Peel runs in the retreat: the two fire teams alternate every 3 s.
+
+### Destruction and terrain (`src/world/voxel-destruction.ts`, `navigation.js`, `trenches.js`, `map-generator.js`)
+
+- **Voxel activation:** a building part costs nothing until a heavy round or blast hits it. It then becomes 0.40 m
+  voxels in 16³ chunks: 4,096 bytes, material in bits 0–3, integrity in bits 4–7.
+- **Carving and collapse:** hits carve craters through the voxels. A support breadth-first search (≤ 512 voxels per
+  frame) drops anything that has lost its footing. A building whose voxelised walls lose 35 % of their mass goes to
+  its predefined ruined state.
+- **Rebakes:** dirty chunks queue in a fixed `Int32Array(256)` ring. They are rebuilt within the tier budget
+  (0.20 / 0.30 / 0.35 ms) in four stages:
+  1. Greedy-box Rapier colliders.
+  2. LOD0 at 0.4 m.
+  3. LOD1 at 0.8 m.
+  4. LOD2 at 1.6 m.
+
+  Meshing is greedy with corner AO; the LOD distances come from the tier.
+- **Other effects of carving:**
+  - floors.ts levels rebuild on `voxRev`; a holed slab carries no one where the hole is.
+  - Chunks idle for 30 s compact to coarser colliders.
+  - Losing a checkpoint asset switches its function off (the medical tent, or the supply zone goes offline) until
+    engineers or sappers repair it.
+- **Debris:** tier-1 chunks bounce (40 / 80 / 120). They settle into four instanced tier-2 rings (1,000 / 2,000 /
+  3,000 in all). Destroyed ground vehicles become tier-3 cold hulks in a ring of 36 / 54 / 72, with standing cover
+  0.9 and a navigation obstacle; IMR-2 dozers push them away.
+- **Trees:** heavy HE (radius ≥ 6), thermobaric blasts, tank hulls and IMR-2s fell trees. A felled tree drops its
+  collider, becomes a log instance and adds prone cover 0.55. Incendiary blasts scorch trees.
+- **DynamicCoverGrid (4 m):** craters 0.75 prone, rubble 0.70 crouch, felled trunks 0.55 prone, wrecks 0.90
+  standing. Fragment damage is scaled by 1 − 0.6·cover. The grid feeds the MLP's cover input.
+- **WebGL context loss:** `webglcontextlost` / `webglcontextrestored` rebuild the chunk meshes, debris, logs, wrecks,
+  embers and terrain chunks from their CPU-side data.
+- **Coast:** the edge cliffs are now dunes (+2.5..+8 m), a dry beach (+0.6..+2.5), wet surf (−0.8..+0.6), a shallow
+  shelf (−3.5..−0.8) and the seabed (to −35 m).
+  - Infantry wade the surf at 0.75× and the shelf at 0.45×, down to 1.6 m, on a littoral navigation layer that
+    costs more than dry ground.
+  - Wheels lose 15 % on the dry beach; tanks snorkel at 0.5×; amphibious hulls swim.
+  - Vehicle navigation stays on dry land.
+- **Trench networks:** an engineer trench site's first stage lays out a network (ProceduralTrenchBuilder) in one of
+  five archetypes, chosen from the surroundings:
+
+  | Archetype | Layout |
+  |---|---|
+  | Reverse-slope defence | A fire trench on the contour behind the crest, with traverses |
+  | Beach anti-landing belt | Along the +3 m isoline |
+  | Checkpoint outwork ring | A ring of fire bays round the checkpoint |
+  | Siege sap | Zig-zag legs at 80° toward the enemy objective |
+  | Hull-down redoubt | A U-shaped pit for a vehicle |
+
+  - Trenches are cut 1.4 m deep with 0.45 m parapets into the 2 m height grid, so the rendered cut is wider than the
+    nominal 1.1 m.
+  - 1.6 m crawlways lead back toward friendly lines.
+  - The third stage adds 1,400 HP bunkers.
+  - Trench cells are a cheaper sub-cell waypoint layer for infantry, and register as cover.
+  - IMR-2s halve the build time.
+- **Runways:** craters on a runway close it. The tower refuses landings, pilots divert to an open strip (Q4 of the
+  landing choice), and an IMR-2 or engineers grade the craters (10 s each, the exact inverse of the crater stamp).
+
+### Deviations from the blueprint
+
+- **Animations:** no new animation clips; the semantic arrays (`PhysicalActionBuffers`: stanceTarget,
+  physicalAction, tether, impulse, hit zone) are written for the future active ragdoll.
+- **Voxels:** building parts voxelise on first heavy contact. Trench walls are cut into the terrain grid instead of
+  voxels.
+- **Trees:** the felled / scorched state lives on the existing tree props, with logs as instances.
+- **Vehicle navigation** does not route through water; amphibious hulls only swim where they are driven.
+- **Roster:** Mi-24 and LUV-1 are not in the roster.
+
+### Measured (headless, bots only, 100 v 100, 10 simulated minutes, `M5_PROF=0 node tools/m5-report.mjs 600 <seed>`)
+
+Same machine and seeds for the pre-M5 build (`a22eb6b`) and the M5 build:
+
+| | seed 1 pre-M5 | seed 1 M5 | seed 2 pre-M5 | seed 2 M5 |
+|---|---|---|---|---|
+| AI step p50 / p95 / mean (ms) | 1.6 / 2.7 / 1.75 | 1.9 / 3.0 / 1.96 | 1.7 / 2.8 / 1.84 | 1.8 / 3.0 / 1.96 |
+| errors | 0 | 0 | 0 | 0 |
+
+- **AI step against the budget:** the AI step's median is 1.8–1.9 ms against the 1.85 ms budget, about 0.15 ms above
+  the same machine's pre-M5 build.
+  - With the per-system wrappers on, the M5 code inside the AI step measures about 0.03 ms a frame: smoke grid
+    0.0035, tactics 0.004, physical actions 0.0025, investigation 0.001, stimuli 0.005.
+  - The rest comes from changed behaviour: longer-lasting suppression means more cover searches (tactical +0.03 ms)
+    and line-of-sight checks (+0.015 ms).
+- **Outside the AI step**, per frame: vehicle damage 0.013 ms, voxels 0.007 ms, and staged rebakes of at most one
+  stage each.
+- **Biggest costs in the whole simulation** (CPU profile): vehicle obstacle avoidance 9 %, pathfinding 4 %, roadkill
+  checks 4 %, perception 3 %. All of these predate M5.
+- **Sample counts per seed** (seed 1 / seed 2):
+
+  | Measure | Seed 1 | Seed 2 |
+  |---|---|---|
+  | Vehicle hits | 950 | 1,115 |
+  | Penetrations / non-penetrations / ricochets | 256 / 643 / 51 | 375 / 625 / 115 |
+  | Exit rays | 104 | 160 |
+  | Crew spall hits | 42 | 46 |
+  | Cook-offs | 2 | 3 |
+  | Friendly-fire holds | 117 | 142 |
+  | Walls punched through | 13 | 36 |
+  | Explosions evaluated (of which midair) | 305 (73) | 348 (60) |
+  | Sympathetic detonations | 2 | 5 (4 mines cleared) |
+  | Voxel parts activated | 28 | 17 |
+  | Trees felled | 48 | 34 |
+  | Cold wrecks | 5 | 10 |
+  | Trench networks | 13 (929 m) | 2 (90 m) |
+  | Bodies found | 49 | 30 |
+  | Reconnaissance by fire | 48 | 7 |
+  | Distinct war tactics seen (side 0 / side 1) | 13 / 11 | 13 / 13 |
+
+- **e2e (`node tools/e2e.mjs`):** all 16 checks pass, with no console errors. MEDIUM tier: 842 draw calls (budget
+  1,200), 1.4 M triangles.
+- **Unit tests:** `npm test` = smoke-sim + ai-tests (197) + m5-tests (46). The Micro-MLP contract tests are
+  unchanged and pass.

@@ -360,7 +360,7 @@ export class AIAgent {
     if (reach < 2) return false;
     const mx = _eye.x + dir.x * reach * 0.5, mz = _eye.z + dir.z * reach * 0.5;
     const n = ai.grid.queryRadius(mx, mz, reach * 0.5 + 2, FF_IDS, 0, g.soldiers.length);
-    return allyInCone(_eye.x, _eye.y, _eye.z, dir.x, dir.y, dir.z, reach, FF_IDS, n, (i) => { const o = g.soldiers[i]; return o && o.alive && !o.vehicle ? o.pos : null; }, s.id, s.team, (i) => g.soldiers[i] ? g.soldiers[i].team : -1);
+    return allyInCone(_eye.x, _eye.y, _eye.z, dir.x, dir.y, dir.z, reach, FF_IDS, n, g.soldiers, s.id, s.team);
   }
 
   _lineOfFire(dx, dy, dz, dist) {

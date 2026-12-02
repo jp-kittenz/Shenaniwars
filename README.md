@@ -20,6 +20,9 @@ node tools/endgame-test.mjs                  # (after build) siege, HQ, barrage 
 node tools/map-report.mjs [secs]             # (after build) squad coherence, vehicle navigation, sim cost
 node tools/m4-report.mjs [secs] [simseed]    # (after build) Milestone 4 systems, AI step time per subsystem, scenarios (M4_SCEN)
 node tools/mlp-eval.mjs [secs] [seeds]       # (after build) Micro-MLP: learning ON vs OFF on the same seeds
+node tools/m5-report.mjs [secs] [simseed]    # (after build) Milestone 5: ballistics, module damage, voxels, tactics, AI step time
+node tools/balance-report.mjs [secs] [simseed]  # (after build) kills / deaths / tickets / flag events per side
+node tools/m5-tests.mjs                      # Milestone 5 unit tests (also part of npm test)
 ```
 
 URL options: `?debug` (FPS / draw calls / chunks overlay), `?q=low|medium|high` (quality tier),
@@ -67,7 +70,7 @@ parachute. Supply trucks re-arm infantry and repair vehicles parked next to them
 index.html                  page shell: canvas, HUD, touch layer, menus (side picker), rotate prompt
 src/
   main.js                   bootstrap: quality tier, loading, menus, fullscreen + landscape lock
-  core/                     config, deterministic event bus, state store, pools, math
+  core/                     config, deterministic event bus, state store, pools, math, quality-tier matrix (M5)
   world/
     terrain.js              heightmap sampling (height incl. bridge / pier decks, normal, slope, road, ground cover)
     layout.js               the island plan: objectives, bases, roads, river, fields, forests, trails
@@ -75,6 +78,8 @@ src/
     sites.js                builders for every objective kind and the military bases
     buildings.js            procedural enterable buildings: storeys, stairs, roofs, interiors, glass, damage states
     geo.js, prop-geometry.js  static prop batching with LODs
+    voxel-destruction.ts    M5: dormant-until-hit 0.40 m voxel chunks, greedy LOD meshes, support BFS, debris tiers,
+                            destructible trees, cold-wreck ring, WebGL context-loss rebuild
   systems/
     game.js                 composition root + the one authoritative frame order
     renderer.js             WebGL renderer, CSM shadows, HDR post chain, dynamic resolution
@@ -86,6 +91,10 @@ src/
     navigation.js           nav grid (infantry + vehicle layers), time-budgeted A*
     vehicles.js             fleet: fixed step, interpolation, wrecks, respawn, supply aura
     combat.js               hitscan (+ explosive splash), shells, rockets, guided/homing missiles, bombs
+    ballistics.ts           M5: RHA penetration, ricochet, spall, exit rays, water drag, suppression, ammo pools,
+                            friendly-fire cone, indirect-fire CEP and 96L6E counter-battery, ground gear ring
+    explosions.js, fires.js 7-question causal explosions, sympathetic blasts, UXO; 2,100 K fires, sky plumes
+    trenches.js             M5: procedural trench networks (five archetypes), bunkers, trench waypoint layer
     soldier-renderer.js     GPU-skinned soldiers (bone texture), culling, LOD, verlet ragdolls
     capture.js              conquest rules + endgame (siege, HQ destruction, comeback barrage)
     particles.js, audio.js, input.js
@@ -94,6 +103,8 @@ src/
     soldier-rig.js          skeleton, gait, two-bone arm IK, carries, reload choreography
     ai-agent.js             per-bot actuator: intent -> movement, stance, aim, fire, vehicle controls
     vehicle.js              rigid body, raycast suspension, seats, multi-weapon mounts, damage
+    vehicle-damage.ts       M5: armour profiles + 12 internal modules and crew seats for every vehicle type,
+                            cook-offs, fires, flooding, 81 mm smoke, tow and winch
     vehicle-defs.js         every vehicle's data (dimensions, physics, seats, weapons)
     vehicle-visual.js       model spec -> meshes (hull, turrets, instanced wheels, rotors, radars)
     helicopter.js, aircraft.js  helicopter and fixed-wing flight models
@@ -113,13 +124,16 @@ src/
     intel.ts, checkpoint.ts concealment, observations, recon intel reports; checkpoint traits and assets
     nets.ts                 air net / ground vehicle net typed packets (squelch, no text)
     micro-mlp.ts            reward-modulated Micro-MLP v6.5: soldier / commander nets, doctrine, gadgets, memory
+                            (+ the nine M5 physical inputs in their own buffer)
+    tactics.ts              M5: recognition of the 25 war tactics, grand strategy via Q1–Q6, creeping barrages, SOSRA
     spatial-grid.ts, terrain-analysis.ts, smoke.ts, agent-state.ts, types.ts
     vehicle-pilot.js        low-level ground driver, gunner, helicopter and jet autopilots
   (systems/) field-ops.js + field-duty, social, medical, special-ops, checkpoints, logistic-ops, signals,
                             vehicle-signals: Milestone 3–4 runtimes (duties, bonds, medicine, SF, checkpoints)
     learning.js             Micro-MLP game glue: eligibility, inputs, rewards, gadgets, routes, commander bridge
   shaders/, ui/             post-processing GLSL; HUD and styles
-tools/                      smoke-sim, ai-tests, e2e, battle-report, map-render, endgame-test, map-report, m4-report, mlp-eval, gallery, soldiers
+tools/                      smoke-sim, ai-tests, m5-tests, e2e, battle-report, map-render, endgame-test, map-report, m4-report,
+                            m5-report, balance-report, mlp-eval, gallery, soldiers
 ```
 
 ## How it works
@@ -296,3 +310,7 @@ resets each match (`src/ai/micro-mlp.ts`, `src/systems/learning.js`).
 - Single-player only; the interpolation layer is local fixed-step smoothing, not netcode.
 - Pampalona has no Linza ambulance or Il-212 yet.
 - The radio panel shows text renderings of the real net traffic; there are no spoken voice lines.
+- Milestone 5: the AI step median measures 1.8–1.9 ms in headless software (budget 1.85). Trenches are cut into the
+  2 m terrain grid, so they render wider than the nominal 1.1 m. Vehicle routes stay on dry land (amphibious hulls swim
+  only where driven). The Mi-24 and LUV-1 of the M5 roster are not in the game. Soldier actions are semantic arrays
+  for the future active ragdoll, not new animations.

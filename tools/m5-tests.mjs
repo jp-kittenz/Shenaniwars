@@ -49,10 +49,9 @@ const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  $
   const pools = new AmmoPools();
   const rifleW = { def: { mag: 30, reserve: 150 }, ammo: 0, reserve: 0 };
   check('ammo pools: 500 slots, dry rifle = scarcity 1', pools.mags.length === MM1_CAPACITY && pools.sync(7, rifleW, null, 0, 0) === 1);
-  const pos = [{ x: 0, y: 0, z: 10 }, { x: 3, y: 0, z: 30 }];
-  const ids = new Int32Array([0, 1]);
+  const sol = [{ pos: { x: 0, y: 0, z: 10 }, team: 0, alive: true }, { pos: { x: 3, y: 0, z: 30 }, team: 0, alive: true }];
   check('friendly-fire cone: ally on the line blocks, ally 3 m off at 30 m does not',
-    allyInCone(0, 1.1, 0, 0, 0, 1, 50, ids, 1, (i) => pos[i], 9, 0, () => 0) && !allyInCone(0, 1.1, 0, 0, 0, 1, 50, ids.subarray(1), 1, (i) => pos[i + 1], 9, 0, () => 0));
+    allyInCone(0, 1.1, 0, 0, 0, 1, 50, new Int32Array([0]), 1, sol, 9, 0) && !allyInCone(0, 1.1, 0, 0, 0, 1, 50, new Int32Array([1]), 1, sol, 9, 0));
 }
 
 // ---------------------------------------------------------------- armour and modules

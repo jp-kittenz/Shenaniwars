@@ -480,20 +480,19 @@ export class InvestigationSystem {
 
   /**
    * Files a stimulus for side `team` (the side that perceives it) and raises the suspicion of that side's soldiers
-   * within `radius` (ids from the AI grid in `ids[0..n)`, positions through `pos`).
+   * within `radius` (ids from the AI grid in `ids[0..n)`, indices into `soldiers`; no allocation).
    */
   push(team: number, type: number, x: number, z: number, strength: number, source: number, time: number,
-    ids: Int32Array, n: number, pos: (i: number) => { x: number; z: number } | null, teamOf: (i: number) => number, radius: number): number {
+    ids: Int32Array, n: number, soldiers: any[], radius: number): number {
     const k = team * STIMULUS_RING + this.head[team];
     this.head[team] = (this.head[team] + 1) % STIMULUS_RING;
     this.type[k] = type; this.x[k] = x; this.z[k] = z; this.t[k] = time; this.strength[k] = strength; this.source[k] = source;
     this.stats.events[type]++;
     const r2 = radius * radius;
     for (let i = 0; i < n; i++) {
-      const o = ids[i];
-      if (teamOf(o) !== team) continue;
-      const p = pos(o);
-      if (!p) continue;
+      const o = ids[i], so = soldiers[o];
+      if (!so || so.team !== team || !so.alive || so.isPlayer) continue;
+      const p = so.pos;
       const d2 = (p.x - x) ** 2 + (p.z - z) ** 2;
       if (d2 > r2) continue;
       const add = strength * (1 - Math.sqrt(d2) / Math.max(1, radius) * 0.7);

@@ -347,15 +347,16 @@ export const FF_CONE_COS = Math.cos(3 / 57.29578);
 
 /**
  * True when an ally stands inside a 3° cone along the aim (from the eye at (ox, oy, oz), unit dir d, out to `dist`).
- * `ids` / `n` are the candidates from the AI spatial grid; `xs`, `ys`, `zs` their positions.
+ * `ids` / `n` are candidates from the AI spatial grid, indices into `soldiers`. No allocation.
  */
 export function allyInCone(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, dist: number,
-  ids: Int32Array, n: number, pos: (i: number) => any, selfId: number, team: number, teamOf: (i: number) => number): boolean {
+  ids: Int32Array, n: number, soldiers: any[], selfId: number, team: number): boolean {
   for (let k = 0; k < n; k++) {
     const i = ids[k];
-    if (i === selfId || teamOf(i) !== team) continue;
-    const p = pos(i);
-    if (!p) continue;
+    if (i === selfId) continue;
+    const o = soldiers[i];
+    if (!o || !o.alive || o.team !== team || o.vehicle) continue;
+    const p = o.pos;
     const lx = p.x - ox, ly = p.y + 1.1 - oy, lz = p.z - oz;
     const along = lx * dx + ly * dy + lz * dz;
     if (along < 1 || along > dist) continue;

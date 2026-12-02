@@ -307,12 +307,14 @@ export class AIDirector {
     INV.addAmbient(x, z, blast ? 0.5 : 0.03);
     this.engine.onNoise(x, z, rm, team, shooterId);
     if (team < 0) return;
+    // One stimulus per shooter per 0.6 s (a burst is one cue), like perception's own noise throttle.
+    if (shooterId >= 0 && shooterId < this.S) { if (this.stimAt[shooterId] > time) return; this.stimAt[shooterId] = time + 0.6; }
     const other = 1 - team, n = this.grid.queryRadius(x, z, rm, INV_IDS, 0, this.S);
-    INV.push(other, Stim.AUDIO, x, z, blast ? 0.5 : 0.22, shooterId, time, INV_IDS, n, (i) => { const o = g.soldiers[i]; return o && o.alive && !o.isPlayer ? o.pos : null; }, (i) => g.soldiers[i].team, rm);
+    INV.push(other, Stim.AUDIO, x, z, blast ? 0.5 : 0.22, shooterId, time, INV_IDS, n, g.soldiers, rm);
     const env = g.environment;
     if (shooter && env && env.ambientLightFactor < 0.45) {
       const rv = Math.min(700, (env.visibilityRangeMeters || 300) * 2.5), nv = this.grid.queryRadius(x, z, rv, INV_IDS, 0, this.S);
-      INV.push(other, Stim.VISUAL_CUE, x, z, 0.3, shooterId, time, INV_IDS, nv, (i) => { const o = g.soldiers[i]; return o && o.alive && !o.isPlayer ? o.pos : null; }, (i) => g.soldiers[i].team, rv);
+      INV.push(other, Stim.VISUAL_CUE, x, z, 0.3, shooterId, time, INV_IDS, nv, g.soldiers, rv);
     }
   }
 
@@ -335,7 +337,7 @@ export class AIDirector {
         INV.bodyFound[b] |= 1 << team;
         INV.stats.bodiesFound++;
         const nn = this.grid.queryRadius(INV.bodyX[b], INV.bodyZ[b], 40, INV_IDS2, 0, this.S);
-        INV.push(team, Stim.FORENSIC, INV.bodyX[b], INV.bodyZ[b], 0.55, INV.bodyVictim[b], time, INV_IDS2, nn, (i) => { const o = g.soldiers[i]; return o && o.alive && !o.isPlayer ? o.pos : null; }, (i) => g.soldiers[i].team, 40);
+        INV.push(team, Stim.FORENSIC, INV.bodyX[b], INV.bodyZ[b], 0.55, INV.bodyVictim[b], time, INV_IDS2, nn, g.soldiers, 40);
         if (social && social.tier) {
           const tier = social.tier(m.id, INV.bodyVictim[b]);
           // BATTLE_BUDDY and SWORN_BROTHER tiers (a saviour's bond is built by the SAVED_ME event into these).
@@ -543,6 +545,7 @@ export class AIDirector {
   /** Killzones on each side's route planning (telemetry). */
   readonly dangerZones = [0, 0];
   private invAcc = 0;
+  private readonly stimAt = new Float32Array(MAX_SOLDIERS);
   private physAcc = 0;
 
   update(dt: number): void {
