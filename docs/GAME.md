@@ -139,15 +139,16 @@ other's local combat power. From 1.5:1 the stronger side **overruns** it at a cr
 
 ### 3.3 The endgame
 
-The two bases are not objectives and can never be captured. A side that holds **none** of the objectives for 20
-seconds has its base **exposed**:
+The two bases are not objectives and can never be captured. A side that trails the other by **three or more**
+objectives for 20 seconds has its base **exposed** (the HUD counts down once a side is three behind):
 
 - Its base buildings lose their invulnerability (damage taken before stays).
 - Destroying all four of its HQ buildings wins the match.
 - The attacking commander runs a SIEGE operation: it builds a force from free squads and released rear garrisons,
   shells the HQs and closes in. AT gunners and armour engage exposed HQs on their own.
 
-The defending side switches its priorities to survival. Retaking any objective lifts the siege, and if the siege
+The defending side switches its priorities to survival. Closing the gap to fewer than three objectives lifts the
+siege, and if the siege
 had lasted a while, an off-map **comeback barrage** falls on the densest group of attackers outside the walls (at
 most once every four minutes).
 
@@ -708,6 +709,13 @@ until the flag falls. The main effort is concentration of force, not a cheaper a
 - idle armour supports it by fire.
 
 Both commanders run the same rule, so it breaks deadlocks without favouring either side.
+
+**Opportunists**: a squad passing within 160 m of a flag that is not ours, and that it can clearly take, takes it
+on the way. "Clearly" means it, plus our soldiers already in the circle, at least doubles both the believed defence
+and the enemy actually in the circle. This applies to free squads, reserves, squads marching to an operation (before
+its final phase) and garrisons whose own flag is quiet. The squad gives the chance up when the flag is ours, when it
+comes under heavy fire, when the flag turns out to be held, or after 75 s, then resumes its task. Armour not in an
+assault does the same with an empty flag within 150 m when no enemy anti-tank team has been seen near it.
 
 **Armour and air in the fight**: every assault takes armour. Idle armour on a quiet front (no own flag threatened by
 four or more) does not sit behind its own flags: every other vehicle, or all of them in a stalemate, takes a

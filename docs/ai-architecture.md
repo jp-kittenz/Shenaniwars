@@ -2383,3 +2383,23 @@ decision rather than an AI fix.
 The Kurganets-25 sinking could not be reproduced on open ground (every vehicle rests exactly at its ride height);
 the 4 m heightfield under pads and garage floors is the cause this fixes.
 
+## Opportunists and the three-flag endgame
+
+Playtest report: squads walk past flags they could clearly take, which leaves flags uncaptured and feeds the
+deadlocks. Change request: the endgame starts when one side leads by three flags.
+
+- **Opportunism** (`Commander.opportunity`, `vehicleOpportunity`). The commander re-issues orders every think, so the
+  check sits in its per-squad tasking:
+  - Who: free squads, reserves, squads of an operation still forming up or moving up, and garrisons of a quiet flag.
+  - When: a flag that is not ours lies within 160 m, and we (the squad plus ours already in the circle) are at least
+    twice the believed defence and twice the enemy in the circle.
+  - What: the squad attacks it and resumes its task once the flag is ours, under heavy fire, found held, or after
+    75 s.
+  - Armour not in an assault drives onto an empty flag within 150 m when no enemy anti-tank team has been seen near it.
+  - Counters: `stats.opportunities`, `opportunityTaken`, `vehOpportunities`; balance-report prints them.
+- **Endgame**: a base is exposed after its side trails by `SIEGE_MARGIN` (3) or more objectives for 20 s, and the
+  siege lifts as soon as the gap is below three (`capture.js`). HUD and commander texts follow. `endgame-test.mjs`
+  starts the losing side two behind and drops it to three or four behind (natural captures are frozen while the test
+  holds the flag map). Its barrage cluster now stands outside the base wall; it had stood inside, where the barrage
+  never falls, and passed only because the whole siege force used to crowd the base.
+

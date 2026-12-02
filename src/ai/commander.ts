@@ -2714,8 +2714,8 @@ export class TheaterCommander implements VehicleTasking {
   }
 
   /**
-   * Opportunism: a squad passing within 130 m of a flag that is not ours and that it can clearly take (believed
-   * defenders at most a third of its strength, nobody in the circle who would outgun it) goes and takes it, then
+   * Opportunism: a squad passing within 160 m of a flag that is not ours and that it can clearly take (with ours
+   * already in the circle, at least twice the believed defence and twice who is in the circle) goes and takes it, then
    * returns to its task. It gives the chance up when the flag is ours, when it comes under heavy fire, when the
    * flag turns out to be held, or after 75 s. Returns true while the squad is on it.
    */
@@ -2736,13 +2736,15 @@ export class TheaterCommander implements VehicleTasking {
     }
     if (time < (Q.oppNext ?? 0) || q.alive < 2 || q.vehicle >= 0 || Q.held || q.order === Order.AIRLIFT || q.suppressionAvg > 0.4) return false;
     Q.oppNext = time + 3;
-    let best = -1, bd = 130 * 130;
+    let best = -1, bd = 160 * 160;
     for (let f = 0; f < this.F; f++) {
       const fl = flags[f];
       if (f === skip || fl.owner === this.team || fl.base) continue;
       const d = (fl.x - q.cx) ** 2 + (fl.z - q.cz) ** 2;
       if (d >= bd) continue;
-      if (this.enemyEst[f] > Math.max(1, q.alive * 0.34) || (fl.count[this.enemy] > 0 && fl.count[this.enemy] * 2 > q.alive)) continue;
+      // Clearly winnable: we (this squad plus ours already in the circle) at least twice the believed defence.
+      const ours = q.alive + fl.count[this.team];
+      if (this.enemyEst[f] > Math.max(1, ours * 0.5) || fl.count[this.enemy] * 2 > ours) continue;
       if (!(this.game.nav as any).sameLandmass(q.cx, q.cz, fl.x, fl.z)) continue;
       bd = d; best = f;
     }
