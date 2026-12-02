@@ -63,14 +63,15 @@ export function pickMount(v, seat, target, wantArtillery) {
   return list[best];
 }
 
-/** Most destructive direct-fire explosive mount of a seat (cannon, rockets, ATGM, bombs); -1 if none. */
+/** Most destructive direct-fire explosive mount of a seat (cannon, autocannon HE-I, rockets, ATGM, bombs); -1 if none. */
 function pickSiegeMount(v, seat) {
   const list = v.mountList(seat);
   if (!list) return -1;
   let best = -1, bd = 0;
   for (let k = 0; k < list.length; k++) {
     const i = list[k], w = v.weapons[i], def = w.def;
-    if ((w.ammo <= 0 && w.reserve <= 0) || def.artillery || def.homing === 'air' || !def.radius) continue;
+    // (explosive rounds: rockets / shells with a blast radius, autocannon HE-I with splash — MM1 breaching too)
+    if ((w.ammo <= 0 && w.reserve <= 0) || def.artillery || def.homing === 'air' || !(def.radius || def.splash)) continue;
     if (def.damage > bd) { bd = def.damage; best = k; }
   }
   if (best < 0) return -1;

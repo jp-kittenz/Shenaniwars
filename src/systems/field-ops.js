@@ -25,7 +25,7 @@ import { SpecialOps } from './special-ops.js';
 import { Checkpoints } from './checkpoints.js';
 import { SOLDIER_CAPACITY } from '../ai/roles.ts';
 import { breachChargeKg, canBreach, capabilityStats } from '../ai/capability.ts';
-import { buildingArmour } from './ballistics.ts';
+import { buildingArmour, Mat } from './ballistics.ts';
 
 /**
  * Field operations (Milestone 3, stages 2–4): what infantry does beyond shooting, all of it decided through the
@@ -508,9 +508,10 @@ export class FieldOps {
    */
   _breachWall(q, bi, time) {
     const g = this.game, b = g.map.buildings[bi], D = this.duty;
-    if (!b || b.state >= 2 || (b.breachSide && b.breachSide[q.team] > time)) return false;
-    const packed = buildingArmour(b.type), kg = breachChargeKg(packed);
-    if (kg <= 0) return false;
+    if (!b || b.invulnerable || b.state >= 2 || (b.breachSide && b.breachSide[q.team] > time)) return false;
+    const packed = buildingArmour(b.type), kg = breachChargeKg(packed), mat = packed >>> 16;
+    // (brick and concrete walls voxelise; sheet-steel sheds and timber are gone through otherwise)
+    if (kg <= 0 || (mat !== Mat.BRICK && mat !== Mat.CONCRETE)) return false;
     // Wall facing the squad: the face of the footprint its centroid is on, at the point nearest it, kept 2.5 m clear
     // of the corners and of any door on that face.
     const c = Math.cos(b.rot), sn = Math.sin(b.rot), dx = q.cx - b.x, dz = q.cz - b.z;
