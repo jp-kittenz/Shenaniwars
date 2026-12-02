@@ -553,6 +553,19 @@ export function driveGround(a, v, dt) {
   if (a.boxedIn && a.reverseTimer <= 0) { a.reverseTimer = 1.4; a.reverseSteer = a.escapeSide; a.boxedIn = false; }
   const err = angleDelta(v.yaw, a.avoidYaw);
   const skid = v.def.maxSteer === 0;
+  // Backing out that gets nowhere either (blocked behind as well as ahead): after 5 s of reversing without making
+  // 1.5 m, no more reversing for 4 s — try forward the other way round, and count it as a stuck repeat so the
+  // jam marking / sideways detour below take over (it used to reverse into the obstacle behind for minutes).
+  if (a.noRevUntil > g.time) a.reverseTimer = 0;
+  if (a.reverseTimer > 0) {
+    if (!(a.revT > 0) || g.time - a.revLast > 3 || Math.hypot(v.pos.x - a.revX, v.pos.z - a.revZ) > 1.5) { a.revT = 0.001; a.revX = v.pos.x; a.revZ = v.pos.z; }
+    a.revT += dt; a.revLast = g.time;
+    if (a.revT > 5) {
+      a.revT = 0; a.reverseTimer = 0; a.noRevUntil = g.time + 4; a.boxedIn = false;
+      a.escapeSide = -(a.escapeSide || 1); a.stuckRepeat = (a.stuckRepeat || 0) + 1; a.revGiveUps = (a.revGiveUps || 0) + 1;
+      a.stuckX = v.pos.x; a.stuckZ = v.pos.z; a.stuckGoalX = a.driveX; a.stuckGoalZ = a.driveZ;
+    }
+  }
   if (a.reverseTimer > 0) {
     a.reverseTimer -= dt;
     c.throttle = -0.9;
@@ -989,6 +1002,17 @@ export function flyJet(a, v, dt) {
     let hdg = rw ? rw.yaw : v.spawn.yaw;
     const rev = rw && Math.abs(angleDelta(v.yaw, hdg)) > Math.PI / 2;
     if (rev) hdg += Math.PI;
+    // Never start a take-off roll toward the near end (a failed turn-round left jets rolling the short way, off the
+    // end of the strip, where they sat holding the tower's departure slot): turn round toward the long end first.
+    if (rw && !a.landRw && !a.depart && Math.abs(v.speed) < 8) {
+      const along = (p.x - rw.x0) * rw.dx + (p.z - rw.z0) * rw.dz, ahead = rev ? along : rw.len - along;
+      if (ahead < rw.len * 0.6) {
+        const dir = rev ? 1 : -1, al = clamp(along + dir * 30, 15, rw.len - 15);
+        a.depart = { q: [{ x: rw.x0 + rw.dx * al, z: rw.z0 + rw.dz * al }], dir, hdg: rw.yaw + (dir < 0 ? Math.PI : 0), extra: 0 };
+        c.throttle = 0; c.brake = true; c.yaw = 0; c.pitch = 0; a.rotateT = 0;
+        return;
+      }
+    }
     // The strip ahead must be clear: no rolling into an aircraft on the runway, and a rejected take-off (full
     // brakes) if one turns up in front below rotation speed.
     if (rw && !a.landRw) {

@@ -191,6 +191,8 @@ export class AirTraffic {
       if (h) {
         const loading = S.loadV === h && t - S.loadSeen < 3;
         let free = !h.alive || t - S.since > (loading || S.loadV === h ? 330 : 150);
+        // (timed out: it goes to the back of the queue, not straight back onto the runway ahead of everyone)
+        if (free && h.alive) for (const Q of [S.landQ, S.depQ]) { const e = Q.get(h); if (e) { e.t0 = t; e.pen = t + 120; } }
         if (S.kind === 'land') {
           const onStrip = rw && Math.abs((h.pos.x - rw.x0) * -rw.dz + (h.pos.z - rw.z0) * rw.dx) < 16;
           const landed = h.grounded > 0 && Math.abs(h.speed) < 12;
@@ -215,7 +217,7 @@ export class AirTraffic {
         let bestL = null, bl = -1, bestD = null, bd = -1;
         for (const [v, e] of S.landQ) { const p = this._landPriority(v) + (t - e.t0) * 0.3; if (p > bl) { bl = p; bestL = v; } }
         // (departures wait out the 4–6 s spacing behind the previous take-off)
-        if (!(S.nextDep > t)) for (const [v, e] of S.depQ) { const p = this._depPriority(v, t - e.t0); if (p > bd) { bd = p; bestD = v; } }
+        if (!(S.nextDep > t)) for (const [v, e] of S.depQ) { const p = this._depPriority(v, t - e.t0) - (e.pen > t ? 80 : 0); if (p > bd) { bd = p; bestD = v; } }
         if (S.emergency) { bestL = S.emergency; bl = 1e9; }
         if (bestL && (bl >= bd || !bestD)) {
           S.holder = bestL; S.kind = 'land'; S.since = t; this.stats.landClear++;

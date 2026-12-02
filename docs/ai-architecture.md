@@ -2133,5 +2133,89 @@ The AI step is now under the 1.85 ms budget, and below the pre-M5 build.
 
 - **e2e (`node tools/e2e.mjs`):** all 16 checks pass, with no console errors. MEDIUM tier: 842 draw calls (budget
   1,200), 1.4 M triangles.
-- **Unit tests:** `npm test` = smoke-sim + ai-tests (197) + m5-tests (46). The Micro-MLP contract tests are
+- **Unit tests:** `npm test` = smoke-sim + ai-tests (197) + m5-tests (50). The Micro-MLP contract tests are
   unchanged and pass.
+
+
+## Post-M5: no vehicle hit points, special-op pacing, idle vehicles, fire and smoke
+
+### Vehicles have no hit points
+
+Every vehicle is damaged only through its modules (vehicle-damage.ts). There is no health pool to drain.
+
+- **What `health` means now.** `Vehicle.health` is read-only. It equals the def rating × a condition derived from
+  the modules: weighted module integrity, capped at 20 % while burning, 3 % during a cook-off, and lower while
+  flooding. The HUD shows module chips (ENG, TRN, TRK, RING, GUN, AMMO, FUEL, OPT, ROTOR, TAIL, TURB, CTRL) in place
+  of the HP bar. Each chip is grey (intact), amber, red or black, and flashes when the module is on fire.
+- **Damage with no penetration ray** (blasts, crashes, fire, mines, demolition charges) goes to modules picked by
+  weight for the vehicle class (`generic()`). Soft-skinned vehicles also wound the crew.
+- **How a vehicle is lost:**
+  - ammunition cook-off;
+  - burn-out, once both extinguisher charges are spent;
+  - crew knock-out, when the last crewman is killed (the hull survives as a smoking wreck);
+  - wrecked, when condition falls below 12 %;
+  - a single hit of at least 1.5 × the rating;
+  - a hard crash (Δv over 14 m/s for helicopters, 22 for jets, 18 for ground vehicles);
+  - drowning, or leaving the map.
+- **Mines** strike the tracks or wheels, then the hull floor and crew (`mine()`). **Demolition charges** wreck the
+  engine and then the ammunition (`demolish()`).
+- **Save files** store module integrity in place of hit points.
+
+### Special operations: fewer, only when worth it
+
+- **Pacing.** A side launches at most one special operation per 150 s. After an operation ends, it rests for 2 minutes.
+- **Importance bar.** A candidate needs importance ≥ 0.75. A second operation alongside a running one needs ≥ 0.85.
+- **Importance by type:**
+  - **Destruction:** high-value targets only. More for a target that is firing, a TEL, or a radar or SAM while our
+    aircraft are up.
+  - **Theft:** only prizes in good condition (above 80 %) within 500 m.
+  - **Ambush:** OST trucks and columns.
+  - **POW rescue:** groups of three or more, or a VIP.
+  - **Capture:** when we hold fewer flags, or the target is a hub.
+  - **Checkpoint:** only on vital routes.
+- **Result.** Over a 20-minute seed-1 run, 3 launches against 565 declined candidates.
+
+### Idle vehicles (Torsa's clusters)
+
+The per-side idle report (`tools/vehicle-idle-report.mjs`) traced the clusters to six causes, each now fixed:
+
+1. **Trucks and jeeps sat unused while squads walked.** Vehicles that are parked, holding or on overwatch now offer
+   a lift to any squad walking more than 350 m to an objective it does not hold (`walkingSquad`).
+2. **Artillery and TELs waited for fire missions that never came.** Every 25 s they self-task the best fresh enemy
+   board contact in range, as long as no friendlies are within 90 m of it (score bar 1.2; 8 for TELs).
+3. **Strike jets and attack helicopters stayed parked.** Every 30 s, each side files a CAS request on the best fresh
+   enemy vehicle contact.
+4. **Armour held a stand-off point with nothing in sight.** After 75 s holding and a minute without a target, a tank
+   moves to a new firing position 40° round the objective and 20 % closer, alternating sides (`idleProbe`). A tank
+   the pilot had already settled within 18 m of its point was still counted as in transit, so the probe never
+   fired. It now counts as holding.
+5. **Tanks reversed into obstacles for minutes.** A boxed-in tank re-armed its 1.4 s reverse forever when it was
+   also blocked behind. After 5 s of reversing without covering 1.5 m, it stops reversing for 4 s, flips its escape
+   side, and counts a stuck repeat (which triggers jam marking and the sideways detour).
+6. **The runway jammed.** On Torsa's 440 m strip, a jet aborted its take-off, overran the end and wedged there. It
+   kept the tower's departure slot, and every jet behind it waited for good. Three fixes:
+   - **Pilot:** no take-off roll starts toward the near end of the runway. The jet turns round toward the long end
+     first.
+   - **Tower:** a slot that times out sends its holder to the back of the queue, with a 2-minute priority penalty.
+   - **Ground crew:** a fixed-wing aircraft stuck on the ground away from its stand for 90 s is towed back to the
+     stand for a turnaround (`groundTows`).
+
+| Measure (Torsa, seed 1, 15 min) | Before | After |
+|---|---|---|
+| MBT samples still > 60 s | 110 | 11 |
+| Torsa departures in 10 min | ~3 | 9 |
+
+Vehicles still idle in the report are mostly artillery with nothing in range, and radar, air-traffic and supply
+vehicles parked at their posts.
+
+### Explosions, smoke and fire
+
+- **Airbursts** (`explosions.airburst`, used when the blast is mid-air): a spherical fireball with a core flash, a
+  black smoke ball that hangs and drifts, and radial fragments. There is no ground scorch or dust skirt. A Wilson
+  ring appears only for large charges (radius ≥ 12 m).
+- **Smoke columns** (rocket-fx `column` puffs): plumes from burning vehicles, large fires and big blasts rise to
+  70–250 m. The wind shears them as they climb. They stay dense up to about 70 % of their life and lighten with
+  height, instead of fading out a few metres up.
+- **Fire glow:** a faint, additive gradient billboard rises from the base of every fire and faces the camera
+  around the vertical axis.
+- **Embers:** a pool of 640 that rise at 3–8 m/s and drift on the wind.

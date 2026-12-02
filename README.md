@@ -23,6 +23,8 @@ node tools/mlp-eval.mjs [secs] [seeds]       # (after build) Micro-MLP: learning
 node tools/m5-report.mjs [secs] [simseed]    # (after build) Milestone 5: ballistics, module damage, voxels, tactics, AI step time
 node tools/balance-report.mjs [secs] [simseed]  # (after build) kills / deaths / tickets / flag events per side
 node tools/m5-tests.mjs                      # Milestone 5 unit tests (also part of npm test)
+node tools/vehicle-idle-report.mjs [secs] [simseed] [team]  # (after build) where crewed vehicles sit still, and why
+node tools/fx-shots.mjs [outDir] [q] [time] [dist]           # (after build) screenshots of airbursts, plumes, fire glow, embers
 ```
 
 URL options: `?debug` (FPS / draw calls / chunks overlay), `?q=low|medium|high` (quality tier),

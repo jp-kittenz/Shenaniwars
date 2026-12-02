@@ -261,7 +261,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   readonly stats = {
     /** Milestone 4 air operations. */
     /** Milestone 5: crews out on an ammunition cook-off or a flooding hull; 81 mm smoke on paint / mobility kill. */
-    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, holdBailouts: 0, holdParaDrops: 0,
+    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, groundTows: 0, holdBailouts: 0, holdParaDrops: 0,
     cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayFixedWing: 0, ejections: 0, csarBeacons: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, truckHoverSupply: 0, truckHoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
     reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
@@ -1792,7 +1792,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       const sc = B.estimatedCount(i) * B.confidence(i, time) * (B.cat[i] === 3 ? 2 : B.cat[i] === 2 ? 1.4 : 1);
       if (sc > bs && this.friendliesNear(v.team, B.x[i], B.z[i], 90) === 0) { bs = sc; best = i; }
     });
-    if (best < 0 || bs < (v.def.type === 'tel' ? 8 : 2.2)) return;
+    if (best < 0 || bs < (v.def.type === 'tel' ? 8 : 1.2)) return;
     const x = B.x[best], z = B.z[best];
     if (this.radio.publish(RadioType.FIRE_MISSION, v.team, v.driver ? v.driver.id : -1, -1, x, this.game.map.terrain.height(x, z), z, -1, 1, time, 0, false)) this.stats.selfFires++;
   }
@@ -2214,7 +2214,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     }
     this.drive(a, gx, gz);
     const threat = this.crewThreat(v, P2);
-    const holding = Math.hypot(gx - v.pos.x, gz - v.pos.z) < 10;
+    // (the pilot settles anywhere within 18 m of a point it has stopped near: that is holding too, not a transit)
+    const dg = Math.hypot(gx - v.pos.x, gz - v.pos.z), holding = dg < 10 || ((a as any).settled && dg < 18);
     man.setMode(threat > 0 ? VMode.OVERWATCH : holding ? VMode.HOLD : VMode.TRANSIT, time);
     if (threat > 0) {
       a.faceYaw = Math.atan2(P2[0] - v.pos.x, P2[1] - v.pos.z);
@@ -2292,7 +2293,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     this.idleProbe(v, man, f, time);
     if (time < man.probeUntil) { P2[0] = man.probeX; P2[1] = man.probeZ; }
     this.drive(a, P2[0], P2[1]);
-    const there = Math.hypot(P2[0] - v.pos.x, P2[1] - v.pos.z) < 12;
+    const dP = Math.hypot(P2[0] - v.pos.x, P2[1] - v.pos.z), there = dP < 12 || ((a as any).settled && dP < 18);
     man.setMode(there ? VMode.HOLD : VMode.TRANSIT, time);
     a.holdVehicle = there;
   }
@@ -3970,6 +3971,22 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       sm.turnUntil = 0; a.jetHold = false;
     }
     const airborne = !(vv.grounded > 0) && v.altitude > 20;
+    // Stuck on the ground (an aborted take-off run off the end of the strip, wedged at a taxiway corner) and not
+    // parked: after 90 s without moving 5 m the ground crew tows it back to its stand for a turnaround (not while it waits for clearance on its own stand), so it
+    // neither holds the tower's runway slot nor blocks the aircraft queued behind it.
+    if (vv.grounded > 0 && man.mode !== VMode.PARKED && !a.jetHold && Math.hypot(v.pos.x - vv.spawn.x, v.pos.z - vv.spawn.z) > 25) {
+      if (!(sm.gStillT > 0) || Math.hypot(v.pos.x - sm.gStillX, v.pos.z - sm.gStillZ) > 5) { sm.gStillT = time; sm.gStillX = v.pos.x; sm.gStillZ = v.pos.z; }
+      else if (time - sm.gStillT > 90) {
+        const sp = vv.spawn;
+        vv.towTo(sp.x, sp.z, sp.yaw);
+        const aa = a as any; aa.depart = null; aa.rotateT = 0; a.landRw = null; a.landPhase = ''; a.jetMode = 0; a.jetHold = true;
+        if (man.msg) { this.radio.release(man.msg, 'aircraft towed back to its stand'); man.msg = null; }
+        sm.gStillT = 0; sm.airSince = -1; sm.turnUntil = time + 30;
+        man.setMode(VMode.PARKED, time);
+        this.stats.groundTows++;
+        return true;
+      }
+    } else sm.gStillT = 0;
     if (!airborne) { sm.airSince = -1; return false; }
     if (!(sm.airSince >= 0)) sm.airSince = time;
     const fuel = time - sm.airSince > SORTIE_S, hurt = vv.health < vv.def.health * 0.4;
