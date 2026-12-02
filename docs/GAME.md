@@ -1,0 +1,819 @@
+# Shenaniwars: the complete guide
+
+This guide describes the whole game: what it is, how a match plays, what is on the map, every faction and vehicle,
+how combat and damage work, and how the AI behaves, from a single soldier up to each side's theatre commander. The
+engineering history (measurements, root-cause investigations, before-and-after tables) lives in
+[`ai-architecture.md`](ai-architecture.md); this document explains how the game works as it stands.
+
+---
+
+## 1. At a glance
+
+| | |
+|---|---|
+| Genre | Combined-arms sandbox shooter, mobile-first, landscape, in the browser |
+| Scale | 100 vs 100 soldiers, plus 20 strategic reservists per side |
+| Sides | **Pampalona** (teal) and **Torsa** (orange) |
+| Map | 2,280 m square island map (5.2 km²): a mainland and the offshore island NOVEMBER |
+| Objectives | 15 capturable flags between two coastal military bases |
+| Vehicles | 36 Pampalona and 52 Torsa vehicles at the start, plus fixed emplacements at both bases |
+| Engine | Three.js (WebGL 2) rendering, Rapier (WASM) rigid-body physics |
+| Assets | None to download: terrain, buildings, models, animation, audio and AI are all procedural |
+| Player | One soldier among the 200; everyone else is an AI bot |
+
+Every soldier on the field, on both sides, is driven by the same AI. The player is just one more soldier in a squad,
+who can take any free seat in any vehicle, of either side.
+
+---
+
+## 2. Playing
+
+### 2.1 Starting a match
+
+The menu offers:
+
+- **SIDE**: PAMPALONA or TORSA. Picking a side moves the player into a soldier of that side; the bot that held the
+  slot takes over the old one.
+- **DEPLOY** (or RESUME after pausing).
+- **SAVE / LOAD**: the whole match state (flags, tickets, soldiers, vehicles, destroyed props, module damage) is
+  written to and read from the browser's local storage.
+- **SOUND ON / OFF**.
+- **TIME**: sunrise, morning, noon, sunset, dusk, night or midnight; or LIVE, a running day of about 18 minutes.
+- **WEATHER**: clear, overcast, light rain, heavy storm or coastal fog; or LIVE, a Markov chain of weather changes.
+- **GRAPHICS**: LOW, MED or HIGH (see section 10).
+
+Everyone first deploys at their own base. On a phone, the game asks for landscape and goes full screen.
+
+### 2.2 Controls
+
+| | Touch (landscape) | Keyboard / mouse |
+|---|---|---|
+| Move | Left thumb (floating stick; push to the rim to sprint) | WASD, Shift to sprint |
+| Aim | Right thumb drag; every button also works as a look pad while held | Mouse |
+| Fire / aim down sights | FIRE / AIM | Left / right mouse button |
+| Jump, reload, swap weapon | JUMP / RELOAD / SWAP | Space / R / Q (or 1, 2) |
+| Enter / exit a vehicle, change seat | ENTER·EXIT / SEAT (shown only when relevant) | E / F |
+| Seat view (eyes of the occupant) | VIEW | V |
+| Doors / hatch over your seat | | G / H |
+| Flashlight or vehicle lights | | L |
+| Pause | | Esc or P |
+| Drive | Left thumb = throttle and steer, right thumb aims the turret, JUMP = brake, SWAP = next weapon | WASD, mouse, Space, Q |
+| Helicopter | Left thumb = cyclic (pitch / roll), right thumb = yaw and climb | WASD, ← / →, Space / C |
+| Jet | Left thumb = pitch / roll, right thumb = rudder and throttle (push up to open the throttle) | WASD, ← / →, Space / C |
+
+Weapon handling notes:
+
+- **Artillery aims by range**: point the crosshair at the ground and the gun lobs onto that spot; the HUD shows the
+  range.
+- **Air-to-air and surface-to-air missiles need a lock**: keep an enemy aircraft near the crosshair until the HUD
+  reads LOCKED.
+- **Bailing out** of an aircraft deploys a parachute.
+- **Crates**: stand within 4 m of a supply crate and use it to rearm and patch light wounds.
+- **Transport aircraft**: walk up the ramp of a parked friendly transport into the hold, then take a seat. From
+  outside only the flight deck can be entered ("BOARD UP THE RAMP").
+
+### 2.3 The screen
+
+- **HUD**: health, weapon and ammunition, the capture label of the flag you stand on (its phase and capture-rate
+  multiplier), notices (flags taken, HQs destroyed), tickets and flag counts.
+- **Vehicle panel**: when you are in a vehicle, its name and one chip per internal module: ENG, TRN, TRK, RING, GUN,
+  AMMO, FUEL, OPT, and for aircraft ROTOR, TAIL, TURB, CTRL. A chip is grey while the module is intact, then amber,
+  red and black as it is damaged, and flashes while that module is on fire. There is no health bar (section 6.2).
+- **Minimap**: both sides' ground shaded by the live frontline, the contested line (solid where fighting is active,
+  dashed where quiet, pulsing red around a cut-off pocket), flags, convoys linked together, and prisoners shown as a
+  "P" in their captors' colour.
+- **Radio panel** (next to the minimap): five touch toggles: minimise (a RADIO button with a count of unheard calls),
+  **INF** (infantry net: contacts and danger-close calls near you or from your squad), **VEH** (ground vehicle net:
+  MEDEVAC, escorts, battalion and truck resupply, armour sightings, hits and losses, mine strikes), **AIR** (tower,
+  MAYDAY, CSAR, SEAD and recon calls, smoke marks) and **SHARED** (HQ orders, your squad's tasking, air strikes,
+  fire missions, resupply and pickups, flags, recon intel, kill zones). Every line is a real event on your side's
+  nets, written as a call and its answers. The panel never takes touches, so the move stick works underneath it.
+- **Operations panel** (tap the minimap): every operation your side is running or has finished, standard, special
+  and logistic, in a scrollable list with ALL / STANDARD / SPECIAL / LOGISTIC tabs. Tap an operation for its full
+  record: codename and ID, importance, status, every stage with its percentage, the squads and vehicles in it,
+  roles, reason, time and weather it runs in, medium, style, behaviour, transportation, supporting factors, area
+  and fallback. Every field is read live from the operation.
+
+### 2.4 URL options (for testing)
+
+`?debug` (FPS, draw calls and an explanation overlay: aim at a soldier or vehicle to see what it is doing and why),
+`?q=low|medium|high`, `?bots=N` (soldiers per side), `?time=…`, `?weather=…`, `?daycycle=N`, `?nolearn` (learning
+off), `?simseed=N` (repeatable session, learning off unless `&learn=1`), `?noreserves`.
+
+---
+
+## 3. The match
+
+### 3.1 Winning and losing
+
+Each side starts with **900 tickets**. A side loses when its tickets reach zero, or when all four of its HQ
+buildings are destroyed.
+
+- **Deaths**: every death costs its side one ticket.
+- **Bleed**: every 4 seconds, the side holding fewer flags loses one ticket.
+- **Respawn**: 5 seconds. A soldier respawns at the owned flag nearest his squad's objective (avoiding flags under
+  attack or right on the front), at a forward barracks his engineers built nearer the objective, or at the base
+  (infantry inside the barracks, crews at the vehicle assembly area, pilots on the flight line). Crewmen and pilots
+  respawn beside a vehicle of their side that still needs a crew.
+- **Vehicles** return 35 seconds after they are destroyed, at a free parking slot at their base.
+
+### 3.2 Capturing a flag
+
+A flag has a 16 m capture circle (some flags use a 3-D capture volume, see MIKE in section 4.2). Capture has two
+phases:
+
+1. **Neutralising** strips the owner's control back to neutral.
+2. **Securing** builds the attacker's control from neutral. One soldier alone on a neutral flag takes it in about 9
+   seconds.
+
+The capture rate is a multiplier clamped between 0.35× and 2.5×:
+
+- **Force**: from 0.75× for a lone rifleman up to 1.45× for a combined-arms group.
+- **Context**: +0.40 when the flag is inside an encircled pocket, −0.45 in the enemy's deep rear.
+- **Assets**: while neutralising, −0.10 for each defensive emplacement or supply source on the flag (down to −0.30),
+  or +0.10 when it has none.
+
+With both sides inside the circle, the flag is **contested** and nothing moves, until one side has three times the
+other's local combat power. That side then **overruns** the flag at 0.35×.
+
+### 3.3 The endgame
+
+The two bases are not objectives and can never be captured. A side that holds **none** of the objectives for 20
+seconds has its base **exposed**:
+
+- Its base buildings lose their invulnerability (damage taken before stays).
+- Destroying all four of its HQ buildings wins the match.
+- The attacking commander runs a SIEGE operation: it builds a force from free squads and released rear garrisons,
+  shells the HQs and closes in. AT gunners and armour engage exposed HQs on their own.
+
+The defending side switches its priorities to survival. Retaking any objective lifts the siege, and if the siege
+had lasted a while, an off-map **comeback barrage** falls on the densest group of attackers outside the walls (at
+most once every four minutes).
+
+### 3.4 Strategic reserves
+
+Each side holds **20 permadeath reservists** off the map. The commander commits them only when the moment is worth
+it: its importance gauge reaches 80 % (its base exposed after holding ground, down to two flags against five, or a
+decisive window). They deploy at the HQ, usually form an emergency battalion together, and are never replaced.
+
+---
+
+## 4. The island
+
+### 4.1 Layout
+
+The map is a 2,280 m square: a mainland 2,280 m wide and 1,680 m north to south, a 350 m sound, and the offshore
+island **NOVEMBER**. Pampalona's base is on the west coast and Torsa's on the east. The objectives are point-symmetric
+in pairs around the centre, so neither side starts with the better half; the river that isolates CHARLIE is the one
+deliberate asymmetry.
+
+Coasts run from dunes and a dry beach through wet surf to a shallow shelf and the seabed. Infantry wade the surf
+slowly (0.75×) and the shelf more slowly (0.45×), down to 1.6 m deep. Roads are graded into the relief; a river
+crosses the west with a destructible bridge (engineers rebuild it), a gravel ford and an infantry wading spot.
+
+### 4.2 Objectives
+
+| Flag | Kind | What is there |
+|---|---|---|
+| ALPHA | Ruined town | Collapsed interiors, rubble streets, an underground passage under the main cross street |
+| BRAVO | Turret outpost | HMG emplacements, searchlights, watchtowers, repair garages |
+| CHARLIE | River outpost | Across the river: destructible bridge, gravel ford, infantry wading spot |
+| DELTA | Large supply depot | Warehouses, crates, a supply zone |
+| ECHO | Intact town | Shops, apartments, courtyards, streetlights |
+| FOXTROT | Helicopter outpost | Pads, service hangar, fuel |
+| GOLF | Airstrip | Lit runway edges, hangars; jets can land and rearm here when their side holds it |
+| HOTEL | Farm town | Destroyed farm town among wheat and green fields, irrigation ditches, barns, silos, machinery |
+| INDIA | Forest depot | Hidden in heavy forest with trails, fallen trees and clearings |
+| JULIET | Harbour | Piers and warehouses |
+| KILO | Crane harbour | Piers, warehouses, cargo cranes |
+| LIMA | Hilltop village | Centre of the map: bell tower and observation tower |
+| MIKE | Rooftop town | A multi-storey town around a hall whose roof holds the flag; only soldiers on the roof count while the hall stands, the ground level once it is rubble |
+| NOVEMBER | Offshore island | Docks, village, airstrip, helipad, 350 m offshore; reachable only by air (paradrop, air-landing or helicopter) |
+| OSCAR | Ruined outpost | Breached bunkers, broken walls, craters, at the centre-south |
+
+Buildings have storeys, stairs and walkable flat roofs, furnished interiors, windows whose glass breaks, and three
+damage states that persist. Owned flags are supply locations with finite crate stock (section 7.6).
+
+### 4.3 The bases
+
+Both bases are identical (point-symmetric), 308 m deep and 720 m along the coast, joined by a ring road, in four
+parts:
+
+1. **Ground forces (inland)**: HQ, supply zone with crates and fuel, garages by vehicle category (tanks, armoured,
+   transport, supply, artillery, missile), four barracks around a courtyard (infantry spawn inside), radio mast,
+   operations building, a vehicle assembly area with marked parking slots, a missile reload zone, perimeter wall with
+   three inland gates and one in each side wall (guard booth, floodlight, twin HMGs).
+2. **Fixed-wing airfield**: five hangars on a paved apron, a taxiway with three links to the runway, the control
+   tower, barracks, aircraft supply depots and a fuel farm.
+3. **Helicopters and artillery**: typed helicopter pads in front of their hangars, a recon pad, heliport tower,
+   the radar stand, the artillery garage, an HQ.
+4. **Harbour**: three slips with launch ramps, gantry cranes, a harbour building, an HQ, a reserve helipad and a
+   reserve garage.
+
+Each base also has AA guns, searchlights, HMG emplacements and autonomous SAM sites that track for 3 seconds before
+launching and need two hits to down an aircraft.
+
+---
+
+## 5. Factions
+
+### 5.1 Infantry
+
+| | Pampalona | Torsa |
+|---|---|---|
+| Rifles | Carbine | AK-12 (60 %), AK-47 (40 %); leaders and spotters favour the AK-12 |
+| Anti-tank | Launcher | RPG-7 |
+| Look | Coyote-tan uniform, glasses and headset | Green camouflage, balaclava and goggles |
+
+**Fire team**: leader, two riflemen, one AT gunner, an engineer / medic (support) and a spotter. Crewmen and pilots
+are mustered per vehicle (one per ground vehicle, two for main battle tanks and ambulances, one per aircraft), capped
+at 40 % of the side; the rest are infantry.
+
+**Roles and profiles**: thirteen roles in 24 profiles, each with its own silhouette and callsign prefix:
+
+- Soldier, Vehicle Operator (split by the vehicle family they are mustered for: crew, special operations, pilot,
+  logistics, recon, medical), Medic, Sapper, Combat Engineer, Combat Mechanic, Scout, Shock Trooper, Breacher,
+  Marksman, Special Forces, Mortar Team (gunner and bearer) and Sniper.
+- Role weapons: SVD marksman rifle, SV-98 sniper rifle, RPK-16 light machine gun, Saiga-12 breaching shotgun, a
+  suppressed carbine, a folding-stock PDW, the 82 mm mortar.
+- Snipers wear ghillie suits (visibility × 0.4) and see further (sight × 1.55).
+- Capability gates: only medics (and special forces) heal; sappers lay minefields, raise MG nests and sandbags and
+  patch wheeled vehicles up to 60 %; engineer groups build trenches, forward barracks and checkpoints; mechanics do
+  full repairs.
+- **Special forces teams**: Spetkrill and TSB Omega Group (Torsa), Alpha Force and Viper Team-8 (Pampalona), held at
+  the HQ for special operations only.
+
+**Squad classes** (recomputed when a squad's makeup changes): light, motorized, mechanized, armored, armored
+cavalry, airborne, airmobile, marine, alpine.
+
+### 5.2 Pampalona vehicles
+
+Pampalona's ground roster (part 1) is its own. Each vehicle has its own model, armour profile, weapons and crew
+layout, and is operated by the AI exactly like its Torsa counterpart (same class, same behaviour). Pampalona's air
+roster is still the placeholder gunship.
+
+| Vehicle | Count | Counterpart class | Weapons | Notes |
+|---|---|---|---|---|
+| **PiM1A2 MBT** | 3 | T-90 MBT | 120 mm M256, coaxial M240, commander's M2HB | 7 road wheels, bustle rack, riders on the deck |
+| **PiM1A2 SEPv3 Heavy Tank** | 2 | T-80U heavy tank | 120 mm M256 (M829A4), M240, remote M2HB | Desert tan, reactive side tiles, APS, rear APU |
+| **PiM2A4E1 Stanley IFV** | 3 | Kurganets-25 IFV | 25 mm M242, TOW-2B, M240 | 6 passengers, reactive tiles, rear ramp |
+| **AICV-30 AMPH-IFV** | 2 | BMP-2 amphibious IFV | 30 mm Mk44, M240 | 8×8 boat hull, swims, 8 passengers |
+| **PiM1126 APC** | 3 | BTR-90 APC | Remote M2HB | 8×8, 8 passengers, bolted ceramic panels |
+| **PiM1127 Recon Car** | 1 | BRDM-2 recon | Remote M2HB, pintle M240 | Mast sensor: an artillery observer and laser designator |
+| **PiM1301 Jeep** | 2 | UAZ-469 | None | Open roll-cage light vehicle, 6 seats |
+| **VAMP A4 Transport** | 3 | KamAZ transport | None | 8×8, 8 troops on the bed |
+| **AT-VAMP A4** | 1 | AT-CST (combat supply) | 4-tube TOW pod | Carries 20 crate loads |
+| **CST-VAMP A4** | 2 | CST (combat supply) | Armoured M2HB pod on the cab | Carries 20 crate loads |
+| **PiM1087 Operations Supply** | 1 | OST armoured supply | None | 6×6 expansible van, 40 crate loads, protected cargo |
+| **PiM202 LTQRFV** | 2 | Tigr-M QRF | 25 mm M242 turret | Armoured four-door 4×4 |
+| **MRT-53 Mobile Radar** | 1 | 96L6E radar | None | Rotating phased array, 2.4 km, counter-battery |
+| **Hurricane Missile System** | 1 | Iskander-M TEL | 2 Hurricane missiles | Tractor and launcher trailer; erects to vertical |
+| **PiM-SHORAA SPAAG** | 1 | Shilka SPAAG | 30 mm XM914, 4 Stingers, 2 Hellfires, M240 | 8×8, radar faces on the corners |
+| **PAN/PA-1 Vengeance SAM** | 1 | Pantsir-S1 SAM | 8 Stingers, M2HB | Turret with two pods on a 4×4 |
+| **PiM270 MLRS** | 1 | Uragan-1M MLRS | 12 × 227 mm M26 rockets | Tracked, louvred armoured cab |
+| **PiM270A2 MLRS** | 1 | Smerch MLRS | 12 × 227 mm GMLRS (1.6 km, precise) | Armoured-glass cab |
+| **PiM1150 Engineer** | 1 | IMR-2 engineer | Remote M2HB | Mine plough, line-charge launchers, lane markers |
+| **PiM997A3 Ambulance** | 2 | ZSA-T Linza | None | Four litters, MEDEVAC runs |
+| Gunship (placeholder) | 2 | — | Rocket pods, 30 mm chin gun | Until Pampalona's air roster is built |
+
+### 5.3 Torsa vehicles
+
+| Category | Vehicles (count) |
+|---|---|
+| Tanks | T-90 MBT (3), T-80U heavy tank (2), Sprut-SD light tank (2) |
+| Infantry carriers | BTR-90 APC (3), BMP-2 amphibious IFV (3), Kurganets-25 IFV (1), Tigr-M QRF (2), BRDM-2 recon (1), UAZ-469 jeep (2) |
+| Logistics | KamAZ transport (3), CST KamAZ-63501 with Kord (2), AT-CST KamAZ-44108 with Kornet (1), OST armoured supply (1), ZSA-T Linza ambulance (2) |
+| Engineers | IMR-2 combat engineer (1): dozer blade, crane, repairs vehicles within 16 m while halted |
+| Artillery | Msta-S 152 mm howitzer (2), Uragan-1M 300 mm MLRS (1), BM-21 Grad 122 mm (1), BM-30 Smerch 300 mm (1), Iskander-M TEL (1) |
+| Air defence | Pantsir-S1 (1), Shilka ZSU-23-4 (1), 96L6E radar (1) |
+| Helicopters | Ka-52 attack (2), Mi-8 transport (2), Mi-17 gunship (1), Mi-2 recon (1), Mi-26 heavy lift (1) |
+| Fixed wing | Su-25 strike (1), Yak-130 light attack (1), Su-30 fighter (1), Su-27 fighter (1), MiG-31 interceptor (1), Il-212 transport (1) |
+
+### 5.4 Weapons
+
+**Infantry**
+
+| Weapon | Damage | Fire rate | Magazine | Range | Notes |
+|---|---|---|---|---|---|
+| Carbine (Pampalona) | 27 | 620 rpm | 30 | 300 m | |
+| AK-47 | 34 | 600 rpm | 30 | 320 m | |
+| AK-12 | 28 | 700 rpm | 30 | 340 m | |
+| SVD | 78 | 45 rpm | 10 | 650 m | Marksman |
+| SV-98 | 118 | 34 rpm | 10 | 900 m | Sniper |
+| RPK-16 | 27 | 680 rpm | 95 | 360 m | Light machine gun |
+| Saiga-12 | 62 | 240 rpm | 10 | 55 m | Breaching shotgun |
+| Suppressed carbine | 31 | 720 rpm | 30 | 360 m | Quieter (noise × 0.28) |
+| PDW | 23 | 820 rpm | 30 | 180 m | |
+| Launcher (Pampalona) | 560 | | 1 | 400 m | HEAT rocket |
+| RPG-7 | 620 | | 1 | 420 m | HEAT rocket |
+| 82 mm mortar | 420 | | 1 | 620 m | Indirect fire |
+
+**Vehicles** (both sides): heavy machine guns (PKT, M240, Kord, M2HB), autocannons (23 mm, 25 mm M242, 30 mm 2A42,
+Mk44, XM914, 2A38, GSh-30), tank guns (105 mm, 125 mm 2A46 and 2A46M-1, 120 mm M256 with M829A4), ATGMs (Konkurs,
+Kornet, TOW-2B, Vikhr, Hellfire), rockets (S-8, rocket pods), air-to-air (R-73) and surface-to-air missiles (57E6,
+Stinger, base SAM), FAB-500 bombs, artillery (152 mm, 122 mm Grad, 227 mm M26 and GMLRS, 300 mm Uragan and Smerch)
+and theatre missiles (Iskander, Hurricane).
+
+---
+
+## 6. Vehicles
+
+### 6.1 How they move
+
+- **Ground vehicles** are rigid bodies on a raycast suspension: each wheel is a spring-damper ray whose load caps its
+  tyre's grip, so weight transfers and traction drops on slopes. Tracked vehicles use rows of rays and skid steering.
+- **Helicopters** use an attitude-servo model: the sticks command tilt and rates.
+- **Jets** use an arcade fixed-wing model: thrust, drag sized to top speed, lift growing with airspeed, the flight
+  path pulled toward the nose, stalls, and real landing gear for take-off and landing on the runways.
+- **Water**: non-amphibious engines flood past their fording depth (trucks 1.2 m, tanks with snorkels 2.5 m) and the
+  crew gets out. The BMP-2, BTR-90, BRDM-2 and AICV-30 swim.
+- **Fuel**: every mobile vehicle carries finite fuel; empty, the engine stalls.
+
+### 6.2 Damage: modules, not hit points
+
+Vehicles have no health pool. Every vehicle has an **armour profile** (front / side / rear / roof thickness for the
+hull and turret, material, reactive bricks) and twelve kinds of **internal modules** laid out inside it, plus its crew
+seats.
+
+| Module | When it is destroyed |
+|---|---|
+| Engine, transmission, tracks / wheels | Mobility kill (tracks are an exterior band: even non-penetrating hits damage them) |
+| Turret ring | The turret stops traversing |
+| Gun breech / barrel | The main gun is jammed |
+| Optics / radar | Blind beyond 120 m, no thermal, radar dark |
+| Fuel tank | A fire starts; two automatic extinguisher charges |
+| Ammunition rack | A 3-second cook-off: the crew bails out, then a blast sized by the rounds left |
+| Turbines (jets) | One lost: 55 % thrust; both lost: MAYDAY |
+| Main / tail rotor, control surfaces | MAYDAY and autorotation |
+
+Each module is GREEN (above 75 %), YELLOW, ORANGE or RED (0 %). A vehicle is lost by:
+
+- an ammunition cook-off;
+- a fire that burns on after both extinguisher charges are spent;
+- the death of its last crewman (the hull stays, smoking);
+- wreckage, when its overall condition falls below 12 %;
+- a single hit of at least 1.5 × its rating;
+- a hard crash (a sudden velocity change above 14 m/s for helicopters, 22 for jets, 18 for ground vehicles);
+- drowning, or leaving the map.
+
+Blasts, crashes, fires, mines and demolition charges, which have no penetration path, spread their damage over
+modules chosen by vehicle class; soft-skinned vehicles also wound their crew. Penetrations into a transport's hold
+wound its passengers and any carried vehicle; a badly holed aircraft drops its troops by parachute.
+
+**Defences**: 81 mm smoke launchers fire when an ATGM is laid on the vehicle or when it is immobilised (the smoke
+also blocks thermal sights). Aircraft dispense flares and chaff together: chaff spoofs radar SAMs, flares infrared
+missiles. Radar SAMs cannot lock a target below 22 m that terrain or trees mask.
+
+**Repair and recovery**: mechanics fix the worst module first. A module at ORANGE or worse calls for a mechanic. An
+immobilised vehicle is towed (6 m tether, 0.45 × speed) by the nearest free engineer vehicle, transport truck,
+armoured supply truck or BMP-2 to a repair point. Ground vehicles below half condition with no passengers drive to a
+supply truck or service station on their own.
+
+### 6.3 Seats, riders, doors and lights
+
+- **Seats**: driver, gunner, commander, passengers, a rear supplier on supply trucks, and **exterior riders** on the
+  decks of tanks and carriers (visible and exposed to fire; a destroyed vehicle throws them clear). The player can
+  ride on a deck and fire from it.
+- **Interiors**: cabs, cockpits and troop compartments are built from each seat layout (seats, dashboards, sights,
+  periscopes, benches, glazing) and seen from the seat view or through the windows.
+- **Hatches**: crews turn out of their hatches when there is no fight and button up for 20 seconds after a hit or a
+  sighting.
+- **Doors**: cab doors, rear doors, ramps and tailgates open while people get in or out. Carriers load through the
+  rear door; soldiers walk to it and board one after another.
+- **Dismounts**: calm dismounts file out at a walk; urgent ones (contact close by, a recent hit, below half condition,
+  burning) are out at a run, 0.14 s apart, fanning out to both sides. The vehicle waits until the last rider is clear.
+- **Lights**: headlights with volumetric beams at dusk, night, in storms and fog; brake, turn and hazard lamps;
+  aircraft position lights, beacons and strobes; landing and belly searchlights; operated searchlights at BRAVO.
+
+---
+
+## 7. Combat
+
+### 7.1 Ballistics
+
+- **Ammunition types**: ball, armour-piercing, APFSDS darts, armour-piercing high-explosive (autocannon belts), HEAT,
+  high-explosive and proximity-fused. Each has a penetration at the muzzle and an air-drag constant.
+- **Penetration**: kinetic rounds lose penetration with distance; chemical (HEAT) rounds keep it at any range. Under
+  water, a rifle round is spent within about 1.8 m.
+- **Armour**: effective thickness grows with the impact angle. Rounds ricochet past their angle limit (APFSDS 72°,
+  AP / ball 68°, HEAT 78°), continuing with 45 % of their energy. Reactive bricks add 110 mm against darts or 380 mm
+  against HEAT, once each; sapper cope cages add 140 mm against top-attack HEAT.
+- **Spall and exits**: a penetration sends a spall cone into the vehicle (wider for HEAT). A kinetic core with
+  penetration left exits the far side and carries on, so a 12.7 mm round or a dart can go through a light vehicle and
+  hit what is behind it.
+- **Walls**: rifle and autocannon rounds punch through timber, tents and sheet metal (30 mm through brick).
+- **Tank guns** fire APFSDS at armour and HE-FRAG at soft targets and infantry.
+
+### 7.2 Suppression
+
+Rounds passing within 2.5 m and blasts within 2.2 × their radius raise a soldier's suppression. Above 55 % it forces
+him lower and widens his dispersion by 1.5 to 3.5 ×. It wears off faster in cover or prone than in the open. A
+friendly-fire cone check before every burst holds fire and side-steps when an ally is in the line.
+
+### 7.3 Indirect fire
+
+- **Accuracy** (circular error) grows with range: tube artillery 0.6 % + 6 m, rockets 1.2 % + 10 m, missiles
+  0.3 % + 5 m. A forward observer with eyes on the target (scout, sniper, special forces, BRDM-2, PiM1127, Mi-2)
+  tightens it by 60 % and walks the rounds in; a laser mark halves it again.
+- Fire missions fly the high plunging arc where the mount allows, so they come down on roofs.
+- **Counter-battery**: any launch within reach of a healthy enemy radar (96L6E or MRT-53) is back-traced: the enemy
+  gets a recon report, a fire mission on the battery and a CAS request.
+- **Danger close**: missions hold when friendlies are within the blast radius × 1.35 plus the expected error, unless
+  the calling squad is about to be overrun (3:1 or worse), which overrides it.
+- **Theatre missiles** (Iskander, Hurricane): the launcher halts, the erector rises to vertical, each missile is cold
+  launched with a puff, ignites, climbs, pitches onto a ballistic arc, and lands with a huge warhead.
+
+### 7.4 Explosions, fires and smoke
+
+Every detonation answers seven questions: where it went off (slope, a room multiplies overpressure by 1.6, a trench
+by 1.4), where the round came from, how much explosive (which sets the blast and crater radius), how it went off
+(impact, airburst, penetration, cook-off, fuel, breach), on the surface or in mid-air, what surface (beach, surf,
+deep sea, soil, mud, concrete, building, forest, armour) and what charge (HE, HEAT, thermobaric, incendiary, smoke).
+
+- **Ground bursts**: a flash, ejecta thrown away from the incoming direction (earth, grit, masonry, metal or a water
+  column), a white-hot core swallowed by black smoke, burning debris on ballistic arcs, and a smoke plume.
+- **Airbursts** (in mid-air): a round fireball, a core flash, a black smoke ball that hangs in the air and radial
+  fragments; a Wilson condensation ring only for large charges.
+- **Smoke columns**: big blasts, burning vehicles and large fires raise columns 70 to 250 m high that the wind
+  shears as they climb, dense until high up.
+- **Fires**: flames and embers coloured as a 2,100 K blackbody, a faint glow rising from the base of each fire,
+  embers drifting up. Rain puts fires out 2.5 × faster; at night a fire reveals the soldiers near it.
+- **Sympathetic detonation**: blasts set off mines (a barrage can clear a mine lane), stocked supply dumps and loaded
+  supply vehicles.
+- **Duds**: 3 % of grazing impacts (5 % on wet or muddy ground) lie as live UXO. A sapper disarms one in 8 seconds;
+  stepping or driving on one may set it off.
+- **Smoke screens** block sight lines (thermal sights see through plume smoke but not screens). Sound travels at
+  343 m/s, so a distant blast is seen before it is heard.
+
+### 7.5 Destruction and terrain
+
+- **Buildings** are intact until a heavy round or blast hits a part; that part then turns into 0.4 m voxels that
+  hits carve through. Anything that loses its support falls. A building that loses 35 % of its wall mass collapses to
+  its ruined state. Upper floors rebuild their walkable areas around the holes.
+- **Debris** bounces, then settles into rubble that gives cover. Destroyed ground vehicles become cold wrecks (cover
+  and obstacles) that engineer vehicles push aside.
+- **Trees** fall to heavy blasts, thermobaric charges, tanks and engineer vehicles; a felled trunk gives prone cover.
+- **Craters** reshape the ground and give prone cover. Craters on a runway close it: the tower refuses landings,
+  pilots divert, and an engineer vehicle or engineers fill the craters (10 seconds each).
+- **Trenches**: engineers dig networks in five styles chosen from the ground (reverse-slope fire trench, beach
+  anti-landing belt, checkpoint ring, siege sap zig-zagging toward an enemy flag, hull-down pit for a vehicle), with
+  crawlways back to friendly lines and bunkers at the last stage.
+
+### 7.6 Supply
+
+- **Stock**: the HQ supply aprons are unlimited. Field locations hold crates by tier (outposts 120–180, depots and
+  harbours 100–140, towns 60–90, villages 30–50, engineer checkpoints 15–25) and call for resupply below 35 %.
+- **Crates**: 10 uses each, used within 4 m: a use rearms a soldier and patches light wounds. Out of ammunition,
+  soldiers first scavenge the gear of the fallen.
+- **Trucks**: armoured supply trucks (40 crates) run deliveries to locations with an escort; combat supply trucks (20
+  crates) answer squad ammunition calls by tossing a crate off the tailgate at a rendezvous.
+- **Vehicle resupply**: below 25 % ammunition or fuel, a vehicle drives to a supply bay or a halted supply truck;
+  the crew catches an ammunition box, a fuel can and a repair kit thrown to its hatch and is fully restocked.
+- **Air**: transport helicopters restock trucks from a low hover; the transport aircraft drops supply pallets by
+  parachute.
+
+---
+
+## 8. The AI
+
+### 8.1 How it is organised
+
+One **director** owns every decision; each bot's agent only carries out what it is told (moving, stance, aim, fire,
+vehicle controls). The director runs a fixed 60 Hz clock: each soldier perceives five times a second and thinks six
+times a second, the same everywhere on the map (nothing degrades away from the camera). Line-of-sight raycasts go
+through one prioritised queue with a fixed per-frame budget. The whole AI step measures about 1.5–1.7 ms per frame
+(headless).
+
+Decisions are layered:
+
+1. **Soldiers** choose their own actions.
+2. **Squads** coordinate their members, take objectives, and call for support.
+3. **Vehicles** run one controller per vehicle type (archetype) and carry squads.
+4. **Battalions** form from squads that work together.
+5. **The theatre commander** of each side plans operations.
+
+No behaviour is scripted: every choice is a list of options weighed through the same gate.
+
+### 8.2 The decision gate (Q1–Q6)
+
+Every decision maker proposes its options with a utility and walks them best first; the first option whose
+questions all pass is taken:
+
+1. **Why**: a grounded reason (an order, a known threat, a need).
+2. **Necessary**: not redundant, not already covered, not breaking a commitment.
+3. **Benefit**: what it gains against the risk.
+4. **Outcome**: a concrete result.
+5. **Resources**: ammunition, seats, troops, a free vehicle, health.
+6. **Fallback**: if it fails, the next option goes through again; with none left, the actor keeps its default.
+
+Thresholds vary with temperament (bold soldiers accept more risk), stress and a slow mood, so two soldiers in the
+same spot do not decide in lockstep. Typical refusals: engaging out of range, a third soldier suppressing the same
+target, several soldiers investigating the same noise, running for ammunition at point-blank range, stopping a
+committed assault for distant fire.
+
+### 8.3 Soldiers
+
+**Perception**:
+
+- Detection builds up over time from the view cone, stance, movement, muzzle flash, foliage, buildings, light and
+  thermal sights. Prone, still and concealed, a soldier can be picked out only at 16 % of normal range.
+- Darkness, rain and fog shorten sight; thermal sights ignore the dark (on equipped vehicles, while their optics
+  survive).
+- Memory keeps decaying last-known positions, with knowledge levels: in sight, own last sighting, reported by a
+  comrade, heard. Suppressive fire only goes where the soldier saw the enemy himself.
+- A target that broke contact is followed along its last velocity, so soldiers aim and search where it went.
+- Targets are weighed by how lethal they are against me, whether they aim at me, distance and my vulnerability (an
+  RPG gunner aiming at an IFV beats a nearer rifleman).
+- Sightings are merged into shared observations (a count, a confidence), reported once instead of by every observer.
+
+**Actions** (utility-scored with hysteresis and commit times): advance, engage, suppress, take cover, bound, flank,
+retreat, resupply, board, investigate, ambush, screen armour, hold, regroup, repair, heal, crew, and field duties
+(building, laying mines, clearing floors, overwatch posts) offered by the systems that need them.
+
+**Behaviour highlights**:
+
+- Cover is scored against every known sightline: behind props, at building corners, behind ground-floor and
+  upper-floor windows, on roofs, in trenches, craters, rubble and wrecks.
+- Soldiers climb stairs floor by floor to upper-floor and roof posts; snipers pick overwatch posts on height,
+  distance band and concealment, including watchtowers.
+- Committed attackers fire on the move at distant enemies (marching fire) and only stop for real danger.
+- A line-of-fire check before every burst; three blocked bursts and the soldier moves.
+- Soldiers step out of the path of friendly vehicles.
+- Light discipline: flashlights on while searching, off in a fight.
+- **Investigation**: gunfire, blasts, muzzle flashes at night, a body found, or a close friend found dead raise
+  suspicion. With nothing in sight, a suspicious soldier sweeps the cone where the enemy was last seen; each
+  investigator takes his own point so they do not form a conga line. A steady gunner may reconnoitre a tight cone by
+  fire instead.
+
+**Morale** (per squad): drained by losses, artillery, flanking fire, unanswered armour, low helicopters, encirclement
+and heavy suppression; restored by the leader, cover and medics once losses stop. Panic is a 4–8 second survival
+reaction (smoke, then hard cover), followed by immunity so it does not loop.
+
+**Medicine**:
+
+- Small-arms wounds can leave a soldier down, bleeding out over 40 seconds. Squadmates weigh a **drag** to cover
+  (exposure, the crossing, smoke).
+- A field medic heals up to 45 %; a medic at an ambulance or medical tent up to 90 %. A tourniquet stabilises a downed
+  soldier for three minutes.
+- Bleeding out leads to a 12-second cardiac arrest; a comrade may give **CPR** (8 seconds beside him).
+- **Ambulances** (Linza, PiM997A3) run MEDEVAC shuttles to clusters of casualties and deliver them to a medical tent
+  or the HQ hospital bay.
+- Under an enemy sweep, a soldier may **play dead**; enemies ignore a body until they walk up to it.
+
+**Prisoners**: a soldier surrenders only when his morale is broken, escape is impossible, the odds are hopeless and an
+enemy is close enough to take him. Prisoners are disarmed and escorted to the captors' nearest flag, checkpoint or
+HQ, then on to the rear POW camp. Their interrogation reveals their side's mines, fortifications and mortar teams near
+the capture point (veterans and special forces may lie). Prisoners near their own side's gunfire may break out.
+
+**Bonds and reputation**: every soldier tracks bonds with his squadmates (affinity, trust, gratitude, shared
+exposure). Shared fire, covering fire, drags and CPR build them; running away strains them. Tiers emerge: stranger,
+comrade, battle buddy, sworn brothers, strained. Battle buddies are kept in the same fire team; sworn brothers refuse
+to surrender or play dead beside each other; a close friend's death brings vengeance or grief. Squads build a
+reputation of the enemies they actually saw kill their comrades; past a threshold an enemy becomes the squad's
+**Nemesis**, fired on first and answered with fire missions, smoke or overwatch.
+
+### 8.4 Squads
+
+- A **blackboard** per squad holds its posture (assault, bounding overwatch, flank, hold, regroup, mounted) and its
+  state (travelling, arriving, contesting, defending, holding, securing, in contact, regrouping, waiting for
+  stragglers, mounted, unable to reach).
+- **Moving**: the leader walks while anyone trails by more than 30 m; members keep lateral corridors with spacing and
+  never cross a firing squadmate's muzzle line.
+- **Defending**: planned fighting positions face the threat axis: three riflemen in the capture circle, others in
+  windows and at corners overlooking it, AT gunners on the approaches, spotters high. Plans stand until something
+  meaningful changes.
+- **Capturing**: a squad stalled near a flag decides from its picture of the defence. With at least as many on foot
+  as the known defenders (counting partner squads and nearby armour) it makes a final assault into the circle;
+  outnumbered, it is pinned, holds and keeps its support requests going; with enough to work forward, it does
+  **suppress-and-bound** (one team smokes and suppresses, the other bounds).
+- **CQB**: in dense buildings the squad stacks in entry pairs; breachers and shock troopers lead; grenades go into
+  rooms with a known enemy; a breacher clears tall buildings floor by floor.
+- **Baiting** emerges from the gate: a frontal push against a held angle fails, so one element suppresses while the
+  other flanks; a scout vehicle that cannot beat the armour it sees lures it onto friendly AT teams or mines; a squad
+  expecting a quick reaction force before its capture completes sets an ambush 38 m out, springs it, then takes the
+  flag.
+- **After a capture**: the squad chooses a rearguard (blitz on, rooftop overwatch, improvised garrison, ambush the
+  empty flag, armour overwatch, or sabotage). A garrison overrun 3:1 demolishes its crates and structures.
+- **Requests**: squads call fire missions, close air support, resupply, extraction and pickups over the radio and
+  follow each request: accepted (by whom), done, denied (why), failed or unanswered. No new request goes on top of a
+  pending one.
+- **After a drop**: the squad gathers at a rally point beside the vehicle (away from the threat or toward the goal)
+  before carrying on.
+
+### 8.5 Vehicles
+
+**Crewing**: crews take seats through atomic seat tickets, preferring the vehicle family they were mustered for.
+Squads board a carrier only if it has room for all but one of them; the carrier waits for everyone who reserved a
+seat, then leaves.
+
+**One controller per vehicle archetype**:
+
+| Archetype | Behaviour |
+|---|---|
+| MBT / heavy tank | Stand-off firing positions on the objective (hull-down where possible), frontal armour toward trouble, drive onto a lightly held flag once no AT has been seen near it; a holding tank with nothing in sight moves to a new firing position round the objective after 75 s |
+| Light tank | Recon flanker: avoids frontal duels with heavy armour, shoots and scoots, lases targets for artillery and air |
+| IFV / APC | Carry their squad, then escort it or support it by fire |
+| Transport truck / jeep | Carry squads; offer lifts to squads walking more than 350 m; shadow their squad and come back for it when the next goal is far |
+| Supply trucks | Deliver crates to locations (with escorts) or to squads on request |
+| Ambulance | MEDEVAC runs and medical relocation |
+| Artillery / MLRS / TEL | Claim fire missions in their range band, turn to bring the launcher to bear, check the launch path, displace forward when the front is out of reach, and self-task the best fresh enemy contact in range every 25 s when idle |
+| SPAAG / SAM / radar | Air defence; radars back-trace launches |
+| Engineer | Repairs vehicles, grades runway craters, pushes wrecks, digs |
+| Attack helicopter / gunship | Transit low, hide, pop up, shallow-dive rocket passes, gimballed cannon |
+| Transport helicopter | Air assaults, extraction (out to 1.8 km), hover resupply |
+| Strike / light attack jets | Close air support: 20–30° dives, three runs, danger-close checks; idle strike aircraft get a CAS task every 30 s |
+| Fighters | Combat air patrol, intercepting air threats in priority order |
+| Transport aircraft | Paradrops, air-landed lifts, supply drops (section 8.6) |
+
+**Crew blackboard**: hold steady for a tank-gun or ATGM shot, angle the front to the threat, reverse hull-down while
+the gun reloads, smoke and pull out after a heavy AT hit. Carriers unload short of AT positions their side has seen.
+Crews weigh an aimed AT weapon highly and pop smoke when locked.
+
+**Driving**: clearance-aware routes that steer around props, parked and moving vehicles, wrecks and soldiers; corner
+speed limits, braking for banks and drops; three-point turns for wheeled vehicles; stuck recovery that reverses,
+marks the jam for route planning and detours around it; a vehicle that stopped near its goal does not restart to
+shuffle a few metres. Vehicles return to marked parking slots at base, in two rows with a clear departure lane.
+
+**Convoys** are planned at departure: vehicles setting out on a long trip within 20 seconds of each other, to the same
+area or on the same job, form up outside the gate (two abreast) and move off together, up to nine vehicles. Followers
+keep an elastic interval behind the vehicle ahead on the leader's track; the leader slows for gaps and waits for
+stragglers; members branch off near the end to their own positions. Each convoy has a stated purpose and is listed in
+the operations panel.
+
+### 8.6 Air operations
+
+- **Air traffic control**: each side's tower owns its runway; one aircraft holds it at a time. Emergencies land first,
+  then aircraft coming home, then departures (mission aircraft before patrols). Others are told their number and hold
+  short. An aircraft whose slot times out goes to the back of the queue. Craters close the runway. The tower makes
+  position reports and taskings on the air net.
+- **Sorties**: jets taxi out of their hangars along the taxiway, line up and take the full runway length, fly a
+  sortie of about 3.5 minutes (or until below 40 % condition), fly a circuit and land, taxi back to their hangar and
+  turn around in 40 seconds. A fixed-wing aircraft stuck on the ground away from its stand for 90 s is towed back by
+  the ground crew.
+- **Helicopter insertions** (chosen by slope, danger, obstacles, air defence and rooftops): full landing, quick
+  landing (3.5 s on the skids), low hover jump, fast-rope (13 m), rooftop drop, parachute. The landing zone is marked
+  with smoke by day and red flares at night; a hot LZ waves off once to a secondary one.
+- **Transport aircraft** (Il-212): loads a light vehicle up its ramp and a stick of paratroopers, with a roll call
+  before departure; runs in at altitude for a paradrop (vehicle first under its chute, then jumpers 0.35 s apart under
+  red and green jump lights), or lands on a strip for an air-landed lift, or drops supply pallets.
+- **Low flying**: nap-of-the-earth flight at 16 m when enemy air defence is known on the route.
+- **MAYDAY**: below 25 % a helicopter autorotates to a flat clearing toward friendly lines; a jet crew ejects. A CSAR
+  beacon goes up, an extraction is requested, and a squad goes to secure the site.
+- **Separation**: on the ground, aircraft brake for anything in the corridor their wings or rotor sweep; in the air,
+  predicted closest approaches keep them apart.
+
+### 8.7 The theatre commander
+
+Each side's commander thinks once a second from what its troops actually know.
+
+**Assessment**: flag balance and its trend, threatened flags, flags changing hands, enemy assets that keep killing
+us, free forces, frontline zones. Priorities: SURVIVE, FINISH, HOLD, CATCH UP, EXPAND, DEGRADE, BREAK STALEMATE,
+CONSOLIDATE.
+
+**Routine work without operations**: threatened flags draw the nearest uncommitted squads as garrison; free squads
+take nearby objectives on their own initiative; quiet front flags get small garrisons, scaled by how near the enemy
+is; surplus squads wait in reserve, available to operations.
+
+**Frontline**: a 100 m grid over the island, rebuilt every 1.5 s from each side's presence (HQs, flags, soldiers,
+vehicles, observations) diffusing fast along roads, slowly through forest, never across water. Zones per side:
+secure rear, contested front, rear-area breach and encircled pocket. A breach is answered with one local squad, or a
+quick reaction force of up to three squads only when it is strong.
+
+**Standard operations**: purpose × medium × method. Ten types: capture, siege, assault, flanking, surprise attack,
+defence, pressure, weaken, blockade and rescue. A candidate must beat a bar that rises with every active operation;
+the commander often decides to do nothing. Stages are driven by ground truth, each with a percentage:
+
+1. **Planning**: is the force there?
+2. **Assembling**: forces stage physically at a friendly facility 150–700 m from the target.
+3. **Locating**: moving to the line of departure; recon confidence.
+4. **Fight planning**: sub-positions and preparatory fires actually landed.
+5. **Executing**, with a creeping barrage 60 m ahead of the lead squad and SOSRA breaching (barrage and smoke)
+   through known minefields.
+6. **Consolidating**, then **contemplating** an exploitation into a weak neighbour, or **finishing**.
+
+Fallbacks: retreating (bounding withdrawal behind white smoke, centre-peel), extracting (green smoke), replanning
+(the flank axis leads, or a stalled assault becomes a blockade). Strongly held objectives with nothing urgent may
+**stand by** for darkness and become a surprise attack. Players join an operation by standing in its assembly area or
+closing on its force.
+
+**Vehicles by need**: armour only against a real defence or enemy armour; transport only for long marches; air
+defence after enemy aircraft were seen; a supply truck for big operations.
+
+**Special operations** (special forces only): POW rescue, capture, siege, assassination (only a battalion
+commander or a notorious killer), destruction of high-value assets (TELs, radars, rocket artillery, SAMs,
+howitzers), raids, vehicle theft and advanced ambush. They launch only for worthwhile reasons (importance ≥ 0.75), at
+most one per side every 150 s with a 2-minute rest after each. Eleven stages: planning, assembling, research,
+locating (helicopter insertion when far), requesting intel (a sniper or scout takes an overwatch post on the target),
+on-site go / no-go, in-depth planning (most concealed entry), identifying the target, executing, breaking contact,
+exfiltration. Fallbacks: go to ground, retreat, extract under green smoke, or go loud with a red-smoke air strike.
+
+**Logistic operations**: flag supply delivery, critical squad resupply, POW extraction and relocation, MEDEVAC and
+medical relocation. They run as routine duty while the route is safe, and escalate to an operational mission (theatre
+slot, armoured escort, air cover, smoke) on a dangerous corridor or after an ambush.
+
+**Battalions**: squads that share space, intent and combined-arms synergy, and trust each other, coalesce into a
+battalion (up to four per side), commanded by the senior surviving squad leader, with a doctrine read from its live
+composition (motor rifle, heavy armour, mechanised recon, air assault, artillery / air defence, tactical air,
+logistics / engineers, special operations). Cut-off squads splinter; weak battalions merge or dissolve.
+
+**Checkpoints**: terrain-adaptive outposts built by engineers, with one of eleven functions (medical tent, POW camp,
+supply, overwatch and more), an organic outline found by probing the ground, and a catalogue of 31 assets. They can
+be destroyed, looted for ammunition and intelligence, then repurposed or demolished.
+
+**Grand strategy and the 25 war tactics**: every 60 s each side picks a grand strategy (Maneuver, Attrition, Fabian,
+BSIA, Inkspot, Countermeasure, Guerrilla) that leans its operation choices. The game recognises, per side, which of 25
+classic tactics its behaviour amounts to: bounding overwatch, marching fire, centre peel, recon by fire, tank desant,
+shoot and scoot, trench raiding, SOSRA breaching, creeping barrage, envelopment / pincer / swarming, oblique order,
+inverted wedge, defeat in detail, skirmishing, defence in depth, air interdiction and others. None of them is scripted.
+
+### 8.8 Radio
+
+Calls are worded by who makes them: a steady, terse, chatty or anxious temperament, how stressed the speaker is
+(suppression, morale, wounds) and how much the call matters, with distances and directions spoken. A duplicate call
+inside its cool-down is dropped, each channel has a small burst budget, and urgent calls always go out. The diegetic
+nets also carry typed squelch packets (MAYDAY, RECON, SEAD, MEDEVAC, SMOKE_MARK, RESUPPLY, ESCORT, CSAR) and
+battlefield signals: white / green / red smoke, leader hand signals, tracers on one round in five, vehicle lamps.
+
+### 8.9 Learning during the match (Micro-MLP)
+
+Every bot carries a small neural network (14 inputs, plus 9 physical ones from the ballistics and destruction
+systems, 8 hidden units, 6 heads: assault, cover, manoeuvre, firepower, support, withdraw) that learns during the
+match from what happens to him: kills, wounds, death, flags taken or lost, drags, CPR, prisoners, panic. It
+re-weighs his action utilities by 0.5–1.5 × inside the decision gate.
+
+- Lessons flow into a living **faction doctrine** per role (respawns inherit it) and to squadmates within 25 m.
+- Delayed results feed back from mines, mortar volleys and checkpoints.
+- A danger / opportunity route memory and an estimate of the opponent's style (only from what a side saw) feed a
+  commander network that scales operation categories by 0.75–1.25 × and learns from how operations end.
+- Everything resets at the start of each match; `?nolearn` turns it off.
+
+---
+
+## 9. Environment and atmosphere
+
+- **Time of day**: seven periods, from sunrise to midnight, or a live day cycle. Night lights street lamps,
+  floodlights, runway, tunnel and window lights, flag beacons and headlights; soldiers caught in a searchlight beam
+  or near a fire are given away.
+- **Weather**: clear, overcast, light rain, heavy storm, coastal fog, blended smoothly. Darkness, rain and fog cap AI
+  sight (radars excepted); rain shortens fires.
+- **Sound**: ambient sound follows the place and the weather (wind, leaves, surf and river, base hum, rain, birds,
+  crickets, gulls). Weapons, engines and explosions are procedural.
+
+---
+
+## 10. Graphics and performance
+
+| Tier | Shadows | Post-processing | View distance | Detailed streaming | Notes |
+|---|---|---|---|---|---|
+| LOW | Off | Off | 2.4 km | 480 m | For weaker phones |
+| MED | 2 cascades | Bloom, grading | 3.0 km | 600 m | MSAA |
+| HIGH | 3 cascades | Full chain with SSAO | 3.4 km | 680 m | |
+
+- The scene renders in HDR with bloom, crease SSAO, ACES tone mapping and colour grading.
+- The map streams in 64 m chunks with two levels of detail; beyond the detailed range, the whole island is drawn as a
+  low-poly landscape in about two draw calls.
+- All soldiers of a side are drawn in a few GPU-skinned draws; only those in view are drawn.
+- A frame-time governor scales render resolution to hold about 60 FPS; frames are capped near 60 FPS (menus 32).
+- Only visuals change with the tier: ballistics, cover, navigation and every AI decision are identical on all tiers.
+- Measured headless: AI step about 1.5–1.7 ms per frame; the MEDIUM tier stays well within its 1,200 draw-call
+  budget.
+
+---
+
+## 11. For developers
+
+```
+npm install
+npm run dev        # dev server (open on a phone via the printed network URL)
+npm run build      # production bundle in dist/
+npm test           # map / navigation / every-vehicle physics checks + AI and Milestone 5 unit tests
+npm run typecheck  # strict TypeScript check of the AI core (src/ai/*.ts)
+npm run e2e        # build + headless-browser gameplay run
+```
+
+Probes (after a build): `tools/balance-report.mjs` (kills, deaths, tickets, flags per side),
+`tools/m5-report.mjs` (ballistics, module damage, voxels, tactics, AI step time), `tools/m4-report.mjs`,
+`tools/mlp-eval.mjs`, `tools/vehicle-idle-report.mjs` (where vehicles sit still, and why), `tools/fx-shots.mjs`
+(effect screenshots), `tools/gallery-shot.mjs` (vehicle model sheets). Dev previews: `/tools/gallery.html` renders
+any vehicle models, `/tools/soldiers.html` renders both factions' soldiers.
+
+Source layout: `src/world` (terrain, layout, map generation, buildings, voxels), `src/systems` (game loop, rendering,
+physics, navigation, combat, ballistics, explosions, fires, capture, logistics, field operations, radio),
+`src/entities` (soldiers, vehicles, damage, weapons, factions, models), `src/ai` (director, perception, squads,
+vehicles, commander, operations, battalions, intel, learning), `src/ui` (HUD, radio and operations panels). Vehicle
+definitions carry their own key (model, interior, armour profile) and a class shared by both factions' equivalents
+(behaviour).
+
+---
+
+## 12. Known limits
+
+- Performance has been measured in headless software rendering, not on phones; `?bots=50` and the graphics tiers are
+  the knobs for weaker devices.
+- Pampalona's air roster is still the placeholder gunship (part 2 to come); Pampalona has no transport aircraft yet,
+  so only Torsa can air-assault NOVEMBER.
+- Aircraft are scaled to about 75 % of real size.
+- Vehicle routes stay on dry land; amphibious hulls swim only where they are driven.
+- Trenches render wider than their nominal width (they are cut into the 2 m terrain grid).
+- Window glass renders opaque, so a soldier at an intact upper window is hard to see from outside.
+- Single player only; there is no netcode. The radio is text, with no spoken voice lines.

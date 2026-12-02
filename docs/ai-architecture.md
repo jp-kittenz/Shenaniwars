@@ -2219,3 +2219,52 @@ vehicles parked at their posts.
 - **Fire glow:** a faint, additive gradient billboard rises from the base of every fire and faces the camera
   around the vertical axis.
 - **Embers:** a pool of 640 that rise at 3–8 m/s and drift on the wind.
+
+## Pampalona roster, part 1 (ground forces)
+
+Pampalona's placeholder scout cars and battle tanks are replaced by twenty ground vehicles of its own, built from
+the reference drawings and photos (`src/entities/models/pampalona.js`). The placeholder gunship stays until the air
+roster is built. The full list, with weapons and counterparts, is in `docs/GAME.md` section 5.2.
+
+### One class, two factions
+
+- **Def key and class.** Every def now has a `key` (its own id: model, interior, armour profile, module table) and a
+  `type`, its class. A Pampalona vehicle's class is its Torsa counterpart's (the PiM1A2 is an `mbt`, the Hurricane a
+  `tel`, the PiM997A3 a `linza`), so archetypes, crew affinity, logistics, special-op target values, thermal sights
+  and every other class check apply unchanged.
+- **Lookups by key**: `MODELS[def.key]`, the interior cache, `armourOfDef(def)` (the key's profile, else the
+  class's) and the module tables.
+- **Lookups by class**: roster keys are mapped to classes for crew plans (`musterVeh`), two-crew hulls, aircraft
+  pilots and garage categories (`classOf` in factions.js, `CAT[cls]` in map-generator.js).
+
+### Weapons
+
+New weapons are derived from the closest existing weapon (same handling, ammunition class and AI behaviour), then
+renamed and re-tuned: 120 mm M256 and M256 with M829A4, M240, M2HB, 25 mm M242, 30 mm Mk44 and XM914, TOW-2B,
+Hellfire, Stinger (4- and 8-round), 227 mm M26 and GMLRS, and the Hurricane missile. Each has its own ballistic
+ammunition profile and stowage entry (`ballistics.ts`, `logistics.ts`).
+
+### Fixes found on the way
+
+- The interior generator drew an enclosed canvas troop box and truck benches around an open-seat vehicle with four
+  or more passengers (the PiM1301); open vehicles now get plain seats.
+- smoke-sim tested one vehicle per class, so the second faction's vehicles of a class went untested; it now tests
+  every def key (all 60 pass, including the 12-wheel Hurricane). The e2e boards vehicles by key and covers the
+  PiM1301, PiM1A2, PiM1126 and VAMP A4.
+- The gallery framed each vehicle on its whole model, which lamp beams inflate; it now frames on the hull.
+
+### Measured (bots only, 100 v 100, 15 simulated minutes, seed 1)
+
+| | Pampalona | Torsa |
+|---|---|---|
+| Kills | 73 | 70 |
+| Tickets left | 727 | 757 |
+| Flags at the end | 7 | 6 |
+| Errors | 0 | 0 |
+
+- Every Pampalona vehicle was crewed for most of the run (85–99 % of samples for the ground vehicles).
+- The new weapons killed Torsa soldiers (M240, M2HB, M242 among the causes); the PiM-SHORAA shot down two strike jets
+  and a fighter.
+- Torsa's special operations now target Pampalona's high-value vehicles (PiM270A2, Hurricane).
+- For comparison, the balance review (20 minutes, placeholder roster) had Torsa ahead on kills in every seed (194 to
+  133 on seed 1). This 15-minute run is close; one seed is not enough to call the sides balanced.

@@ -1,11 +1,13 @@
 # Shenaniwars
 
 A mobile-first, landscape, combined-arms sandbox shooter for the browser: **100 vs 100**
-soldiers of **Pampalona** and **Torsa** fight over twelve objectives on a 1344 m island
-(towns, outposts, supply depots, harbours, a hilltop village) between two coastal military
-bases, with armour, artillery, air defence, helicopters and jets. Three.js (WebGL 2) for rendering,
+soldiers of **Pampalona** and **Torsa** fight over fifteen objectives on a 2,280 m island map
+(towns, outposts, supply depots, harbours, a hilltop village, a rooftop town and an offshore island) between two
+coastal military bases, with armour, artillery, air defence, helicopters and jets. Three.js (WebGL 2) for rendering,
 Rapier (WASM) for rigid bodies; terrain, models, animation, audio and AI are all procedural,
 so there are no art or sound assets to download.
+
+**The full guide to the game (how it plays, every faction and vehicle, combat and the AI): [`docs/GAME.md`](docs/GAME.md).**
 
 ```
 npm install
@@ -25,6 +27,7 @@ node tools/balance-report.mjs [secs] [simseed]  # (after build) kills / deaths /
 node tools/m5-tests.mjs                      # Milestone 5 unit tests (also part of npm test)
 node tools/vehicle-idle-report.mjs [secs] [simseed] [team]  # (after build) where crewed vehicles sit still, and why
 node tools/fx-shots.mjs [outDir] [q] [time] [dist]           # (after build) screenshots of airbursts, plumes, fire glow, embers
+node tools/gallery-shot.mjs <keys> <out.png> [yaw] [zoom]     # model sheet of the given vehicle def keys (dev server)
 ```
 
 URL options: `?debug` (FPS / draw calls / chunks overlay), `?q=low|medium|high` (quality tier),
@@ -36,17 +39,20 @@ both factions' soldiers in a set of poses and reload frames.
 
 ## Factions
 
-| | Pampalona (placeholder kit) | Torsa |
+| | Pampalona | Torsa |
 |---|---|---|
 | Rifles | carbine | AK-12 (60%), AK-47 (40%) |
 | Anti-tank | launcher | RPG-7 |
-| Ground | scout cars ×4, battle tanks ×2 | T-90 MBT ×3, T-80U heavy tank ×2, Sprut-SD light tank ×2, BTR-90 APC ×3, BMP-2 IFV ×3, KamAZ transport ×3, KamAZ supply ×2, ZSA-T Linza ambulance ×2 |
-| Support | — | Uragan-1M MLRS, Msta-S howitzer ×2, Pantsir-S1 SAM, Shilka SPAAG |
-| Air | gunships ×2 | Ka-52 attack helicopter ×2, Mi-8 transport helicopter ×2, Su-25 strike jet, Su-30 fighter |
+| Tanks | PiM1A2 MBT ×3, PiM1A2 SEPv3 heavy tank ×2 | T-90 MBT ×3, T-80U heavy tank ×2, Sprut-SD light tank ×2 |
+| Carriers | PiM2A4E1 Stanley IFV ×3, AICV-30 amphibious IFV ×2, PiM1126 APC ×3, PiM1127 recon car, PiM202 LTQRFV ×2, PiM1301 jeep ×2 | BTR-90 APC ×3, BMP-2 IFV ×3, Kurganets-25 IFV, Tigr-M ×2, BRDM-2, UAZ-469 ×2 |
+| Logistics | VAMP A4 transport ×3, AT-VAMP A4, CST-VAMP A4 ×2, PiM1087 operations supply, PiM997A3 ambulance ×2, PiM1150 engineer | KamAZ transport ×3, CST ×2, AT-CST, OST, Linza ambulance ×2, IMR-2 engineer |
+| Fire support | PiM270 MLRS, PiM270A2 MLRS, Hurricane missile system | Msta-S ×2, Uragan-1M, Grad, Smerch, Iskander-M |
+| Air defence | PiM-SHORAA SPAAG, PAN/PA-1 Vengeance SAM, MRT-53 radar | Pantsir-S1, Shilka, 96L6E radar |
+| Air | gunships ×2 (placeholder until the air roster) | Ka-52 ×2, Mi-8 ×2, Mi-17, Mi-2, Mi-26, Su-25, Yak-130, Su-30, Su-27, MiG-31, Il-212 |
 
-Every fourth soldier in a fire team carries the anti-tank weapon. Vehicles of either side can
-be taken by anyone when empty. Pampalona keeps its original placeholder kit until its own
-roster is designed.
+Each fire team of six has one anti-tank gunner. Vehicles of either side can be taken by anyone when empty. A vehicle
+def has its own key (model, interior, armour profile) and a class shared with its counterpart on the other side, so
+the AI operates both factions' equivalents the same way (`docs/GAME.md` section 5).
 
 ## Controls
 
@@ -210,9 +216,9 @@ fire and movement. Vehicles steer around props, other vehicles and friendly infa
 (context steering), and gunners keep searching where a target was last seen before settling into
 a natural sector scan. Owned flags are ammunition caches; each fire team's engineer carries spares.
 
-**The island.** 1344 m square (three times the area of the original 768 m map). Pampalona's
-base is on the west coast, Torsa's on the east; the twelve objectives are point-symmetric in
-pairs (ALPHA↔ECHO, BRAVO↔GOLF, INDIA↔DELTA, FOXTROT↔HOTEL, CHARLIE↔JULIET) with LIMA in the
+**The island.** 2,280 m square (5.2 km²): a mainland 1,680 m deep and the offshore island NOVEMBER, 350 m
+across a sound. Pampalona's base is on the west coast, Torsa's on the east; the objectives are point-symmetric in
+pairs (ALPHA↔ECHO, BRAVO↔GOLF, INDIA↔DELTA, FOXTROT↔HOTEL, CHARLIE↔JULIET, MIKE↔OSCAR) with LIMA in the
 centre and KILO on the centre line, over point-symmetric low-frequency relief, so neither side
 starts with the better half. ALPHA is a ruined town (collapsed interiors, rubble streets, an
 underground passage under the main cross street); ECHO an intact one (shops, apartments,
@@ -223,7 +229,8 @@ garages; CHARLIE an outpost across the river (destructible bridge that engineers
 gravel ford, an infantry wading spot); FOXTROT a helicopter outpost (pads, service hangar, fuel);
 GOLF an airstrip with lit edges and hangars; DELTA and INDIA supply depots (INDIA hidden in
 heavy forest with trails, fallen trees and clearings); JULIET and KILO harbours with piers,
-warehouses and (KILO) cargo cranes. Buildings have storeys, stairs and walkable flat roofs,
+warehouses and (KILO) cargo cranes; MIKE a multi-storey town whose flag is on a hall roof; OSCAR a ruined
+outpost; NOVEMBER an island village with docks and an airstrip, reachable only by air. Buildings have storeys, stairs and walkable flat roofs,
 furnished interiors, windows whose glass breaks, and three damage states that persist; walls,
 doorways and damage feed the 2 m navigation grid.
 
@@ -232,7 +239,7 @@ a vehicle park with vehicle hangars and a repair / resupply station (crews spawn
 aircraft hangars on a coastal runway, four helipads (pilots spawn on the flight line), a control
 tower, a harbour, gate HMG emplacements, AA guns, searchlights, two autonomous SAM sites and
 four HQ buildings. Everyone first deploys at their base; bases cannot be captured. A side that
-holds none of the twelve objectives for 20 s has its base exposed: its buildings lose their
+holds none of the objectives for 20 s has its base exposed: its buildings lose their
 invulnerability (damage taken before persists) and destroying all four HQs wins. Retaking any
 objective lifts the siege and, if it had lasted a while, calls an off-map barrage onto the
 densest group of attackers outside the walls (once per four minutes). The attacking commander
@@ -299,8 +306,7 @@ resets each match (`src/ai/micro-mlp.ts`, `src/systems/learning.js`).
 - Performance has only been measured in headless software rendering, not on phones. 100 v 100
   with 37 vehicles is heavy for low-end devices; `?bots=50` halves the head count, and the
   quality tiers / resolution governor are the other knobs (`src/core/config.js`).
-- Pampalona still uses the original placeholder vehicles and weapons, so the sides are not
-  balanced yet: Torsa's armour, artillery and aircraft dominate.
+- Pampalona's air roster is still the placeholder gunship (ground roster part 1 is in), so Torsa dominates the air.
 - Aircraft are scaled to about 75 % of real size (originally sized for the 768 m island).
 - The AI navigates building ground floors (doorways, interiors) but does not plan routes up
   stairs; upper floors and roofs are for the player (bots reach them only incidentally).
@@ -310,7 +316,7 @@ resets each match (`src/ai/micro-mlp.ts`, `src/systems/learning.js`).
   line-of-sight far from the player); streaming applies to render data.
 - Rapier's compat build embeds its WASM, so the physics chunk is ~1.7 MB gzipped.
 - Single-player only; the interpolation layer is local fixed-step smoothing, not netcode.
-- Pampalona has no Linza ambulance or Il-212 yet.
+- Pampalona has no transport aircraft yet, so only Torsa can air-assault NOVEMBER.
 - The radio panel shows text renderings of the real net traffic; there are no spoken voice lines.
 - Milestone 5: the AI step median measures 1.5–1.6 ms in headless software (budget 1.85). Trenches are cut into the
   2 m terrain grid, so they render wider than the nominal 1.1 m. Vehicle routes stay on dry land (amphibious hulls swim
