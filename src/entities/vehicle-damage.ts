@@ -193,11 +193,12 @@ export function moduleTable(def: any): ModuleTable {
   }
   // Tracks / wheels are an exterior band on both sides (tested by region, kept in the table for state).
   keep.push([Mod.TRACKS_OR_WHEELS, 0, -0.7, 0, 0]);
-  const n = keep.length, h = def.half;
+  // (a tractor-trailer rig lays its modules out over the whole rig, unfolded: `moduleBox` {c, half}, body-local)
+  const n = keep.length, h = def.moduleBox ? def.moduleBox.half : def.half, c0 = def.moduleBox ? def.moduleBox.c : [0, 0, 0];
   const t: ModuleTable = { n, type: new Uint8Array(n), x: new Float32Array(n), y: new Float32Array(n), z: new Float32Array(n), r: new Float32Array(n) };
   for (let i = 0; i < n; i++) {
     const r = keep[i];
-    t.type[i] = r[0]; t.x[i] = r[1] * h[0]; t.y[i] = r[2] * h[1]; t.z[i] = r[3] * h[2];
+    t.type[i] = r[0]; t.x[i] = c0[0] + r[1] * h[0]; t.y[i] = c0[1] + r[2] * h[1]; t.z[i] = c0[2] + r[3] * h[2];
     t.r[i] = Math.max(0.25, r[4] * Math.min(h[0] * 2, h[2]));
   }
   if (prof.layout === 'heli' || prof.layout === 'jet') { for (let i = 0; i < n; i++) if (t.type[i] === Mod.TRACKS_OR_WHEELS) t.r[i] = 0; }
@@ -269,6 +270,26 @@ function toLocal(q: any, x: number, y: number, z: number, o = 0): void {
   L[o + 1] = iy * qw + iw * -qy + iz * -qx - ix * -qz;
   L[o + 2] = iz * qw + iw * -qz + ix * -qy - iy * -qx;
 }
+/**
+ * A world point, direction and normal into the vehicle's body frame (L[0..8]). Points on an articulated trailer go
+ * through the trailer's frame and come out as if the trailer stood straight behind the hitch, where the module
+ * table lays its modules out (`def.moduleBox`).
+ */
+function rigLocal(v: any, x: number, y: number, z: number, dx: number, dy: number, dz: number, nx: number, ny: number, nz: number): void {
+  const T = v.trailer;
+  if (T) {
+    toLocal(T.q, x - T.h.x, y - T.h.y, z - T.h.z, 0);
+    if (L[2] < -0.3) {
+      const hl = v.def.trailer.hl;
+      L[0] += hl[0]; L[1] += hl[1]; L[2] += hl[2];
+      toLocal(T.q, dx, dy, dz, 3); toLocal(T.q, nx, ny, nz, 6);
+      return;
+    }
+  }
+  toLocal(v.quat, x - v.pos.x, y - v.pos.y, z - v.pos.z, 0);
+  toLocal(v.quat, dx, dy, dz, 3);
+  toLocal(v.quat, nx, ny, nz, 6);
+}
 /** Body-local → world vector. Writes L[o..o+2]. */
 function toWorld(q: any, x: number, y: number, z: number, o = 0): void {
   const qx = q.x, qy = q.y, qz = q.z, qw = q.w;
@@ -337,12 +358,10 @@ export class VehicleDamageSystem {
     const S = this.state(v), def = v.def, prof = armourOfDef(def), h = def.half;
     const a = ammo || this.ammoFor(wdef, v);
     this.stats.hits++; S.hits++;
-    // Into the body frame.
-    toLocal(v.quat, hx - v.pos.x, hy - v.pos.y, hz - v.pos.z, 0);
+    // Into the body frame (a hit on an articulated trailer: through the trailer's frame, unfolded behind the hitch).
+    rigLocal(v, hx, hy, hz, dx, dy, dz, nx, ny, nz);
     const lx = L[0], ly = L[1], lz = L[2];
-    toLocal(v.quat, dx, dy, dz, 3);
     const ldx = L[3], ldy = L[4], ldz = L[5];
-    toLocal(v.quat, nx, ny, nz, 6);
     const lnx = L[6], lny = L[7], lnz = L[8];
     // Which face: the dominant axis of the local normal (the hull is a box: a reliable face from the collider).
     const ax = Math.abs(lnx), ay = Math.abs(lny), az = Math.abs(lnz);
@@ -692,7 +711,7 @@ export class VehicleDamageSystem {
   blastNear(v: any, x: number, y: number, z: number, radius: number, dmg: number): void {
     if (!v.alive || dmg <= 0) return;
     const S = this.state(v), T = S.table;
-    toLocal(v.quat, x - v.pos.x, y - v.pos.y, z - v.pos.z, 0);
+    rigLocal(v, x, y, z, 0, 0, 0, 0, 1, 0);
     for (let i = 0; i < T.n; i++) {
       const m = T.type[i];
       if (m !== Mod.TRACKS_OR_WHEELS && m !== Mod.OPTICS_RADAR && m !== Mod.MAIN_ROTOR && m !== Mod.TAIL_ROTOR) continue;

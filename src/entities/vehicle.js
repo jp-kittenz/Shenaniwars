@@ -50,6 +50,7 @@ const _n = new THREE.Vector3();
 const _r = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
 const _m4 = new THREE.Matrix4();
 const _sc = new THREE.Vector3(1, 1, 1);
 const _wq = new THREE.Quaternion();
@@ -202,6 +203,18 @@ export class Vehicle {
       ctx.physics.tagVehicle(this.collider, this);
     }
     this.mass = def.mass;
+    // Articulated trailer (tractor-trailer rigs, towed trailers): a kinematic body that follows the hitch (see
+    // _trailerStep). Its collider reports hits as this vehicle's but does not collide with vehicles (it would shove
+    // its own tractor at the hitch); it blocks shots and sight like the hull.
+    this.trailer = null;
+    if (def.trailer) {
+      const D = def.trailer;
+      const tb = ctx.physics.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(spawn.x, y, spawn.z));
+      const tc = ctx.physics.world.createCollider(R.ColliderDesc.cuboid(D.half[0], D.half[1], D.half[2]).setCollisionGroups(groups(GROUP.VEHICLE, GROUP.WORLD | 0xfff0)), tb);
+      ctx.physics.tagVehicle(tc, this);
+      this.trailer = { body: tb, collider: tc, ax: 0, az: 0, curH: new THREE.Vector3(), prevH: new THREE.Vector3(), curQ: new THREE.Quaternion(), prevQ: new THREE.Quaternion(),
+        h: new THREE.Vector3(), q: new THREE.Quaternion(), phi: 0 };
+    }
 
     const nW = Math.max(1, def.wheels.length);
     this._k = (def.mass * 9.81) / (nW * Math.max(def.suspSag, 0.01));
@@ -218,6 +231,7 @@ export class Vehicle {
     this.vel = new THREE.Vector3();
     this._lastVel = new THREE.Vector3();
 
+    if (this.trailer) this._trailerReset();
     this.visual = buildVehicleVisual(def, spawn.team, ctx.setupMaterial);
     for (const h of this.visual.hatches) this._hasHatch[h.seat] = 1;
     this.doorOpen = new Float32Array(this.visual.doors.length);
@@ -679,6 +693,7 @@ export class Vehicle {
     const lv = this.body.linvel();
     this._lastVel.set(lv.x, lv.y, lv.z);
     this.capture();
+    if (this.trailer) this._trailerReset();
     this.prevPos.copy(this.curPos); this.prevQuat.copy(this.curQuat);
     this.interpolate(1);
   }
@@ -898,8 +913,16 @@ export class Vehicle {
     if (off) { ox += off[0]; oy += off[1]; oz += off[2]; }
     if (list && list.length) { const mz = list[this.weapons[i].shot % list.length]; ox += mz[0]; oy += mz[1]; oz += mz[2]; }
     _v.set(ox, oy, oz + (m.barrel || 0)).applyQuaternion(_wq);
+    outDir.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
+    if (base.trailer && this.trailer) {
+      // Launcher on the trailer: through the trailer's frame about the hitch.
+      const hl = def.trailer.hl, T = this.trailer;
+      outPos.copy(_a).add(_v).sub(_b.set(hl[0], hl[1], hl[2])).applyQuaternion(T.q).add(T.h);
+      outDir.applyQuaternion(T.q);
+      return;
+    }
     outPos.copy(_a).add(_v).applyQuaternion(this.quat).add(this.pos);
-    outDir.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp).applyQuaternion(this.quat);
+    outDir.applyQuaternion(this.quat);
   }
 
   /** Captures the post-step transform and converts hard impacts into damage. */
@@ -929,12 +952,64 @@ export class Vehicle {
       if ((t.y < -3 && !this.def.amphibious) || lost) this.destroy();
     }
     this._lastVel.set(lv.x, lv.y, lv.z);
+    if (this.trailer) this._trailerStep();
+  }
+
+  /** Hitch point in world space from the latest physics state. */
+  _hitchWorld(out) {
+    const hl = this.def.trailer.hl;
+    return out.set(hl[0], hl[1], hl[2]).applyQuaternion(this.curQuat).add(this.curPos);
+  }
+
+  /** Trailer straight behind the hitch (spawn, reset, teleport). */
+  _trailerReset() {
+    const T = this.trailer, D = this.def.trailer;
+    this._hitchWorld(T.curH);
+    _fwd.set(0, 0, 1).applyQuaternion(this.curQuat);
+    const yaw = Math.atan2(_fwd.x, _fwd.z);
+    T.ax = T.curH.x - Math.sin(yaw) * D.L; T.az = T.curH.z - Math.cos(yaw) * D.L;
+    T.phi = 0;
+    this._trailerPose(yaw, true);
+    T.prevH.copy(T.curH); T.prevQ.copy(T.curQ); T.h.copy(T.curH); T.q.copy(T.curQ);
+  }
+
+  /**
+   * Trailer kinematics, once per physics step: the hitch moves with the tractor and the trailer's axle follows it
+   * along a tractrix (it stays on the line to the hitch, at the trailer's wheelbase), so the trailer swings out and
+   * tracks inside the tractor in a turn and straightens behind it; the articulation is limited to `maxAngle`. Its
+   * pitch follows the ground under its axle.
+   */
+  _trailerStep() {
+    const T = this.trailer, D = this.def.trailer;
+    T.prevH.copy(T.curH); T.prevQ.copy(T.curQ);
+    this._hitchWorld(T.curH);
+    _fwd.set(0, 0, 1).applyQuaternion(this.curQuat);
+    const yaw = Math.atan2(_fwd.x, _fwd.z);
+    let th = Math.atan2(T.curH.x - T.ax, T.curH.z - T.az);
+    const phi = angleDelta(yaw, th);
+    if (Math.abs(phi) > D.maxAngle) th = yaw + Math.sign(phi) * D.maxAngle;
+    T.phi = angleDelta(yaw, th);
+    T.ax = T.curH.x - Math.sin(th) * D.L; T.az = T.curH.z - Math.cos(th) * D.L;
+    this._trailerPose(th, false);
+    if (T.body.isEnabled() !== this.body.isEnabled()) T.body.setEnabled(this.body.isEnabled());
+  }
+
+  /** Orientation from the heading and the ground under the axle; places the kinematic collider. */
+  _trailerPose(th, now) {
+    const T = this.trailer, D = this.def.trailer;
+    const ground = Math.max(this.terrain.height(T.ax, T.az), CONFIG.world.waterLevel - 0.4);
+    const sb = clamp((ground + D.wheelR - T.curH.y - D.wy) / D.L, -0.5, 0.5);
+    T.curQ.setFromEuler(_we.set(Math.asin(sb), th, 0, 'YXZ'));
+    _a.set(D.c[0], D.c[1], D.c[2]).applyQuaternion(T.curQ).add(T.curH);
+    if (now) { T.body.setTranslation(_a, true); T.body.setRotation(T.curQ, true); }
+    else { T.body.setNextKinematicTranslation(_a); T.body.setNextKinematicRotation(T.curQ); }
   }
 
   /** Blends the two most recent physics states for jitter-free rendering. */
   interpolate(alpha) {
     this.pos.lerpVectors(this.prevPos, this.curPos, alpha);
     this.quat.slerpQuaternions(this.prevQuat, this.curQuat, alpha);
+    if (this.trailer) { const T = this.trailer; T.h.lerpVectors(T.prevH, T.curH, alpha); T.q.slerpQuaternions(T.prevQ, T.curQ, alpha); }
     this._syncVisual();
   }
 
@@ -942,6 +1017,8 @@ export class Vehicle {
     const vis = this.visual, def = this.def;
     vis.root.position.copy(this.pos);
     vis.root.quaternion.copy(this.quat);
+    // The trailer node turns about the hitch by the trailer's attitude relative to the tractor.
+    if (vis.trailer && this.trailer) vis.trailer.quaternion.copy(this.quat).invert().multiply(this.trailer.q);
     if (vis.wheels) {
       for (let i = 0; i < def.wheels.length; i++) {
         const w = def.wheels[i];

@@ -760,7 +760,7 @@ export function generateMap(seed = CONFIG.seed) {
     const bayGroups = {};
     for (const [cat, list] of Object.entries(rec.garages)) bayGroups[cat] = list.map((sl) => addSlot(sl, 2));
     const assembly = rec.assembly.map((sl) => addSlot(sl, 0));
-    const lengthOf = (type) => VEHICLE_DEFS[type].half[2] * 2 + 0.6;
+    const lengthOf = (type) => VEHICLE_DEFS[type].half[2] * 2 + 0.6 + (VEHICLE_DEFS[type].trailer ? VEHICLE_DEFS[type].trailer.extra : 0);
     const takeFrom = (list, type) => {
       for (const ps of list) if (!ps.taken && ps.len >= lengthOf(type)) { ps.taken = true; return ps; }
       return null;
@@ -779,7 +779,9 @@ export function generateMap(seed = CONFIG.seed) {
       if (!ps) for (const list of Object.values(bayGroups)) if (!ps) ps = takeFrom(list, it.type);
       if (!ps) { console.warn(`[map] no parking for ${it.type}`); continue; }
       slots.push({ x: ps.x, z: ps.z, r: 4.8 });
-      vehicleSpawns.push({ type: it.type, team, x: ps.x, z: ps.z, yaw: ps.yaw });
+      // A tractor-trailer rig is centred in its bay: the tractor stands forward by half the trailer's overhang.
+      const sh = VEHICLE_DEFS[it.type].trailer ? VEHICLE_DEFS[it.type].trailer.extra / 2 : 0;
+      vehicleSpawns.push({ type: it.type, team, x: ps.x + Math.sin(ps.yaw) * sh, z: ps.z + Math.cos(ps.yaw) * sh, yaw: ps.yaw });
     }
     rec.parkSlots = parkSlots.map(({ taken, ...p }) => { void taken; return p; });
     // Garage bays (slot centre → approach point in front of the roller door): vehicles leave them straight out.

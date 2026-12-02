@@ -611,6 +611,7 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
 const PAMPALONA_DEFS = {
   pim1a2: {
     ...TRACKED, type: 'mbt', faction: 'pampalona', kind: 'ground', label: 'PiM1A2 MBT', armor: 'heavy', role: 'armor',
+    lamps: [1.3, 1.3, 3.96],
     mass: 12500, health: 1900, half: [1.8, 0.58, 3.95], ride: 1.12,
     wheels: tracks(1.5, [-2.85, 0, 2.85]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
     engineForce: 62000, brakeForce: 110000, maxSpeed: 12, turnRate: 0.8,
@@ -627,6 +628,7 @@ const PAMPALONA_DEFS = {
   },
   pim1a2sep3: {
     ...TRACKED, type: 'ht', faction: 'pampalona', kind: 'ground', label: 'PiM1A2 SEPv3 HEAVY TANK', armor: 'heavy', role: 'armor',
+    lamps: [1.3, 1.3, 3.96],
     mass: 13500, health: 2500, half: [1.85, 0.6, 3.95], ride: 1.14,
     wheels: tracks(1.5, [-2.85, 0, 2.85]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
     engineForce: 62000, brakeForce: 115000, maxSpeed: 10.5, turnRate: 0.72,
@@ -643,6 +645,7 @@ const PAMPALONA_DEFS = {
   },
   pim2a4: {
     ...TRACKED, type: 'ifv2', faction: 'pampalona', kind: 'ground', label: 'PiM2A4E1 STANLEY IFV', armor: 'light', role: 'armor',
+    lamps: [1.1, 1.35, 3.28],
     mass: 9500, health: 1350, half: [1.6, 0.75, 3.3], ride: 1.25,
     wheels: tracks(1.3, [-2.5, 0, 2.45]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
     engineForce: 48000, brakeForce: 85000, maxSpeed: 16, turnRate: 0.95,
@@ -660,6 +663,7 @@ const PAMPALONA_DEFS = {
   },
   aicv30: {
     ...GROUND, type: 'ifv', faction: 'pampalona', kind: 'ground', label: 'AICV-30 AMPH-IFV', armor: 'light', role: 'armor', amphibious: true,
+    lamps: [1.15, 1.5, 3.9],
     mass: 8500, health: 1150, half: [1.55, 0.85, 4.25], ride: 1.42,
     wheels: axles(1.32, [2.75, 1.25, -1.1, -2.6], 2), wheelRadius: 0.62, suspRest: 0.5, suspSag: 0.18,
     engineForce: 34000, brakeForce: 66000, maxSpeed: 20, reverseSpeed: 7, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.48,
@@ -676,6 +680,7 @@ const PAMPALONA_DEFS = {
   },
   pim1126: {
     ...GROUND, type: 'apc', faction: 'pampalona', kind: 'ground', label: 'PiM1126 APC', armor: 'light', role: 'armor',
+    lamps: [1.0, 1.72, 3.13],
     mass: 7600, health: 950, half: [1.36, 0.8, 3.48], ride: 1.38,
     wheels: axles(1.18, [2.35, 1.12, -0.88, -2.1], 2), wheelRadius: 0.56, suspRest: 0.5, suspSag: 0.18,
     engineForce: 30000, brakeForce: 60000, maxSpeed: 21, reverseSpeed: 7, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.5,
@@ -689,6 +694,7 @@ const PAMPALONA_DEFS = {
   },
   pim1127: {
     ...GROUND, type: 'brdm', faction: 'pampalona', kind: 'ground', label: 'PiM1127 RECON CAR', armor: 'light', role: 'armor', observer: true,
+    lamps: [1.0, 1.72, 3.13],
     mass: 7600, health: 900, half: [1.36, 0.8, 3.48], ride: 1.38,
     wheels: axles(1.18, [2.35, 1.12, -0.88, -2.1], 2), wheelRadius: 0.56, suspRest: 0.5, suspSag: 0.18,
     engineForce: 30000, brakeForce: 60000, maxSpeed: 22, reverseSpeed: 8, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.5,
@@ -704,6 +710,7 @@ const PAMPALONA_DEFS = {
   },
   pim1301: {
     ...GROUND, type: 'uaz', faction: 'pampalona', kind: 'ground', label: 'PiM1301 JEEP', armor: 'soft', role: 'transport', openSeats: true,
+    lamps: [0.6, 0.86, 2.64],
     mass: 2200, health: 400, half: [0.98, 0.45, 2.6], ride: 0.98,
     wheels: axles(0.84, [1.72, -1.6], 1), wheelRadius: 0.45, suspRest: 0.48, suspSag: 0.15,
     engineForce: 12000, brakeForce: 20000, maxSpeed: 27, reverseSpeed: 9, grip: 1.3, lateralGrip: 0.62, maxSteer: 0.58,
@@ -715,6 +722,7 @@ const PAMPALONA_DEFS = {
   },
   vampa4: {
     ...GROUND, type: 'truck', faction: 'pampalona', kind: 'ground', label: 'VAMP A4 TRANSPORT', armor: 'soft', role: 'transport',
+    lamps: [0.91, 1.33, 5.66],
     mass: 9500, health: 520, half: [1.22, 0.9, 5.05], ride: 1.68,
     wheels: axles(1.0, [3.95, 2.45, -2.4, -3.85], 2), wheelRadius: 0.62, suspRest: 0.5, suspSag: 0.16,
     engineForce: 32000, brakeForce: 65000, maxSpeed: 21, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.56, maxSteer: 0.45,
@@ -726,6 +734,7 @@ const PAMPALONA_DEFS = {
   },
   atvampa4: {
     ...GROUND, type: 'atcst', faction: 'pampalona', kind: 'ground', label: 'AT-VAMP A4 SUPPLY', armor: 'soft', role: 'supply', supplyUses: 20,
+    lamps: [0.91, 1.33, 5.66],
     mass: 9800, health: 600, half: [1.22, 0.9, 5.05], ride: 1.68,
     wheels: axles(1.0, [3.95, 2.45, -2.4, -3.85], 2), wheelRadius: 0.62, suspRest: 0.5, suspSag: 0.16,
     engineForce: 32000, brakeForce: 65000, maxSpeed: 21, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.56, maxSteer: 0.45,
@@ -737,6 +746,7 @@ const PAMPALONA_DEFS = {
   },
   cstvampa4: {
     ...GROUND, type: 'supply', faction: 'pampalona', kind: 'ground', label: 'CST-VAMP A4 SUPPLY', armor: 'soft', role: 'supply', supplyUses: 20,
+    lamps: [0.91, 1.33, 5.66],
     mass: 9800, health: 640, half: [1.22, 0.9, 5.05], ride: 1.68,
     wheels: axles(1.0, [3.95, 2.45, -2.4, -3.85], 2), wheelRadius: 0.62, suspRest: 0.5, suspSag: 0.16,
     engineForce: 32000, brakeForce: 65000, maxSpeed: 21, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.56, maxSteer: 0.45,
@@ -747,6 +757,7 @@ const PAMPALONA_DEFS = {
   },
   pim1087: {
     ...GROUND, type: 'ost', faction: 'pampalona', kind: 'ground', label: 'PiM1087 OPERATIONS SUPPLY', armor: 'light', role: 'supply', supplyUses: 40, protectedCargo: true,
+    lamps: [0.85, 1.2, 4.63],
     mass: 11500, health: 1500, half: [1.25, 1.05, 4.3], ride: 1.82,
     wheels: axles(1.0, [2.95, -1.55, -2.95], 1), wheelRadius: 0.6, suspRest: 0.55, suspSag: 0.17,
     engineForce: 34000, brakeForce: 70000, maxSpeed: 20, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.58, maxSteer: 0.5,
@@ -756,6 +767,7 @@ const PAMPALONA_DEFS = {
   },
   pim202: {
     ...GROUND, type: 'tigr', faction: 'pampalona', kind: 'ground', label: 'PiM202 LTQRFV', armor: 'light', role: 'armor',
+    lamps: [0.82, 0.9, 2.54],
     mass: 5200, health: 700, half: [1.1, 0.6, 2.45], ride: 1.15,
     wheels: axles(0.9, [1.65, -1.65], 1), wheelRadius: 0.47, suspRest: 0.46, suspSag: 0.15,
     engineForce: 20000, brakeForce: 42000, maxSpeed: 24, reverseSpeed: 8, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.55,
@@ -768,23 +780,36 @@ const PAMPALONA_DEFS = {
   },
   mrt53: {
     ...GROUND, type: 'radar', faction: 'pampalona', kind: 'ground', label: 'MRT-53 MOBILE RADAR', armor: 'soft', role: 'aa', radarRange: 2400,
-    mass: 9500, health: 600, half: [1.22, 0.9, 3.65], ride: 1.68,
-    wheels: axles(1.0, [2.45, -1.45, -2.8], 1), wheelRadius: 0.6, suspRest: 0.5, suspSag: 0.16,
-    engineForce: 28000, brakeForce: 60000, maxSpeed: 18, reverseSpeed: 6, grip: 1.2, lateralGrip: 0.55, maxSteer: 0.5,
-    seats: [{ role: 'driver', pos: [0.5, 2.25, 2.85] }, { role: 'gunner', pos: [-0.5, 2.25, 2.85] }],
-    mounts: [], camDist: 15, camHeight: 6.5, crashDamage: 4,
+    lamps: [0.85, 1.25, 4.78],
+    mass: 11500, health: 650, half: [1.25, 1.0, 4.3], ride: 1.78,
+    wheels: axles(1.02, [2.95, -1.55, -3.0], 1), wheelRadius: 0.62, suspRest: 0.52, suspSag: 0.16,
+    engineForce: 32000, brakeForce: 68000, maxSpeed: 18, reverseSpeed: 6, grip: 1.2, lateralGrip: 0.55, maxSteer: 0.5,
+    seats: [{ role: 'driver', pos: [0.5, 2.35, 3.45] }, { role: 'gunner', pos: [-0.5, 2.35, 3.45] }],
+    mounts: [],
+    // Towed power-generation trailer on a drawbar.
+    trailer: { hitch: [0, 0.95, -4.6], axle: -7.75, wheelR: 0.5, center: [0, 1.45, -7.6], half: [1.15, 0.72, 1.85], rear: -9.5, maxAngle: 1.3 },
+    camDist: 17, camHeight: 7, crashDamage: 4,
   },
   hurricane: {
     ...GROUND, type: 'tel', faction: 'pampalona', kind: 'ground', label: 'HURRICANE MISSILE SYSTEM', armor: 'soft', role: 'artillery', magazineMount: 0, strategic: true,
-    mass: 19000, health: 1000, half: [1.3, 1.0, 7.4], ride: 1.85,
-    wheels: axles(1.05, [6.5, 5.1, 2.55, 1.25, -4.95, -6.25], 2), wheelRadius: 0.62, suspRest: 0.55, suspSag: 0.18,
-    engineForce: 46000, brakeForce: 95000, maxSpeed: 14, reverseSpeed: 5, grip: 1.2, lateralGrip: 0.55, maxSteer: 0.4,
-    seats: [{ role: 'driver', pos: [0.5, 2.3, 6.55] }, { role: 'gunner', pos: [-0.5, 2.3, 6.55] }, { role: 'commander', pos: [0.5, 2.3, 5.95] }],
-    mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'hurricane', pos: [0, 2.35, -6.9], trunnion: [0, 0, 0], barrel: 9.2, turnRate: 0.25, pitchMin: 0.3, pitchMax: 1.4, muzzles: [[0.58, 0.45, 0], [-0.58, 0.45, 0]] }],
-    camDist: 21, camHeight: 7.5, crashDamage: 4,
+    lamps: [0.91, 1.35, 4.21],
+    mass: 14000, health: 1000, half: [1.25, 0.9, 4.0], ride: 1.7,
+    wheels: axles(1.02, [3.0, 1.55, -1.75, -3.15], 2), wheelRadius: 0.62, suspRest: 0.52, suspSag: 0.16,
+    engineForce: 40000, brakeForce: 85000, maxSpeed: 15, reverseSpeed: 5, grip: 1.2, lateralGrip: 0.55, maxSteer: 0.45,
+    seats: [{ role: 'driver', pos: [0.5, 2.12, 2.95] }, { role: 'gunner', pos: [-0.5, 2.12, 2.95] }, { role: 'commander', pos: [0.5, 2.12, 2.35] }],
+    // The launcher rides on the semi-trailer: the erector pivots at the trailer's rear and stands the two canisters
+    // vertical for a launch.
+    mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'hurricane', trailer: true, pos: [0, 2.15, -11.2], trunnion: [0, 0, 0], barrel: 7.6, turnRate: 0.25, pitchMin: 0.3, pitchMax: 1.4,
+      muzzles: [[0.6, 0.55, 0], [-0.6, 0.55, 0]] }],
+    // M983-type 8×8 tractor with a launcher semi-trailer on the fifth wheel (articulated: see Vehicle._trailerStep).
+    trailer: { hitch: [0, 1.55, -2.45], axle: -10.15, wheelR: 0.55, center: [0, 2.0, -7.5], half: [1.3, 0.8, 4.15], rear: -11.75, maxAngle: 1.0 },
+    // Modules are laid out over the whole rig (the missiles are on the trailer).
+    moduleBox: { c: [0, 0, -3.88], half: [1.3, 0.95, 7.88] },
+    camDist: 22, camHeight: 8, crashDamage: 4,
   },
   pimshoraa: {
     ...GROUND, type: 'spaag', faction: 'pampalona', kind: 'ground', label: 'PiM-SHORAA SPAAG', armor: 'light', role: 'aa',
+    lamps: [1.0, 1.72, 3.13],
     mass: 8200, health: 950, half: [1.36, 0.8, 3.48], ride: 1.38,
     wheels: axles(1.18, [2.35, 1.12, -0.88, -2.1], 2), wheelRadius: 0.56, suspRest: 0.5, suspSag: 0.18,
     engineForce: 30000, brakeForce: 60000, maxSpeed: 20, reverseSpeed: 7, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.5,
@@ -799,6 +824,7 @@ const PAMPALONA_DEFS = {
   },
   vengeance: {
     ...GROUND, type: 'sam', faction: 'pampalona', kind: 'ground', label: 'PAN/PA-1 VENGEANCE SAM', armor: 'soft', role: 'aa',
+    lamps: [0.82, 0.9, 2.54],
     mass: 4300, health: 620, half: [1.1, 0.62, 2.45], ride: 1.15,
     wheels: axles(0.9, [1.65, -1.65], 1), wheelRadius: 0.47, suspRest: 0.46, suspSag: 0.15,
     engineForce: 18000, brakeForce: 40000, maxSpeed: 23, reverseSpeed: 8, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.55,
@@ -812,6 +838,7 @@ const PAMPALONA_DEFS = {
   },
   pim270: {
     ...TRACKED, type: 'mlrs', faction: 'pampalona', kind: 'ground', label: 'PiM270 MLRS', armor: 'light', role: 'artillery',
+    lamps: [1.15, 1.4, 3.56],
     mass: 10000, health: 800, half: [1.48, 0.62, 3.5], ride: 1.1,
     wheels: tracks(1.25, [-2.4, 0, 2.3]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
     engineForce: 44000, brakeForce: 85000, maxSpeed: 13, turnRate: 0.85,
@@ -825,6 +852,7 @@ const PAMPALONA_DEFS = {
   },
   pim270a2: {
     ...TRACKED, type: 'smerch', faction: 'pampalona', kind: 'ground', label: 'PiM270A2 MLRS', armor: 'light', role: 'artillery',
+    lamps: [1.15, 1.4, 3.56],
     mass: 10500, health: 900, half: [1.48, 0.62, 3.5], ride: 1.1,
     wheels: tracks(1.25, [-2.4, 0, 2.3]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
     engineForce: 48000, brakeForce: 88000, maxSpeed: 14, turnRate: 0.85,
@@ -838,6 +866,7 @@ const PAMPALONA_DEFS = {
   },
   pim1150: {
     ...TRACKED, type: 'cev', faction: 'pampalona', kind: 'ground', label: 'PiM1150 ENGINEER', armor: 'heavy', role: 'armor', engineer: true,
+    lamps: [1.3, 1.3, 3.96],
     mass: 13500, health: 1800, half: [1.8, 0.58, 3.95], ride: 1.12,
     wheels: tracks(1.5, [-2.85, 0, 2.85]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
     engineForce: 60000, brakeForce: 110000, maxSpeed: 11, turnRate: 0.72,
@@ -847,6 +876,7 @@ const PAMPALONA_DEFS = {
   },
   pim997: {
     ...GROUND, type: 'linza', faction: 'pampalona', kind: 'ground', label: 'PiM997A3 AMBULANCE', armor: 'soft', role: 'medical', medical: true,
+    lamps: [0.82, 0.9, 2.54],
     rearAccess: true, litters: 4,
     mass: 4200, health: 600, half: [1.1, 0.95, 2.45], ride: 1.25,
     wheels: axles(0.9, [1.65, -1.65], 1), wheelRadius: 0.47, suspRest: 0.46, suspSag: 0.15,
@@ -901,6 +931,18 @@ function normalize(def) {
   def.seats.forEach((s) => {
     s.turret = turret >= 0 && def.kind === 'ground' && !def.static && (s.role === 'gunner' || s.role === 'commander') && s.pos[1] > def.half[1] - 0.15 ? turret : -1;
   });
+  // Articulated trailer, authored in the tractor's ground coordinates with the trailer straight behind: the hitch,
+  // the trailer axle's z, its wheel radius, its collider box and its rear end. Derived: the body-local hitch, the
+  // wheelbase hitch → axle, and everything else relative to the hitch (the trailer's own frame).
+  if (def.trailer) {
+    const T = def.trailer, [, hy, hz] = T.hitch;
+    T.hl = gy(T.hitch);
+    T.L = hz - T.axle;
+    T.wy = T.wheelR - hy;
+    T.c = [T.center[0], T.center[1] - hy, T.center[2] - hz];
+    T.extra = Math.max(0, -T.rear - def.half[2]);
+    T.maxAngle = T.maxAngle ?? 1.0;
+  }
   def.padRadius = def.padRadius || Math.hypot(def.half[0], def.half[2]) * 0.92 + 0.6;
   def.rolling = def.rolling ?? 0.7;
   return def;

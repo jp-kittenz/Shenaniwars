@@ -83,6 +83,13 @@ const fakeVehicle = (type, crew = true) => {
   for (const k in VEHICLE_DEFS) { const t = moduleTable(VEHICLE_DEFS[k]); if (!t.n || !t.type.includes(Mod.TRACKS_OR_WHEELS)) ok = false; }
   check('every vehicle type builds a module table', ok, `${Object.keys(VEHICLE_DEFS).length} types`);
   check('module states GREEN > 75 % > YELLOW ≥ 40 % > ORANGE > 0 = RED', modState(0.8) === ModState.GREEN && modState(0.5) === ModState.YELLOW && modState(0.2) === ModState.ORANGE && modState(0) === ModState.RED);
+  {
+    // A tractor-trailer rig lays its modules over the whole rig: the Hurricane's missiles (ammunition) are on the trailer.
+    const T = moduleTable(VEHICLE_DEFS.hurricane), i = Array.from(T.type).indexOf(Mod.AMMO_RACK);
+    check('trailer rig: the Hurricane\'s ammunition module sits on the trailer, the engine on the tractor', i >= 0 && T.z[i] < -VEHICLE_DEFS.hurricane.half[2] && T.z[Array.from(T.type).indexOf(Mod.ENGINE)] > 0, `ammo z ${T.z[i]}`);
+    const D = VEHICLE_DEFS.hurricane.trailer;
+    check('trailer geometry: wheelbase from the hitch to the axle, overhang counted for parking', Math.abs(D.L - 7.7) < 1e-6 && D.extra > 7);
+  }
   check('Ka-52 coaxial rotors: no tail rotor module', !moduleTable(VEHICLE_DEFS.attackheli).type.includes(Mod.TAIL_ROTOR) && moduleTable(VEHICLE_DEFS.transportheli).type.includes(Mod.TAIL_ROTOR));
 
   const g = fakeGame(), D = new VehicleDamageSystem(g);

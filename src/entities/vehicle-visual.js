@@ -101,24 +101,29 @@ function addHeadlights(v, def, hullGeo) {
   const pos = hullGeo.attributes.position.array;
   hullGeo.computeBoundingBox();
   const bb = /** @type {THREE.Box3} */ (hullGeo.boundingBox);
-  const lx = Math.max(0.35, (bb.max.x - bb.min.x) * 0.36);
-  const ly = def.headlightY !== undefined ? def.headlightY - def.ride : Math.min(bb.max.y - 0.3, Math.max(bb.min.y + 0.45, 0.95 - def.ride));
+  // A model with its own lamps names where they are (`def.lamps`, ground coordinates of the left lamp's lens): the lens
+  // and beam go there and no housing is added; otherwise housings are fitted at the front corners of the hull.
+  const own = def.lamps;
+  const lx = own ? own[0] : Math.max(0.35, (bb.max.x - bb.min.x) * 0.36);
+  const ly = own ? own[1] - def.ride : def.headlightY !== undefined ? def.headlightY - def.ride : Math.min(bb.max.y - 0.3, Math.max(bb.min.y + 0.45, 0.95 - def.ride));
   // Front surface at the lamp: the furthest-forward hull vertex near the lamp position.
-  let fz = -1e9;
-  for (let i = 0; i < pos.length; i += 3) {
+  let fz = own ? own[2] : -1e9;
+  if (!own) for (let i = 0; i < pos.length; i += 3) {
     if (Math.abs(Math.abs(pos[i]) - lx) < 0.45 && Math.abs(pos[i + 1] - ly) < 0.35 && pos[i + 2] > fz) fz = pos[i + 2];
   }
   if (fz < -1e8) fz = bb.max.z;
   const parts = [], lens = [], beams = [];
   for (const sx of [-1, 1]) {
     const x = sx * lx;
-    parts.push(box(0.34, 0.24, 0.16, x, ly, fz - 0.05, DARK));                 // bezel recess
-    parts.push(box(0.4, 0.05, 0.2, x, ly + 0.15, fz - 0.04, STEEL));           // visor lip
+    if (!own) {
+      parts.push(box(0.34, 0.24, 0.16, x, ly, fz - 0.05, DARK));                 // bezel recess
+      parts.push(box(0.4, 0.05, 0.2, x, ly + 0.15, fz - 0.04, STEEL));           // visor lip
+    }
     lens.push(cyl(0.095, 0.095, 0.04, 10, x, ly, fz - 0.02, 0xffffff, Math.PI / 2));
     beams.push(x);
   }
   // The housings share the hull's material: merged into the hull mesh (no extra draw call per vehicle).
-  v.hull.geometry = merge([v.hull.geometry, merge(parts)]);
+  if (parts.length) v.hull.geometry = merge([v.hull.geometry, merge(parts)]);
   const lenses = new THREE.Mesh(merge(lens), HEADLIGHT.lensOff);
   v.root.add(lenses);
   v.detail.push(lenses); // a draw call per vehicle: only near (beams carry the light further out at night)
@@ -282,6 +287,17 @@ export function buildVehicleVisual(def, team, setupMaterial) {
     root, hull: mesh(spec.hull, root, true, dy), mounts: [], wheels: null, rotors: [], spinners: [], detail: [], casters: [], material,
   };
   v.casters.push(v.hull);
+  // Articulated trailer: its own node about the hitch (the vehicle turns it by the trailer's relative attitude).
+  v.trailer = null;
+  if (spec.trailer && def.trailer) {
+    const T = def.trailer, node = new THREE.Object3D();
+    node.position.fromArray(T.hl);
+    root.add(node);
+    const geo = merge(spec.trailer, -T.hitch[1]); geo.translate(0, 0, -T.hitch[2]);
+    const tm = new THREE.Mesh(finish(geo, scheme), material);
+    tm.castShadow = true; tm.receiveShadow = true; node.add(tm);
+    v.casters.push(tm); v.trailer = node;
+  }
   v.airLights = addAirLights(v, def, v.hull.geometry);
   v.headlights = addHeadlights(v, def, v.hull.geometry);
   // Tinted see-through glazing (the generated interior shows behind it) and retractable landing gear.
@@ -305,6 +321,10 @@ export function buildVehicleVisual(def, team, setupMaterial) {
       const pp = def.mounts[/** @type {number} */ (m.parent)].pos;
       yaw.position.set(m.pos[0] - pp[0], m.pos[1] - pp[1], m.pos[2] - pp[2]);
       parent.yaw.add(yaw);
+    } else if (m.trailer && v.trailer) {
+      const hl = def.trailer.hl;
+      yaw.position.set(m.pos[0] - hl[0], m.pos[1] - hl[1], m.pos[2] - hl[2]);
+      v.trailer.add(yaw);
     } else root.add(yaw);
     const main = i === 0;
     if (parts && parts.yaw) { const y = mesh(parts.yaw, yaw, main); if (main) v.casters.push(y); else v.detail.push(y); }
