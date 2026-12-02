@@ -235,6 +235,27 @@ export const WEAPONS = {
 };
 
 /**
+ * Pampalona's own weapons (roster part 1). Each is derived from the closest existing weapon, so it keeps that
+ * weapon's handling, ammunition class and AI behaviour, then renamed and re-tuned. `base` names the parent.
+ */
+const derive = (base, id, name, o = {}) => { WEAPONS[id] = { ...WEAPONS[base], ...o, id, name, base }; };
+derive('cannon125', 'm256', '120MM M256', { damage: 980, rpm: 10, speed: 180, spread: 0.0013 });
+derive('cannon125hv', 'm256a4', '120MM M256 (M829A4)', { damage: 1180, rpm: 9.5, speed: 190, spread: 0.0011 });
+derive('pkt', 'm240', 'M240 7.62');
+derive('kord', 'm2hb', 'M2HB 12.7', { rpm: 550 });
+derive('ac30', 'm242', '25MM M242 BUSHMASTER', { damage: 52, rpm: 200, mag: 300, splash: 1.8, range: 560 });
+derive('ac30', 'mk44', '30MM MK44 BUSHMASTER II', { damage: 62, rpm: 200, mag: 200 });
+derive('atgm', 'tow', 'TOW-2B ATGM', { damage: 1150, range: 750, speed: 90 });
+derive('vikhr', 'hellfire', 'AGM-114L HELLFIRE', { mag: 2, reload: 16, range: 850 });
+derive('aa30', 'xm914', '30MM XM914', { damage: 60, rpm: 600, mag: 200, spread: 0.008 });
+derive('sam', 'stinger', 'FIM-92 STINGER', { damage: 760, mag: 4, reload: 22, range: 800, lockRange: 780, speed: 180, radius: 6, size: 1.0 });
+derive('stinger', 'stinger8', 'FIM-92 STINGER (8)', { mag: 8, reload: 30 });
+derive('mlrs', 'm26', '227MM M26 ROCKETS', { damage: 600, mag: 12, rpm: 140, range: 1000, radius: 19 });
+derive('smerch', 'gmlrs', '227MM GMLRS', { damage: 720, mag: 12, rpm: 70, range: 1600, radius: 17, spread: 0.006 });
+derive('tbm', 'hurricane', 'HURRICANE MISSILE', { mag: 2, damage: 3600, radius: 36, speed: 160 });
+
+
+/**
  * Launch pitch that lands a projectile `dx` metres away horizontally and `dy`
  * metres higher. Returns NaN when the target is out of range.
  * @param {boolean} high  lob over obstacles instead of the flat trajectory

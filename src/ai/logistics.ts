@@ -82,6 +82,11 @@ export const STOWAGE: Record<string, Stowage> = {
   rockets80: { total: 40, label: '80MM ROCKETS' }, bomb500: { total: 4, label: 'FAB-500' }, aam: { total: 8, label: 'AAM' },
   sam: { total: 24, label: 'SAM' }, mlrs: { total: 24, label: '300MM' }, grad: { total: 80, label: '122MM' },
   smerch: { total: 24, label: '300MM' }, tbm: { total: 4, label: 'TBM' }, howitzer: { total: 50, label: '152MM' },
+  // Pampalona (roster part 1)
+  m256: { total: 40, label: '120MM' }, m256a4: { total: 40, label: '120MM' }, m240: { total: 2000, label: '7.62MM' }, m2hb: { total: 900, label: '12.7MM' },
+  m242: { total: 600, label: '25MM' }, mk44: { total: 400, label: '30MM' }, xm914: { total: 800, label: '30MM' }, tow: { total: 8, label: 'ATGM' },
+  hellfire: { total: 6, label: 'ATGM' }, stinger: { total: 12, label: 'SAM' }, stinger8: { total: 16, label: 'SAM' },
+  m26: { total: 24, label: '227MM' }, gmlrs: { total: 24, label: '227MM' }, hurricane: { total: 4, label: 'TBM' },
 };
 
 /** Ammunition box size (w, h, d in m) for a caliber label: a 7.62 tin up to a 300 mm rocket case. */
@@ -91,7 +96,9 @@ export function boxSize(label: string): [number, number, number] {
     case '12.7MM': return [0.32, 0.2, 0.16];
     case '23MM': case '30MM': return [0.48, 0.26, 0.3];
     case '80MM ROCKETS': return [0.9, 0.22, 0.26];
-    case '105MM': case '125MM': return [1.05, 0.22, 0.3];
+    case '105MM': case '120MM': case '125MM': return [1.05, 0.22, 0.3];
+    case '25MM': return [0.44, 0.24, 0.28];
+    case '227MM': return [1.5, 0.4, 0.4];
     case 'ATGM': case 'AAM': case 'SAM': return [1.25, 0.2, 0.2];
     case '122MM': return [1.3, 0.26, 0.3];
     case '152MM': return [0.9, 0.34, 0.4];

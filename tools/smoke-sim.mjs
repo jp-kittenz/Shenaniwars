@@ -59,26 +59,26 @@ const upY = (v) => 1 - 2 * (v.curQuat.x ** 2 + v.curQuat.z ** 2);
 
 run(3);
 let bad = vehicles.filter((v) => Math.abs(agl(v)) > 0.35 || v.health < v.def.health || upY(v) < 0.95);
-check('all vehicles settle on their pads undamaged', bad.length === 0, bad.map((v) => `${v.def.type}:agl=${agl(v).toFixed(2)} hp=${v.health.toFixed(0)} up=${upY(v).toFixed(2)}`).join(' '));
+check('all vehicles settle on their pads undamaged', bad.length === 0, bad.map((v) => `${v.def.key}:agl=${agl(v).toFixed(2)} hp=${v.health.toFixed(0)} up=${upY(v).toFixed(2)}`).join(' '));
 
 // One of each type gets a crew and a task.
 const fake = { team: 1, yaw: 0, pitch: 0, pos: { x: 0, y: 0, z: 0 } };
 const sample = {};
-for (const v of vehicles) if (!sample[v.def.type]) sample[v.def.type] = v;
+for (const v of vehicles) if (!sample[v.def.key]) sample[v.def.key] = v;
 const start = {};
 for (const type in sample) { sample[type].seats[0] = fake; start[type] = sample[type].curPos.clone(); }
 const ground = Object.values(sample).filter((v) => v.def.kind === 'ground' && !v.def.static);
 const top = {};
 run(6, (t) => {
-  for (const v of ground) { v.controls.throttle = 1; v.controls.steer = t > 4 ? 0.5 : 0; top[v.def.type] = Math.max(top[v.def.type] || 0, v.speed); }
+  for (const v of ground) { v.controls.throttle = 1; v.controls.steer = t > 4 ? 0.5 : 0; top[v.def.key] = Math.max(top[v.def.key] || 0, v.speed); }
 for (const v of Object.values(sample)) if (v.def.kind === 'heli') { v.controls.collective = 1; v.controls.pitch = t > 3 ? 0.8 : 0; }
 });
 for (const v of ground) {
-  check(`${v.def.type}: drives`, top[v.def.type] > Math.min(5, v.def.maxSpeed * 0.45) && upY(v) > 0.8 && v.alive,
-    `top=${top[v.def.type].toFixed(1)} up=${upY(v).toFixed(2)} hp=${v.health.toFixed(0)}/${v.def.health}`);
+  check(`${v.def.key}: drives`, top[v.def.key] > Math.min(5, v.def.maxSpeed * 0.45) && upY(v) > 0.8 && v.alive,
+    `top=${top[v.def.key].toFixed(1)} up=${upY(v).toFixed(2)} hp=${v.health.toFixed(0)}/${v.def.health}`);
 }
 for (const v of Object.values(sample)) if (v.def.kind === 'heli') {
-  check(`${v.def.type}: climbs and flies`, agl(v) > 20 && Math.hypot(v.vel.x, v.vel.z) > 6 && v.alive, `agl=${agl(v).toFixed(0)} hs=${Math.hypot(v.vel.x, v.vel.z).toFixed(1)} hp=${v.health.toFixed(0)}`);
+  check(`${v.def.key}: climbs and flies`, agl(v) > 20 && Math.hypot(v.vel.x, v.vel.z) > 6 && v.alive, `agl=${agl(v).toFixed(0)} hs=${Math.hypot(v.vel.x, v.vel.z).toFixed(1)} hp=${v.health.toFixed(0)}`);
 }
 
 // Emplacements stay put (fixed body) and their guns traverse.
@@ -86,7 +86,7 @@ for (const v of Object.values(sample)) if (v.def.static) {
   const p0 = v.curPos.clone();
   v.aimYaw[0] = v.yaw + 1.2; v.aimPitch[0] = 0.3;
   run(2);
-  check(`${v.def.type}: fixed in place, gun traverses`, v.curPos.distanceTo(p0) < 0.01 && v.aimError(0) < 0.05, `moved=${v.curPos.distanceTo(p0).toFixed(3)} err=${v.aimError(0).toFixed(3)}`);
+  check(`${v.def.key}: fixed in place, gun traverses`, v.curPos.distanceTo(p0) < 0.01 && v.aimError(0) < 0.05, `moved=${v.curPos.distanceTo(p0).toFixed(3)} err=${v.aimError(0).toFixed(3)}`);
 }
 
 // Jets: one at a time, lined up on their base runway's centreline (they park on stands beside it), full
@@ -100,20 +100,20 @@ for (const v of jets) {
   v.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
   v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); v.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
   v.teleported();
-  start[v.def.type] = v.curPos.clone();
+  start[v.def.key] = v.curPos.clone();
   run(14, (t) => {
     v.controls.throttle = 1;
     const spd = v.vel.length();
-    if (spd > v.def.flight.stall * 1.05 && rotateAt[v.def.type] === undefined) rotateAt[v.def.type] = t;
+    if (spd > v.def.flight.stall * 1.05 && rotateAt[v.def.key] === undefined) rotateAt[v.def.key] = t;
     // Rotate, climb to ~60 m, then hold the nose a little above the horizon.
     const noseY = 2 * (v.curQuat.y * v.curQuat.z - v.curQuat.w * v.curQuat.x);
     v.controls.pitch = v.grounded && spd < v.def.flight.stall * 1.05 ? 0 : Math.max(-1, Math.min(1, (noseY - (agl(v) < 60 ? 0.3 : 0.08)) * 4));
     v.controls.roll = t > 11 ? 0.6 : 0;
     v.controls.yaw = 0;
   });
-  const s = start[v.def.type];
-  check(`${v.def.type}: takes off and climbs`, v.alive && agl(v) > 25 && v.vel.length() > v.def.flight.stall,
-    `agl=${agl(v).toFixed(0)} speed=${v.vel.length().toFixed(0)} rotate@${(rotateAt[v.def.type] ?? -1).toFixed(1)}s run=${Math.hypot(v.curPos.x - s.x, v.curPos.z - s.z).toFixed(0)}m hp=${v.health.toFixed(0)}`);
+  const s = start[v.def.key];
+  check(`${v.def.key}: takes off and climbs`, v.alive && agl(v) > 25 && v.vel.length() > v.def.flight.stall,
+    `agl=${agl(v).toFixed(0)} speed=${v.vel.length().toFixed(0)} rotate@${(rotateAt[v.def.key] ?? -1).toFixed(1)}s run=${Math.hypot(v.curPos.x - s.x, v.curPos.z - s.z).toFixed(0)}m hp=${v.health.toFixed(0)}`);
   // Out of the way of the next one.
   v.controls.throttle = 0; v.body.setEnabled(false);
 }

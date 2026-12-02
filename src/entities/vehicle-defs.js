@@ -605,6 +605,262 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
   },
 });
 
+// ===================================================================== PAMPALONA (roster part 1)
+// Each def has its own key (model, interior, armour profile) and, as `type`, the class of its Torsa counterpart, so
+// the AI drives it with the same archetype controller (crews, transport, logistics, fire support, special operations).
+const PAMPALONA_DEFS = {
+  pim1a2: {
+    ...TRACKED, type: 'mbt', faction: 'pampalona', kind: 'ground', label: 'PiM1A2 MBT', armor: 'heavy', role: 'armor',
+    mass: 12500, health: 1900, half: [1.8, 0.58, 3.95], ride: 1.12,
+    wheels: tracks(1.5, [-2.85, 0, 2.85]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
+    engineForce: 62000, brakeForce: 110000, maxSpeed: 12, turnRate: 0.8,
+    seats: [
+      { role: 'driver', pos: [0, 1.3, 2.95] }, { role: 'gunner', pos: [-0.5, 1.85, 0.35] }, { role: 'commander', pos: [-0.5, 2.05, -0.35] },
+      ...riders([[1.35, 1.62, -1.6, L, 0], [1.35, 1.62, -2.6, L, 1], [-1.35, 1.62, -1.8, R, 0], [-1.35, 1.62, -2.8, R, 0], [0.55, 1.62, -3.45, B, 2], [-0.55, 1.62, -3.45, B, 0]]),
+    ],
+    mounts: [
+      { seat: 1, fallbackSeat: 0, weapon: 'm256', pos: [0, 1.98, 0.15], trunnion: [0, 0.02, 1.55], barrel: 5.3, turnRate: 0.75, pitchMin: -0.15, pitchMax: 0.35 },
+      { seat: 1, fallbackSeat: 0, weapon: 'm240', coax: 0, offset: [-0.42, 0.04, 0], barrel: 0.6 },
+      { seat: 2, weapon: 'm2hb', parent: 0, pos: [-0.55, 2.66, -0.35], trunnion: [0, 0, 0.12], barrel: 1.15, turnRate: 2.6, pitchMin: -0.2, pitchMax: 0.9 },
+    ],
+    camDist: 13, camHeight: 4.6,
+  },
+  pim1a2sep3: {
+    ...TRACKED, type: 'ht', faction: 'pampalona', kind: 'ground', label: 'PiM1A2 SEPv3 HEAVY TANK', armor: 'heavy', role: 'armor',
+    mass: 13500, health: 2500, half: [1.85, 0.6, 3.95], ride: 1.14,
+    wheels: tracks(1.5, [-2.85, 0, 2.85]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
+    engineForce: 62000, brakeForce: 115000, maxSpeed: 10.5, turnRate: 0.72,
+    seats: [
+      { role: 'driver', pos: [0, 1.32, 2.95] }, { role: 'gunner', pos: [-0.5, 1.88, 0.35] }, { role: 'commander', pos: [-0.5, 2.08, -0.35] },
+      ...riders([[1.4, 1.64, -1.6, L, 0], [1.4, 1.64, -2.6, L, 1], [-1.4, 1.64, -1.8, R, 0], [-1.4, 1.64, -2.8, R, 0], [0.55, 1.64, -3.45, B, 2], [-0.55, 1.64, -3.45, B, 0]]),
+    ],
+    mounts: [
+      { seat: 1, fallbackSeat: 0, weapon: 'm256a4', pos: [0, 2.0, 0.15], trunnion: [0, 0.02, 1.6], barrel: 5.3, turnRate: 0.65, pitchMin: -0.15, pitchMax: 0.35 },
+      { seat: 1, fallbackSeat: 0, weapon: 'm240', coax: 0, offset: [-0.42, 0.04, 0], barrel: 0.6 },
+      { seat: 2, weapon: 'm2hb', parent: 0, pos: [-0.55, 2.78, -0.35], trunnion: [0, 0.05, 0.15], barrel: 1.15, turnRate: 2.4, pitchMin: -0.25, pitchMax: 1.0 },
+    ],
+    camDist: 13.5, camHeight: 4.8,
+  },
+  pim2a4: {
+    ...TRACKED, type: 'ifv2', faction: 'pampalona', kind: 'ground', label: 'PiM2A4E1 STANLEY IFV', armor: 'light', role: 'armor',
+    mass: 9500, health: 1350, half: [1.6, 0.75, 3.3], ride: 1.25,
+    wheels: tracks(1.3, [-2.5, 0, 2.45]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
+    engineForce: 48000, brakeForce: 85000, maxSpeed: 16, turnRate: 0.95,
+    seats: [
+      { role: 'driver', pos: [0.65, 1.45, 2.35] }, { role: 'gunner', pos: [-0.45, 1.95, 0.25] }, { role: 'commander', pos: [0.15, 2.0, 0.15] },
+      ...pax([[0.55, 1.2, -0.9], [-0.55, 1.2, -0.9], [0.55, 1.2, -1.75], [-0.55, 1.2, -1.75], [0.55, 1.2, -2.55], [-0.55, 1.2, -2.55]]),
+      ...riders([[1.25, 2.04, -1.4, L, 0], [-1.25, 2.04, -1.8, R, 1]]),
+    ],
+    mounts: [
+      { seat: 1, fallbackSeat: 0, weapon: 'm242', pos: [-0.15, 2.35, 0.3], trunnion: [0, 0.1, 0.85], barrel: 2.65, turnRate: 1.6, pitchMin: -0.15, pitchMax: 1.0 },
+      { seat: 1, fallbackSeat: 0, weapon: 'tow', coax: 0, offset: [1.0, 0.3, -1.5], barrel: 0.6, muzzles: [[0, 0.12, 0], [0, -0.12, 0]] },
+      { seat: 1, fallbackSeat: 0, weapon: 'm240', coax: 0, offset: [0.28, -0.02, 0], barrel: 0.6 },
+    ],
+    camDist: 12.5, camHeight: 4.8,
+  },
+  aicv30: {
+    ...GROUND, type: 'ifv', faction: 'pampalona', kind: 'ground', label: 'AICV-30 AMPH-IFV', armor: 'light', role: 'armor', amphibious: true,
+    mass: 8500, health: 1150, half: [1.55, 0.85, 4.25], ride: 1.42,
+    wheels: axles(1.32, [2.75, 1.25, -1.1, -2.6], 2), wheelRadius: 0.62, suspRest: 0.5, suspSag: 0.18,
+    engineForce: 34000, brakeForce: 66000, maxSpeed: 20, reverseSpeed: 7, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.48,
+    seats: [
+      { role: 'driver', pos: [0.6, 1.72, 3.0] }, { role: 'gunner', pos: [-0.5, 1.72, 1.9] },
+      ...pax([[0.6, 1.55, 0.4], [-0.6, 1.55, 0.4], [0.6, 1.55, -0.6], [-0.6, 1.55, -0.6], [0.6, 1.55, -1.6], [-0.6, 1.55, -1.6], [0.6, 1.55, -2.6], [-0.6, 1.55, -2.6]]),
+      ...riders([[1.1, 2.32, -1.6, L, 0], [-1.1, 2.32, -2.0, R, 1]]),
+    ],
+    mounts: [
+      { seat: 1, fallbackSeat: 0, weapon: 'mk44', pos: [0, 2.58, -0.4], trunnion: [0, 0.18, 0.55], barrel: 2.7, turnRate: 1.5, pitchMin: -0.15, pitchMax: 1.0 },
+      { seat: 1, fallbackSeat: 0, weapon: 'm240', coax: 0, offset: [-0.25, 0, 0], barrel: 0.5 },
+    ],
+    camDist: 13, camHeight: 5,
+  },
+  pim1126: {
+    ...GROUND, type: 'apc', faction: 'pampalona', kind: 'ground', label: 'PiM1126 APC', armor: 'light', role: 'armor',
+    mass: 7600, health: 950, half: [1.36, 0.8, 3.48], ride: 1.38,
+    wheels: axles(1.18, [2.35, 1.12, -0.88, -2.1], 2), wheelRadius: 0.56, suspRest: 0.5, suspSag: 0.18,
+    engineForce: 30000, brakeForce: 60000, maxSpeed: 21, reverseSpeed: 7, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.5,
+    seats: [
+      { role: 'driver', pos: [0.6, 1.6, 2.45] }, { role: 'gunner', pos: [-0.45, 1.6, 1.75] },
+      ...pax([[0.6, 1.45, 0.5], [-0.6, 1.45, 0.5], [0.6, 1.45, -0.45], [-0.6, 1.45, -0.45], [0.6, 1.45, -1.4], [-0.6, 1.45, -1.4], [0.6, 1.45, -2.35], [-0.6, 1.45, -2.35]]),
+      ...riders([[1.0, 2.28, -1.2, L, 0], [-1.0, 2.28, -1.6, R, 1]]),
+    ],
+    mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'm2hb', pos: [-0.15, 2.55, 1.0], trunnion: [0, 0.18, 0.1], barrel: 1.4, turnRate: 2.0, pitchMin: -0.2, pitchMax: 1.0 }],
+    camDist: 12, camHeight: 4.6, crashDamage: 3,
+  },
+  pim1127: {
+    ...GROUND, type: 'brdm', faction: 'pampalona', kind: 'ground', label: 'PiM1127 RECON CAR', armor: 'light', role: 'armor', observer: true,
+    mass: 7600, health: 900, half: [1.36, 0.8, 3.48], ride: 1.38,
+    wheels: axles(1.18, [2.35, 1.12, -0.88, -2.1], 2), wheelRadius: 0.56, suspRest: 0.5, suspSag: 0.18,
+    engineForce: 30000, brakeForce: 60000, maxSpeed: 22, reverseSpeed: 8, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.5,
+    seats: [
+      { role: 'driver', pos: [0.6, 1.6, 2.45] }, { role: 'gunner', pos: [-0.45, 1.6, 1.75] }, { role: 'commander', pos: [0.45, 1.75, -2.2] },
+      ...pax([[0.6, 1.45, 0.3], [-0.6, 1.45, 0.3], [-0.6, 1.45, -0.8]]),
+    ],
+    mounts: [
+      { seat: 1, fallbackSeat: 0, weapon: 'm2hb', pos: [-0.15, 2.55, 1.0], trunnion: [0, 0.18, 0.1], barrel: 1.4, turnRate: 2.0, pitchMin: -0.2, pitchMax: 1.0 },
+      { seat: 2, weapon: 'm240', pos: [0.45, 2.55, -2.2], trunnion: [0, 0.05, 0.1], barrel: 0.9, turnRate: 2.4, pitchMin: -0.3, pitchMax: 0.9 },
+    ],
+    camDist: 12, camHeight: 4.6, crashDamage: 3,
+  },
+  pim1301: {
+    ...GROUND, type: 'uaz', faction: 'pampalona', kind: 'ground', label: 'PiM1301 JEEP', armor: 'soft', role: 'transport', openSeats: true,
+    mass: 2200, health: 400, half: [0.98, 0.45, 2.6], ride: 0.98,
+    wheels: axles(0.84, [1.72, -1.6], 1), wheelRadius: 0.45, suspRest: 0.48, suspSag: 0.15,
+    engineForce: 12000, brakeForce: 20000, maxSpeed: 27, reverseSpeed: 9, grip: 1.3, lateralGrip: 0.62, maxSteer: 0.58,
+    seats: [
+      { role: 'driver', pos: [0.42, 1.08, 0.95] }, { role: 'passenger', pos: [-0.42, 1.08, 0.95] },
+      ...pax([[0.42, 1.08, -0.2], [-0.42, 1.08, -0.2], [0.45, 1.3, -1.45], [-0.45, 1.3, -1.45]]),
+    ],
+    mounts: [], camDist: 9.5, camHeight: 3.6, crashDamage: 5,
+  },
+  vampa4: {
+    ...GROUND, type: 'truck', faction: 'pampalona', kind: 'ground', label: 'VAMP A4 TRANSPORT', armor: 'soft', role: 'transport',
+    mass: 9500, health: 520, half: [1.22, 0.9, 5.05], ride: 1.68,
+    wheels: axles(1.0, [3.95, 2.45, -2.4, -3.85], 2), wheelRadius: 0.62, suspRest: 0.5, suspSag: 0.16,
+    engineForce: 32000, brakeForce: 65000, maxSpeed: 21, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.56, maxSteer: 0.45,
+    seats: [
+      { role: 'driver', pos: [0.5, 2.1, 4.15] }, { role: 'passenger', pos: [-0.5, 2.1, 4.15] },
+      ...pax([[0.75, 2.05, 0.6], [-0.75, 2.05, 0.6], [0.75, 2.05, -0.5], [-0.75, 2.05, -0.5], [0.75, 2.05, -1.6], [-0.75, 2.05, -1.6], [0.75, 2.05, -2.7], [-0.75, 2.05, -2.7]]),
+    ],
+    mounts: [], camDist: 15, camHeight: 5, crashDamage: 5,
+  },
+  atvampa4: {
+    ...GROUND, type: 'atcst', faction: 'pampalona', kind: 'ground', label: 'AT-VAMP A4 SUPPLY', armor: 'soft', role: 'supply', supplyUses: 20,
+    mass: 9800, health: 600, half: [1.22, 0.9, 5.05], ride: 1.68,
+    wheels: axles(1.0, [3.95, 2.45, -2.4, -3.85], 2), wheelRadius: 0.62, suspRest: 0.5, suspSag: 0.16,
+    engineForce: 32000, brakeForce: 65000, maxSpeed: 21, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.56, maxSteer: 0.45,
+    seats: [{ role: 'driver', pos: [0.5, 2.1, 4.15] }, { role: 'gunner', pos: [-0.5, 2.1, 4.15] },
+      { role: 'supplier', pos: [0, 2.05, -4.55], face: Math.PI }, ...pax([[0.8, 2.05, 0.4], [-0.8, 2.05, 0.4]])],
+    mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'tow', pos: [0, 2.45, -2.9], trunnion: [0, 0.32, 0.05], barrel: 1.3, turnRate: 1.2, pitchMin: -0.15, pitchMax: 0.5,
+      muzzles: [[0.4, 0.14, 0], [-0.4, 0.14, 0], [0.4, -0.12, 0], [-0.4, -0.12, 0]] }],
+    camDist: 15, camHeight: 5, crashDamage: 5,
+  },
+  cstvampa4: {
+    ...GROUND, type: 'supply', faction: 'pampalona', kind: 'ground', label: 'CST-VAMP A4 SUPPLY', armor: 'soft', role: 'supply', supplyUses: 20,
+    mass: 9800, health: 640, half: [1.22, 0.9, 5.05], ride: 1.68,
+    wheels: axles(1.0, [3.95, 2.45, -2.4, -3.85], 2), wheelRadius: 0.62, suspRest: 0.5, suspSag: 0.16,
+    engineForce: 32000, brakeForce: 65000, maxSpeed: 21, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.56, maxSteer: 0.45,
+    seats: [{ role: 'driver', pos: [0.5, 2.1, 4.15] }, { role: 'gunner', pos: [-0.45, 2.35, 3.75] }, { role: 'passenger', pos: [-0.5, 2.1, 4.3] },
+      { role: 'supplier', pos: [0, 2.05, -4.55], face: Math.PI }, ...pax([[0.8, 2.05, 0.6], [-0.8, 2.05, 0.6], [0.8, 2.05, -0.5], [-0.8, 2.05, -0.5]])],
+    mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'm2hb', pos: [-0.45, 3.55, 3.75], trunnion: [0, 0.12, 0.08], barrel: 1.35, turnRate: 2.0, pitchMin: -0.25, pitchMax: 1.0 }],
+    camDist: 15, camHeight: 5, crashDamage: 5,
+  },
+  pim1087: {
+    ...GROUND, type: 'ost', faction: 'pampalona', kind: 'ground', label: 'PiM1087 OPERATIONS SUPPLY', armor: 'light', role: 'supply', supplyUses: 40, protectedCargo: true,
+    mass: 11500, health: 1500, half: [1.25, 1.05, 4.3], ride: 1.82,
+    wheels: axles(1.0, [2.95, -1.55, -2.95], 1), wheelRadius: 0.6, suspRest: 0.55, suspSag: 0.17,
+    engineForce: 34000, brakeForce: 70000, maxSpeed: 20, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.58, maxSteer: 0.5,
+    seats: [{ role: 'driver', pos: [0.5, 2.3, 3.55] }, { role: 'passenger', pos: [-0.5, 2.3, 3.55] },
+      { role: 'supplier', pos: [0, 2.0, -3.95], face: Math.PI }, ...pax([[0.8, 2.0, -0.9], [-0.8, 2.0, -0.9], [0.8, 2.0, -2.1], [-0.8, 2.0, -2.1]])],
+    mounts: [], camDist: 14, camHeight: 5, crashDamage: 3,
+  },
+  pim202: {
+    ...GROUND, type: 'tigr', faction: 'pampalona', kind: 'ground', label: 'PiM202 LTQRFV', armor: 'light', role: 'armor',
+    mass: 5200, health: 700, half: [1.1, 0.6, 2.45], ride: 1.15,
+    wheels: axles(0.9, [1.65, -1.65], 1), wheelRadius: 0.47, suspRest: 0.46, suspSag: 0.15,
+    engineForce: 20000, brakeForce: 42000, maxSpeed: 24, reverseSpeed: 8, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.55,
+    seats: [
+      { role: 'driver', pos: [0.45, 1.15, 0.3] }, { role: 'gunner', pos: [0, 1.4, -0.65] },
+      { role: 'passenger', pos: [-0.45, 1.15, 0.3] }, ...pax([[0.45, 1.15, -0.8], [-0.45, 1.15, -0.8]]),
+    ],
+    mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'm242', pos: [0, 2.2, -0.45], trunnion: [0, 0.18, 0.2], barrel: 2.1, turnRate: 1.8, pitchMin: -0.2, pitchMax: 0.9 }],
+    camDist: 11, camHeight: 4.2, crashDamage: 3,
+  },
+  mrt53: {
+    ...GROUND, type: 'radar', faction: 'pampalona', kind: 'ground', label: 'MRT-53 MOBILE RADAR', armor: 'soft', role: 'aa', radarRange: 2400,
+    mass: 9500, health: 600, half: [1.22, 0.9, 3.65], ride: 1.68,
+    wheels: axles(1.0, [2.45, -1.45, -2.8], 1), wheelRadius: 0.6, suspRest: 0.5, suspSag: 0.16,
+    engineForce: 28000, brakeForce: 60000, maxSpeed: 18, reverseSpeed: 6, grip: 1.2, lateralGrip: 0.55, maxSteer: 0.5,
+    seats: [{ role: 'driver', pos: [0.5, 2.25, 2.85] }, { role: 'gunner', pos: [-0.5, 2.25, 2.85] }],
+    mounts: [], camDist: 15, camHeight: 6.5, crashDamage: 4,
+  },
+  hurricane: {
+    ...GROUND, type: 'tel', faction: 'pampalona', kind: 'ground', label: 'HURRICANE MISSILE SYSTEM', armor: 'soft', role: 'artillery', magazineMount: 0, strategic: true,
+    mass: 19000, health: 1000, half: [1.3, 1.0, 7.4], ride: 1.85,
+    wheels: axles(1.05, [6.5, 5.1, 2.55, 1.25, -4.95, -6.25], 2), wheelRadius: 0.62, suspRest: 0.55, suspSag: 0.18,
+    engineForce: 46000, brakeForce: 95000, maxSpeed: 14, reverseSpeed: 5, grip: 1.2, lateralGrip: 0.55, maxSteer: 0.4,
+    seats: [{ role: 'driver', pos: [0.5, 2.3, 6.55] }, { role: 'gunner', pos: [-0.5, 2.3, 6.55] }, { role: 'commander', pos: [0.5, 2.3, 5.95] }],
+    mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'hurricane', pos: [0, 2.35, -6.9], trunnion: [0, 0, 0], barrel: 9.2, turnRate: 0.25, pitchMin: 0.3, pitchMax: 1.4, muzzles: [[0.58, 0.45, 0], [-0.58, 0.45, 0]] }],
+    camDist: 21, camHeight: 7.5, crashDamage: 4,
+  },
+  pimshoraa: {
+    ...GROUND, type: 'spaag', faction: 'pampalona', kind: 'ground', label: 'PiM-SHORAA SPAAG', armor: 'light', role: 'aa',
+    mass: 8200, health: 950, half: [1.36, 0.8, 3.48], ride: 1.38,
+    wheels: axles(1.18, [2.35, 1.12, -0.88, -2.1], 2), wheelRadius: 0.56, suspRest: 0.5, suspSag: 0.18,
+    engineForce: 30000, brakeForce: 60000, maxSpeed: 20, reverseSpeed: 7, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.5,
+    seats: [{ role: 'driver', pos: [0.6, 1.6, 2.45] }, { role: 'gunner', pos: [-0.45, 1.6, 1.6] }, { role: 'commander', pos: [0.45, 1.6, 1.4] }],
+    mounts: [
+      { seat: 1, fallbackSeat: 0, weapon: 'xm914', pos: [0, 2.62, -0.35], trunnion: [0, 0.22, 0.3], barrel: 2.1, turnRate: 1.8, pitchMin: -0.12, pitchMax: 1.3 },
+      { seat: 1, fallbackSeat: 0, weapon: 'stinger', coax: 0, offset: [0.82, 0.12, -0.35], barrel: 0.9, muzzles: [[0.1, 0.12, 0], [-0.1, 0.12, 0], [0.1, -0.12, 0], [-0.1, -0.12, 0]] },
+      { seat: 1, fallbackSeat: 0, weapon: 'hellfire', coax: 0, offset: [-0.9, 0.1, -0.45], barrel: 1.0, muzzles: [[0, 0.14, 0], [0, -0.14, 0]] },
+      { seat: 1, fallbackSeat: 0, weapon: 'm240', coax: 0, offset: [-0.3, 0.02, 0], barrel: 0.5 },
+    ],
+    camDist: 12, camHeight: 4.6, crashDamage: 3,
+  },
+  vengeance: {
+    ...GROUND, type: 'sam', faction: 'pampalona', kind: 'ground', label: 'PAN/PA-1 VENGEANCE SAM', armor: 'soft', role: 'aa',
+    mass: 4300, health: 620, half: [1.1, 0.62, 2.45], ride: 1.15,
+    wheels: axles(0.9, [1.65, -1.65], 1), wheelRadius: 0.47, suspRest: 0.46, suspSag: 0.15,
+    engineForce: 18000, brakeForce: 40000, maxSpeed: 23, reverseSpeed: 8, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.55,
+    seats: [{ role: 'driver', pos: [0.45, 1.15, 0.45] }, { role: 'gunner', pos: [0, 1.8, -1.15] }],
+    mounts: [
+      { seat: 1, fallbackSeat: 0, weapon: 'stinger8', pos: [0, 2.28, -1.15], trunnion: [0, 0.1, 0.05], barrel: 1.0, turnRate: 1.7, pitchMin: -0.1, pitchMax: 1.2,
+        muzzles: [0.86, 1.1].flatMap((x) => [0.13, -0.13].flatMap((y) => [[x, y, 0], [-x, y, 0]])) },
+      { seat: 1, fallbackSeat: 0, weapon: 'm2hb', coax: 0, offset: [-0.98, -0.42, 0.1], barrel: 0.9 },
+    ],
+    camDist: 11, camHeight: 4.2, crashDamage: 3,
+  },
+  pim270: {
+    ...TRACKED, type: 'mlrs', faction: 'pampalona', kind: 'ground', label: 'PiM270 MLRS', armor: 'light', role: 'artillery',
+    mass: 10000, health: 800, half: [1.48, 0.62, 3.5], ride: 1.1,
+    wheels: tracks(1.25, [-2.4, 0, 2.3]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
+    engineForce: 44000, brakeForce: 85000, maxSpeed: 13, turnRate: 0.85,
+    seats: [{ role: 'driver', pos: [0.6, 1.55, 2.55] }, { role: 'gunner', pos: [0, 1.55, 2.55] }, { role: 'commander', pos: [-0.6, 1.55, 2.55] }],
+    mounts: [{
+      seat: 1, fallbackSeat: 0, weapon: 'm26', pos: [0, 1.5, -3.15], trunnion: [0, 0, 0], barrel: 4.6, turnRate: 0.45,
+      yawMin: -1.6, yawMax: 1.6, pitchMin: 0.18, pitchMax: 1.0,
+      muzzles: [0.95, 0.65, 0.35, -0.35, -0.65, -0.95].flatMap((x) => [0.42, 0.78].map((y) => [x, y, 0])),
+    }],
+    camDist: 13, camHeight: 5, crashDamage: 3,
+  },
+  pim270a2: {
+    ...TRACKED, type: 'smerch', faction: 'pampalona', kind: 'ground', label: 'PiM270A2 MLRS', armor: 'light', role: 'artillery',
+    mass: 10500, health: 900, half: [1.48, 0.62, 3.5], ride: 1.1,
+    wheels: tracks(1.25, [-2.4, 0, 2.3]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
+    engineForce: 48000, brakeForce: 88000, maxSpeed: 14, turnRate: 0.85,
+    seats: [{ role: 'driver', pos: [0.6, 1.55, 2.55] }, { role: 'gunner', pos: [0, 1.55, 2.55] }, { role: 'commander', pos: [-0.6, 1.55, 2.55] }],
+    mounts: [{
+      seat: 1, fallbackSeat: 0, weapon: 'gmlrs', pos: [0, 1.5, -3.15], trunnion: [0, 0, 0], barrel: 4.6, turnRate: 0.5,
+      yawMin: -1.6, yawMax: 1.6, pitchMin: 0.15, pitchMax: 1.0,
+      muzzles: [0.95, 0.65, 0.35, -0.35, -0.65, -0.95].flatMap((x) => [0.42, 0.78].map((y) => [x, y, 0])),
+    }],
+    camDist: 13, camHeight: 5, crashDamage: 3,
+  },
+  pim1150: {
+    ...TRACKED, type: 'cev', faction: 'pampalona', kind: 'ground', label: 'PiM1150 ENGINEER', armor: 'heavy', role: 'armor', engineer: true,
+    mass: 13500, health: 1800, half: [1.8, 0.58, 3.95], ride: 1.12,
+    wheels: tracks(1.5, [-2.85, 0, 2.85]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
+    engineForce: 60000, brakeForce: 110000, maxSpeed: 11, turnRate: 0.72,
+    seats: [{ role: 'driver', pos: [0, 1.3, 2.95] }, { role: 'gunner', pos: [-0.45, 1.9, 0.1] }, { role: 'passenger', pos: [0.45, 1.9, 0.1] }],
+    mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'm2hb', pos: [-0.5, 2.85, 0.35], trunnion: [0, 0.15, 0.1], barrel: 1.35, turnRate: 2.0, pitchMin: -0.2, pitchMax: 1.0 }],
+    camDist: 14, camHeight: 5,
+  },
+  pim997: {
+    ...GROUND, type: 'linza', faction: 'pampalona', kind: 'ground', label: 'PiM997A3 AMBULANCE', armor: 'soft', role: 'medical', medical: true,
+    rearAccess: true, litters: 4,
+    mass: 4200, health: 600, half: [1.1, 0.95, 2.45], ride: 1.25,
+    wheels: axles(0.9, [1.65, -1.65], 1), wheelRadius: 0.47, suspRest: 0.46, suspSag: 0.15,
+    engineForce: 18000, brakeForce: 40000, maxSpeed: 22, reverseSpeed: 7, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.55,
+    seats: [
+      { role: 'driver', pos: [0.45, 1.15, 0.85], front: true }, { role: 'commander', pos: [-0.45, 1.15, 0.85], front: true },
+      ...pax([[0.55, 1.1, -0.55], [-0.55, 1.1, -0.55], [0.55, 1.7, -1.6], [-0.55, 1.7, -1.6]]),
+    ],
+    mounts: [],
+    camDist: 11, camHeight: 4.4, crashDamage: 3,
+  },
+};
+Object.assign(VEHICLE_DEFS, PAMPALONA_DEFS);
+
 /** Converts authoring coordinates into body-local ones and derives seat → mount tables. */
 function normalize(def) {
   const r = def.ride;
@@ -649,4 +905,6 @@ function normalize(def) {
   def.rolling = def.rolling ?? 0.7;
   return def;
 }
-for (const k in VEHICLE_DEFS) normalize(VEHICLE_DEFS[k]);
+// `key` is the def's own id (model, interior, armour profile); `type` is its class, shared by both factions' equivalents
+// (behaviour: archetypes, crews, logistics, special operations), so a Pampalona MBT is driven exactly like a T-90.
+for (const k in VEHICLE_DEFS) { VEHICLE_DEFS[k].key = k; normalize(VEHICLE_DEFS[k]); }

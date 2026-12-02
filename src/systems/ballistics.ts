@@ -80,6 +80,12 @@ export const AMMO: Record<string, AmmoProfile> = {
   mortar82: P(AmmoKind.HE, 18, 0, 0, 0.4), howitzer: P(AmmoKind.HE, 60, 0, 25, 6.0), mlrs: P(AmmoKind.HE, 70, 0, 25, 30),
   grad: P(AmmoKind.HE, 45, 0, 20, 6.4), smerch: P(AmmoKind.HE, 75, 0, 25, 40), tbm: P(AmmoKind.HE, 120, 0, 25, 480),
   bomb500: P(AmmoKind.HE, 90, 0, 20, 200),
+  // Pampalona (roster part 1)
+  m256: P(AmmoKind.APFSDS, 600, 0.0001), m256a4: P(AmmoKind.APFSDS, 700, 0.00009), m240: P(AmmoKind.BALL, 9, 0.0012),
+  m2hb: P(AmmoKind.AP, 24, 0.0016), m242: P(AmmoKind.APHE, 66, 0.0008, 12, 0.03), mk44: P(AmmoKind.APHE, 75, 0.0008, 14, 0.05),
+  xm914: P(AmmoKind.APHE, 60, 0.0009, 14, 0.05), tow: P(AmmoKind.HEAT, 850, 0), hellfire: P(AmmoKind.HEAT, 900, 0),
+  m26: P(AmmoKind.HE, 60, 0, 25, 22), gmlrs: P(AmmoKind.HE, 70, 0, 25, 40), hurricane: P(AmmoKind.HE, 120, 0, 25, 450),
+  stinger: P(AmmoKind.PROX, 20, 0, 0, 3), stinger8: P(AmmoKind.PROX, 20, 0, 0, 3),
   aam: P(AmmoKind.PROX, 20, 0, 0, 7), sam: P(AmmoKind.PROX, 20, 0, 0, 20), basesam: P(AmmoKind.PROX, 20, 0, 0, 20),
 };
 const FALLBACK = P(AmmoKind.BALL, 6, 0.0013);

@@ -33,7 +33,8 @@ for (let i = 0; i < types.length; i++) {
     const m4 = new THREE.Matrix4();
     def.wheels.forEach((w, k) => { m4.makeTranslation(w.pos[0], w.pos[1] - (def.suspRest - def.suspSag), w.pos[2]); vis.wheels.setMatrixAt(k, m4); });
   }
-  const box = new THREE.Box3().setFromObject(vis.root);
+  // Framed on the hull (lamp beams and lights would inflate the whole-model box).
+  const box = new THREE.Box3().setFromObject(vis.hull);
   const size = box.getSize(new THREE.Vector3()).length(), c = box.getCenter(new THREE.Vector3());
   const cam = new THREE.PerspectiveCamera(30, (W / cols) / (H / rows), 0.1, 300);
   const d = size * 1.25 / parseFloat(qs.get('zoom') || '1');

@@ -1,6 +1,8 @@
+import { VEHICLE_DEFS } from './vehicle-defs.js';
+
 /**
  * Faction content: infantry loadouts, uniform palettes and vehicle rosters.
- * Pampalona still fields the original placeholder kit; Torsa has its own.
+ * Pampalona fields its own ground roster (part 1) and the placeholder gunship; Torsa has its own.
  */
 
 /**
@@ -27,9 +29,25 @@ export const FACTIONS = {
       vest: [0x9a8461], helmet: [0xa48d68], skin: [0xd9a27a], cloth: [0x4a4436],
       gloves: [0x3b372f], boots: [0x5f4b34], strap: [0x5a4c36],
     },
+    // Roster part 1 (ground forces). The placeholder gunship flies until Pampalona's air roster is built.
     roster: [
-      { type: 'jeep', count: 2, site: 'base' }, { type: 'jeep', count: 2, site: 'forward' },
-      { type: 'tank', count: 2, site: 'base' }, { type: 'heli', count: 2, site: 'helipad' },
+      { type: 'pim1a2', count: 2, site: 'base' }, { type: 'pim1a2', count: 1, site: 'forward' },
+      { type: 'pim1a2sep3', count: 2, site: 'base' },
+      { type: 'pim2a4', count: 1, site: 'base' }, { type: 'pim2a4', count: 2, site: 'forward' },
+      { type: 'aicv30', count: 1, site: 'base' }, { type: 'aicv30', count: 1, site: 'forward' },
+      { type: 'pim1126', count: 1, site: 'base' }, { type: 'pim1126', count: 2, site: 'forward' },
+      { type: 'pim1127', count: 1, site: 'forward' },
+      { type: 'pim1301', count: 2, site: 'forward' }, { type: 'pim202', count: 2, site: 'forward' },
+      { type: 'vampa4', count: 2, site: 'base' }, { type: 'vampa4', count: 1, site: 'forward' },
+      { type: 'atvampa4', count: 1, site: 'forward' },
+      { type: 'cstvampa4', count: 1, site: 'base' }, { type: 'cstvampa4', count: 1, site: 'forward' },
+      { type: 'pim1087', count: 1, site: 'base' },
+      { type: 'mrt53', count: 1, site: 'base' }, { type: 'hurricane', count: 1, site: 'base' },
+      { type: 'pimshoraa', count: 1, site: 'base' }, { type: 'vengeance', count: 1, site: 'base' },
+      { type: 'pim270', count: 1, site: 'base' }, { type: 'pim270a2', count: 1, site: 'base' },
+      { type: 'pim1150', count: 1, site: 'base' },
+      { type: 'pim997', count: 2, site: 'base' },
+      { type: 'heli', count: 2, site: 'helipad' },
     ],
   },
   torsa: {
@@ -78,7 +96,9 @@ export const CLASS = { LEADER: 0, RIFLEMAN: 1, AT: 2, SUPPORT: 3, SPOTTER: 4, CR
 
 /** Infantry fire-team template: leader, two riflemen, one AT gunner, an engineer/medic and a spotter. */
 const SQUAD_TEMPLATE = [CLASS.LEADER, CLASS.RIFLEMAN, CLASS.AT, CLASS.SUPPORT, CLASS.RIFLEMAN, CLASS.SPOTTER];
-const AIRCRAFT = new Set(['heli', 'attackheli', 'transportheli', 'strikejet', 'fighter', 'gunship', 'reconheli', 'heavyheli', 'lightattack', 'transportplane', 'fighter2', 'fighter3']);
+/** Roster entries name a def key; crews and pilots go by its class (vehicle-defs `type`, shared across factions). */
+const classOf = (key) => (VEHICLE_DEFS[key] ? VEHICLE_DEFS[key].type : key);
+const isAircraft = (key) => !!VEHICLE_DEFS[key] && VEHICLE_DEFS[key].kind !== 'ground';
 /** Ground vehicles that bring a dedicated gunner along with the driver (the scout car's gunner is its air defence). */
 const TWO_CREW = new Set(['tank', 'mbt', 'ht', 'jeep', 'linza']);
 
@@ -90,8 +110,8 @@ const TWO_CREW = new Set(['tank', 'mbt', 'ht', 'jeep', 'linza']);
 export function crewCounts(f, perTeam) {
   let crew = 0, pilots = 0;
   for (const r of f.roster) {
-    if (AIRCRAFT.has(r.type)) pilots += r.count;
-    else crew += r.count * (TWO_CREW.has(r.type) ? 2 : 1);
+    if (isAircraft(r.type)) pilots += r.count;
+    else crew += r.count * (TWO_CREW.has(classOf(r.type)) ? 2 : 1);
   }
   const cap = Math.floor(perTeam * 0.4);
   if (crew + pilots > cap) { const k = cap / (crew + pilots); crew = Math.floor(crew * k); pilots = Math.floor(pilots * k); }
@@ -141,8 +161,9 @@ export function crewPlan(f, perTeam) {
   const { crew, pilots } = crewCounts(f, perTeam);
   const g = [], a = [];
   for (const r of f.roster) for (let i = 0; i < r.count; i++) {
-    if (AIRCRAFT.has(r.type)) a.push(r.type);
-    else { g.push(r.type); if (TWO_CREW.has(r.type)) g.push(r.type); }
+    const c = classOf(r.type);
+    if (isAircraft(r.type)) a.push(c);
+    else { g.push(c); if (TWO_CREW.has(c)) g.push(c); }
   }
   // Interleave so a capped crew pool still covers every family (tanks, transports, ambulances, recon).
   const spread = (list, n) => { const out = []; for (let i = 0; i < n; i++) out.push(list.length ? list[Math.floor(i * list.length / Math.max(1, n))] : ''); return out; };

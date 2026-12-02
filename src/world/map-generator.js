@@ -770,8 +770,9 @@ export function generateMap(seed = CONFIG.seed) {
     ground.sort((x, y) => lengthOf(y.type) - lengthOf(x.type));
     for (const it of ground) {
       let ps = null;
-      if (it.type === 'radar' && rec.radarStand) { const s0 = rec.radarStand; vehicleSpawns.push({ type: it.type, team, x: s0.x, z: s0.z, yaw: s0.yaw }); slots.push({ x: s0.x, z: s0.z, r: 6 }); continue; }
-      const cat = CAT[it.type];
+      const cls = VEHICLE_DEFS[it.type].type;
+      if (cls === 'radar' && rec.radarStand) { const s0 = rec.radarStand; vehicleSpawns.push({ type: it.type, team, x: s0.x, z: s0.z, yaw: s0.yaw }); slots.push({ x: s0.x, z: s0.z, r: 6 }); continue; }
+      const cat = CAT[cls];
       if (cat) ps = takeFrom(bayGroups[cat] || [], it.type);
       if (!ps) ps = takeFrom(assembly, it.type);
       if (!ps) ps = takeFrom(bayGroups.reserve || [], it.type);

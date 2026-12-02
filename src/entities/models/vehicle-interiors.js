@@ -99,10 +99,10 @@ function hatchGeo(r) {
  * @returns {InteriorSpec}
  */
 export function interiorSpec(def, model = null) {
-  const hit = CACHE.get(def.type);
+  const hit = CACHE.get(def.key || def.type);
   if (hit) return hit;
   const spec = build(def, model && model.cabin ? model.cabin : null, model && model.doors ? model.doors : null);
-  CACHE.set(def.type, spec);
+  CACHE.set(def.key || def.type, spec);
   return spec;
 }
 
@@ -198,7 +198,7 @@ function build(def, cabin = null, modelDoors = null) {
     let minZ = 1e9, maxZ = -1e9, y = 0;
     for (const i of cargo) { const p = seats[i].pos; minZ = Math.min(minZ, p[2]); maxZ = Math.max(maxZ, p[2]); y = p[1]; }
     const sidesX = new Set(cargo.map((i) => Math.sign(seats[i].pos[0]) || 1));
-    const truckBed = soft && def.kind === 'ground';
+    const truckBed = soft && def.kind === 'ground' && !def.openSeats; // (open vehicles: plain seats, no bed)
     for (const sd of sidesX) {
       const x = cargo.map((i) => seats[i].pos[0]).filter((v) => Math.sign(v) === sd)[0] ?? sd * 0.5;
       const L = maxZ - minZ + 0.6, zc = (minZ + maxZ) / 2;
@@ -226,7 +226,7 @@ function build(def, cabin = null, modelDoors = null) {
     const cw = Math.min(hx * 2 - 0.2, Math.abs(seats[cargo[0]].pos[0]) * 2 + 1.0), cz = (minZ + maxZ) / 2, cd = maxZ - minZ + 1.0;
     const ch = 1.35, cy = y + ch / 2 - 0.45;
     if (def.kind === 'heli') parts.push(...innerBox(cw + 0.1, ch, cd + 0.4, 0, cy, cz, INNER_AIR, 'l'));
-    else if (soft) { if (!cabin) parts.push(...innerBox(cw, ch + 0.2, cd, 0, cy + 0.1, cz, CANVAS, 'bf')); }
+    else if (soft) { if (!cabin && !def.openSeats) parts.push(...innerBox(cw, ch + 0.2, cd, 0, cy + 0.1, cz, CANVAS, 'bf')); }
     else {
       parts.push(...innerBox(cw, ch, cd, 0, cy, cz, INNER));
       // Vision blocks / firing ports along the walls.

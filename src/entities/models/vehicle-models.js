@@ -7,6 +7,7 @@ import { EXPANSION_MODELS, jetGear } from './torsa-expansion.js';
 import { TRUCK_MODELS } from './trucks.js';
 import { AIRCRAFT_MODELS } from './aircraft-models.js';
 import { ARMOUR_MODELS } from './armour.js';
+import { PAMPALONA_MODELS } from './pampalona.js';
 
 /**
  * Vehicle model builders. Torsa vehicles are authored in ground coordinates
@@ -470,3 +471,6 @@ for (const [k, build] of Object.entries(AIRCRAFT_MODELS)) {
 
 // Armour rebuilt on the armour kit (armour.js) replaces the earlier builds.
 for (const [k, build] of Object.entries(ARMOUR_MODELS)) MODELS[k] = build;
+
+// Pampalona roster part 1 (pampalona.js), keyed by def key.
+for (const [k, build] of Object.entries(PAMPALONA_MODELS)) MODELS[k] = build;

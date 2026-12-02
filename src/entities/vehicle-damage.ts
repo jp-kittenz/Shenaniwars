@@ -82,6 +82,27 @@ export const ARMOUR: Record<string, ArmourProfile> = {
   tank: A('MBT', [640, 105, 50, 28], [720, 210, 65, 35], 'tank', { matFront: Mat.COMPOSITE, era: [3, 2, 3, 0], bustle: true, ammo: true, optics: true, ford: 2.5, smoke: true }),
   jeep: A('scout car', [4, 4, 4, 2], null, 'car', { ford: 0.8 }),
   heli: A('gunship', [24, 14, 14, 14], null, 'heli', { matFront: Mat.TITANIUM, mat: Mat.AIRFRAME, ammo: true, optics: true, hold: true }),
+  // Pampalona (roster part 1): own profiles; the module layout comes from the profile's family.
+  pim1a2: A('PiM1A2', [700, 120, 55, 30], [900, 250, 70, 38], 'tank', { matFront: Mat.COMPOSITE, bustle: true, ammo: true, optics: true, ford: 1.2, smoke: true }),
+  pim1a2sep3: A('PiM1A2 SEPv3', [760, 130, 60, 32], [980, 280, 75, 40], 'tank', { matFront: Mat.COMPOSITE, era: [0, 2, 0, 0], bustle: true, ammo: true, optics: true, ford: 1.2, smoke: true }),
+  pim2a4: A('PiM2A4E1', [70, 45, 30, 20], [60, 40, 30, 20], 'ifv', { era: [2, 2, 0, 0], ammo: true, optics: true, ford: 1.0, smoke: true, hold: true }),
+  aicv30: A('AICV-30', [45, 30, 20, 12], [30, 20, 15, 10], 'ifv', { unmanned: true, ammo: true, optics: true, ford: 1.5, smoke: true, hold: true }),
+  pim1126: A('PiM1126', [30, 20, 15, 10], [14, 10, 8, 8], 'ifv', { unmanned: true, ammo: true, optics: true, ford: 1.2, smoke: true, hold: true }),
+  pim1127: A('PiM1127', [30, 20, 15, 10], [14, 10, 8, 8], 'ifv', { unmanned: true, ammo: true, optics: true, ford: 1.2, smoke: true }),
+  pim1301: A('PiM1301', [3, 3, 3, 2], null, 'car', { ford: 0.75 }),
+  vampa4: A('VAMP A4', [8, 5, 5, 4], null, 'truck', { ford: 1.2, tow: true, hold: true }),
+  atvampa4: A('AT-VAMP A4', [12, 8, 8, 6], [12, 8, 8, 6], 'truck', { ammo: true, ford: 1.2 }),
+  cstvampa4: A('CST-VAMP A4', [12, 8, 8, 6], [12, 8, 8, 6], 'truck', { ammo: true, ford: 1.2 }),
+  pim1087: A('PiM1087', [22, 16, 14, 12], null, 'truck', { ammo: true, ford: 1.2, tow: true }),
+  pim202: A('PiM202', [22, 14, 12, 10], null, 'car', { ammo: true, ford: 0.8, hold: true }),
+  mrt53: A('MRT-53', [8, 5, 5, 4], null, 'truck', { optics: true, ford: 1.2 }),
+  hurricane: A('Hurricane', [12, 8, 8, 6], null, 'truck', { ammo: true, ford: 1.2 }),
+  pimshoraa: A('PiM-SHORAA', [30, 20, 15, 10], [16, 12, 10, 8], 'ifv', { unmanned: true, ammo: true, optics: true, ford: 1.2, smoke: true }),
+  vengeance: A('Vengeance', [6, 4, 4, 3], [8, 6, 6, 6], 'truck', { ammo: true, optics: true, ford: 0.8 }),
+  pim270: A('PiM270', [20, 15, 12, 10], null, 'truck', { ammo: true, optics: true, ford: 1.0 }),
+  pim270a2: A('PiM270A2', [30, 20, 15, 12], null, 'truck', { ammo: true, optics: true, ford: 1.0 }),
+  pim1150: A('PiM1150', [700, 120, 55, 30], [120, 60, 40, 25], 'tank', { matFront: Mat.COMPOSITE, ford: 1.2, tow: true, optics: true, smoke: true }),
+  pim997: A('PiM997A3', [6, 4, 4, 3], null, 'car', { ford: 0.8, hold: true }),
   // Torsa.
   mbt: A('T-90', [690, 115, 55, 30], [780, 240, 70, 38], 'tank', { matFront: Mat.COMPOSITE, era: [3, 2, 3, 0], ammo: true, optics: true, ford: 2.5, smoke: true }),
   ht: A('T-80U', [640, 105, 50, 28], [720, 210, 65, 35], 'tank', { matFront: Mat.COMPOSITE, era: [3, 2, 3, 0], ammo: true, optics: true, ford: 2.5, smoke: true }),
@@ -123,6 +144,8 @@ export const ARMOUR: Record<string, ArmourProfile> = {
 };
 const GENERIC = A('vehicle', [10, 8, 8, 6], null, 'truck');
 export function armourOf(type: string): ArmourProfile { return ARMOUR[type] || GENERIC; }
+/** A def's own profile (its key), else its class's. */
+export function armourOfDef(def: any): ArmourProfile { return ARMOUR[def.key] || ARMOUR[def.type] || GENERIC; }
 /** ERA add-on per intact brick (mm vs APFSDS, vs HEAT / ATGM). */
 export const ERA_KE = 110, ERA_CE = 380;
 /** Sapper cope cage: +140 mm against top-attack HEAT / RPG / mortar. */
@@ -150,9 +173,9 @@ const LAYOUT: Record<string, Row[]> = {
 export interface ModuleTable { n: number; type: Uint8Array; x: Float32Array; y: Float32Array; z: Float32Array; r: Float32Array; }
 const TABLES: Record<string, ModuleTable> = {};
 export function moduleTable(def: any): ModuleTable {
-  const key = def.type;
+  const key = def.key || def.type;
   if (TABLES[key]) return TABLES[key];
-  const prof = armourOf(def.type), rows = LAYOUT[prof.layout];
+  const prof = armourOfDef(def), rows = LAYOUT[prof.layout];
   const keep: Row[] = [];
   for (const r0 of rows) {
     const r: Row = [r0[0], r0[1], r0[2], r0[3], r0[4]];
@@ -202,13 +225,13 @@ export class VehicleDamageState {
   constructor(def: any) {
     this.table = moduleTable(def);
     this.integ = new Float32Array(this.table.n).fill(1);
-    const p = armourOf(def.type);
+    const p = armourOfDef(def);
     this.era = new Uint8Array(8);
     this.era[0] = p.era[0]; this.era[1] = p.era[1]; this.era[4] = p.era[2]; this.era[5] = p.era[3];
   }
   reset(def: any): void {
     this.integ.fill(1);
-    const p = armourOf(def.type);
+    const p = armourOfDef(def);
     this.era.fill(0); this.era[0] = p.era[0]; this.era[1] = p.era[1]; this.era[4] = p.era[2]; this.era[5] = p.era[3];
     this.cookAt = 0; this.cookTnt = 0; this.fireUntil = 0; this.fireCharges = 2; this.fireNext = 0; this.flood = 0;
     this.towedBy = -1; this.towing = -1; this.smokeAt = -1e9; this.cage = 0;
@@ -311,7 +334,7 @@ export class VehicleDamageSystem {
     nx: number, ny: number, nz: number, dist: number, water = 0, ammo: AmmoProfile | null = null): number {
     EXIT.ok = false;
     if (!v.alive) return Outcome.NONE;
-    const S = this.state(v), def = v.def, prof = armourOf(def.type), h = def.half;
+    const S = this.state(v), def = v.def, prof = armourOfDef(def), h = def.half;
     const a = ammo || this.ammoFor(wdef, v);
     this.stats.hits++; S.hits++;
     // Into the body frame.
@@ -512,7 +535,7 @@ export class VehicleDamageSystem {
    */
   generic(v: any, amount: number, attacker: any, kind: string): void {
     if (!v.alive || amount <= 0) return;
-    const S = this.state(v), T = S.table, prof = armourOf(v.def.type);
+    const S = this.state(v), T = S.table, prof = armourOfDef(v.def);
     const air = prof.layout === 'heli' || prof.layout === 'jet';
     const soft = v.def.armor === 'soft' || air;
     const f = amount / v.def.health;
@@ -586,7 +609,7 @@ export class VehicleDamageSystem {
   }
 
   private exterior(v: any, S: VehicleDamageState, lx: number, ly: number, lz: number, a: AmmoProfile, base: number, outcome: number): void {
-    const h = v.def.half, T = S.table, prof = armourOf(v.def.type);
+    const h = v.def.half, T = S.table, prof = armourOfDef(v.def);
     const big = a.kind === AmmoKind.APFSDS || a.kind === AmmoKind.HEAT || a.kind === AmmoKind.HE || a.kind === AmmoKind.APHE || a.kind === AmmoKind.AP;
     // Running gear: the lower 40 % of the sides.
     if (prof.layout !== 'heli' && prof.layout !== 'jet' && prof.layout !== 'static' && Math.abs(lx) > h[0] * 0.72 && ly < -h[1] * 0.15 && (big || outcome >= Outcome.PEN)) {
@@ -681,7 +704,7 @@ export class VehicleDamageSystem {
 
   /** Recomputes the derived vehicle flags from module states. */
   refresh(v: any): void {
-    const S = this.state(v), prof = armourOf(v.def.type);
+    const S = this.state(v), prof = armourOfDef(v.def);
     const eng = S.worst(Mod.ENGINE), tr = S.worst(Mod.TRANSMISSION), tk = S.worst(Mod.TRACKS_OR_WHEELS);
     const f = (x: number) => x <= 0 ? 0 : x < 0.4 ? 0.6 : x <= 0.75 ? 0.85 : 1;
     const wasMob = v.mobility ?? 1;
@@ -789,7 +812,7 @@ export class VehicleDamageSystem {
   private flooding(v: any, dt: number, time: number): void {
     const g = this.game, T = g.map.terrain, wl = CONFIG.world.waterLevel;
     const depth = wl - T.height(v.pos.x, v.pos.z);
-    const prof = armourOf(v.def.type);
+    const prof = armourOfDef(v.def);
     // Littoral speeds (M5 §7): dry upper beach −15 % for wheels; surf 0.75×; snorkelling tanks 0.5×; amphibious hulls
     // swim at 12–16 km/h.
     const tracked = v.def.maxSteer === 0;
@@ -812,7 +835,7 @@ export class VehicleDamageSystem {
 
   /** Fires the 81 mm smoke launchers (white, multispectral) if fitted and loaded; returns true if it did. */
   smoke(v: any, fromX: number, fromZ: number): boolean {
-    const prof = armourOf(v.def.type), g = this.game;
+    const prof = armourOfDef(v.def), g = this.game;
     if (!prof.smoke || !v.alive) return false;
     const S = this.state(v), time = g.time;
     if (time - S.smokeAt < 40) return false;
@@ -831,11 +854,11 @@ export class VehicleDamageSystem {
   // ---------------------------------------------------------------- tow & winch
 
   /** IMR-2, Kamaz, OST and BMP-2 carry a tow cable / winch. */
-  canTow(v: any): boolean { return !!armourOf(v.def.type).tow && v.alive && (v.mobility ?? 1) > 0; }
+  canTow(v: any): boolean { return !!armourOfDef(v.def).tow && v.alive && (v.mobility ?? 1) > 0; }
 
   /** Attaches a rigid 6 m tow tether from `tower` to the immobilised friendly `car`. */
   attachTow(tower: any, car: any): boolean {
-    if (!armourOf(tower.def.type).tow || !tower.alive || !car.alive || tower === car) return false;
+    if (!armourOfDef(tower.def).tow || !tower.alive || !car.alive || tower === car) return false;
     const A = this.state(tower), B = this.state(car);
     if (A.towing >= 0 || B.towedBy >= 0) return false;
     A.towing = car.id; B.towedBy = tower.id;
@@ -869,7 +892,7 @@ export class VehicleDamageSystem {
 
   /** Armour of `v` facing a shot from (fx, fz) as RHA mm vs this weapon (for AI aspect choice). */
   facingArmour(v: any, wdef: any, fx: number, fz: number): number {
-    const prof = armourOf(v.def.type);
+    const prof = armourOfDef(v.def);
     toLocal(v.quat, fx - v.pos.x, 0, fz - v.pos.z, 0);
     const ax = Math.abs(L[0]), az = Math.abs(L[2]);
     const face = az >= ax ? (L[2] > 0 ? 0 : 2) : 1;

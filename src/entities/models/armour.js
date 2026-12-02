@@ -444,3 +444,4 @@ export const ARMOUR_MODELS = {
     },
   }),
 };
+export { skirt, eraGrid, gun, smokeBank, cupola, scope, towCable, bin, hmg, grilles, lamp };
