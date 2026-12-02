@@ -715,7 +715,8 @@ on the way. "Clearly" means it, plus our soldiers already in the circle, at leas
 and the enemy actually in the circle. This applies to free squads, reserves, squads marching to an operation (before
 its final phase) and garrisons whose own flag is quiet. The squad gives the chance up when the flag is ours, when it
 comes under heavy fire, when the flag turns out to be held, or after 75 s, then resumes its task. Armour not in an
-assault does the same with an empty flag within 150 m when no enemy anti-tank team has been seen near it.
+assault does the same with an empty flag within 150 m, or an empty neutral flag within 500 m, when no enemy
+anti-tank team has been seen near it. A direct capture with no infantry to spare goes with an armoured vehicle.
 
 **Armour and air in the fight**: every assault takes armour. Idle armour on a quiet front (no own flag threatened by
 four or more) does not sit behind its own flags: every other vehicle, or all of them in a stalemate, takes a

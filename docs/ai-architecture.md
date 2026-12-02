@@ -2402,4 +2402,11 @@ deadlocks. Change request: the endgame starts when one side leads by three flags
   starts the losing side two behind and drops it to three or four behind (natural captures are frozen while the test
   holds the flag map). Its barrage cluster now stands outside the base wall; it had stood inside, where the barrage
   never falls, and passed only because the whole siege force used to crowd the base.
+- **Armour on empty neutral flags**: armour not in an assault also drives up to 500 m for an empty neutral flag, and a
+  direct capture with no spare infantry now goes with a vehicle instead of being cancelled ("nobody available").
+
+Measured (bots only, 20 minutes, seeds 1 / 2): squads took a flag in passing 3–5 / 2–3 times per side, armour made
+31–51 / 32 opportunistic drives per side; flag events 20 / 14; no errors. After the opening, every flag is owned and
+garrisoned within about six minutes, so there are few undefended flags left to take in passing. The front then moves
+through the stalemate main effort, at the pace the thin infantry allows (see the deadlock section).
 
