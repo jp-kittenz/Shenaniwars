@@ -1835,7 +1835,7 @@ export class TheaterCommander implements VehicleTasking {
     for (let f = 0; f < F && C.n < 40; f++) {
       const fl = flags[f];
       const main = f === this.focus;
-      if (fl.owner === this.team || fl.base || this.opOnFlag(f) || (time < this.noForceUntil[f] && !main)) continue;
+      if (fl.owner === this.team || fl.base || this.opOnFlag(f) || time < this.noForceUntil[f]) continue;
       // Ground operations only where troops can walk / drive from our base; another landmass is taken by air.
       if (!this.onOurLandmass(f)) continue;
       if (anyFront && !this.bordersUs(f)) continue;
@@ -1907,7 +1907,7 @@ export class TheaterCommander implements VehicleTasking {
     if (!op) return;
     if (bestTarget >= 0) { this.lastReport(bestTarget, _p2); op.target = bestTarget; op.tx = _p2[0]; op.tz = _p2[1]; op.targetSeen = time; }
     if (bestType === OpType.PRESSURE) { op.mainYaw = Math.atan2(this.homeX(op), this.homeZ(op)); }
-    if (op.major) this.releaseGarrisons(op, 1);
+    if (op.major || bestF === this.focus) this.releaseGarrisons(op, bestF === this.focus ? 3 : 1);
     // (an operation standing by for its time window takes no squads until the window opens: they stay on their own
     // initiative meanwhile, and the assembly allocates when it starts)
     if (bestReq > 0 && op.waitSlot < 0) this.allocate(op, bestReq, time);
