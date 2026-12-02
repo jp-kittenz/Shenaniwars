@@ -732,10 +732,12 @@ export function generateMap(seed = CONFIG.seed) {
     // the take-off roll, and back in after landing; see flyJet and the orchestrator's LAND mode).
     const perStand = new Map(), bt = BASES[team];
     for (const it of items.filter((i) => i.site === 'runway')) {
-      const st = rec.stands.find((s) => s.types.includes(it.type)) || rec.stands[perStand.size % rec.stands.length];
+      // Stands and pads are laid out per class (vehicle-defs `type`), shared by both factions' equivalents.
+      const cls = VEHICLE_DEFS[it.type].type;
+      const st = rec.stands.find((s) => s.types.includes(cls)) || rec.stands[perStand.size % rec.stands.length];
       const k = perStand.get(st) || 0; perStand.set(st, k + 1);
       // Two aircraft share a stand (strike jet and light attack): side by side across the hangar door.
-      const n = items.filter((i) => i.site === 'runway' && st.types.includes(i.type)).length;
+      const n = items.filter((i) => i.site === 'runway' && st.types.includes(VEHICLE_DEFS[i.type].type)).length;
       const p = baseToWorld(bt, 37, st.v + (n > 1 ? (k === 0 ? -1 : 1) * st.w / 4 : 0));
       vehicleSpawns.push({ type: it.type, team, x: p.x, z: p.z, yaw: Math.atan2(-bt.inland, 0) });
       slots.push({ x: p.x, z: p.z, r: it.r });
@@ -744,8 +746,9 @@ export function generateMap(seed = CONFIG.seed) {
     const padUsed = new Set();
     for (const it of items.filter((i) => i.site === 'helipad')) {
       let best = -1;
-      for (let k = 0; k < rec.pads.length && best < 0; k++) if (!padUsed.has(k) && rec.pads[k].types[0] === it.type) best = k;
-      for (let k = 0; k < rec.pads.length && best < 0; k++) if (!padUsed.has(k) && rec.pads[k].types.includes(it.type) && rec.pads[k].r >= it.r - 0.5) best = k;
+      const cls = VEHICLE_DEFS[it.type].type;
+      for (let k = 0; k < rec.pads.length && best < 0; k++) if (!padUsed.has(k) && rec.pads[k].types[0] === cls) best = k;
+      for (let k = 0; k < rec.pads.length && best < 0; k++) if (!padUsed.has(k) && rec.pads[k].types.includes(cls) && rec.pads[k].r >= it.r - 0.5) best = k;
       for (let k = 0; k < rec.pads.length && best < 0; k++) if (!padUsed.has(k) && rec.pads[k].r >= it.r - 0.5) best = k;
       if (best < 0) { console.warn(`[map] no helipad for ${it.type}`); continue; }
       padUsed.add(best);

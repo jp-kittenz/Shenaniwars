@@ -766,7 +766,8 @@ export class Vehicle {
         // Tyre frame on the ground plane.
         this.terrain.normal(_cp.x, _cp.z, _n);
         _wf.copy(_fwd);
-        if (w.steer && steerAngle !== 0) _wf.applyAxisAngle(_up, steerAngle);
+        // A steered wheel behind the centre (a taildragger's tail wheel) turns the other way for the same turn.
+        if (w.steer && steerAngle !== 0) _wf.applyAxisAngle(_up, w.pos[2] < 0 ? -steerAngle : steerAngle);
         _wf.addScaledVector(_n, -_wf.dot(_n)).normalize();
         _ws.crossVectors(_n, _wf);
         const vF = _vp.dot(_wf);

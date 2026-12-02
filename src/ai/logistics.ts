@@ -87,6 +87,11 @@ export const STOWAGE: Record<string, Stowage> = {
   m242: { total: 600, label: '25MM' }, mk44: { total: 400, label: '30MM' }, xm914: { total: 800, label: '30MM' }, tow: { total: 8, label: 'ATGM' },
   hellfire: { total: 6, label: 'ATGM' }, stinger: { total: 12, label: 'SAM' }, stinger8: { total: 16, label: 'SAM' },
   m26: { total: 24, label: '227MM' }, gmlrs: { total: 24, label: '227MM' }, hurricane: { total: 4, label: 'TBM' },
+  // Pampalona (roster part 2)
+  gmlrs6: { total: 12, label: '227MM' }, m284: { total: 39, label: '155MM' }, m230: { total: 900, label: '30MM' }, m197: { total: 750, label: '20MM' },
+  gau8: { total: 750, label: '30MM' }, gau22: { total: 180, label: '25MM' }, m61: { total: 500, label: '20MM' }, m134: { total: 3000, label: '7.62MM' },
+  gau21: { total: 900, label: '12.7MM' }, gau19: { total: 900, label: '12.7MM' }, hydra70: { total: 38, label: '70MM ROCKETS' }, hydra7: { total: 28, label: '70MM ROCKETS' },
+  apkws: { total: 28, label: '70MM ROCKETS' }, mk82: { total: 4, label: 'MK 82' }, gbu32: { total: 2, label: 'JDAM' }, aim120: { total: 6, label: 'AAM' }, aim9: { total: 4, label: 'AAM' },
 };
 
 /** Ammunition box size (w, h, d in m) for a caliber label: a 7.62 tin up to a 300 mm rocket case. */

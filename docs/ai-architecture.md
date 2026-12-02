@@ -2290,3 +2290,46 @@ ammunition profile and stowage entry (`ballistics.ts`, `logistics.ts`).
 - **Headlights at the model's lamps** (`def.lamps`): the lens and beam go where the model's own lamps are, and no
   automatic housing is bolted onto the front corners.
 
+## Pampalona roster, part 2 (artillery and the air arm)
+
+Fourteen more vehicles of Pampalona's own replace the placeholder gunships: two artillery pieces and twelve aircraft
+(`src/entities/models/pampalona-air.js` for the aircraft, `pampalona.js` for the PiM142 and PiM109A7). Each takes its
+Torsa counterpart's class: PiM142 `grad`, PiM109A7 `howitzer`, PHA-64 `attackheli`, PHUT-60 and PHU-72
+`transportheli`, PHA-1Z `gunship`, PHAREC-6 `reconheli`, PHT-53K `heavyheli`, PAN-10 `strikejet`, FP-35 `fighter`,
+FP-22 `fighter2`, FP-16 `fighter3`, PAN-1K `lightattack`, PAN-27J `transportplane`. The list with weapons is in
+`docs/GAME.md` section 5.2.
+
+- **Pads and hangars by class.** Helipads and jet stands are laid out per class; the map generator matched them by
+  roster key, so a Pampalona aircraft would have fallen through to a reserve pad. It now matches by class: every
+  Pampalona aircraft parks in the mirror image of its Torsa counterpart's slot (all 50 Pampalona spawns placed).
+- **Models.** Built on the aircraft kit (`heliBody`, `jetCockpit` and the store helpers, now exported from
+  `aircraft-models.js`): furnished glazed flight decks and cabins, tandem attack cockpits (a second panel and sight
+  for the front seat), ejection-seat cockpits under the jets' canopies, the PHT-53K's and PAN-27J's rear ramps (the
+  PAN-27J keeps the Il-212's hold, colliders and ramp deck, so troops and a light vehicle load the same way),
+  propellers spinning about the forward axis on the turboprops, stores placed where each mount's muzzles are.
+- **Taildragger.** The PAN-1K's steerable wheel is its tail wheel; a steered wheel behind the centre now turns the
+  other way for the same turn (`stepWheels`), so it taxis like a nose-wheel aircraft.
+- **Weapons.** Derived as in part 1: 227 mm GMLRS (6-round pod), 155 mm M284, 30 mm M230, 20 mm M197, 30 mm GAU-8,
+  25 mm GAU-22, 20 mm M61A2, M134, 12.7 mm GAU-21 and GAU-19, Hydra 70 (19- and 7-tube), APKWS, Mk 82, GBU-32, AIM-120,
+  AIM-9X, each with its ammunition profile and stowage entry.
+- **Tests.** smoke-sim covers the 14 new keys (`npm test`: 280 PASS). The e2e boards the PHA-64, PAN-10 and PAN-1K
+  (the placeholder `heli` is gone).
+
+### Measured (bots only, 10 simulated minutes)
+
+Highest altitude above the ground reached by each aircraft, same seed and window:
+
+| Pampalona | max AGL | Torsa | max AGL |
+|---|---|---|---|
+| PHA-64 ×2 | 72 / 72 m | Ka-52 ×2 | 72 / 73 m |
+| PHA-1Z | 72 m | Mi-17 | 71 m |
+| PHUT-60 | 35 m | Mi-8 ×2 | on the pad |
+| PHT-53K | 42 m | Mi-26 | 38 m |
+| FP-22 | 299 m | Su-27 | taxiing |
+| PAN-1K | 227 m | Yak-130 | on the stand |
+| PAN-10, FP-16 | taxiing (airborne in a second run) | Su-25 | 252 m |
+| FP-35, PAN-27J | taxiing | Su-30, MiG-31, Il-212 | taxiing |
+
+Jets leave one at a time through the runway queue, so in ten minutes each side gets a few of its jets up; which ones
+varies between runs. No errors in either run.
+

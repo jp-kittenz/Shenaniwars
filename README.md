@@ -47,9 +47,9 @@ both factions' soldiers in a set of poses and reload frames.
 | Tanks | PiM1A2 MBT ×3, PiM1A2 SEPv3 heavy tank ×2 | T-90 MBT ×3, T-80U heavy tank ×2, Sprut-SD light tank ×2 |
 | Carriers | PiM2A4E1 Stanley IFV ×3, AICV-30 amphibious IFV ×2, PiM1126 APC ×3, PiM1127 recon car, PiM202 LTQRFV ×2, PiM1301 jeep ×2 | BTR-90 APC ×3, BMP-2 IFV ×3, Kurganets-25 IFV, Tigr-M ×2, BRDM-2, UAZ-469 ×2 |
 | Logistics | VAMP A4 transport ×3, AT-VAMP A4, CST-VAMP A4 ×2, PiM1087 operations supply, PiM997A3 ambulance ×2, PiM1150 engineer | KamAZ transport ×3, CST ×2, AT-CST, OST, Linza ambulance ×2, IMR-2 engineer |
-| Fire support | PiM270 MLRS, PiM270A2 MLRS, Hurricane missile system (tractor + articulated launcher trailer) | Msta-S ×2, Uragan-1M, Grad, Smerch, Iskander-M |
+| Fire support | PiM270 MLRS, PiM270A2 MLRS, PiM142 MORAS, PiM109A7 Crusader ×2, Hurricane missile system (tractor + articulated launcher trailer) | Msta-S ×2, Uragan-1M, Grad, Smerch, Iskander-M |
 | Air defence | PiM-SHORAA SPAAG, PAN/PA-1 Vengeance SAM, MRT-53 radar | Pantsir-S1, Shilka, 96L6E radar |
-| Air | gunships ×2 (placeholder until the air roster) | Ka-52 ×2, Mi-8 ×2, Mi-17, Mi-2, Mi-26, Su-25, Yak-130, Su-30, Su-27, MiG-31, Il-212 |
+| Air | PHA-64 Athabas ×2, PHUT-60 Raven, PHU-72, PHA-1Z Seal, PHAREC-6 Small Eagle, PHT-53K Grand Monarch, PAN-10 Colt, PAN-1K Sky Incursor II, FP-35 Tempest II, FP-22 Tyrant, FP-16 Combat Hawk, PAN-27J | Ka-52 ×2, Mi-8 ×2, Mi-17, Mi-2, Mi-26, Su-25, Yak-130, Su-30, Su-27, MiG-31, Il-212 |
 
 Each fire team of six has one anti-tank gunner. Vehicles of either side can be taken by anyone when empty. A vehicle
 def has its own key (model, interior, armour profile) and a class shared with its counterpart on the other side, so
@@ -307,7 +307,6 @@ resets each match (`src/ai/micro-mlp.ts`, `src/systems/learning.js`).
 - Performance has only been measured in headless software rendering, not on phones. 100 v 100
   with 37 vehicles is heavy for low-end devices; `?bots=50` halves the head count, and the
   quality tiers / resolution governor are the other knobs (`src/core/config.js`).
-- Pampalona's air roster is still the placeholder gunship (ground roster part 1 is in), so Torsa dominates the air.
 - Aircraft are scaled to about 75 % of real size (originally sized for the 768 m island).
 - The AI navigates building ground floors (doorways, interiors) but does not plan routes up
   stairs; upper floors and roofs are for the player (bots reach them only incidentally).
@@ -317,7 +316,6 @@ resets each match (`src/ai/micro-mlp.ts`, `src/systems/learning.js`).
   line-of-sight far from the player); streaming applies to render data.
 - Rapier's compat build embeds its WASM, so the physics chunk is ~1.7 MB gzipped.
 - Single-player only; the interpolation layer is local fixed-step smoothing, not netcode.
-- Pampalona has no transport aircraft yet, so only Torsa can air-assault NOVEMBER.
 - The radio panel shows text renderings of the real net traffic; there are no spoken voice lines.
 - Milestone 5: the AI step median measures 1.5–1.6 ms in headless software (budget 1.85). Trenches are cut into the
   2 m terrain grid, so they render wider than the nominal 1.1 m. Vehicle routes stay on dry land (amphibious hulls swim

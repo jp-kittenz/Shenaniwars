@@ -60,8 +60,9 @@ const budget = { low: 700, medium: 1000, high: 1200 }[quality];
 check('draw calls within tier budget', stats.calls < budget, `calls=${stats.calls} budget=${budget} tris=${stats.tris}`);
 
 // Vehicles (by def key, both factions): move one of each onto the open runway, board it and drive / fly.
-for (const type of ['pim1301', 'pim1a2', 'heli', 'mbt', 'attackheli', 'strikejet', 'pim1126', 'vampa4']) {
-  const r = await page.evaluate(async (type) => {
+const E2E_VEHICLES = ['pim1301', 'pim1a2', 'pha64', 'mbt', 'attackheli', 'strikejet', 'pim1126', 'vampa4', 'pan10', 'pan1k'];
+for (const type of E2E_VEHICLES) {
+  const r = await page.evaluate(async ([type, list]) => {
     const g = window.__game, p = g.player;
     const simWait = async (sec) => { const t0 = g.time; while (g.time - t0 < sec) await new Promise((res) => setTimeout(res, 50)); };
     if (!p.alive) { p.respawnTimer = 0; await simWait(0.5); }
@@ -74,7 +75,7 @@ for (const type of ['pim1301', 'pim1a2', 'heli', 'mbt', 'attackheli', 'strikejet
     // The player's own base runway (its SAM sites will not engage the test aircraft).
     const rw = g.map.runways.find((r) => r.team === p.team) || g.map.runways[0];
     // Jets take the centre line; everything else gets its own lane beside it.
-    const lane = ['pim1301', 'pim1a2', 'heli', 'mbt', 'attackheli', 'strikejet', 'pim1126', 'vampa4'].indexOf(type);
+    const lane = list.indexOf(type);
     const jet = v.def.kind === 'jet';
     const along = jet ? 30 : 60 + lane * 28, side = jet ? 0 : 10;
     const x = rw.x0 + rw.dx * along - rw.dz * side, z = rw.z0 + rw.dz * along + rw.dx * side, yaw = rw.yaw;
@@ -114,7 +115,7 @@ for (const type of ['pim1301', 'pim1a2', 'heli', 'mbt', 'attackheli', 'strikejet
     v.reset();
     g.ai.orchestrator.lock(v, false);
     return result;
-  }, type);
+  }, [type, E2E_VEHICLES]);
   await shot(`3-${type}`);
   await page.evaluate(() => { const g = window.__game; g.input._keys = {}; });
   // Losing the vehicle to enemy fire is part of the battle; losing it to a crash is a bug.

@@ -2,7 +2,7 @@ import { VEHICLE_DEFS } from './vehicle-defs.js';
 
 /**
  * Faction content: infantry loadouts, uniform palettes and vehicle rosters.
- * Pampalona fields its own ground roster (part 1) and the placeholder gunship; Torsa has its own.
+ * Pampalona fields its own roster (part 1 ground forces, part 2 artillery and air arm); Torsa has its own.
  */
 
 /**
@@ -29,7 +29,7 @@ export const FACTIONS = {
       vest: [0x9a8461], helmet: [0xa48d68], skin: [0xd9a27a], cloth: [0x4a4436],
       gloves: [0x3b372f], boots: [0x5f4b34], strap: [0x5a4c36],
     },
-    // Roster part 1 (ground forces). The placeholder gunship flies until Pampalona's air roster is built.
+    // Roster part 1 (ground forces) and part 2 (artillery, helicopters, jets, transports).
     roster: [
       { type: 'pim1a2', count: 2, site: 'base' }, { type: 'pim1a2', count: 1, site: 'forward' },
       { type: 'pim1a2sep3', count: 2, site: 'base' },
@@ -47,7 +47,12 @@ export const FACTIONS = {
       { type: 'pim270', count: 1, site: 'base' }, { type: 'pim270a2', count: 1, site: 'base' },
       { type: 'pim1150', count: 1, site: 'base' },
       { type: 'pim997', count: 2, site: 'base' },
-      { type: 'heli', count: 2, site: 'helipad' },
+      // Roster part 2: artillery and the air arm (each in its class's garage bay, pad or hangar).
+      { type: 'pim142', count: 1, site: 'base' }, { type: 'pim109a7', count: 2, site: 'base' },
+      { type: 'pha64', count: 2, site: 'helipad' }, { type: 'phut60', count: 1, site: 'helipad' }, { type: 'phu72', count: 1, site: 'helipad' },
+      { type: 'pha1z', count: 1, site: 'helipad' }, { type: 'pharec6', count: 1, site: 'helipad' }, { type: 'pht53k', count: 1, site: 'helipad' },
+      { type: 'pan10', count: 1, site: 'runway' }, { type: 'pan1k', count: 1, site: 'runway' }, { type: 'pan27j', count: 1, site: 'runway' },
+      { type: 'fp22', count: 1, site: 'runway' }, { type: 'fp16', count: 1, site: 'runway' }, { type: 'fp35', count: 1, site: 'runway' },
     ],
   },
   torsa: {

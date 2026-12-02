@@ -16,7 +16,7 @@ engineering history (measurements, root-cause investigations, before-and-after t
 | Sides | **Pampalona** (teal) and **Torsa** (orange) |
 | Map | 2,280 m square island map (5.2 km²): a mainland and the offshore island NOVEMBER |
 | Objectives | 15 capturable flags between two coastal military bases |
-| Vehicles | 36 Pampalona and 52 Torsa vehicles at the start, plus fixed emplacements at both bases |
+| Vehicles | 50 Pampalona and 52 Torsa vehicles at the start, plus fixed emplacements at both bases |
 | Engine | Three.js (WebGL 2) rendering, Rapier (WASM) rigid-body physics |
 | Assets | None to download: terrain, buildings, models, animation, audio and AI are all procedural |
 | Player | One soldier among the 200; everyone else is an AI bot |
@@ -248,9 +248,9 @@ cavalry, airborne, airmobile, marine, alpine.
 
 ### 5.2 Pampalona vehicles
 
-Pampalona's ground roster (part 1) is its own. Each vehicle has its own model, armour profile, weapons and crew
-layout, and is operated by the AI exactly like its Torsa counterpart (same class, same behaviour). Pampalona's air
-roster is still the placeholder gunship.
+Pampalona's whole roster is its own: the ground forces (part 1) and the artillery and air arm (part 2). Each vehicle
+has its own model, armour profile, weapons and crew layout, and is operated by the AI exactly like its Torsa
+counterpart (same class, same behaviour, same pad, hangar or garage bay).
 
 | Vehicle | Count | Counterpart class | Weapons | Notes |
 |---|---|---|---|---|
@@ -274,7 +274,20 @@ roster is still the placeholder gunship.
 | **PiM270A2 MLRS** | 1 | Smerch MLRS | 12 × 227 mm GMLRS (1.6 km, precise) | Armoured-glass cab |
 | **PiM1150 Engineer** | 1 | IMR-2 engineer | Remote M2HB | Mine plough, line-charge launchers, lane markers |
 | **PiM997A3 Ambulance** | 2 | ZSA-T Linza | None | Four litters, MEDEVAC runs |
-| Gunship (placeholder) | 2 | — | Rocket pods, 30 mm chin gun | Until Pampalona's air roster is built |
+| **PiM142 MORAS Advanced MLRS** | 1 | BM-21 Grad | 6 × 227 mm GMLRS (one pod, 1.6 km) | 6×6 with an armoured cab, turntable pod |
+| **PiM109A7 Crusader Mobile Howitzer** | 2 | Msta-S howitzer | 155 mm M284, commander's M2HB | Tracked, slab turret with side doors |
+| **PHA-64 Athabas Attack Helicopter** | 2 | Ka-52 | 30 mm M230 chin gun, 19-tube Hydra 70 pods, 8 Hellfires | Stepped tandem cockpit (gunner front, pilot behind), mast radar |
+| **PHU-72 Utility Helicopter** | 1 | Mi-8 transport | None | Glazed nose, sliding door, 6 passengers, skids |
+| **PHT-53K Grand Monarch Heavy Transport Helicopter** | 1 | Mi-26 heavy lift | 2 × 12.7 mm GAU-21 window guns | 20 troops, rear ramp, seven-blade rotor, sponsons |
+| **PHUT-60 Raven Transport Helicopter** | 1 | Mi-8 transport | 2 × M240 door guns | 8 troops, sliding doors, canted tail rotor |
+| **PHA-1Z Seal Gunship Helicopter** | 1 | Mi-17 gunship | 20 mm M197 chin turret, Hydra 70, 8 Hellfires, 2 AIM-9X | Narrow tandem attack helicopter, skids |
+| **PHAREC-6 Small Eagle Recon Helicopter** | 1 | Mi-2 recon | 2 × M134 miniguns, 7-tube Hydra pods | 2 pilots + 2 in the back, open doorways; an observer |
+| **PAN-10 Colt Strike Jet** | 1 | Su-25 | 30 mm GAU-8, Hydra 70 pods, Mk 82 bombs | Straight wing, engines over the tail, twin fins |
+| **FP-35 Tempest II Fighter** | 1 | Su-30 | 25 mm GAU-22, 4 AIM-120 and 2 GBU-32 in internal bays | Single engine, canted fins |
+| **FP-22 Tyrant Fighter** | 1 | Su-27 | 20 mm M61A2, 4 AIM-120, 2 AIM-9X (bays) | Diamond wing, 2-D nozzles |
+| **FP-16 Combat Hawk Fighter** | 1 | MiG-31 | 20 mm M61A2, 2 AIM-9X (tips), 2 AIM-120 | Chin intake, wing tanks |
+| **PAN-1K Sky Incursor II Light Attack** | 1 | Yak-130 | 12.7 mm GAU-19 pods, APKWS rockets, Mk 82 bombs | Turboprop taildragger (the tail wheel steers) |
+| **PAN-27J Light Transport** | 1 | Il-212 | None | Twin turboprops, rear ramp, 16 troops or a light vehicle |
 
 ### 5.3 Torsa vehicles
 
@@ -816,8 +829,6 @@ definitions carry their own key (model, interior, armour profile) and a class sh
 
 - Performance has been measured in headless software rendering, not on phones; `?bots=50` and the graphics tiers are
   the knobs for weaker devices.
-- Pampalona's air roster is still the placeholder gunship (part 2 to come); Pampalona has no transport aircraft yet,
-  so only Torsa can air-assault NOVEMBER.
 - Aircraft are scaled to about 75 % of real size.
 - Vehicle routes stay on dry land; amphibious hulls swim only where they are driven.
 - Trenches render wider than their nominal width (they are cut into the 2 m terrain grid).

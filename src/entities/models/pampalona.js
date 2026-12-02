@@ -919,4 +919,83 @@ export const PAMPALONA_MODELS = {
       wheel: truckTyre(def.wheelRadius, 0.34, { lugs: 14 }),
     };
   },
+
+  // ------------------------------------------------------------------ roster part 2 (ground)
+
+  /** PiM142 MORAS: PiM1087-family 6×6 with the armoured cab, a flat rear deck carrying the launcher turntable and
+   * one six-round GMLRS pod in its frame (no reload crane: the crew swap pods from a supply truck). */
+  pim142: (def) => {
+    const cab = fmtvCab(def, 1.55, 3.3);
+    return {
+      scheme: SAND, cabin: cab.cabin, glass: cab.glass,
+      hull: [
+        ...cab.hull,
+        ...chassis(def, -3.5, 3.2, 1.15),
+        ...axleZs(def).flatMap((z) => mudguards(def, z, { y: z > 0 ? 1.35 : 1.42, len: 1.3, w: 0.5, color: BLACK })),
+        ...fuelTank(1.0, 1.05, 0.45, 1.0, 0.3), ...lockerBox(-0.98, 1.05, 0.45, 0.34, 0.44, 0.8),
+        ...exhaust(-1.05, 1.35, 1.4, 3.35), ...airFilter(1.0, 1.35, 1.5, 3.1),
+        box(2.4, 0.14, 4.75, 0, 1.47, -1.1, PAINT), box(2.44, 0.05, 4.8, 0, 1.54, -1.1, DARK), // launcher deck
+        ...mirror([box(0.06, 0.3, 4.6, 1.2, 1.36, -1.1, PAINT), ...[-3.2, -1.1, 1.0].map((z) => box(0.08, 0.36, 0.08, 1.2, 1.36, z, DARK)),
+          box(0.04, 0.25, 0.9, 1.23, 1.38, -0.4, TEAM), ...bin(1.0, 1.72, 0.85, 0.36, 0.3, 0.5)]),
+        box(1.4, 0.5, 0.5, 0, 1.8, 1.2, PAINT), ...grilles(0, 2.06, 0.98, 1.42, 1.3), // equipment box behind the cab
+        ...rearEnd(-3.52, 1.2, 1.22),
+      ],
+      mounts: {
+        0: {
+          yaw: [cyl(0.78, 0.82, 0.16, 18, 0, -0.1, 0, DARK), box(1.6, 0.2, 1.3, 0, 0.02, 0.35, PAINT),
+            ...mirror([box(0.16, 0.5, 0.9, 0.72, 0.2, 0.15, PAINT), cyl(0.1, 0.1, 0.24, 10, 0.72, 0.35, 0.0, STEEL, 0, 0, Math.PI / 2)]),
+            box(0.3, 0.3, 0.3, 0, 0.25, 0.9, DARK)],
+          pitch: [
+            box(1.16, 0.98, 4.15, 0, 0.49, 2.07, PAINT), box(1.2, 0.04, 4.2, 0, 1.0, 2.07, DARK), box(1.22, 0.1, 4.2, 0, -0.02, 2.07, DARK),
+            ...mirror([...[0.5, 1.55, 2.6, 3.65].map((z) => box(0.05, 1.02, 0.08, 0.6, 0.49, z, DARK)), box(0.03, 0.3, 1.0, 0.6, 0.65, 1.4, TEAM)]),
+            ...[0.33, 0, -0.33].flatMap((x) => [0.32, 0.66].flatMap((y) => [cyl(0.145, 0.145, 0.04, 6, x, y, 4.16, DARK, Math.PI / 2), cyl(0.1, 0.1, 0.05, 10, x, y, 4.17, 0x3a4048, Math.PI / 2)])),
+          ],
+        },
+      },
+      wheel: truckTyre(def.wheelRadius, 0.46),
+    };
+  },
+
+  /** PiM109A7 Crusader: wide aluminium hull with the driver front left and the engine beside him, big slab turret
+   * with side doors and stowage, long 155 mm gun with the muzzle brake and bore evacuator, commander's cupola with a
+   * heavy MG, seven road wheels a side. */
+  pim109a7: (def) => ({
+    scheme: NATO3,
+    hull: [
+      side([[-3.25, 0.5], [-3.25, 1.62], [2.0, 1.66], [3.3, 1.32], [3.38, 0.88], [3.0, 0.5]], 2.6, PAINT),
+      box(3.2, 0.08, 4.9, 0, 1.64, -0.75, PAINT),
+      ...mirror([
+        ...tracks({ x: 1.33, w: 0.42, zs: [-2.55, -1.7, -0.85, 0, 0.85, 1.7, 2.55], r: 0.33, zRear: -2.95, zFront: 2.95, top: 0.8, rollers: [-1.3, 0.4, 2.0], hullY: 0.9, front: true }),
+        box(0.48, 0.06, 6.6, 1.36, 1.14, -0.05, PAINT), box(0.06, 0.28, 6.4, 1.58, 1.0, -0.05, RUBBER), // fender + skirt
+        ...bin(1.32, 1.32, -2.4, 0.4, 0.3, 1.0), ...bin(1.32, 1.32, 1.6, 0.4, 0.3, 0.9),
+        ...lamp(1.2, 1.32, 3.25), box(0.2, 0.1, 0.06, 1.3, 1.25, -3.27, RED),
+        box(0.2, 0.2, 0.15, 0.75, 0.75, -3.3, STEEL),
+      ]),
+      ...grilles(-0.55, 1.68, 1.95, 2.9, 1.0), box(0.8, 0.1, 0.8, 0.75, 1.68, 2.45, PAINT), cyl(0.3, 0.3, 0.06, 10, 0.75, 1.75, 2.45, DARK), ...scope(0.75, 1.82, 2.85),
+      box(1.4, 0.9, 0.06, 0, 1.0, -3.28, PAINT), box(0.06, 0.12, 0.2, 0.55, 1.1, -3.33, STEEL), // rear door
+      ...[[0.6, 1.0], [-0.6, -1.0]].map(([x, s]) => box(0.12, 0.12, 0.6, x, 0.55, 3.3, STEEL, 0, 0, s * 0.1)), // tow hooks
+      ...towCable(1.45, 1.4, -1.0, 1.0),
+    ],
+    mounts: {
+      0: {
+        yaw: [
+          side([[-2.3, -0.62], [-2.3, 0.6], [1.15, 0.65], [1.72, 0.3], [1.72, -0.62]], 3.0, PAINT),
+          ...[0.95, -0.2, -1.3].map((z) => box(3.02, 0.02, 0.04, 0, 0.665, z, DARK)), box(0.9, 0.06, 0.7, 0, 0.67, -1.7, PAINT), // roof seams, vent
+          ...mirror([box(0.04, 0.8, 0.9, 1.51, 0.05, -0.6, DARK), box(0.05, 0.08, 0.2, 1.53, 0.1, -0.85, STEEL), // side door
+            ...bin(1.4, 0.1, 0.65, 0.22, 0.5, 0.6), ...smokeBank(1.3, 0.35, 1.55, 4, 0.5, 1),
+            box(0.04, 0.35, 0.9, 1.52, -0.25, 0.9, TEAM)]),
+          box(3.0, 0.6, 0.6, 0, 0.0, -2.6, DARK), box(3.0, 0.06, 0.62, 0, 0.32, -2.6, STEEL), // bustle rack
+          ...cupola(0.7, 0.72, -0.15, 0.36), box(0.6, 0.08, 0.6, -0.65, 0.7, -0.3, PAINT), ...scope(-0.65, 0.8, 0.1), ...scope(-0.35, 0.72, 0.9),
+          cyl(0.012, 0.012, 2.0, 4, -1.2, 1.65, -2.0, DARK), cyl(0.012, 0.012, 1.8, 4, 1.2, 1.55, -2.0, DARK),
+        ],
+        pitch: [
+          box(0.9, 0.62, 0.42, 0, 0, 0.0, PAINT), box(0.6, 0.4, 0.3, 0, -0.02, 0.32, DARK),
+          ...mirror([tubeZ(0.07, 0.07, 0.2, 1.4, 0.28, -0.12, 8, STEEL)]), tubeZ(0.08, 0.08, 0.2, 1.4, 0, 0.26, 8, STEEL), // recoil cylinders
+          ...gun(0.3, 5.7, 0.11, 0.1, { evac: 0.38, bands: [0.12, 0.7], mrs: false }),
+          tubeZ(0.19, 0.19, 5.75, 6.05, 0, 0, 12, DARK), ...mirror([box(0.12, 0.2, 0.22, 0.2, 0, 5.9, DARK)]), // muzzle brake
+        ],
+      },
+      1: hmg(1.1),
+    },
+  }),
 };

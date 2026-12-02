@@ -540,3 +540,5 @@ function lmg(barrel) {
 }
 
 export { STEEL, RUBBER, CABIN, FLOOR, COCKPIT, airfoil, angleAt, stationAt, propeller, sphere, cone };
+// Shared with the Pampalona air arm (pampalona-air.js).
+export { heliBody, jetCockpit, b8, bomb, aam, nozzle, lmg, seatG };

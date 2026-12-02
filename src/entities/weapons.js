@@ -253,6 +253,24 @@ derive('stinger', 'stinger8', 'FIM-92 STINGER (8)', { mag: 8, reload: 30 });
 derive('mlrs', 'm26', '227MM M26 ROCKETS', { damage: 600, mag: 12, rpm: 140, range: 1000, radius: 19 });
 derive('smerch', 'gmlrs', '227MM GMLRS', { damage: 720, mag: 12, rpm: 70, range: 1600, radius: 17, spread: 0.006 });
 derive('tbm', 'hurricane', 'HURRICANE MISSILE', { mag: 2, damage: 3600, radius: 36, speed: 160 });
+// Pampalona roster part 2 (artillery and aircraft)
+derive('smerch', 'gmlrs6', '227MM GMLRS (6-POD)', { damage: 720, mag: 6, rpm: 60, reload: 26, range: 1600, radius: 17, spread: 0.006 });
+derive('howitzer', 'm284', '155MM M284', { damage: 1250, rpm: 6, range: 1100, spread: 0.0035 });
+derive('gsh30', 'm230', '30MM M230 CHAIN GUN', { damage: 64, rpm: 625, mag: 300, spread: 0.009 });
+derive('gsh30', 'm197', '20MM M197 GATLING', { damage: 50, rpm: 750, mag: 300, splash: 1.8, spread: 0.01 });
+derive('gsh30', 'gau8', '30MM GAU-8 AVENGER', { damage: 92, rpm: 1800, mag: 400, reload: 10, splash: 2.8, spread: 0.007, vsVehicle: { soft: 1.6, light: 0.9, heavy: 0.22, heli: 1.5, jet: 1.5 } });
+derive('gsh30', 'gau22', '25MM GAU-22/A', { damage: 58, rpm: 1500, mag: 180, splash: 2.0, spread: 0.006 });
+derive('gsh30', 'm61', '20MM M61A2 VULCAN', { damage: 48, rpm: 1800, mag: 480, splash: 1.6, spread: 0.007 });
+derive('pkt', 'm134', '7.62MM M134 MINIGUN', { damage: 26, rpm: 2000, mag: 1500, spread: 0.014 });
+derive('kord', 'gau21', '12.7MM GAU-21', { rpm: 1000, mag: 300 });
+derive('kord', 'gau19', '12.7MM GAU-19/B POD', { rpm: 1300, mag: 600, spread: 0.01 });
+derive('rockets80', 'hydra70', 'HYDRA 70 ROCKETS', { damage: 250, mag: 19, reload: 10 });
+derive('rockets80', 'hydra7', 'HYDRA 70 (7-TUBE)', { damage: 250, mag: 14, reload: 9 });
+derive('rockets80', 'apkws', 'APKWS LASER ROCKETS', { damage: 300, mag: 14, spread: 0.004, reload: 10 });
+derive('bomb500', 'mk82', 'MK 82 BOMBS', { damage: 1250, radius: 12, mag: 4, reload: 22 });
+derive('bomb500', 'gbu32', 'GBU-32 JDAM', { damage: 1700, radius: 15, mag: 2, reload: 25 });
+derive('aam', 'aim120', 'AIM-120 AMRAAM', { damage: 950, range: 1000, lockRange: 950, speed: 190 });
+derive('aam', 'aim9', 'AIM-9X SIDEWINDER', { damage: 880, turn: 3.2, range: 850 });
 
 
 /**

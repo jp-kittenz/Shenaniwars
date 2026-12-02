@@ -8,6 +8,7 @@ import { TRUCK_MODELS } from './trucks.js';
 import { AIRCRAFT_MODELS } from './aircraft-models.js';
 import { ARMOUR_MODELS } from './armour.js';
 import { PAMPALONA_MODELS } from './pampalona.js';
+import { PAMPALONA_AIR_MODELS } from './pampalona-air.js';
 
 /**
  * Vehicle model builders. Torsa vehicles are authored in ground coordinates
@@ -474,3 +475,11 @@ for (const [k, build] of Object.entries(ARMOUR_MODELS)) MODELS[k] = build;
 
 // Pampalona roster part 1 (pampalona.js), keyed by def key.
 for (const [k, build] of Object.entries(PAMPALONA_MODELS)) MODELS[k] = build;
+// Pampalona roster part 2: the air arm (pampalona-air.js); jets get retractable gear like Torsa's.
+for (const [k, build] of Object.entries(PAMPALONA_AIR_MODELS)) {
+  MODELS[k] = (def) => {
+    const spec = build(def);
+    if (def.kind === 'jet' && def.wheels.length) spec.gear = jetGear(def, spec.hull);
+    return spec;
+  };
+}

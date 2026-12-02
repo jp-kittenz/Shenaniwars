@@ -888,6 +888,195 @@ const PAMPALONA_DEFS = {
     mounts: [],
     camDist: 11, camHeight: 4.4, crashDamage: 3,
   },
+
+  // ------------------------------------------------------------------- roster part 2: artillery and the air arm
+  pim142: {
+    ...GROUND, type: 'grad', faction: 'pampalona', kind: 'ground', label: 'PiM142 MORAS', armor: 'soft', role: 'artillery',
+    lamps: [0.85, 1.12, 3.62],
+    mass: 10900, health: 650, half: [1.22, 0.95, 3.55], ride: 1.7,
+    wheels: axles(1.0, [2.25, -1.3, -2.6], 1), wheelRadius: 0.58, suspRest: 0.5, suspSag: 0.16,
+    engineForce: 30000, brakeForce: 62000, maxSpeed: 22, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.56, maxSteer: 0.5,
+    seats: [{ role: 'driver', pos: [0.62, 2.2, 2.4] }, { role: 'gunner', pos: [-0.62, 2.2, 2.4] }, { role: 'commander', pos: [0, 2.2, 2.4] }],
+    mounts: [{
+      seat: 1, fallbackSeat: 0, weapon: 'gmlrs6', pos: [0, 1.72, -3.0], trunnion: [0, 0, 0], barrel: 4.15, turnRate: 0.5,
+      yawMin: -1.6, yawMax: 1.6, pitchMin: 0.12, pitchMax: 1.0,
+      muzzles: [0.33, 0, -0.33].flatMap((x) => [0.32, 0.66].map((y) => [x, y, 0])),
+    }],
+    camDist: 13, camHeight: 5.2, crashDamage: 4,
+  },
+  pim109a7: {
+    ...TRACKED, type: 'howitzer', faction: 'pampalona', kind: 'ground', label: 'PiM109A7 CRUSADER', armor: 'light', role: 'artillery',
+    lamps: [1.2, 1.32, 3.32],
+    mass: 11000, health: 1300, half: [1.6, 0.58, 3.25], ride: 1.08,
+    wheels: tracks(1.33, [-2.45, 0, 2.45]), wheelRadius: 0.33, suspRest: 0.42, suspSag: 0.13,
+    engineForce: 48000, brakeForce: 100000, maxSpeed: 11, turnRate: 0.75,
+    seats: [{ role: 'driver', pos: [0.75, 1.3, 2.4] }, { role: 'gunner', pos: [-0.6, 2.1, -0.9] }, { role: 'commander', pos: [0.65, 2.45, -0.7] }],
+    mounts: [
+      { seat: 1, fallbackSeat: 0, weapon: 'm284', pos: [0, 2.3, -0.85], trunnion: [0, 0.12, 1.7], barrel: 6.0, turnRate: 0.35, pitchMin: -0.05, pitchMax: 1.2 },
+      { seat: 2, weapon: 'm2hb', parent: 0, pos: [0.7, 3.42, -1.0], trunnion: [0, 0, 0.12], barrel: 1.1, turnRate: 2.4, pitchMin: -0.25, pitchMax: 0.9 },
+    ],
+    camDist: 14, camHeight: 5.2,
+  },
+  pha64: {
+    ...NO_DRIVE, type: 'attackheli', faction: 'pampalona', kind: 'heli', label: 'PHA-64 ATHABAS', armor: 'heli', role: 'heli',
+    mass: 3200, health: 780, half: [0.95, 1.5, 5.2], ride: 1.52, maxSpeed: 44, turnRate: 1.35, padRadius: 7.5,
+    // Tandem: the pilot sits behind and above the co-pilot / gunner.
+    seats: [{ role: 'driver', pos: [0, 1.62, 1.55] }, { role: 'gunner', pos: [0, 1.3, 3.3] }],
+    mounts: [
+      { seat: 0, weapon: 'hydra70', pos: [0, 1.2, 0.9], barrel: 1.0, turnRate: 0, muzzles: [[1.6, 0.05, 0], [-1.6, 0.05, 0]] },
+      { seat: 1, fallbackSeat: 0, weapon: 'hellfire', pos: [0, 1.2, 0.9], barrel: 0.9, turnRate: 0, muzzles: [[2.4, -0.2, 0], [-2.4, -0.2, 0]] },
+      // M230 chin gun on its own gimbal under the nose: the gunner slews it with his sight; alone, the pilot does.
+      { seat: 1, fallbackSeat: 0, weapon: 'm230', pos: [0, 0.6, 3.05], trunnion: [0, -0.12, 0.15], barrel: 1.75, turnRate: 1.7, yawMin: -1.5, yawMax: 1.5, pitchMin: -1.05, pitchMax: 0.2 },
+    ],
+    camDist: 17, camHeight: 5, crashDamage: 22,
+  },
+  phu72: {
+    ...NO_DRIVE, type: 'transportheli', faction: 'pampalona', kind: 'heli', label: 'PHU-72 UTILITY HELO', armor: 'heli', role: 'airlift',
+    mass: 3600, health: 700, half: [0.9, 1.3, 4.5], ride: 1.32, maxSpeed: 42, turnRate: 1.2, padRadius: 7.5,
+    seats: [
+      { role: 'driver', pos: [0.42, 1.2, 2.75] }, { role: 'passenger', pos: [-0.42, 1.2, 2.75] },
+      ...pax([[0.48, 1.15, 1.35], [-0.48, 1.15, 1.35], [0.48, 1.15, 0.35], [-0.48, 1.15, 0.35], [0.48, 1.15, -0.65], [-0.48, 1.15, -0.65]]),
+    ],
+    mounts: [], camDist: 16, camHeight: 5, crashDamage: 22,
+  },
+  pht53k: {
+    ...NO_DRIVE, type: 'heavyheli', faction: 'pampalona', kind: 'heli', label: 'PHT-53K GRAND MONARCH', armor: 'heli', role: 'airlift',
+    mass: 14000, health: 1800, half: [1.75, 2.0, 10.5], ride: 2.02, maxSpeed: 40, turnRate: 0.75, padRadius: 14,
+    seats: [
+      { role: 'driver', pos: [0.65, 2.05, 8.05] }, { role: 'passenger', pos: [-0.65, 2.05, 8.05] },
+      { role: 'gunner', pos: [1.1, 1.65, 6.55] }, { role: 'gunner', pos: [-1.1, 1.65, 6.55] },
+      ...pax([4.9, 3.9, 2.9, 1.9, 0.9, -0.1, -1.1, -2.1, -3.1, -4.1].flatMap((z) => [[1.05, 1.55, z], [-1.05, 1.55, z]])),
+    ],
+    mounts: [
+      { seat: 2, weapon: 'gau21', pos: [1.62, 2.3, 6.55], trunnion: [0, 0, 0.1], barrel: 1.1, turnRate: 2.5, yawMin: 0.35, yawMax: 2.6, pitchMin: -0.9, pitchMax: 0.3 },
+      { seat: 3, weapon: 'gau21', pos: [-1.62, 2.3, 6.55], trunnion: [0, 0, 0.1], barrel: 1.1, turnRate: 2.5, yawMin: -2.6, yawMax: -0.35, pitchMin: -0.9, pitchMax: 0.3 },
+    ],
+    camDist: 34, camHeight: 10, crashDamage: 22,
+  },
+  phut60: {
+    ...NO_DRIVE, type: 'transportheli', faction: 'pampalona', kind: 'heli', label: 'PHUT-60 RAVEN', armor: 'heli', role: 'airlift',
+    mass: 5000, health: 900, half: [1.1, 1.5, 5.0], ride: 1.52, maxSpeed: 42, turnRate: 1.05, padRadius: 9,
+    seats: [
+      { role: 'driver', pos: [0.45, 1.68, 3.35] }, { role: 'passenger', pos: [-0.45, 1.68, 3.35] },
+      { role: 'gunner', pos: [0.75, 1.45, 2.05] }, { role: 'gunner', pos: [-0.75, 1.45, 2.05] },
+      ...pax([[0.55, 1.4, 0.75], [-0.55, 1.4, 0.75], [0.55, 1.4, -0.25], [-0.55, 1.4, -0.25], [0.55, 1.4, -1.25], [-0.55, 1.4, -1.25], [0.55, 1.4, -2.0], [-0.55, 1.4, -2.0]]),
+    ],
+    mounts: [
+      { seat: 2, weapon: 'm240', pos: [1.2, 1.95, 2.05], trunnion: [0, 0, 0.1], barrel: 0.9, turnRate: 2.5, yawMin: 0.35, yawMax: 2.6, pitchMin: -0.9, pitchMax: 0.3 },
+      { seat: 3, weapon: 'm240', pos: [-1.2, 1.95, 2.05], trunnion: [0, 0, 0.1], barrel: 0.9, turnRate: 2.5, yawMin: -2.6, yawMax: -0.35, pitchMin: -0.9, pitchMax: 0.3 },
+    ],
+    camDist: 20, camHeight: 6, crashDamage: 22,
+  },
+  pha1z: {
+    ...NO_DRIVE, type: 'gunship', faction: 'pampalona', kind: 'heli', label: 'PHA-1Z SEAL', armor: 'heli', role: 'heli',
+    mass: 3400, health: 820, half: [0.85, 1.4, 4.9], ride: 1.42, maxSpeed: 46, turnRate: 1.35, padRadius: 7.5,
+    seats: [{ role: 'driver', pos: [0, 1.58, 1.55] }, { role: 'gunner', pos: [0, 1.25, 3.3] }],
+    mounts: [
+      { seat: 0, weapon: 'hydra70', pos: [0, 1.25, 0.75], barrel: 1.0, turnRate: 0, muzzles: [[1.45, 0.03, 0], [-1.45, 0.03, 0]] },
+      { seat: 1, fallbackSeat: 0, weapon: 'hellfire', pos: [0, 1.25, 0.75], barrel: 0.9, turnRate: 0, muzzles: [[2.05, -0.29, 0], [-2.05, -0.29, 0]] },
+      { seat: 1, fallbackSeat: 0, weapon: 'm197', pos: [0, 0.55, 4.55], trunnion: [0, -0.1, 0.12], barrel: 1.3, turnRate: 1.8, yawMin: -1.6, yawMax: 1.6, pitchMin: -0.9, pitchMax: 0.3 },
+      { seat: 1, fallbackSeat: 0, weapon: 'aim9', pos: [0, 1.35, 0.75], barrel: 1.2, turnRate: 0, muzzles: [[2.62, 0.03, 0], [-2.62, 0.03, 0]] },
+    ],
+    camDist: 17, camHeight: 5, crashDamage: 22,
+  },
+  pharec6: {
+    ...NO_DRIVE, type: 'reconheli', faction: 'pampalona', kind: 'heli', label: 'PHAREC-6 SMALL EAGLE', armor: 'heli', role: 'airlift', observer: true,
+    mass: 1400, health: 420, half: [0.75, 1.0, 3.1], ride: 1.02, maxSpeed: 46, turnRate: 1.7, padRadius: 6,
+    seats: [{ role: 'driver', pos: [0.33, 1.08, 1.2] }, { role: 'passenger', pos: [-0.33, 1.08, 1.2] }, ...pax([[0.3, 1.08, 0.2], [-0.3, 1.08, 0.2]])],
+    mounts: [
+      { seat: 0, weapon: 'm134', pos: [0, 0.95, 0.4], barrel: 0.8, turnRate: 0, muzzles: [[1.05, 0, 0.3], [-1.05, 0, 0.3]] },
+      { seat: 0, weapon: 'hydra7', pos: [0, 0.95, 0.4], barrel: 0.6, turnRate: 0, muzzles: [[1.45, -0.05, 0], [-1.45, -0.05, 0]] },
+    ],
+    camDist: 13, camHeight: 4.2, crashDamage: 20,
+  },
+  pan10: {
+    ...NO_DRIVE, type: 'strikejet', faction: 'pampalona', kind: 'jet', label: 'PAN-10 COLT', armor: 'jet', role: 'jet',
+    mass: 10500, health: 820, half: [1.6, 0.7, 6.0], ride: 1.68, maxSpeed: 90, turnRate: 0.38, padRadius: 7.5,
+    wheels: [{ x: -0.25, z: 4.5, steer: true }, { x: 1.6, z: -0.45 }, { x: -1.6, z: -0.45 }],
+    wheelRadius: 0.36, suspRest: 0.35, suspSag: 0.1, suspDamp: 0.6, brakeForce: 32000, grip: 1.2, lateralGrip: 0.6, maxSteer: 0.35, rolling: 0.03,
+    flight: { stall: 33, thrust: 6.8, pitchRate: 1.2, rollRate: 2.3, yawRate: 0.38 },
+    seats: [{ role: 'driver', pos: [0, 1.7, 3.5] }],
+    mounts: [
+      { seat: 0, weapon: 'gau8', pos: [0, 1.55, 6.0], barrel: 0.35, turnRate: 0 },
+      { seat: 0, weapon: 'hydra70', pos: [0, 1.25, 0.6], barrel: 1.0, turnRate: 0, muzzles: [[2.45, -0.3, 0], [-2.45, -0.3, 0], [3.25, -0.27, 0], [-3.25, -0.27, 0]] },
+      { seat: 0, weapon: 'mk82', pos: [0, 1.25, 0], barrel: 0, turnRate: 0, muzzles: [[1.7, -0.3, 0], [-1.7, -0.3, 0], [4.05, -0.22, 0], [-4.05, -0.22, 0]] },
+    ],
+    camDist: 18, camHeight: 4.3, crashDamage: 30,
+  },
+  fp35: {
+    ...NO_DRIVE, type: 'fighter', faction: 'pampalona', kind: 'jet', label: 'FP-35 TEMPEST II', armor: 'jet', role: 'jet',
+    mass: 11000, health: 640, half: [1.6, 0.62, 5.8], ride: 1.92, maxSpeed: 118, turnRate: 0.48, padRadius: 8,
+    wheels: [{ x: 0, z: 3.95, steer: true }, { x: 1.25, z: -0.85 }, { x: -1.25, z: -0.85 }],
+    wheelRadius: 0.36, suspRest: 0.4, suspSag: 0.1, suspDamp: 0.6, brakeForce: 36000, grip: 1.2, lateralGrip: 0.6, maxSteer: 0.3, rolling: 0.03,
+    flight: { stall: 38, thrust: 9.4, pitchRate: 1.7, rollRate: 3.3, yawRate: 0.48 },
+    seats: [{ role: 'driver', pos: [0, 2.2, 3.3] }],
+    mounts: [
+      { seat: 0, weapon: 'gau22', pos: [0.75, 2.3, 2.2], barrel: 0.5, turnRate: 0 },
+      // Internal bays: the doors open for the shot, the missiles and bombs drop clear of the belly.
+      { seat: 0, weapon: 'aim120', pos: [0, 1.4, 0], barrel: 1.0, turnRate: 0, muzzles: [[0.5, 0, 0.6], [-0.5, 0, 0.6], [0.75, 0, -0.4], [-0.75, 0, -0.4]] },
+      { seat: 0, weapon: 'gbu32', pos: [0, 1.35, 0], barrel: 0, turnRate: 0, muzzles: [[0.55, 0, -0.2], [-0.55, 0, -0.2]] },
+    ],
+    camDist: 19, camHeight: 4.8, crashDamage: 30,
+  },
+  fp22: {
+    ...NO_DRIVE, type: 'fighter2', faction: 'pampalona', kind: 'jet', label: 'FP-22 TYRANT', armor: 'jet', role: 'jet',
+    mass: 13000, health: 700, half: [1.9, 0.72, 8.4], ride: 2.2, maxSpeed: 130, turnRate: 0.58, padRadius: 10,
+    wheels: [{ x: 0, z: 5.6, steer: true }, { x: 1.6, z: -1.25 }, { x: -1.6, z: -1.25 }],
+    wheelRadius: 0.42, suspRest: 0.4, suspSag: 0.1, suspDamp: 0.6, brakeForce: 40000, grip: 1.2, lateralGrip: 0.6, maxSteer: 0.3, rolling: 0.03,
+    flight: { stall: 40, thrust: 10.8, pitchRate: 2.0, rollRate: 3.8, yawRate: 0.58 },
+    seats: [{ role: 'driver', pos: [0, 2.45, 5.5] }],
+    mounts: [
+      { seat: 0, weapon: 'm61', pos: [-1.25, 2.75, 3.3], barrel: 0.5, turnRate: 0 },
+      { seat: 0, weapon: 'aim120', pos: [0, 1.55, 0], barrel: 1.0, turnRate: 0, muzzles: [[0.45, 0, 1.0], [-0.45, 0, 1.0], [0.8, 0, 0.2], [-0.8, 0, 0.2]] },
+      { seat: 0, weapon: 'aim9', pos: [0, 1.8, 0], barrel: 1.0, turnRate: 0, muzzles: [[1.45, 0, 2.4], [-1.45, 0, 2.4]] },
+    ],
+    camDist: 22, camHeight: 5, crashDamage: 30,
+  },
+  fp16: {
+    ...NO_DRIVE, type: 'fighter3', faction: 'pampalona', kind: 'jet', label: 'FP-16 COMBAT HAWK', armor: 'jet', role: 'jet',
+    mass: 9500, health: 600, half: [1.5, 0.62, 6.3], ride: 1.88, maxSpeed: 125, turnRate: 0.55, padRadius: 8,
+    wheels: [{ x: 0, z: 3.5, steer: true }, { x: 1.1, z: -0.9 }, { x: -1.1, z: -0.9 }],
+    wheelRadius: 0.36, suspRest: 0.4, suspSag: 0.1, suspDamp: 0.6, brakeForce: 34000, grip: 1.2, lateralGrip: 0.6, maxSteer: 0.3, rolling: 0.03,
+    flight: { stall: 38, thrust: 10.0, pitchRate: 2.0, rollRate: 4.0, yawRate: 0.5 },
+    seats: [{ role: 'driver', pos: [0, 2.1, 3.4] }],
+    mounts: [
+      { seat: 0, weapon: 'm61', pos: [0.72, 2.2, 2.6], barrel: 0.5, turnRate: 0 },
+      { seat: 0, weapon: 'aim9', pos: [0, 1.85, 0], barrel: 1.2, turnRate: 0, muzzles: [[4.3, 0, -1.4], [-4.3, 0, -1.4]] },
+      { seat: 0, weapon: 'aim120', pos: [0, 1.85, 0], barrel: 1.1, turnRate: 0, muzzles: [[3.25, -0.42, -1.1], [-3.25, -0.42, -1.1]] },
+    ],
+    camDist: 19, camHeight: 4.8, crashDamage: 30,
+  },
+  pan1k: {
+    ...NO_DRIVE, type: 'lightattack', faction: 'pampalona', kind: 'jet', label: 'PAN-1K SKY INCURSOR II', armor: 'jet', role: 'jet',
+    mass: 5500, health: 520, half: [1.0, 0.75, 4.7], ride: 1.95, maxSpeed: 72, turnRate: 0.45, padRadius: 8,
+    // Taildragger: the mains ahead of the centre of mass, a steerable tail wheel.
+    wheels: [{ x: 0, z: -4.3, steer: true }, { x: 1.45, z: 1.55 }, { x: -1.45, z: 1.55 }],
+    wheelRadius: 0.4, suspRest: 0.35, suspSag: 0.1, suspDamp: 0.6, brakeForce: 22000, grip: 1.2, lateralGrip: 0.6, maxSteer: 0.35, rolling: 0.03,
+    flight: { stall: 24, thrust: 6.2, pitchRate: 1.4, rollRate: 2.2, yawRate: 0.45 },
+    seats: [{ role: 'driver', pos: [0, 2.15, 0.95] }],
+    mounts: [
+      { seat: 0, weapon: 'gau19', pos: [0, 1.45, 0.6], barrel: 1.1, turnRate: 0, muzzles: [[2.2, -0.15, 0], [-2.2, -0.15, 0]] },
+      { seat: 0, weapon: 'apkws', pos: [0, 1.45, 0.3], barrel: 0.9, turnRate: 0, muzzles: [[3.1, -0.12, 0], [-3.1, -0.12, 0], [3.9, -0.1, 0], [-3.9, -0.1, 0]] },
+      { seat: 0, weapon: 'mk82', pos: [0, 1.45, 0.2], barrel: 0, turnRate: 0, muzzles: [[4.7, -0.15, 0], [-4.7, -0.15, 0]] },
+    ],
+    camDist: 16, camHeight: 4.2, crashDamage: 30,
+  },
+  pan27j: {
+    ...NO_DRIVE, type: 'transportplane', faction: 'pampalona', kind: 'jet', label: 'PAN-27J TRANSPORT', armor: 'jet', role: 'airlift', cargoVehicles: 1, accessZ: -7.4,
+    // Same hold as the Il-212 (floor, ramp hinge, colliders): troops and a light vehicle use the ramp the same way.
+    mass: 14500, health: 1050, half: [1.65, 1.5, 12.0], ride: 2.85, maxSpeed: 95, turnRate: 0.35, padRadius: 14, wingHalf: 12,
+    colliders: [[-1.75, 1.75, 0.95, 1.43, -3.6, 9.4], [-1.6, 1.6, 1.3, 4.45, 9.4, 12.5], [1.5, 1.8, 1.43, 4.5, -6.6, 9.4], [-1.8, -1.5, 1.43, 4.5, -6.6, 9.4],
+      [-1.8, 1.8, 4.15, 4.6, -7.4, 9.4], [-1.3, 1.3, 3.35, 4.6, -12.4, -7.4]],
+    rampDeck: { hinge: -3.6, floor: 1.45, length: 3.6, front: 8.6, hw: 1.35 },
+    wheels: [{ x: 0, z: 9.5, steer: true }, { x: 1.9, z: -0.7 }, { x: -1.9, z: -0.7 }],
+    wheelRadius: 0.45, suspRest: 0.4, suspSag: 0.1, suspDamp: 0.6, brakeForce: 90000, grip: 1.2, lateralGrip: 0.6, maxSteer: 0.3, rolling: 0.03,
+    flight: { stall: 28, thrust: 9.6, pitchRate: 1.0, rollRate: 1.5, yawRate: 0.35, assisted: true, maxBank: 0.75 },
+    seats: [
+      { role: 'driver', pos: [0.55, 2.92, 10.2] }, { role: 'passenger', pos: [-0.55, 2.92, 10.2] },
+      ...pax([7.6, 6.5, 5.4, 4.3, 3.2, 2.1, 1.0, -0.1].flatMap((z) => [[1.12, 1.9, z], [-1.12, 1.9, z]])),
+    ],
+    mounts: [], camDist: 32, camHeight: 9, crashDamage: 30,
+  },
 };
 Object.assign(VEHICLE_DEFS, PAMPALONA_DEFS);
 
