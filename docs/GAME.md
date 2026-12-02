@@ -260,14 +260,14 @@ roster is still the placeholder gunship.
 | **AICV-30 AMPH-IFV** | 2 | BMP-2 amphibious IFV | 30 mm Mk44, M240 | 8×8 boat hull, swims, 8 passengers |
 | **PiM1126 APC** | 3 | BTR-90 APC | Remote M2HB | 8×8, 8 passengers, bolted ceramic panels |
 | **PiM1127 Recon Car** | 1 | BRDM-2 recon | Remote M2HB, pintle M240 | Mast sensor: an artillery observer and laser designator |
-| **PiM1301 Jeep** | 2 | UAZ-469 | None | Open roll-cage light vehicle, 6 seats |
+| **PiM1301 Jeep** | 2 | UAZ-469 | None | Open roll-cage light vehicle: bucket seats in three rows, long-travel suspension, 6 seats |
 | **VAMP A4 Transport** | 3 | KamAZ transport | None | 8×8, 8 troops on the bed |
 | **AT-VAMP A4** | 1 | AT-CST (combat supply) | 4-tube TOW pod | Carries 20 crate loads |
 | **CST-VAMP A4** | 2 | CST (combat supply) | Armoured M2HB pod on the cab | Carries 20 crate loads |
 | **PiM1087 Operations Supply** | 1 | OST armoured supply | None | 6×6 expansible van, 40 crate loads, protected cargo |
 | **PiM202 LTQRFV** | 2 | Tigr-M QRF | 25 mm M242 turret | Armoured four-door 4×4 |
-| **MRT-53 Mobile Radar** | 1 | 96L6E radar | None | Rotating phased array, 2.4 km, counter-battery |
-| **Hurricane Missile System** | 1 | Iskander-M TEL | 2 Hurricane missiles | Tractor and launcher trailer; erects to vertical |
+| **MRT-53 Mobile Radar** | 1 | 96L6E radar | None | 6×6 with a 2.9 × 3.7 m rotating phased array (2.4 km, counter-battery), tows its generator trailer |
+| **Hurricane Missile System** | 1 | Iskander-M TEL | 2 Hurricane missiles | 8×8 tractor and an articulated launcher semi-trailer; the erector stands the canisters vertical at the trailer's rear |
 | **PiM-SHORAA SPAAG** | 1 | Shilka SPAAG | 30 mm XM914, 4 Stingers, 2 Hellfires, M240 | 8×8, radar faces on the corners |
 | **PAN/PA-1 Vengeance SAM** | 1 | Pantsir-S1 SAM | 8 Stingers, M2HB | Turret with two pods on a 4×4 |
 | **PiM270 MLRS** | 1 | Uragan-1M MLRS | 12 × 227 mm M26 rockets | Tracked, louvred armoured cab |
@@ -325,6 +325,10 @@ and theatre missiles (Iskander, Hurricane).
 - **Helicopters** use an attitude-servo model: the sticks command tilt and rates.
 - **Jets** use an arcade fixed-wing model: thrust, drag sized to top speed, lift growing with airspeed, the flight
   path pulled toward the nose, stalls, and real landing gear for take-off and landing on the runways.
+- **Trailers**: tractor-trailer rigs (the Hurricane) and towed trailers (the MRT-53's generator) articulate at the
+  hitch. The trailer's axle follows the hitch along a tractrix, so it swings out and tracks inside the tractor in a
+  turn and straightens behind it; its pitch follows the ground; it has its own collider for hits, and equipment on it
+  (the Hurricane's erector) moves and fires with it.
 - **Water**: non-amphibious engines flood past their fording depth (trucks 1.2 m, tanks with snorkels 2.5 m) and the
   crew gets out. The BMP-2, BTR-90, BRDM-2 and AICV-30 swim.
 - **Fuel**: every mobile vehicle carries finite fuel; empty, the engine stalls.
@@ -374,7 +378,9 @@ supply truck or service station on their own.
 - **Seats**: driver, gunner, commander, passengers, a rear supplier on supply trucks, and **exterior riders** on the
   decks of tanks and carriers (visible and exposed to fire; a destroyed vehicle throws them clear). The player can
   ride on a deck and fire from it.
-- **Interiors**: cabs, cockpits and troop compartments are built from each seat layout (seats, dashboards, sights,
+- **Interiors**: glazed cabs are see-through, with seats, dashboard, steering wheel and door cards behind the glass;
+  open vehicles (the PiM1301) carry their seats and dashboard in the open. Cabs, cockpits and troop compartments are
+  built from each seat layout (seats, dashboards, sights,
   periscopes, benches, glazing) and seen from the seat view or through the windows.
 - **Hatches**: crews turn out of their hatches when there is no fight and button up for 20 seconds after a hit or a
   sighting.

@@ -28,6 +28,7 @@ node tools/m5-tests.mjs                      # Milestone 5 unit tests (also part
 node tools/vehicle-idle-report.mjs [secs] [simseed] [team]  # (after build) where crewed vehicles sit still, and why
 node tools/fx-shots.mjs [outDir] [q] [time] [dist]           # (after build) screenshots of airbursts, plumes, fire glow, embers
 node tools/gallery-shot.mjs <keys> <out.png> [yaw] [zoom]     # model sheet of the given vehicle def keys (dev server)
+node tools/trailer-shot.mjs [outDir] [defKey]                # (after build) drive a trailer rig through a turn, log the articulation
 ```
 
 URL options: `?debug` (FPS / draw calls / chunks overlay), `?q=low|medium|high` (quality tier),
@@ -46,7 +47,7 @@ both factions' soldiers in a set of poses and reload frames.
 | Tanks | PiM1A2 MBT ×3, PiM1A2 SEPv3 heavy tank ×2 | T-90 MBT ×3, T-80U heavy tank ×2, Sprut-SD light tank ×2 |
 | Carriers | PiM2A4E1 Stanley IFV ×3, AICV-30 amphibious IFV ×2, PiM1126 APC ×3, PiM1127 recon car, PiM202 LTQRFV ×2, PiM1301 jeep ×2 | BTR-90 APC ×3, BMP-2 IFV ×3, Kurganets-25 IFV, Tigr-M ×2, BRDM-2, UAZ-469 ×2 |
 | Logistics | VAMP A4 transport ×3, AT-VAMP A4, CST-VAMP A4 ×2, PiM1087 operations supply, PiM997A3 ambulance ×2, PiM1150 engineer | KamAZ transport ×3, CST ×2, AT-CST, OST, Linza ambulance ×2, IMR-2 engineer |
-| Fire support | PiM270 MLRS, PiM270A2 MLRS, Hurricane missile system | Msta-S ×2, Uragan-1M, Grad, Smerch, Iskander-M |
+| Fire support | PiM270 MLRS, PiM270A2 MLRS, Hurricane missile system (tractor + articulated launcher trailer) | Msta-S ×2, Uragan-1M, Grad, Smerch, Iskander-M |
 | Air defence | PiM-SHORAA SPAAG, PAN/PA-1 Vengeance SAM, MRT-53 radar | Pantsir-S1, Shilka, 96L6E radar |
 | Air | gunships ×2 (placeholder until the air roster) | Ka-52 ×2, Mi-8 ×2, Mi-17, Mi-2, Mi-26, Su-25, Yak-130, Su-30, Su-27, MiG-31, Il-212 |
 

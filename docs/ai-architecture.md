@@ -2268,3 +2268,25 @@ ammunition profile and stowage entry (`ballistics.ts`, `logistics.ts`).
 - Torsa's special operations now target Pampalona's high-value vehicles (PiM270A2, Hurricane).
 - For comparison, the balance review (20 minutes, placeholder roster) had Torsa ahead on kills in every seed (194 to
   133 on seed 1). This 15-minute run is close; one seed is not enough to call the sides balanced.
+
+### Models rebuilt, articulated trailers
+
+- **Articulated trailers** (`Vehicle._trailerStep`, `def.trailer`). The tractor is the physics body; the trailer is
+  a kinematic body that follows the hitch. Each step its axle stays on the line to the hitch at the trailer's
+  wheelbase (a tractrix), the articulation is limited (`maxAngle`), and its pitch follows the ground under the axle.
+  Its collider reports hits as the vehicle's but does not collide with vehicles (it would shove its own tractor).
+  Mounts flagged `trailer` (the Hurricane's erector) are parented to the trailer node and fire through the trailer's
+  frame. Hits on the trailer are mapped into an unfolded rig frame (`rigLocal`), where `def.moduleBox` lays the
+  module table out over the whole rig (the Hurricane's missiles are on the trailer). Parking counts the overhang.
+  Driving test (`tools/trailer-shot.mjs`): the Hurricane's trailer settles at −0.28 rad in a steady turn and
+  straightens behind the tractor; the MRT-53's generator trailer at −0.21 rad.
+- **Hurricane**: an 8×8 tractor with a fifth wheel towing the launcher semi-trailer (gooseneck, low deck, launcher
+  housing, tandem axles, jacks); the rig is 15.75 m and parks in the 16.5 m missile garage.
+- **MRT-53**: 8.6 m 6×6 with a 2.9 × 3.7 m array on a slewing turntable (top about 5.8 m), an equipment shelter and
+  levelling jacks, towing its generator trailer.
+- **PiM1301**: tubular roll cage with gusset plates, bucket seats with harnesses in three rows, dashboard and steering
+  wheel (the cabin record keeps the generator from adding its own), long-travel suspension, six-spoke wheels.
+- **Glazing**: the PiM270 cabs are now fitted glazed cabs with seats; the crew-cab 4×4s have glazed rear windows.
+- **Headlights at the model's lamps** (`def.lamps`): the lens and beam go where the model's own lamps are, and no
+  automatic housing is bolted onto the front corners.
+
