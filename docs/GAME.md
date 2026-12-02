@@ -12,14 +12,14 @@ engineering history (measurements, root-cause investigations, before-and-after t
 | | |
 |---|---|
 | Genre | Combined-arms sandbox shooter, mobile-first, landscape, in the browser |
-| Scale | 100 vs 100 soldiers, plus 20 strategic reservists per side |
+| Scale | 250 vs 250 soldiers (Major Milestone 1), plus 50 permadeath strategic reservists per side |
 | Sides | **Pampalona** (teal) and **Torsa** (orange) |
 | Map | 2,280 m square island map (5.2 km²): a mainland and the offshore island NOVEMBER |
 | Objectives | 15 capturable flags between two coastal military bases |
-| Vehicles | 50 Pampalona and 52 Torsa vehicles at the start, plus fixed emplacements at both bases |
+| Vehicles | 34 vehicle types per side in 1-to-1 parity; 50 Pampalona and 52 Torsa vehicles at the start, plus fixed emplacements at both bases |
 | Engine | Three.js (WebGL 2) rendering, Rapier (WASM) rigid-body physics |
 | Assets | None to download: terrain, buildings, models, animation, audio and AI are all procedural |
-| Player | One soldier among the 200; everyone else is an AI bot |
+| Player | One soldier among the 500; everyone else is an AI bot |
 
 Every soldier on the field, on both sides, is driven by the same AI. The player is just one more soldier in a squad,
 who can take any free seat in any vehicle, of either side.
@@ -811,6 +811,109 @@ re-weighs his action utilities by 0.5–1.5 × inside the decision gate.
   commander network that scales operation categories by 0.75–1.25 × and learns from how operations end.
 - Everything resets at the start of each match; `?nolearn` turns it off.
 
+
+### 8.10 What a weapon can do: destructive capability
+
+Before anyone spends ammunition, leaves cover or calls for ordnance, they ask what their weapons can do to the target
+from where they stand (`src/ai/capability.ts`, inside the Q1 / Q5 gate):
+
+- **Penetration against armour**: ρ = the weapon's penetration at that range ÷ the armour of the face it sees
+  (front, side or rear; composite, ERA and materials counted).
+  - **Below 0.65**: ineffective. A rifleman facing a PiM1A2 or T-90 does not fire. He designates it instead (an
+    intel report and a close-air-support call), throws white smoke if it is coming at him, breaks contact if it is
+    within 90 m, or otherwise lies low as an ambush. Vehicle gunners whose guns cannot hurt a hull pick another
+    target.
+  - **0.65 to 1.05**: module hunting. The shooter aims at running gear from the side, the engine deck from behind, or
+    the optics from the front, and AT gunners wait for a flank shot.
+  - **1.05 or more**: decisive. The shot is taken.
+- **Walls**: a round that beats a wall goes through it, so soldiers suppress through fences, tents and thin sheds.
+  A defended brick or concrete building is entered through a hole of the squad's own making. A supporting IFV or
+  tank cannon fires on the wall facing the squad if one is in range with a line to it; otherwise the breacher,
+  sapper or engineer plants a charge, steps back and fires it. Either way the hole becomes a doorway in navigation.
+- **Ordnance in proportion**: a battery weighs its warhead and how rare it is against what is known to be at the
+  target. A howitzer round is worth a lone scout; a heavy MLRS needs a group; a TBM or Hurricane missile needs massed
+  armour, a battery, a radar or a fortified checkpoint. Disproportionate missions are declined and left to lighter
+  assets.
+
+### 8.11 Scale: 250 vs 250
+
+- Each side has up to 8 active battalions (16 in all) of 20–35 troops, and 50 permadeath reservists committed when
+  an operation's importance is 80 % or more.
+- The ObservationBoard holds 256 records per side, and the stimulus ring holds 512 events per side.
+- Every soldier runs the same decision gate and Micro-MLP, wherever the camera is. Perception runs at 5 Hz and
+  tactics at 6 Hz (10 buckets of 50 soldiers per frame).
+- The motor layer runs on a cadence set by what each soldier is doing:
+
+  | Rate | Who |
+  |---|---|
+  | Every frame | Pilots below 25 m |
+  | 30 Hz | Soldiers firing; engaged gunners; drivers manoeuvring |
+  | 20 Hz | Soldiers aiming or moving; idle gunners; drivers on open road |
+  | 15 Hz | Idle soldiers; parked drivers |
+
+- Passengers sealed inside a hull do not look out.
+- Line-of-sight rays have a per-frame budget, which halves while the AI step is over 1.75 ms.
+- Terrain occlusion is checked by sampling the heightmap, so the physics ray only tests props and buildings.
+- Paths are cached for 4 s.
+- Traffic, collision and avoidance checks use per-side spatial grids.
+
+### 8.12 Radio screen
+
+The radio is a two-line ticker at the top left.
+
+**The expanded log.** Tap the ticker to open the full log.
+- Filters: ALL, COMMAND / OPS, AIR NET, GROUND NET, LOGISTICS / ENG and SQUAD.
+- Each call is a card showing the callsign, net, grid, age and outcome. The outcome is ACCEPTED, ENROUTE, DENIED,
+  COMPLETED, ABORTED or MAYDAY.
+- Tap a card to ping its position on the minimap.
+
+**The ORDERS wheel.** The wheel sends requests into the same radio bus the bots use, at the point the crosshair is
+on. The providers' own decision gates still decide whether to take a request.
+
+| Order | What it sends |
+|---|---|
+| CAS | A close air support request |
+| Artillery | A creeping barrage: the first mission, then two more lifted 60 m further each, 10 s apart |
+| MEDEVAC | Ambulances give the marked casualties priority |
+| Extraction | A pickup request |
+| Resupply | A resupply request |
+| Engineers | The nearest engineer squad digs in |
+
+Each order needs a crewed provider on your side and has a cooldown.
+
+**Comm nodes.** A side's comm nodes are its radar trucks and its COMMUNICATION checkpoints. As they are destroyed:
+- grids coarsen from 100 m to 300 m, then to 1 km;
+- calls arrive up to 8 s late.
+
+**Clean Feed.** The ◐ button (or U) hides the whole HUD, the radio and the on-screen buttons; the controls still work.
+
+**Entitlements.** `src/core/entitlements.ts` holds stubs only: Special Nameframe, the "Sparks of the Cave" emblem,
+Special Badge, expansion factions and maps. Nothing is checked or sold yet. `?ent=nameframe` previews the nameframe
+on your radio cards.
+
+### 8.13 Names and the 34 ↔ 34 roster
+
+`src/data/naming-registry.ts` holds every vehicle's display name, HUD label and radio callsign, and every weapon's
+name, separately from the simulation ids, armour and ballistics.
+
+- **Editing names.** Edit the registry to rename anything. Nothing else needs to change.
+- **The parity table.** It pairs the 34 Pampalona vehicles with their 34 Torsa counterparts. Rows pair by role, not
+  by internal class. Name changes it introduced:
+
+  | Registry name | Was |
+  |---|---|
+  | PiM728 | PiM1150 |
+  | KA-50 | KA-52 |
+  | Mi-17 transport | Mi-8 transport |
+  | Mi-24 gunship | Mi-17 gunship |
+  | Mi-2 utility | Mi-2 recon |
+  | ZSU-23-4 Shilka | Shilka (retained) |
+- **Roster changes.**
+  - Torsa gained an **Mi-8 recon / SOF** helicopter (the Mi-8 airframe on the recon class), the counterpart of
+    the PHAREC-6.
+  - The Sprut-SD light tank has no row, so it left the Torsa roster. Its two slots went to a T-80U and a
+    Kurganets-25.
+
 ---
 
 ## 9. Environment and atmosphere
@@ -839,8 +942,21 @@ re-weighs his action utilities by 0.5–1.5 × inside the decision gate.
 - All soldiers of a side are drawn in a few GPU-skinned draws; only those in view are drawn.
 - A frame-time governor scales render resolution to hold about 60 FPS; frames are capped near 60 FPS (menus 32).
 - Only visuals change with the tier: ballistics, cover, navigation and every AI decision are identical on all tiers.
-- Measured headless: AI step about 1.5–1.7 ms per frame; the MEDIUM tier stays well within its 1,200 draw-call
-  budget.
+- Measured headless at 250 vs 250 (60 Hz frames, after the first 30 s): AI step median 1.7–1.8 ms; see
+  `ai-architecture.md` for the per-system table. The MEDIUM tier stays well within its 1,200 draw-call budget.
+- Stylised look: hemisphere sky / ground bounce plus a soft sky-tinted rim on soldiers (strongest), vehicles and
+  props (not terrain), so figures read against the ground at range; its strength follows the time of day.
+- No floating parts: an automatic pass adds a small steel bracket wherever a model piece would hang free (helicopter
+  tail wheels, side tanks, smoke dischargers, missile pods, door-gun posts). `tools/floating-parts.mjs` checks all
+  75 models and is part of `npm test`.
+- Caps: at most 6 dynamic lights (3 lamps, 2 headlight spots, 1 shared blast / rocket flash on HIGH), 32 burning
+  sites, 3,000 settled debris pieces, 0.35 ms per frame of voxel rebakes, pixel ratio 2×.
+- Losing the graphics context (an Android app switch, a GPU reset) no longer reloads the page: the match pauses,
+  the GPU state is rebuilt on restore, and play resumes where it was.
+- At start-up every building is checked against its parts (colliders, navigation doorways, floor grids) and
+  repaired if needed (`game.syncReport`).
+- Flow: ground respawns go out one per depot lane every 2.5 s, a hull waits at the bridge end while oncoming traffic
+  too wide to pass is on the deck (10 s at most), and aircraft depart in 4–6 s batches.
 
 ---
 
@@ -850,12 +966,14 @@ re-weighs his action utilities by 0.5–1.5 × inside the decision gate.
 npm install
 npm run dev        # dev server (open on a phone via the printed network URL)
 npm run build      # production bundle in dist/
-npm test           # map / navigation / every-vehicle physics checks + AI and Milestone 5 unit tests
+npm test           # map / navigation / physics checks + AI, M5 and MM1 unit tests + the floating-parts audit
 npm run typecheck  # strict TypeScript check of the AI core (src/ai/*.ts)
 npm run e2e        # build + headless-browser gameplay run
 ```
 
-Probes (after a build): `tools/balance-report.mjs` (kills, deaths, tickets, flags per side),
+Probes (after a build): `tools/mm1-report.mjs` (250 v 250: AI step median / p95 per 60 Hz frame and per system,
+scheduler, battalions, ObservationBoard, MLP, destructive capability, geometry sync; `MM1_SPLIT=1` splits the AI
+step), `tools/balance-report.mjs` (kills, deaths, tickets, flags per side),
 `tools/m5-report.mjs` (ballistics, module damage, voxels, tactics, AI step time), `tools/m4-report.mjs`,
 `tools/mlp-eval.mjs`, `tools/vehicle-idle-report.mjs` (where vehicles sit still, and why), `tools/fx-shots.mjs`
 (effect screenshots), `tools/gallery-shot.mjs` (vehicle model sheets). Dev previews: `/tools/gallery.html` renders
@@ -879,3 +997,6 @@ definitions carry their own key (model, interior, armour profile) and a class sh
 - Trenches render wider than their nominal width (they are cut into the 2 m terrain grid).
 - Window glass renders opaque, so a soldier at an intact upper window is hard to see from outside.
 - Single player only; there is no netcode. The radio is text, with no spoken voice lines.
+- The MM1 graphics pass is global (lighting, rim, brackets). The soldiers, vehicles, props and map landmarks have
+  not been individually re-modelled.
+- Steel sheds (warehouses, hangars) are not breached: their walls do not voxelise.

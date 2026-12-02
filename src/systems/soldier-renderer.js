@@ -117,7 +117,7 @@ export class SoldierRenderer {
       tex.minFilter = tex.magFilter = THREE.NearestFilter;
       tex.generateMipmaps = false;
       tex.needsUpdate = true;
-      const material = skin(render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), tex, `c${t}`);
+      const material = skin(render.stylize ? render.stylize(render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), 0.38) : render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), tex, `c${t}`);
       const depth = skin(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), tex, `d${t}`);
       const lods = [0, 1].map((lod) => {
         const base = mergeSkinned(buildSoldierParts(cfg.faction, t, /** @type {0|1} */ (lod)));

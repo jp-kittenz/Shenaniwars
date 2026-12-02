@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
-import { merge, finish, box, cyl, DARK, STEEL } from './models/kit.js';
+import { merge, finish, box, cyl, DARK, STEEL, weldFloaters, weldGeometry, boundsOf } from './models/kit.js';
 import { MODELS } from './models/vehicle-models.js';
 import { interiorSpec } from './models/vehicle-interiors.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -264,6 +264,10 @@ function addAirLights(v, def, hullGeo) {
  * @param {(m: THREE.Material) => THREE.Material} setupMaterial
  * @returns {VehicleVisual}
  */
+/** Per model key: weldFloaters bracket specs. */
+const WELDS = new Map();
+export function weldCount(key) { return WELDS.has(key) ? WELDS.get(key).length : -1; }
+
 export function buildVehicleVisual(def, team, setupMaterial) {
   const teamHex = team >= 0 ? CONFIG.teams[team].color : 0x8a8f86;
   const spec = (MODELS[def.key] || (def.model && MODELS[def.model]) || MODELS[def.type])(def, teamHex);
@@ -283,6 +287,11 @@ export function buildVehicleVisual(def, team, setupMaterial) {
   };
 
   /** @type {VehicleVisual} */
+  // MM1 zero floating parts: brackets tie any detached hull piece to the body (computed once per model).
+  let welds = WELDS.get(def.key);
+  if (!welds) { welds = weldFloaters(spec.hull, { ground: def.kind === 'ground' }); WELDS.set(def.key, welds); }
+  if (welds.length) spec.hull.push(...weldGeometry(welds));
+  const hullB = def.mounts.some((m) => m.parent === undefined && !m.trailer) ? boundsOf(spec.hull) : null;
   const v = {
     root, hull: mesh(spec.hull, root, true, dy), mounts: [], wheels: null, rotors: [], spinners: [], detail: [], casters: [], material,
   };
@@ -327,8 +336,28 @@ export function buildVehicleVisual(def, team, setupMaterial) {
       v.trailer.add(yaw);
     } else root.add(yaw);
     const main = i === 0;
-    if (parts && parts.yaw) { const y = mesh(parts.yaw, yaw, main); if (main) v.casters.push(y); else v.detail.push(y); }
-    if (parts && parts.pitch) { const p = mesh(parts.pitch, pitch, main); if (main) v.casters.push(p); else v.detail.push(p); }
+    // MM1: turret / gun pieces hanging free get brackets too — yaw pieces to the hull or the gun, gun pieces to the
+    // turret (frames: hull geometry stands on the ground, yaw sits at the mount, pitch at the trunnion).
+    let partsYaw = parts && parts.yaw, partsPitch = parts && parts.pitch;
+    if (parts && hullB && m.parent === undefined && !m.trailer) {
+      const wk = `${def.key}#${i}`;
+      let W = WELDS.get(wk);
+      if (!W) {
+        const r = def.ride, o = m.pos, t = m.trunnion || [0, 0, 0];
+        const hullY = hullB.map((b) => [b[0] - o[0], b[1] - r - o[1], b[2] - o[2], b[3] - o[0], b[4] - r - o[1], b[5] - o[2]]);
+        const yawW = parts.yaw ? weldFloaters(parts.yaw, { anchors: hullY }) : [];
+        const yawP = parts.yaw ? boundsOf(parts.yaw, -t[0], -t[1], -t[2]).concat(yawW.map((w) => [w[3] - w[0] / 2 - t[0], w[4] - w[1] / 2 - t[1], w[5] - w[2] / 2 - t[2], w[3] + w[0] / 2 - t[0], w[4] + w[1] / 2 - t[1], w[5] + w[2] / 2 - t[2]])) : [];
+        const hullP = hullY.map((b) => [b[0] - t[0], b[1] - t[1], b[2] - t[2], b[3] - t[0], b[4] - t[1], b[5] - t[2]]);
+        const pitchW = parts.pitch ? weldFloaters(parts.pitch, { anchors: yawP.concat(hullP) }) : [];
+        W = { yaw: yawW, pitch: pitchW };
+        WELDS.set(wk, W);
+      }
+      // (mounts can share one parts list — twin door guns — so the brackets go on copies, never into the list)
+      partsYaw = W.yaw.length ? parts.yaw.concat(weldGeometry(W.yaw)) : parts.yaw;
+      partsPitch = W.pitch.length ? parts.pitch.concat(weldGeometry(W.pitch)) : parts.pitch;
+    }
+    if (parts && partsYaw) { const y = mesh(partsYaw, yaw, main); if (main) v.casters.push(y); else v.detail.push(y); }
+    if (parts && partsPitch) { const p = mesh(partsPitch, pitch, main); if (main) v.casters.push(p); else v.detail.push(p); }
     // Rounds carried on the mount that leave one by one (missiles on an erector).
     const rounds = parts && parts.rounds ? parts.rounds.map((r) => { const rm = mesh(r, pitch, true); v.casters.push(rm); return rm; }) : null;
     v.mounts.push(rounds ? { yaw, pitch, rounds } : { yaw, pitch });

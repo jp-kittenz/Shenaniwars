@@ -42,6 +42,8 @@ export class RenderSystem {
     this.baseFov = 72;
 
     this.hemi = new THREE.HemisphereLight(0xcfe4ff, 0x6b6248, 1.15);
+    /** Rim colour shared by every stylised material (stylize); follows the sky in setLighting. */
+    this.rimColor = { value: new THREE.Color(0.75, 0.85, 1.0) };
     this.scene.add(this.hemi);
     /** @type {THREE.DirectionalLight|null} sun without cascaded shadows (low tier) */
     this.sun = null;
@@ -101,6 +103,30 @@ export class RenderSystem {
     return material;
   };
 
+  /**
+   * MM1 stylised look (TABS-inspired): a soft silhouette rim — a sky-tinted fresnel edge, strength k — on top of the
+   * hemisphere sky / ground bounce, so soldiers and vehicles read against terrain at range. Not for terrain. The rim
+   * colour follows the time of day (setLighting). `k` goes in as a define so materials with different strengths do
+   * not share a program.
+   */
+  stylize = (material, k = 0.3) => {
+    const prev = material.onBeforeCompile, rim = this.rimColor;
+    material.defines = { ...(material.defines || {}), RIM_K: k.toFixed(2) };
+    material.onBeforeCompile = (shader, renderer) => {
+      prev.call(material, shader, renderer);
+      shader.uniforms.uRim = rim;
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uRim;')
+        .replace('#include <opaque_fragment>', `{
+  vec3 rimN = normalize(normal), rimV = normalize(vViewPosition);
+  float rimF = pow(1.0 - clamp(dot(rimN, rimV), 0.0, 1.0), 3.0);
+  outgoingLight += uRim * rimF * RIM_K;
+}
+#include <opaque_fragment>`);
+    };
+    return material;
+  };
+
   _initPost() {
     const q = this.quality;
     this.post = null;
@@ -149,6 +175,8 @@ export class RenderSystem {
     const fog = /** @type {THREE.Fog} */ (this.scene.fog);
     fog.color.copy(L.fog); fog.near = L.fogNear; fog.far = L.fogFar;
     this.hemi.color.copy(L.hemiSky); this.hemi.groundColor.copy(L.hemiGround); this.hemi.intensity = L.hemiIntensity;
+    // (rim: the sky's colour at the hemisphere's strength — bright edges by day, faint by night)
+    this.rimColor.value.copy(L.hemiSky).multiplyScalar(Math.min(1, L.hemiIntensity / 1.15) * 0.9);
     if (this.csm) {
       this.csm.lightDirection.copy(L.sunDir).negate();
       for (const l of this.csm.lights) { l.color.copy(L.sunColor); l.intensity = L.sunIntensity; }

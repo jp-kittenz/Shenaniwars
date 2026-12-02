@@ -58,7 +58,7 @@ export class ChunkManager {
     render.scene.add(this.group);
 
     this.terrainMat = render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }));
-    this.propMat = render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+    this.propMat = render.stylize ? render.stylize(render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })), 0.14) : render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
     // Light fixtures (building LAMP parts) carry colour + 1: decode that into an emissive glow.
     {
       const m = this.propMat, base = m.onBeforeCompile, key = m.customProgramCacheKey;

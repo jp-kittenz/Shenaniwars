@@ -1,6 +1,6 @@
 # Shenaniwars
 
-A mobile-first, landscape, combined-arms sandbox shooter for the browser: **100 vs 100**
+A mobile-first, landscape, combined-arms sandbox shooter for the browser: **250 vs 250**
 soldiers of **Pampalona** and **Torsa** fight over fifteen objectives on a 2,280 m island map
 (towns, outposts, supply depots, harbours, a hilltop village, a rooftop town and an offshore island) between two
 coastal military bases, with armour, artillery, air defence, helicopters and jets. Three.js (WebGL 2) for rendering,
@@ -13,7 +13,7 @@ so there are no art or sound assets to download.
 npm install
 npm run dev        # dev server (open on a phone via the printed network URL)
 npm run build      # production bundle in dist/
-npm test           # headless map / navigation / every-vehicle physics checks + AI unit tests
+npm test           # headless map / navigation / physics checks + AI, M5, MM1 unit tests + the floating-parts audit
 npm run typecheck  # strict TypeScript check of the AI core (src/ai/*.ts)
 npm run battle     # build + accelerated bots-only battle with a strategy report (node tools/battle-report.mjs [secs] [step])
 npm run e2e        # build + headless-Chromium gameplay run (needs a global Playwright)
@@ -25,6 +25,9 @@ node tools/mlp-eval.mjs [secs] [seeds]       # (after build) Micro-MLP: learning
 node tools/m5-report.mjs [secs] [simseed]    # (after build) Milestone 5: ballistics, module damage, voxels, tactics, AI step time
 node tools/balance-report.mjs [secs] [simseed]  # (after build) kills / deaths / tickets / flag events per side
 node tools/m5-tests.mjs                      # Milestone 5 unit tests (also part of npm test)
+node tools/mm1-report.mjs [secs] [simseed] [extra]  # (after build) MM1 250 v 250: AI step per 60 Hz frame, per system, buffers, capability, sync
+node tools/mm1-tests.mjs                     # MM1 unit tests: rho_pen, wall-bang, breach, ordnance, naming registry, 34/34 parity
+node tools/floating-parts.mjs [keys]         # every vehicle model: no piece hangs free (with the automatic brackets)
 node tools/vehicle-idle-report.mjs [secs] [simseed] [team]  # (after build) where crewed vehicles sit still, and why
 node tools/fx-shots.mjs [outDir] [q] [time] [dist]           # (after build) screenshots of airbursts, plumes, fire glow, embers
 node tools/gallery-shot.mjs <keys> <out.png> [yaw] [zoom]     # model sheet of the given vehicle def keys (dev server)
@@ -34,9 +37,27 @@ node tools/trailer-shot.mjs [outDir] [defKey]                # (after build) dri
 URL options: `?debug` (FPS / draw calls / chunks overlay), `?q=low|medium|high` (quality tier),
 `?bots=N` (soldiers per side, for testing), `?time=morning|midday|evening|night` and
 `?weather=clear|overcast|rain|fog` (also selectable in the menu), `?nolearn` (Micro-MLP off: every multiplier 1×;
-`?simseed=N` also turns it off unless `&learn=1` is added). Dev previews (serve the repo root, e.g. with
+`?simseed=N` also turns it off unless `&learn=1` is added), `?ent=nameframe,emblem` (preview entitlement cosmetics; stubs). Dev previews (serve the repo root, e.g. with
 `npx vite`): `/tools/gallery.html` renders every vehicle model, `/tools/soldiers.html` renders
 both factions' soldiers in a set of poses and reload frames.
+
+## Major Milestone 1
+
+- **250 vs 250** with 16 battalion slots, 100 permadeath reservists, and a 1.75 ms AI-step budget per 60 Hz frame.
+- **Destructive capability** (`src/ai/capability.ts`): penetration ÷ armour (ρ) decides whether a weapon is futile
+  (designate, smoke, break contact, ambush), module hunting, or decisive. The same module handles wall-bang fire,
+  deliberate wall breaches by charge or cannon, and ordnance in proportion to the target.
+- **Naming registry** (`src/data/naming-registry.ts`): display names, labels and callsigns separate from the
+  simulation ids, with the 34 ↔ 34 vehicle parity table.
+- **Radio UI** (`src/ui/radio-ui.ts`): a 2-line ticker, net filters, outcome cards that ping the minimap, and an
+  orders wheel gated by readiness. Comm nodes degrade grid accuracy and delay calls.
+- **Clean Feed** (◐ / U): hides the whole HUD. **Entitlement** stubs live in `src/core/entitlements.ts`.
+- **Look**: rim-lit stylised materials, and automatic brackets so no model piece floats.
+- **Optimisation**:
+  - Context-loss recovery without a reload.
+  - Light and fire caps.
+  - Depot spawn lanes and bridge yielding.
+  - Startup geometry sync.
 
 ## Factions
 

@@ -2410,3 +2410,153 @@ Measured (bots only, 20 minutes, seeds 1 / 2): squads took a flag in passing 3�
 garrisoned within about six minutes, so there are few undefended flags left to take in passing. The front then moves
 through the stalemate main effort, at the pace the thin infantry allows (see the deadlock section).
 
+
+## Major Milestone 1: 250 v 250
+
+Blueprint: 250 v 250 with every soldier on the same Q1–Q6 gate and Micro-MLP (no camera-distance cognitive LOD), a
+1.75 ms AI-step median, destructive capability assessment, a naming registry with 34 ↔ 34 parity, the radio UI,
+Clean Feed and entitlement stubs, a stylised graphics pass with no floating parts, and two optimisation stages.
+Quarantined (not implemented): 500 v 500, the respawn overhaul, AnatomyModule / active ragdoll / 70-30 recoil, naval
+vessels and conversational dialogue, the 2K22 Tunguska.
+
+### Scale and capacities
+
+| | MM1 |
+|---|---|
+| Active soldiers | 500 (`MAX_SOLDIERS`, = Micro-MLP `MAX_SLOTS`; its 326,280-byte buffer is now fully used, no layout change) |
+| Permadeath reserves | 50 per side (`STRATEGIC_RESERVE_PER_SIDE`), ids 500–599 (`SOLDIER_CAPACITY` 600), outside the MLP (neutral 1×) |
+| Battalions | 16 slots, 8 active per side (`ACTIVE_BATTALIONS_PER_SIDE`) |
+| ObservationBoard / StimulusEvent ring | 256 records / 512 events per side |
+| Per-soldier typed arrays | sized to `SOLDIER_CAPACITY` once (perception memory, investigation, medical, social, field ops, ballistics) |
+
+### The 1.75 ms AI step
+
+Measured with `tools/mm1-report.mjs`: 250 v 250, bots only, rendering off, `_simulate(1/60)` (the budget is per
+60 Hz frame; `MM1_HZ=30` reproduces the M5 method), the median and p95 of every frame's AI step after the first 30 s.
+`performance.now()` is coarsened to 0.1 ms in the browser, so medians read 1.7 / 1.8.
+
+| Change | Where | Effect |
+|---|---|---|
+| Per-side spatial grids (soldiers + crewed vehicles of one side); perception queries the enemy grid only | `director.ts`, `perception-utility.ts` | no friendly candidates to reject one by one |
+| Vehicle avoidance, roadkill and traffic checks on the grids instead of the whole vehicle / soldier lists | `vehicle-pilot.js`, `game.js`, `ai-agent.js` | `_roadkill` 1.16 → 0.07 ms |
+| Path cache (4 m start, 2 m goal, flags; 512 slots, 4 s) and a smaller corridor-free retry budget | `navigation.js` | navigation 3.1 → 0.8–1.1 ms (outside the AI step) |
+| Actuator cadence by activity (pilots below 25 m every frame; firing / engaged / manoeuvring 30 Hz; aiming, moving, open road 20 Hz; idle, parked 15 Hz), each update given its elapsed time | `director.ts` | actuators 1.3 → ~0.8 ms |
+| Cheap rejects before concealment (range, field of view) | `perception-utility.ts` | perception −15 % |
+| Passengers sealed in a hull skip the perception sweep | `director.ts` | |
+| Terrain occlusion by heightmap march (2 m samples) before a props-only Rapier ray; the heightfield moved to its own collision group | `physics.js` | rays ~20 µs → ~6 µs; 99.8 % agreement with the old ray on 4,000 real pairs |
+| Grids rebuilt every other frame (16 m cells; every query has ≥ 2 m margin) | `director.ts` | |
+| Vehicle controller ticks by a fractional accumulator (exactly 4 Hz per vehicle) | `vehicle-orchestrator.ts` | |
+| LoS ray budget 20–48 per frame by headcount, halved while the step is over 1.75 ms | `director.ts` | |
+
+Results are in the verification table below.
+
+### Destructive capability assessment (`src/ai/capability.ts`)
+
+- **ρ_pen = P(d) / T_eff.**
+  - P(d) is `penetrationAt` from `ballistics.ts`.
+  - T_eff is the armour of the face the shooter sees: front, side or rear, from the hull heading (±40° / ±140°). It
+    is the weaker of the hull and turret figures, times the material multiplier (composite: CE 1.3×), plus ERA
+    (110 mm against kinetic rounds, 380 mm against HEAT).
+  - The armour profiles live outside the AI's type-checked tree, so the game hands the lookup over at start-up
+    (`setArmourSource`).
+- **Infantry** (tactical layer):
+  - ρ < 0.65 over everything the soldier carries:
+    - ENGAGE and SUPPRESS are zeroed, and the rifle is held: `FUTILE_UNTIL` forces fire mode 0 unless the launcher
+      is the chosen weapon.
+    - He designates the vehicle (a recon report, an ARMOUR observation and a CAS request, once per 20 s).
+    - If it is closing (its front toward him, within 160 m), he pops smoke within 110 m and breaks contact within
+      90 m (RETREAT 0.72).
+    - Otherwise he holds the ambush (TAKE_COVER 0.58).
+  - 0.65 ≤ ρ < 1.05: module hunting. `MODULE_AIM` moves the aim point to the drive sprocket or idler from the
+    side, the engine deck from behind, or the optics from the front. AT gunners facing the front ambush for a
+    flank shot.
+  - ρ ≥ 1.05 with the launcher: ENGAGE is lifted to 0.62.
+- **Vehicle gunners**:
+  - `canHurt` drops ground hulls the gun cannot perforate from its position, so the crew picks another target.
+  - `pickMount` weights each mount by the ρ utility (0 / 0.55 / 1.15).
+  - `operateMount` keeps the gun laid but does not fire futile rounds.
+- **Wall-bang**: when the first obstacle on a blocked line of fire is a prop or building whose packed armour the
+  round beats (`wallResidual`), the line counts as open.
+- **Deliberate breach** (`field-ops.js _breachWall`):
+  - A hot brick or concrete building being cleared gets a hole in the face toward the squad, 2.5 m clear of corners
+    and doors.
+  - A crewed friendly IFV or MBT within 350 m with a breaching gun and a line to the wall fires on it, through the
+    siege mechanism; `pickSiegeMount` now accepts autocannon HE-I with splash. Otherwise the breacher (or a sapper
+    or engineer) takes a `BREACH_WALL` duty: plant for 3 s, a 5 s fuze, then 420 points of voxel damage at r 2.4.
+  - Once the building's `voxRev` moves, the hole is added to `b.breaches`; `buildingPortals` returns breaches as
+    doors, and navigation re-stamps the building.
+  - Steel sheds are excluded: they do not voxelise.
+- **Ordnance proportionality** (`vehicle-orchestrator.ts take`, FIRE_MISSION):
+  - A battery's largest filler sets its class: tube or light rocket (< 18 kg), MLRS (< 80 kg), or heavy.
+  - Each class needs a minimum target value: 1, 4 or 9.
+  - Target value is what the side's ObservationBoard holds within 70 m (infantry 1, AT 1.5, light vehicle 2.5,
+    armour 5, aircraft 3, × estimated count), plus 6 for each radar, SAM, SPAAG or battery seen there, plus 5 for an
+    enemy checkpoint, plus 3 for priority-3 missions.
+  - A disproportionate mission fails Q3 and is handed back for lighter assets.
+- Tests: `tools/mm1-tests.mjs`. Probe (breach end to end, charge and cannon): `tools/_breachprobe.mjs`, which is
+  local only.
+
+### Naming registry and parity (`src/data/naming-registry.ts`)
+
+- `VehicleRegistry` maps each key to a name, label and callsign; `WeaponRegistry` maps each id to a name.
+- `applyNamingRegistry` runs once at start-up, onto `def.label` / `weapon.name`, which every HUD, radio and log line
+  already reads. Simulation ids, classes, armour and ballistics are untouched.
+- `PARITY` lists the 34 rows.
+- Torsa gained `mi8r`: the Mi-8 airframe (`model: 'transportheli'`) on the recon class, with its own armour profile.
+  The Sprut-SD (`lt`) left the roster: its slots went to a T-80U and a Kurganets-25.
+- Tests:
+  - every def and weapon is named;
+  - 34 distinct keys per side;
+  - every key is a def of its faction with its own armour profile;
+  - both rosters field exactly their 34.
+
+### Radio UI, Clean Feed, entitlements
+
+- **Radio cards**: `radio-log.js push` now records:
+  - where the call is about (the message's x / z, else the speaker's position);
+  - its net (command / ops, air, ground, logistics / engineers, squad, from the channel and intent);
+  - its outcome: ACCEPTED, ENROUTE, DENIED, COMPLETED, ABORTED or MAYDAY.
+- **`src/ui/radio-ui.ts`** replaces the old panel.
+  - Taps are routed through `elementsFromPoint` on `[data-act]`, because the touch layer sits above the HUD.
+  - Orders publish into `radio-bus.ts` as the player. Their cards track the message state (OPEN → CLAIMED →
+    DONE / FREE, or 60 s with no taker).
+  - The duplicate bus-wrapper line is muted for the player's own orders.
+- **Comm nodes**: `commFactor` = the side's radar trucks plus COMMUNICATION checkpoints standing ÷ the most it has
+  had. Below 0.67, grids coarsen to 300 m and below 0.34 to 1 km; latency is (1 − f) × 8 s.
+- **Clean Feed**: `body.clean-feed` hides `#hud`, `#ops` and the touch buttons.
+- **Entitlements**: `src/core/entitlements.ts` holds stubs only (URL flag `?ent=`).
+
+### Graphics, models, rebake sync
+
+- **`render.stylize(material, k)`**: a sky-tinted fresnel rim (strength `RIM_K` as a define, so programs do not
+  collide). Strengths: soldiers 0.38, vehicles 0.26, props 0.14; terrain none. Its colour follows the hemisphere
+  light in `setLighting`.
+- **`weldFloaters`** (`models/kit.js`): boxes each piece, joins pieces that touch within 8 cm, and treats the ground
+  as a connector for ground vehicles. Each detached cluster gets one dark-steel bracket across the shortest gap
+  (up to 1.6 m).
+  - Turret and gun pieces are welded in their own frames, anchored to the hull and, for gun pieces, to the turret.
+  - Mounts can share one parts list (twin door guns), so brackets go on copies.
+  - Results are cached per model.
+  - `tools/floating-parts.mjs`: 75 / 75 models clean with 72 brackets. Before the brackets, 31 models had floating
+    pieces, e.g. helicopter tail wheels with no strut, truck side tanks, smoke dischargers and missile pods.
+- **`game.geometrySync()`** (end of loading): for every standing building it checks colliders (rebuilt if missing),
+  that every building with ground-floor doors has nav portals (re-stamped if not), floor grids for multi-storey
+  buildings, voxel destruction and the cover grid. The result is in `game.syncReport` and in the MM1 report.
+
+### Optimisation stages
+
+- **Stage 1**:
+  - The AI-step work above.
+  - Ground respawns: one per depot lane (4 lanes per side, by id) per 2.5 s; a deferred one re-queues in 1–2 s.
+  - Bridge yielding: a hull at a bridge end, heading on, waits while oncoming traffic too wide to pass is on the
+    deck. After 10 s it goes anyway, so neither end can hold forever.
+  - Runway departures already go in 4–6 s batches (air-traffic.js).
+- **Stage 2**:
+  - At most 6 dynamic lights: lamp pool 3, headlight spots 2, shared blast / rocket flash 1.
+  - At most 32 fire sites; debris 3,000; voxel rebakes 0.35 ms per frame; pixel ratio ≤ 2×; the existing
+    frame-time resolution governor.
+  - Context loss: the page no longer reloads. The loop stops and the match pauses. On restore, three.js rebuilds
+    its GL state, materials are flagged for recompilation, and the loop restarts.
+  - A latent M5 bug was fixed: the voxel restore handler queued chunk indices instead of chunk objects into the
+    streaming manager's dirty set, which threw on every frame after a restore.
+  - Checked with `WEBGL_lose_context`: the match resumes rendering with no errors.

@@ -225,6 +225,8 @@ export class Game {
     const centre = this._centreFlag();
     this.render.camera.position.set(centre.x, centre.y + 50, centre.z - 100);
     this.chunks.update(0, this.render.camera.position, true);
+    // MM1 startup geometry sync: every building's colliders, nav doorways and floor grids agree with its parts.
+    this.syncReport = this.geometrySync();
     // Compile shaders up-front so the first combat frames do not hitch.
     this.render.renderer.compile(this.render.scene, this.render.camera);
     onProgress(1, 'Ready');
@@ -389,6 +391,36 @@ export class Game {
     if (!this.player.alive) this.player.respawnTimer = 0;
     this.mode = 'playing';
     this.bus.emit('mode', this.mode);
+  }
+
+  /**
+   * MM1 startup rebake sync: checks every standing building against what was generated from its parts — Rapier
+   * colliders (re-created if missing), navigation doorways (re-stamped if a door has no portal), the floor / stair
+   * grids of multi-storey buildings, voxel destruction and the 4 m dynamic cover grid — and returns a report (debug
+   * overlay, tools/mm1-report.mjs).
+   */
+  geometrySync() {
+    const R = { buildings: 0, colliders: 0, collidersFixed: 0, doors: 0, navFixed: 0, multiStorey: 0, floorGrids: 0, voxelReady: 0, coverCells: 0 };
+    const nav = this.nav, fl = this.ai && this.ai.floors, B = this.map.buildings || [];
+    const portals = new Map();
+    if (nav && nav.portals) for (const p of nav.portals) portals.set(p.b, (portals.get(p.b) || 0) + 1);
+    B.forEach((b, bi) => {
+      if (!b || b.state >= 2 || b.nonav) return;
+      R.buildings++;
+      if (b.colliders) {
+        if (!b.colliders.length && this.structures && this.structures.rebuildColliders) { this.structures.rebuildColliders(b); if (b.colliders.length) R.collidersFixed++; }
+        R.colliders += b.colliders.length;
+      }
+      const doors = (b.openings || []).filter((o) => o.kind === 'door' && o.floor === 0).length;
+      if (doors && !b.deck) {
+        R.doors += doors;
+        if (nav && !portals.get(b.id)) { nav.stampBuilding(b, -1); nav.stampBuilding(b, 1); R.navFixed++; }
+      }
+      if ((b.floors || 1) >= 2) { R.multiStorey++; if (fl && fl.top(bi) >= 1) R.floorGrids++; }
+      if (this.voxels) R.voxelReady++;
+    });
+    if (this.coverGrid && this.coverGrid.n) R.coverCells = this.coverGrid.n * this.coverGrid.n;
+    return R;
   }
 
   pause() {

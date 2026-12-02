@@ -100,7 +100,7 @@ const r = await page.evaluate(() => {
     t: g.time, steps: window.__N.steps, T: window.__T, aiMs: window.__aiMs, aiFrames: window.__aiFrames, stepMs: window.__stepMs,
     stats: ai.stats, active, reserves, committed, alive: [0, 1].map((t) => soldiers.filter((s) => s.team === t && s.alive).length),
     bnSide, bnStats: bn.stats, obsUsed, obsCap: B.cap || null, mlp: L ? { enabled: L.enabled, eligible: L.stats.eligible, modulated: L.stats.modulated } : null,
-    flags: g.capture.flags.filter((f) => !f.base).map((f) => f.owner), tickets: g.capture.tickets, cap: g.capability ? { ...g.capability } : null,
+    flags: g.capture.flags.filter((f) => !f.base).map((f) => f.owner), tickets: g.capture.tickets, cap: g.capability ? { ...g.capability } : null, sync: g.syncReport || null, nav: g.navStats || null, spawnDeferred: g.vehicles.spawnDeferred || 0,
     kills: [0, 1].map((t) => soldiers.filter((s) => s.team !== t && !s.alive).length),
   };
 });
@@ -115,5 +115,7 @@ for (const [k, v] of Object.entries(r.T).sort((a, b) => b[1] - a[1])) console.lo
 console.log(`battalions active per side: ${r.bnSide.join(' / ')} (cap 8 / 8); ObservationBoard records in use: ${r.obsUsed.join(' / ')} (cap 256 / 256)`);
 console.log(`Micro-MLP: ${JSON.stringify(r.mlp)}; flags ${r.flags.map((o) => (o < 0 ? '·' : o ? 'T' : 'P')).join('')}; tickets ${r.tickets.map(Math.round).join(' / ')}`);
 if (r.cap) console.log(`destructive capability: ${JSON.stringify(r.cap)}`);
+if (r.sync) console.log(`startup geometry sync: ${JSON.stringify(r.sync)}`);
+console.log(`flow: bridge yields ${r.nav && r.nav.bridgeYields || 0} (timeouts ${r.nav && r.nav.bridgeYieldTimeouts || 0}), spawn deferrals ${r.spawnDeferred}`);
 console.log(errors.length ? `errors (${errors.length}): ${errors.slice(0, 3).join('\n')}` : 'no errors');
 await browser.close(); await server.close();

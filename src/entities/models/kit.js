@@ -428,3 +428,70 @@ export function rotorGeo(blades, r, chord, color, hubColor = STEEL, droop = 0.03
   }
   return parts;
 }
+
+// ------------------------------------------------------------------ MM1: no floating parts
+
+/**
+ * Brackets that tie every detached piece of a model to its body (MM1 "zero floating parts"). Pieces are boxed
+ * (axis-aligned bounds grown by `tol`); clusters that touch neither the main body nor — for ground vehicles — the
+ * ground get one dark-steel bracket across the shortest gap to the body (gaps up to `maxGap`). Returns the bracket
+ * specs [w, h, d, x, y, z] (cache them per model; build with weldGeometry).
+ */
+export function weldFloaters(geos, { ground = false, tol = 0.08, maxGap = 1.6, minVol = 0.0004, anchors = null } = {}) {
+  const B = geos.map((g) => { g.computeBoundingBox(); const b = g.boundingBox; return [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]; });
+  const nG = B.length;
+  if (ground) B.push([-1e3, -1e3, -1e3, 1e3, 0.02, 1e3]);
+  // (anchors: boxes of what these pieces hang from — the hull under a turret, the turret round a gun — in their frame)
+  if (anchors) for (const b of anchors) B.push(b);
+  const n = B.length, touch = (a, b) => a[0] - tol <= b[3] && b[0] - tol <= a[3] && a[1] - tol <= b[4] && b[1] - tol <= a[4] && a[2] - tol <= b[5] && b[2] - tol <= a[5];
+  const comp = new Int32Array(n).fill(-1), size = [];
+  let nc = 0;
+  for (let i = 0; i < n; i++) {
+    if (comp[i] >= 0) continue;
+    const st = [i]; comp[i] = nc; let s = 0;
+    while (st.length) { const a = st.pop(); s++; for (let j = 0; j < n; j++) if (comp[j] < 0 && touch(B[a], B[j])) { comp[j] = nc; st.push(j); } }
+    size.push(s); nc++;
+  }
+  const main = new Set();
+  if (anchors && anchors.length) { for (let i = nG + (ground ? 1 : 0); i < n; i++) main.add(comp[i]); }
+  else main.add(size.indexOf(Math.max(...size)));
+  if (ground) main.add(comp[nG]);
+  const out = [];
+  for (let c = 0; c < nc; c++) {
+    if (main.has(c)) continue;
+    let vol = 0;
+    for (let i = 0; i < nG; i++) if (comp[i] === c) vol += (B[i][3] - B[i][0]) * (B[i][4] - B[i][1]) * (B[i][5] - B[i][2]);
+    if (vol < minVol) continue;
+    // Shortest box-to-box gap from this cluster to the body.
+    let best = null, bd = maxGap;
+    for (let i = 0; i < nG; i++) {
+      if (comp[i] !== c) continue;
+      for (let j = 0; j < n; j++) {
+        if (!main.has(comp[j]) || (ground && j === nG)) continue;
+        const a = B[i], b = B[j];
+        const gx = Math.max(0, a[0] - b[3], b[0] - a[3]), gy = Math.max(0, a[1] - b[4], b[1] - a[4]), gz = Math.max(0, a[2] - b[5], b[2] - a[5]);
+        const d = Math.hypot(gx, gy, gz);
+        if (d < bd) { bd = d; best = [a, b]; }
+      }
+    }
+    if (!best) continue;
+    const [a, b] = best, lo = [], hi = [];
+    for (let k = 0; k < 3; k++) {
+      const a0 = a[k], a1 = a[k + 3], b0 = b[k], b1 = b[k + 3];
+      if (a1 < b0) { lo.push(a1 - 0.02); hi.push(b0 + 0.02); }            // gap: span it
+      else if (b1 < a0) { lo.push(b1 - 0.02); hi.push(a0 + 0.02); }
+      else { const m = (Math.max(a0, b0) + Math.min(a1, b1)) / 2; lo.push(m - 0.03); hi.push(m + 0.03); } // overlap: a thin strap
+    }
+    out.push([hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2]);
+    main.add(c);
+  }
+  return out;
+}
+
+/** Geometry of weldFloaters' brackets (dark steel). */
+export function weldGeometry(specs) { return specs.map((s) => box(s[0], s[1], s[2], s[3], s[4], s[5], 0x2b2d2f)); }
+
+/** Bounds of geometries shifted by (ox, oy, oz) (weldFloaters anchors in another part's frame). */
+export function boundsOf(geos, ox = 0, oy = 0, oz = 0) {
+  return geos.map((g) => { g.computeBoundingBox(); const b = g.boundingBox; return [b.min.x + ox, b.min.y + oy, b.min.z + oz, b.max.x + ox, b.max.y + oy, b.max.z + oz]; });
+}
