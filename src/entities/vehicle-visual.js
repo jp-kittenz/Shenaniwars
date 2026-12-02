@@ -266,7 +266,7 @@ function addAirLights(v, def, hullGeo) {
  */
 export function buildVehicleVisual(def, team, setupMaterial) {
   const teamHex = team >= 0 ? CONFIG.teams[team].color : 0x8a8f86;
-  const spec = (MODELS[def.key] || MODELS[def.type])(def, teamHex);
+  const spec = (MODELS[def.key] || (def.model && MODELS[def.model]) || MODELS[def.type])(def, teamHex);
   const scheme = { ...spec.scheme, team: teamHex };
   // Imported models: matte standard material (0.75 roughness) for paint and armour; hand-built ones stay Lambert.
   const material = /** @type {THREE.MeshLambertMaterial} */ (setupMaterial(spec.imported

@@ -8,6 +8,9 @@ import {
   ordnanceProportionate, targetValue, rhoUtility, moduleAimPoint,
 } from '../src/ai/capability.ts';
 import { ObservationBoard, ObsCat } from '../src/ai/intel.ts';
+import { PARITY, VehicleRegistry, WeaponRegistry, NON_ROSTER, applyNamingRegistry } from '../src/data/naming-registry.ts';
+import { FACTIONS } from '../src/entities/factions.js';
+import { WEAPONS } from '../src/entities/weapons.js';
 
 let failures = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${info}`); if (!ok) failures++; };
@@ -65,6 +68,32 @@ const rho = (w, key, at, d = 300) => rhoPen(w, d, hull(key), at[0], at[1]);
   for (let i = 0; i < 6; i++) B.observe(1, 100 + i, ObsCat.ARMOUR, 400 + i, 400, 0, 0, 5, 10);
   const massed = targetValue(game, B, 1, 400, 400, 70, 12);
   check(`massed armour justifies heavy ordnance (value ${massed})`, ordnanceProportionate(480, massed) === 1);
+}
+
+// ---------------------------------------------------------------- naming registry & 34 ↔ 34 parity
+{
+  const defs = JSON.parse(JSON.stringify(VEHICLE_DEFS)), weps = JSON.parse(JSON.stringify(WEAPONS));
+  const missing = applyNamingRegistry(defs, weps);
+  check('every vehicle def and weapon has a registry name', missing.length === 0, missing.join(','));
+  check('registry renames without touching sim ids', defs.pim1150.label === 'PiM728 ENGINEER' && defs.pim1150.key === 'pim1150' && defs.pim1150.type === 'cev');
+  const P = new Set(PARITY.map((r) => r.pampalona)), T = new Set(PARITY.map((r) => r.torsa));
+  check('34 parity rows, 34 distinct keys per side', PARITY.length === 34 && P.size === 34 && T.size === 34);
+  check('row 15 keeps the ZSU-23-4 Shilka', PARITY[14].torsa === 'spaag' && VehicleRegistry.spaag.name === 'ZSU-23-4 Shilka');
+  let bad = [];
+  for (const r of PARITY) for (const [k, f] of [[r.pampalona, 'pampalona'], [r.torsa, 'torsa']]) {
+    const d = VEHICLE_DEFS[k];
+    if (!d || d.faction !== f) bad.push(`${k}: no ${f} def`);
+    else if (armourOfDef(d).name === 'vehicle') bad.push(`${k}: generic armour`);
+  }
+  check('every parity key is a def of its faction with its own armour profile', bad.length === 0, bad.join('; '));
+  const roster = (f) => new Set(FACTIONS[f].roster.map((e) => e.type));
+  const rp = roster('pampalona'), rt = roster('torsa');
+  const strayP = [...rp].filter((k) => !P.has(k)), strayT = [...rt].filter((k) => !T.has(k));
+  const unfieldedP = [...P].filter((k) => !rp.has(k)), unfieldedT = [...T].filter((k) => !rt.has(k));
+  check('both rosters field exactly their 34 parity vehicles', !strayP.length && !strayT.length && !unfieldedP.length && !unfieldedT.length,
+    [strayP, strayT, unfieldedP, unfieldedT].map((a) => a.join(',')).join(' | '));
+  check('non-roster keys are named too (placeholders, Sprut-SD, emplacements)', NON_ROSTER.every((k) => VehicleRegistry[k] && VEHICLE_DEFS[k]));
+  check('weapon registry covers every weapon id', Object.keys(WEAPONS).every((id) => WeaponRegistry[id]));
 }
 
 console.log(failures ? `\n${failures} MM1 test(s) FAILED` : '\nall MM1 tests passed');

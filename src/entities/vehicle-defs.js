@@ -1138,4 +1138,7 @@ function normalize(def) {
 }
 // `key` is the def's own id (model, interior, armour profile); `type` is its class, shared by both factions' equivalents
 // (behaviour: archetypes, crews, logistics, special operations), so a Pampalona MBT is driven exactly like a T-90.
+// MM1 parity row 28: the Torsa Mi-8 recon / SOF insertion helicopter (pairs PHAREC-6) — the Mi-8 airframe and its
+// armour on the recon class (rooftop drops, fast rope). Display names come from src/data/naming-registry.ts.
+VEHICLE_DEFS.mi8r = { ...VEHICLE_DEFS.transportheli, type: 'reconheli', label: 'MI-8 RECON/SOF HELO', observer: true, model: 'transportheli' };
 for (const k in VEHICLE_DEFS) { VEHICLE_DEFS[k].key = k; normalize(VEHICLE_DEFS[k]); }

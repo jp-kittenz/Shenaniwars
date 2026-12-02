@@ -69,7 +69,8 @@ export const FACTIONS = {
     roster: [
       { type: 'mbt', count: 2, site: 'base' }, { type: 'mbt', count: 1, site: 'forward' },
       { type: 'ht', count: 2, site: 'base' },
-      { type: 'lt', count: 1, site: 'base' }, { type: 'lt', count: 1, site: 'forward' },
+      // (MM1 parity: the Sprut-SD light tank has no row in the 34 ↔ 34 table; its two slots went to a T-80U and a Kurganets.)
+      { type: 'ht', count: 1, site: 'base' }, { type: 'ifv2', count: 1, site: 'forward' },
       { type: 'apc', count: 1, site: 'base' }, { type: 'apc', count: 2, site: 'forward' },
       { type: 'ifv', count: 1, site: 'base' }, { type: 'ifv', count: 2, site: 'forward' },
       { type: 'truck', count: 2, site: 'base' }, { type: 'truck', count: 1, site: 'forward' },
@@ -84,6 +85,7 @@ export const FACTIONS = {
       { type: 'cev', count: 1, site: 'base' }, { type: 'grad', count: 1, site: 'base' }, { type: 'smerch', count: 1, site: 'base' },
       { type: 'radar', count: 1, site: 'base' }, { type: 'tel', count: 1, site: 'base' },
       { type: 'gunship', count: 1, site: 'helipad' }, { type: 'reconheli', count: 1, site: 'helipad' },
+      { type: 'mi8r', count: 1, site: 'helipad' },
       { type: 'heavyheli', count: 1, site: 'helipad' },
       // Milestone 4: ZSA-T Linza armoured ambulances (MEDEVAC shuttles).
       { type: 'linza', count: 2, site: 'base' },

@@ -1,5 +1,10 @@
 import { VehicleDamageSystem, armourOfDef, ERA_KE, ERA_CE } from '../entities/vehicle-damage.ts';
 import { setArmourSource, capabilityStats } from '../ai/capability.ts';
+import { applyNamingRegistry } from '../data/naming-registry.ts';
+import { VEHICLE_DEFS as _VDEFS } from '../entities/vehicle-defs.js';
+import { WEAPONS as _WDEFS } from '../entities/weapons.js';
+// MM1: display names, HUD labels and callsigns from the user-authored registry (sim ids untouched).
+applyNamingRegistry(_VDEFS, _WDEFS);
 import { IndirectFire, AmmoPools, GearPickups } from './ballistics.ts';
 import { tierKey } from '../core/quality.js';
 import { VoxelDestruction } from '../world/voxel-destruction.ts';

@@ -146,6 +146,7 @@ export const ARMOUR: Record<string, ArmourProfile> = {
   transportheli: A('Mi-8', [10, 6, 6, 6], null, 'heli', { mat: Mat.AIRFRAME, hold: true }),
   gunship: A('Mi-17', [14, 7, 7, 7], null, 'heli', { mat: Mat.AIRFRAME, ammo: true, hold: true }),
   reconheli: A('Mi-2', [6, 4, 4, 4], null, 'heli', { mat: Mat.AIRFRAME, optics: true }),
+  mi8r: A('Mi-8 recon/SOF', [10, 6, 6, 6], null, 'heli', { mat: Mat.AIRFRAME, hold: true, optics: true }),
   heavyheli: A('Mi-26', [16, 8, 8, 8], null, 'heli', { mat: Mat.AIRFRAME, hold: true }),
   strikejet: A('Su-25', [34, 14, 14, 14], null, 'jet', { matFront: Mat.TITANIUM, mat: Mat.AIRFRAME, twinEngine: true, ammo: true, optics: true }),
   lightattack: A('Yak-130', [12, 7, 7, 7], null, 'jet', { mat: Mat.AIRFRAME, twinEngine: true, ammo: true }),
