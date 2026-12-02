@@ -794,6 +794,12 @@ export class TheaterCommander implements VehicleTasking {
         if (lost > op.lossSeen) { op.lossSeen = lost; op.progressAt = time; }
         const stalled = time - op.progressAt;
         if (stalled < (op.flag === this.focus ? 120 : 75)) { op.deadline = time + 60; this.stats.extended++; }
+        else if (op.flag === this.focus && !(op as any).reinforced && op.purpose === Purpose.CAPTURE) {
+          // The main effort is held up: reinforce it once (spare garrisons and free squads) instead of giving up.
+          (op as any).reinforced = true; op.required += 6; this.releaseGarrisons(op, 3); this.allocate(op, op.required, time); this.commitVehicles(op, time);
+          op.progressAt = time; op.deadline = time + 60; this.stats.reinforcements++;
+          this.note(`${op.name}: main effort held up at ${flags[op.flag].name} — reinforcing`);
+        }
         else {
           const why = `stalled: no progress for ${stalled.toFixed(0)} s (${(time - op.start).toFixed(0)} s in)`;
           if (op.purpose === Purpose.CAPTURE) this.close(op, OpPhase.FAILED, this.learn(op, time, why));
@@ -811,7 +817,7 @@ export class TheaterCommander implements VehicleTasking {
       if (time > op.reviewAt) { op.reviewAt = time + 30; if (this.review(op, time)) continue; }
       // Fill a deficit while forming up: free squads nearby, and (major operations) garrisons from safe rear flags.
       if (op.phase <= OpPhase.MOVE_UP && this.opStrength(op) < op.required) {
-        if (op.major) this.releaseGarrisons(op, op.type === OpType.SIEGE ? 2 : 1);
+        if (op.major || op.flag === this.focus) this.releaseGarrisons(op, op.type === OpType.SIEGE || op.flag === this.focus ? 2 : 1);
         this.allocate(op, op.required, time);
       }
       const strength = this.opStrength(op);
@@ -1587,7 +1593,7 @@ export class TheaterCommander implements VehicleTasking {
     sit.free = this.freeStrength();
     sit.behind = own < theirs || sit.trend < -15;
     sit.stalemate = time > 240 && time - sit.lastFlip > 180;
-    if (this.focus >= 0 && flags[this.focus].owner === this.team) { this.stalemateStats.focusFell++; this.log(`main effort ${flags[this.focus].name} taken`); this.focus = -1; }
+    if (this.focus >= 0 && flags[this.focus].owner === this.team) { this.stalemateStats.focusFell++; this.note(`main effort ${flags[this.focus].name} taken`); this.focus = -1; }
     if (!sit.stalemate) { if (this.focus >= 0 && time > this.focusUntil) this.focus = -1; }
     else if (this.focus < 0 || time > this.focusUntil) this.pickFocus(time);
     // Strategic reserves (Milestone 4): committed once, when what is at stake reaches 80 % importance.
@@ -1734,7 +1740,7 @@ export class TheaterCommander implements VehicleTasking {
     }
     this.focus = best;
     this.focusUntil = time + 300;
-    if (best >= 0) { this.stalemateStats.focuses++; this.log(`stalemate: main effort on ${flags[best].name} (~${this.enemyEst[best].toFixed(0)} defenders)`); }
+    if (best >= 0) { this.stalemateStats.focuses++; this.note(`stalemate: main effort on ${flags[best].name} (~${this.enemyEst[best].toFixed(0)} defenders)`); }
   }
 
   /** Urgency multiplier of gaining a flag, from the priorities (behind, own base exposed, stalemate). */
@@ -1760,7 +1766,8 @@ export class TheaterCommander implements VehicleTasking {
     if (LO) load += LO.slotsFor(this.team);
     // Two or three pushes at once keep the front busy on the big map: a low bar until three are running.
     this.threshold = 0.8 + 0.2 * load;
-    if (n >= MAX_OPS - 1) return;
+    // (the main effort of a stalemate always gets a slot)
+    if (n >= MAX_OPS - 1 && !(this.focus >= 0 && !this.opOnFlag(this.focus))) return;
     const flags = this.game.capture.flags, F = this.F, sit = this.sit;
     const ceiling = this.armyStrength() * 0.55;
     let eligibleAll = 0, releasable = 0;
@@ -1816,12 +1823,13 @@ export class TheaterCommander implements VehicleTasking {
       const type = light ? OpType.SECURE : OpType.ASSAULT;
       // Doctrine: ~3:1 against a prepared defence, more after each failed attempt.
       const hard = Math.min(2.6, Math.max(this.hardness[f], this.attempts[f] > 0 ? 1 : 0.6) * (1 + 0.4 * this.attempts[f]));
-      // Main effort of a stalemate: 2:1 is enough (the overrun rule takes a circle from 1.5:1), past failures forgiven.
-      const required = type === OpType.SECURE ? Math.max(4, est * 1.6 + 2) : main ? Math.max(8, est * 2 * Math.min(1.4, hard) + 3) : Math.max(10, est * 2.6 * hard + 4);
+      // (the main effort concentrates rather than economises: a full 3:1 from everything that can be spared, past
+      // failures forgiven; up to 70 % of the army instead of 55 %)
+      const required = type === OpType.SECURE ? Math.max(4, est * 1.6 + 2) : main ? Math.max(10, est * 3 + 4) : Math.max(10, est * 2.6 * hard + 4);
       const value = this.value[f] * swing * urg;
       // After failed assemblies here, only go when clearly more troops are free than the plan needs.
       const margin = main ? 0.75 : 0.8 + 0.3 * Math.min(2, this.assemblyFails[f]);
-      const feasible = required <= ceiling && (type === OpType.SECURE ? this.availableFor(f, 450, time) >= required * 0.7 : avail >= required * margin);
+      const feasible = required <= (main ? ceiling * 1.27 : ceiling) && (type === OpType.SECURE ? this.availableFor(f, 450, time) >= required * 0.7 : avail >= required * margin);
       const cooling = !main && time < this.cooldown[f] && avail < required * 1.4;
       const u = value - required / 24 - near / 700 - (main ? 0 : this.attempts[f] * 0.3) + (main ? 0.9 : 0);
       add(type, f, required, -1, u,

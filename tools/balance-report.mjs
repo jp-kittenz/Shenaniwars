@@ -42,6 +42,7 @@ await page.evaluate(() => {
     if (a && a.team !== t) inc(B.vehKills[a.team], `${who(a)} > ${v.def.type}`);
   });
   g.bus.on('flag:changed', (f, owner) => B.flagEvents.push(`${Math.round(g.time)} ${f.name}→${owner < 0 ? 'N' : owner ? 'T' : 'P'}`));
+  B.opNotes = []; g.bus.on('ai:op', (team, text) => { if (/main effort|MAIN EFFORT|stalemate|launched|failed|closed|RETREAT/i.test(text)) B.opNotes.push(`${Math.round(g.time)} ${team ? 'T' : 'P'} ${String(text).slice(0, 150)}`); });
   window.__sample = () => {
     const cap = g.capture, O = g.ai.orchestrator;
     B.timeline.push({ t: Math.round(g.time), tickets: cap.tickets.slice(), own: [cap.owned(0), cap.owned(1)],
@@ -90,6 +91,7 @@ const G = r.grp, pct = (k) => G[`${k}:all`] ? `${Math.round(100 * (G[`${k}:engag
 console.log(`vehicle action: armour ${pct('armour')} · aircraft ${pct('air')}`);
 console.log('stalemate:', JSON.stringify(r.stale), ' special ops completed/aborted:', JSON.stringify(r.sfDone), ' watchdog trips:', r.sfWatchdog);
 console.log('self-tasking:', JSON.stringify(r.selfTask), ' vehicle kills by cause:', JSON.stringify(r.vdmg));
+console.log('commander notes:\n  ' + (r.opNotes || []).slice(0, 60).join('\n  '));
 console.log('errors', errors.length, errors.slice(0, 2).join(' | '));
 if (process.env.BAL_OUT) writeFileSync(process.env.BAL_OUT, JSON.stringify(r));
 await browser.close(); await server.close();
