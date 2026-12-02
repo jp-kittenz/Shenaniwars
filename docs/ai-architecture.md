@@ -2333,3 +2333,53 @@ Highest altitude above the ground reached by each aircraft, same seed and window
 Jets leave one at a time through the runway queue, so in ten minutes each side gets a few of its jets up; which ones
 varies between runs. No errors in either run.
 
+## Deadlocks, vehicle action, stalled operations, physics fixes
+
+Playtest report: the front deadlocks; a Mi-26 got stuck in a tree and a Kurganets-25 clipped into the floor; vehicle
+action is low; operations, special operations above all, stall. Measured with `tools/balance-report.mjs` (bots
+only, 20 minutes, seeds 1 and 2), which now also prints the armour / aircraft share of crewed time spent engaged or
+parked, the stalemate counters, special-operation results and watchdog trips, and the commanders' main-effort notes.
+
+### Why the front froze
+
+Instrumented at 13 minutes (`army probe`): each side had ~50 soldiers in vehicles and ~50 on foot. Of those on foot,
+about 12 were special forces on standby, about 12 were building minefields, trenches and MG nests (held for the
+build), most of the rest were garrisons, and none were free to attack. Every candidate operation was declined for
+resources. A quick capture only counted free squads within 450 m, a major one needed four completely free soldiers,
+and garrisons were only released where a flag had two squads. Attacks that did launch were too thin and ended
+"stalled, held up" about 60 m from the flag. The capture rule (nothing moves below 3:1 inside a contested circle)
+added to it.
+
+### Changes (the same rule for both sides)
+
+| Area | Change |
+|---|---|
+| Capture rule | A contested circle progresses from 1.5:1 local power, at 0.10× rising to 0.35× at 3:1 and 0.50× from 5:1 (`overrunRate`) |
+| Stalemate | No flip for 3 min → a main-effort flag for up to 5 min, announced. Concentration: always a slot, full 3:1, up to 70 % of the army, rear garrisons released (even a flag's only squad), the least valuable other attack called off when the main effort cannot be resourced (one per 30 s), two armour minimum, reinforced once when held up, 120 s stall allowance, final assault at 2/3 of the believed defence, free squads do not dig in and one build per side |
+| Armour | Every assault takes armour; secures take it against a real defence. Idle armour on a quiet front (every other vehicle, all in a stalemate) takes support-by-fire positions 110–190 m from the enemy's nearest front flag |
+| Air | Idle strike jets / attack helicopters (parked or loitering 30 s) self-task CAS every 20 s on vehicles or groups of 3+ infantry |
+| Special ops | Stage budgets, progress watchdog (75 s), 15-min ceiling, 2-min cap on waiting for darkness, a helicopter that has not come in 2 min is released, a second closer look (140 m) before "target not found"; no targets inside the enemy's walled base (before its siege) or beyond 1.1 km |
+| Standard ops | 150 s cap on waiting for a time window |
+| Logistic runs | No progress toward the destination for 150 s: the job is handed back (ticket released, supply run turns home) |
+| Physics | Heightfield at 2 m (was 4 m): its triangles cut the corners of flattened pads, garage floors and road cuts by up to 0.9 m and vehicles sank into the drawn floor; now within 4 cm everywhere, no measurable cost (1.01 vs 1.04 ms per physics step). Aircraft below 14 m fell trees under their footprint, so a helicopter cannot hang on a trunk |
+
+### Measured
+
+| | Baseline (seed 1) | After (seed 1) | After (seed 2) |
+|---|---|---|---|
+| Armour crewed time engaged / parked | — (PARKED was the most common mode) | 51 % / 2 % | 49 % / 3 % |
+| Aircraft engaged / parked | — | 23 % / 12 % | 30 % / 6 % |
+| Self-tasked CAS sorties | 0 | 36 | 44 |
+| Special ops finished vs hung | all 8 aimed at mobile launchers deep in the enemy base, "target not found" | every one closes (watchdog 14 trips); 2 succeeded | every one closes; 1 succeeded |
+| Main efforts that fell | — | KILO (733 s) | MIKE (714 s) |
+| Flag events in 20 min | 22 | 15 | 16 |
+| Errors | 0 | 0 | 0 |
+
+The deadlock is reduced, not gone. Main efforts now launch, mass and take their flag, but each side has only ~60
+infantry after vehicle crews (the 40 % crew cap), and holding seven flags uses most of them, so late-game flips stay
+rare. Raising the infantry share (fewer crewed vehicles, or a lower crew cap) is the remaining lever. It is a roster
+decision rather than an AI fix.
+
+The Kurganets-25 sinking could not be reproduced on open ground (every vehicle rests exactly at its ride height);
+the 4 m heightfield under pads and garage floors is the cause this fixes.
+

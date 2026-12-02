@@ -694,14 +694,18 @@ Each side's commander thinks once a second from what its troops actually know.
 us, free forces, frontline zones. Priorities: SURVIVE, FINISH, HOLD, CATCH UP, EXPAND, DEGRADE, BREAK STALEMATE,
 CONSOLIDATE.
 
-**Breaking a stalemate**: when no flag has changed hands for three minutes, the commander picks one **main effort**
-flag: the enemy-held or neutral flag on its front where the most value is bought with the fewest defenders. It keeps
-that flag for up to five minutes, or until the flag falls. Against the main effort it:
-- accepts 2:1 instead of the 3:1 doctrine, and forgets earlier failures and cool-downs there;
-- releases spare garrisons in full and sends the assault in with at least two armoured vehicles;
-- gives the operation two minutes without progress before closing it (75 s elsewhere);
-- has its squads launch the final assault at two-thirds of the believed defence;
-- points idle armour at it for support by fire.
+**Breaking a stalemate**: the commander sees a stalemate when no flag has changed hands for three minutes, and
+announces it on the radio and in its journal. It then picks one **main effort** flag: the enemy-held or neutral flag
+on its front where the most value is bought with the fewest defenders. It keeps that flag for up to five minutes, or
+until the flag falls. The main effort is concentration of force, not a cheaper attack:
+- it always gets an operation slot, needs a full 3:1, and forgets earlier failures there;
+- it may take up to 70 % of the army: spare garrisons, including the only squad on a quiet rear flag;
+- if it has no operation after 40 s, the least valuable other attack is called off (one every 30 s) so its squads
+  can mass. Defences, sieges, air assaults and attacks already in their capture circle are never called off;
+- it goes in with at least two armoured vehicles. Held up, it is reinforced once (more squads, armour) instead of
+  being given up. Its squads make the final assault at two-thirds of the believed defence;
+- while it lasts, free squads do not dig in, and at most one squad of the side builds fortifications;
+- idle armour supports it by fire.
 
 Both commanders run the same rule, so it breaks deadlocks without favouring either side.
 
