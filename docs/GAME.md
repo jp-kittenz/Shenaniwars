@@ -133,8 +133,9 @@ The capture rate is a multiplier clamped between 0.35× and 2.5×:
 - **Assets**: while neutralising, −0.10 for each defensive emplacement or supply source on the flag (down to −0.30),
   or +0.10 when it has none.
 
-With both sides inside the circle, the flag is **contested** and nothing moves, until one side has three times the
-other's local combat power. That side then **overruns** the flag at 0.35×.
+With both sides inside the circle, the flag is **contested** and nothing moves while neither side has 1.5 times the
+other's local combat power. From 1.5:1 the stronger side **overruns** it at a crawl that grows with its edge: 0.10× at
+1.5:1, 0.35× at 3:1, 0.50× from 5:1. An even fight still holds a flag; a dug-in handful no longer vetoes a company.
 
 ### 3.3 The endgame
 
@@ -335,6 +336,9 @@ and theatre missiles (Iskander, Hurricane).
 
 - **Ground vehicles** are rigid bodies on a raycast suspension: each wheel is a spring-damper ray whose load caps its
   tyre's grip, so weight transfers and traction drops on slopes. Tracked vehicles use rows of rays and skid steering.
+  Hulls collide with a 2 m physics heightfield, the same grid as the drawn terrain, so a vehicle on a flattened pad or
+  garage floor sits on it rather than in it. A steered wheel behind the centre (a taildragger's tail wheel) turns the
+  opposite way for the same turn.
 - **Helicopters** use an attitude-servo model: the sticks command tilt and rates.
 - **Jets** use an arcade fixed-wing model: thrust, drag sized to top speed, lift growing with airspeed, the flight
   path pulled toward the nose, stalls, and real landing gear for take-off and landing on the runways.
@@ -471,7 +475,8 @@ deep sea, soil, mud, concrete, building, forest, armour) and what charge (HE, HE
   its ruined state. Upper floors rebuild their walkable areas around the holes.
 - **Debris** bounces, then settles into rubble that gives cover. Destroyed ground vehicles become cold wrecks (cover
   and obstacles) that engineer vehicles push aside.
-- **Trees** fall to heavy blasts, thermobaric charges, tanks and engineer vehicles; a felled trunk gives prone cover.
+- **Trees** fall to heavy blasts, thermobaric charges, tanks and engineer vehicles, and to aircraft coming down low
+  on them (a helicopter settling into a clearing is never hung up on a trunk); a felled trunk gives prone cover.
 - **Craters** reshape the ground and give prone cover. Craters on a runway close it: the tower refuses landings,
   pilots divert, and an engineer vehicle or engineers fill the craters (10 seconds each).
 - **Trenches**: engineers dig networks in five styles chosen from the ground (reverse-slope fire trench, beach
@@ -689,6 +694,23 @@ Each side's commander thinks once a second from what its troops actually know.
 us, free forces, frontline zones. Priorities: SURVIVE, FINISH, HOLD, CATCH UP, EXPAND, DEGRADE, BREAK STALEMATE,
 CONSOLIDATE.
 
+**Breaking a stalemate**: when no flag has changed hands for three minutes, the commander picks one **main effort**
+flag: the enemy-held or neutral flag on its front where the most value is bought with the fewest defenders. It keeps
+that flag for up to five minutes, or until the flag falls. Against the main effort it:
+- accepts 2:1 instead of the 3:1 doctrine, and forgets earlier failures and cool-downs there;
+- releases spare garrisons in full and sends the assault in with at least two armoured vehicles;
+- gives the operation two minutes without progress before closing it (75 s elsewhere);
+- has its squads launch the final assault at two-thirds of the believed defence;
+- points idle armour at it for support by fire.
+
+Both commanders run the same rule, so it breaks deadlocks without favouring either side.
+
+**Armour and air in the fight**: every assault takes armour. Idle armour on a quiet front (no own flag threatened by
+four or more) does not sit behind its own flags: every other vehicle, or all of them in a stalemate, takes a
+support-by-fire position 110–190 m from the enemy's nearest front flag. Idle strike jets and attack helicopters
+(parked or loitering for 30 s) self-task close air support every 20 s, on enemy vehicles or on groups of three or
+more infantry away from our own troops.
+
 **Routine work without operations**: threatened flags draw the nearest uncommitted squads as garrison; free squads
 take nearby objectives on their own initiative; quiet front flags get small garrisons, scaled by how near the enemy
 is; surplus squads wait in reserve, available to operations.
@@ -725,6 +747,16 @@ most one per side every 150 s with a 2-minute rest after each. Eleven stages: pl
 locating (helicopter insertion when far), requesting intel (a sniper or scout takes an overwatch post on the target),
 on-site go / no-go, in-depth planning (most concealed entry), identifying the target, executing, breaking contact,
 exfiltration. Fallbacks: go to ground, retreat, extract under green smoke, or go loud with a red-smoke air strike.
+
+**No operation stalls.** Special operations have a time budget for every stage and must keep closing on their goal
+(the infiltration point, the observation point, the target, home). A stalled stage moves on: the team goes with
+whoever has gathered, acts on the intel it has, walks when its helicopter has not come within two minutes, goes loud
+when the stalk stalls, and breaks off a failed execution. A team stuck on the way home is released where it stands.
+Each operation ends within 15 minutes, waits at most two minutes for darkness, and takes a second, closer look
+(140 m) before calling a target lost. Targets inside the enemy's walled base (until its siege) or more than 1.1 km
+away are not picked. Standard operations wait at most 150 s for their time window. A logistic run that has not got
+closer to its destination for 150 s hands its job back: a resupply ticket goes to another truck, a supply run turns
+for home.
 
 **Logistic operations**: flag supply delivery, critical squad resupply, POW extraction and relocation, MEDEVAC and
 medical relocation. They run as routine duty while the route is safe, and escalate to an operational mission (theatre

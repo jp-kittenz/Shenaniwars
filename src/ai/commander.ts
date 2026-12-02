@@ -793,7 +793,7 @@ export class TheaterCommander implements VehicleTasking {
         const lost = this.enemyLoss[op.flag] - op.killMark;
         if (lost > op.lossSeen) { op.lossSeen = lost; op.progressAt = time; }
         const stalled = time - op.progressAt;
-        if (stalled < 75) { op.deadline = time + 60; this.stats.extended++; }
+        if (stalled < (op.flag === this.focus ? 120 : 75)) { op.deadline = time + 60; this.stats.extended++; }
         else {
           const why = `stalled: no progress for ${stalled.toFixed(0)} s (${(time - op.start).toFixed(0)} s in)`;
           if (op.purpose === Purpose.CAPTURE) this.close(op, OpPhase.FAILED, this.learn(op, time, why));

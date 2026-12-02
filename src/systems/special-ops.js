@@ -1,4 +1,5 @@
 import { CONFIG } from '../core/config.js';
+import { BASES, BASE } from '../world/layout.js';
 import { Deliberation, Domain } from '../ai/deliberation.ts';
 import { SfType, SF_TYPE_NAMES } from '../ai/operations.ts';
 import {
@@ -16,7 +17,7 @@ const SF_BAR = 0.75, SF_GAP = 150;
  * waits for a dark window, the time budget of each stage while nothing changes (s), and how long a moving stage may go
  * without getting closer to its goal.
  */
-const SF_MAX_TIME = 900, SF_WAIT_MAX = 120, SF_NO_PROGRESS = 75;
+const SF_MAX_TIME = 900, SF_WAIT_MAX = 120, SF_NO_PROGRESS = 75, SF_REACH = 1100;
 const SF_STAGE_BUDGET = [15, 40, 15, 300, 120, 15, 15, 180, 180, 40, 300, 90, 300, 300, 150];
 const STEAL = { mbt: 0.8, ht: 0.78, sam: 0.72, ost: 0.7, transportheli: 0.7, spaag: 0.68, ifv: 0.66 };
 /** Why each operating type is worth doing (the record's REASON, with the target and its importance). */
@@ -86,10 +87,15 @@ export class SpecialOps {
     const dist = (x, z) => Math.hypot(x - q.cx, z - q.cz);
     let ourAir = 0;
     for (const v of g.vehicles.list) if (v.alive && v.occupied && v.team === team && v.isAircraft) ourAir++;
+    // Out of reach: inside the enemy's walled base while it still stands (its gates and garrison make it a fortress
+    // until its siege phase), or so far away that the team would spend the operation walking there.
+    const foe = 1 - team, B0 = BASES[foe];
+    const fortress = (x, z) => g.capture.phase[foe] !== 'siege' && B0 && (x - B0.x) * B0.inland < BASE.wall + 25 && Math.abs(z - B0.z) < BASE.halfLength + 25;
+    const tooFar = (x, z) => dist(x, z) > SF_REACH;
     for (const v of g.vehicles.list) {
       if (!v.alive || v.isAircraft && v.altitude > 3) continue;
       const enemyOwned = v.occupied ? v.team !== team : v.spawn.team !== team;
-      if (!enemyOwned || !known(v.pos.x, v.pos.z)) continue;
+      if (!enemyOwned || !known(v.pos.x, v.pos.z) || fortress(v.pos.x, v.pos.z) || tooFar(v.pos.x, v.pos.z)) continue;
       const hv = HV[v.def.type];
       if (hv) {
         // Worth it when it is hurting us now: a battery that fired in the last two minutes, a TEL, a radar or SAM

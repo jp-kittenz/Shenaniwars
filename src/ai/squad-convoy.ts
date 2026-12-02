@@ -771,7 +771,11 @@ export class SquadAndConvoyManager {
     // of a moment ago still count, and the commander's estimate is a floor) — not only those in view right now —
     // against everyone of ours closing on the same flag (other squads attacking it, armour in support), not this
     // squad alone. Q1–Q5 for each way forward, boldest first; Q6 falls back to the next one.
-    const own = this.attackersAt(q.team, f);
+    let own = this.attackersAt(q.team, f);
+    // The theater commander's main effort (breaking a stalemate): armour and fires are on it, the circle falls from
+    // 1.5:1, so the squads go in at two-thirds of the believed defence instead of waiting for parity.
+    const cmds = (this.game as any).ai && (this.game as any).ai.commanders;
+    if (cmds && cmds[q.team] && cmds[q.team].focus >= 0 && this.game.capture.flags[cmds[q.team].focus] === f) own *= 1.5;
     const D = this.delib.begin(q.id, time, hash01(q.id, 77), q.suppressionAvg);
     D.propose(0, 3); D.propose(1, 2); D.propose(2, 1);
     let pick = 2;
