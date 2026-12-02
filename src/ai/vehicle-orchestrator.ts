@@ -9,6 +9,7 @@ import { SmokeField } from './smoke.ts';
 import { GateCandidate, GateContext, GateResult, evaluatePurposeGate } from './purpose-gate.ts';
 import { Deliberation, Domain, Q_NAMES } from './deliberation.ts';
 import { SpatialGrid } from './spatial-grid.ts';
+import { ObsCat } from './intel.ts';
 import { VehiclePark } from './vehicle-park.ts';
 import { SquadAndConvoyManager, SquadBlackboard, SquadKind, squadGoal } from './squad-convoy.ts';
 import type { ConvoyHooks } from './squad-convoy.ts';
@@ -1804,24 +1805,30 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
    */
   private selfTaskAir(team: number, time: number): void {
     if (time < this.airSelfAt[team]) return;
-    this.airSelfAt[team] = time + 30;
+    this.airSelfAt[team] = time + 20;
     const list = this.game.vehicles.list;
     let idle = 0;
     for (let i = 0; i < list.length; i++) {
       const v = list[i], m = this.manifests[i];
       if (!v.alive || !v.occupied || v.team !== team || !v.isAircraft) continue;
-      if ((m.archetype === A.STRIKE_JET || m.archetype === A.ATTACK_HELI) && m.mode === VMode.PARKED && !m.msg && time - m.idleSince > 60) idle++;
+      // (parked at the airfield, or loitering with nothing to do)
+      if ((m.archetype === A.STRIKE_JET || m.archetype === A.ATTACK_HELI) && (m.mode === VMode.PARKED || m.mode === VMode.LOITER) && !m.msg && time - m.idleSince > 30) idle++;
     }
     if (!idle) return;
     const B: any = (this.game as any).ai && (this.game as any).ai.board;
     if (!B) return;
+    // Targets: enemy vehicles first, then groups of infantry (a squad dug in on a flag is a CAS target too), away from
+    // our own troops; fresh within 30 s.
     let best = -1, bs = 0;
     B.each(team, time, 30, (i: number) => {
-      if (B.cat[i] !== 2 && B.cat[i] !== 3) return;
-      const sc = B.confidence(i, time) * (B.cat[i] === 3 ? 2 : 1) * B.estimatedCount(i);
-      if (sc > bs && this.friendliesNear(team, B.x[i], B.z[i], 120) === 0) { bs = sc; best = i; }
+      const c = B.cat[i];
+      if (c === ObsCat.AIR) return;
+      const n = B.estimatedCount(i);
+      if ((c === ObsCat.INFANTRY || c === ObsCat.AT_INFANTRY) && n < 3) return;
+      const sc = B.confidence(i, time) * (c === ObsCat.ARMOUR ? 2 : c === ObsCat.LIGHT_VEHICLE ? 1 : 0.5) * n;
+      if (sc > bs && this.friendliesNear(team, B.x[i], B.z[i], 80) === 0) { bs = sc; best = i; }
     });
-    if (best < 0 || bs < 0.6) return;
+    if (best < 0 || bs < 0.5) return;
     const x = B.x[best], z = B.z[best];
     if (this.radio.publish(RadioType.CAS_REQUEST, team, -1, -1, x, this.game.map.terrain.height(x, z), z, -1, 1, time, 0, false)) this.stats.selfCas++;
   }

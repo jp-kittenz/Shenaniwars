@@ -27,6 +27,9 @@ const MED = ['standing by', 'outbound', 'loading', 'inbound'];
  * (or a convoy hit) makes it an OPERATIONAL_MISSION: a theater slot and its supporting factors (armoured escort on
  * the ground net, an air-strike ticket, a smoke screen).
  */
+/** A logistic vehicle run with no progress toward its destination for this long is handed back (s). */
+const LOG_STALL = 150;
+
 export class LogisticOps {
   constructor(game) {
     this.game = game;
@@ -55,7 +58,7 @@ export class LogisticOps {
       const g = this.game, env = g.environment;
       Object.assign(o, { active: true, id: this.nextId++, kind, mode: LogMode.ROUTINE_DUTY, team, key, x0: x1, z0: z1, danger: 0, support: 0, start: g.time, escalated: 0,
         stage: LogStage.PLANNING, prevStage: -1, d0: 0, x1, z1, label, dest, vehicle: -1, people: [], reason: '', imp: 0.5, urgent: false, air: false,
-        slot: env ? timeSlotOf(env.timeOfDay) : 2, weather: env ? weatherOf(env.weather) : 2, stillT: 0, awayT: 0, lastD: 1e9, outcome: '', lostT: -1 });
+        slot: env ? timeSlotOf(env.timeOfDay) : 2, weather: env ? weatherOf(env.weather) : 2, stillT: 0, awayT: 0, lastD: 1e9, outcome: '', lostT: -1, bestD: 1e9, bestT: g.time });
       o.pct.fill(0);
       o.name = codename(team, 2, o.id);
       this.stats.opened[kind]++;
@@ -212,6 +215,7 @@ export class LogisticOps {
       }
       const v = o.vehicle >= 0 ? list[o.vehicle] : null;
       const ax = v ? v.pos.x : o.x0, az = v ? v.pos.z : o.z0;
+      if (v && this.watchdog(o, v, orch, time)) continue;
       o.danger = this.corridor(o.team, ax, az, o.x1, o.z1);
       this.stats.maxDanger = Math.max(this.stats.maxDanger, o.danger);
       const man = v ? orch.manifests[v.id] : null;
@@ -248,6 +252,25 @@ export class LogisticOps {
     if (o.awayT >= 10) { if (o.stage !== LogStage.RETREATING) this.stats.fallbacks.retreating++; o.stage = LogStage.RETREATING; o.pct[LogStage.RETREATING] = Math.min(1, o.awayT / 30); }
     else if (o.stillT >= 6) { if (o.stage !== LogStage.HOLDING) this.stats.fallbacks.holding++; o.stage = LogStage.HOLDING; o.pct[LogStage.HOLDING] = Math.min(1, o.stillT / 30); }
     else if (o.stage === LogStage.HOLDING || o.stage === LogStage.RETREATING) o.stage = LogStage.LOCATING;
+  }
+
+  /**
+   * Watchdog: a vehicle run that has not got closer to its destination for 150 s (stuck on the way, holding or
+   * retreating) is not left hanging. The job goes back: a resupply ticket is released for another truck to take, a
+   * supply run turns for home, an air resupply gives up the hover; the operation closes as stalled.
+   */
+  watchdog(o, v, orch, time) {
+    if (o.stage === LogStage.EXECUTING || o.stage === LogStage.FINISHING || o.kind === LogKind.MEDEVAC || o.kind === LogKind.MEDICAL_RELOCATION) { o.bestT = time; return false; }
+    const d = Math.hypot(o.x1 - v.pos.x, o.z1 - v.pos.z);
+    if (!(o.bestD < 1e9) || d < o.bestD - 10) { o.bestD = d; o.bestT = time; }
+    if (time - (o.bestT ?? time) < LOG_STALL) return false;
+    const man = orch.manifests[v.id];
+    if (man && man.msg && man.msg.claimedBy === v.id && this.game.ai.radio && this.game.ai.radio.release) { this.game.ai.radio.release(man.msg, 'the truck is stuck on the way'); man.msg = null; }
+    if (man && o.kind === LogKind.FLAG_SUPPLY && man.logi === 2) man.logi = 4;
+    if (v.supplyHover) v.supplyHover = false;
+    this.stats.watchdog = (this.stats.watchdog || 0) + 1;
+    this.finish(o, `stalled: no progress for ${(time - o.bestT).toFixed(0)} s, job handed back`, true);
+    return true;
   }
 
   finish(o, why, failed) {

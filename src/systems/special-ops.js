@@ -11,6 +11,13 @@ import { ARCHETYPE_NAMES, Order, RadioType } from '../ai/types.ts';
 const HV = { radar: 0.85, tel: 0.95, mlrs: 0.75, smerch: 0.8, grad: 0.7, sam: 0.72, howitzer: 0.68 };
 /** Importance bar for a special operation, and the minimum gap between two launches of one side (s). */
 const SF_BAR = 0.75, SF_GAP = 150;
+/**
+ * Watchdog (no operation may stall): the longest a special operation runs before it breaks off (s), the longest it
+ * waits for a dark window, the time budget of each stage while nothing changes (s), and how long a moving stage may go
+ * without getting closer to its goal.
+ */
+const SF_MAX_TIME = 900, SF_WAIT_MAX = 120, SF_NO_PROGRESS = 75;
+const SF_STAGE_BUDGET = [15, 40, 15, 300, 120, 15, 15, 180, 180, 40, 300, 90, 300, 300, 150];
 const STEAL = { mbt: 0.8, ht: 0.78, sam: 0.72, ost: 0.7, transportheli: 0.7, spaag: 0.68, ifv: 0.66 };
 /** Why each operating type is worth doing (the record's REASON, with the target and its importance). */
 const SF_REASON = ['a prisoner of ours held where we can reach him', 'an empty enemy objective deep in their rear', 'an enemy checkpoint that feeds their front',
@@ -180,7 +187,7 @@ export class SpecialOps {
 
   launch(q, c, time, cmd) {
     const g = this.fo.game;
-    q.sfOp = c; c.stage = SfStage.PLANNING; c.pct = new Float32Array(SF_STAGE_COUNT); c.since = time; c.alive0 = q.alive; c.detected = false; c.done = false;
+    q.sfOp = c; c.stage = SfStage.PLANNING; c.pct = new Float32Array(SF_STAGE_COUNT); c.since = time; c.stageT = time; c.bestD = 1e9; c.bestT = time; c.alive0 = q.alive; c.detected = false; c.done = false;
     c.id = this.nextId++; c.name = codename(q.team, 1, c.id); c.support = -1; c.lost = false;
     if (c.type === SfType.ASSASSINATION) { this.lastAssassination[q.team] = time; (this.tried || (this.tried = new Map())).set(c.victim, time); }
     c.dist0 = Math.hypot(q.cx - c.x, q.cz - c.z);
@@ -221,7 +228,8 @@ export class SpecialOps {
     // Standing by for its window (dark periods suit a stealth operation): nothing moves yet.
     if (op.waitSlot >= 0) {
       const env = g.environment, slot = env ? timeSlotOf(env.timeOfDay) : op.waitSlot, w = env ? weatherOf(env.weather) : 2;
-      if (slot === op.waitSlot || darkSlot(slot) || w !== 2) { op.waitSlot = -1; op.slot = slot; op.weather = w; this.note(`${q.sfName}: ${op.name} window reached (${TIME_SLOT_NAMES[slot]})`); }
+      // (waiting for the dark is worth two minutes at most: then the operation goes in daylight)
+      if (slot === op.waitSlot || darkSlot(slot) || w !== 2 || time - op.since > SF_WAIT_MAX) { op.waitSlot = -1; op.slot = slot; op.weather = w; op.stageT = time; this.note(`${q.sfName}: ${op.name} ${time - op.since > SF_WAIT_MAX ? 'stopped waiting for the dark' : `window reached (${TIME_SLOT_NAMES[slot]})`}`); }
       else { op.status = XStatus.STANDBY; q.sfStatus = XStatus.STANDBY; q.held = `${q.sfName}: ${op.name} standing by for ${TIME_SLOT_NAMES[op.waitSlot]}`; return; }
     }
     this.situation(q, time, S2);
@@ -255,6 +263,14 @@ export class SpecialOps {
     const staticTarget = op.type === SfType.CAPTURE || op.type === SfType.RAID || op.type === SfType.SIEGE || (op.type === SfType.VEHICLE_CAPTURE && tgtV && !tgtV.occupied);
     const eyesOn = atObs && (staticTarget || B.strengthNear(q.team, op.x, op.z, 45, time, 6) > 0);
     if (atObs && !eyesOn) { if (op.blindT === undefined) op.blindT = time; } else op.blindT = undefined;
+    // Nothing seen from 250 m: close to 140 m on the same bearing for a second look before calling the target lost
+    // (mobile launchers move between fire missions; the first observation point is often just out of sight of them).
+    if (op.blindT !== undefined && time - op.blindT > 25 && !op.obsMoved && op.stage === SfStage.REQUEST_INTEL) {
+      const yaw = Math.atan2(op.obsX - op.x, op.obsZ - op.z);
+      op.obsX = op.x + Math.sin(yaw) * 140; op.obsZ = op.z + Math.cos(yaw) * 140; op.obsMoved = true; op.blindT = undefined;
+      op.stageT = time; op.bestD = 1e9; op.bestT = time;
+      this.note(`${q.sfName}: nothing in sight of ${op.label}, closing to 140 m for a second look`);
+    }
     const sit = this._sit || (this._sit = {});
     Object.assign(sit, {
       routeReady: !!op.routeX || this.route(q, op), gathered: near / Math.max(1, q.alive), intel, eyesOn, urgent, inserted: dist < 70 || !!op.inserted,
@@ -265,6 +281,12 @@ export class SpecialOps {
     const prev = op.stage;
     op.stage = sfNextStage(op.stage, sit);
     if (prev === SfStage.REQUEST_INTEL && op.stage === SfStage.REPLANNING) op.lost = true; // the target was not where we thought
+    // Whole operation out of time: break off and come home (a team that is already on its way home is released).
+    if (time - op.since > SF_MAX_TIME && !op.overtime) {
+      op.overtime = true; this.stats.watchdog = (this.stats.watchdog || 0) + 1;
+      if (op.stage < SfStage.FINISHING) { op.stage = SfStage.FINISHING; op.stalled = 'ran out of time'; }
+    }
+    if (op.stage === prev) this.watchdog(q, op, time, dist, strikeR);
     // Stage completion, from the ground.
     const P = op.pct, d0 = op.d0 || (op.d0 = Math.max(1, dist));
     switch (op.stage) {
@@ -282,6 +304,7 @@ export class SpecialOps {
       default: { const hx = this.homeDist(q); if (op.h0 === undefined) op.h0 = Math.max(1, hx); P[op.stage] = Math.min(1, 1 - hx / op.h0); }
     }
     if (op.stage !== prev) {
+      op.stageT = time; op.bestD = 1e9; op.bestT = time;
       if (prev < SF_MAIN_STAGES && op.stage !== prev) { P[prev] = 1; op.lastMain = Math.max(op.lastMain ?? 0, prev + 1); }
       if (op.stage >= SfStage.FINISHING) op.h0 = undefined;
       this.stats.stages[op.stage]++;
@@ -296,7 +319,79 @@ export class SpecialOps {
     q.sfStatus = op.status;
     q.held = `${q.sfName}: ${SF_TYPE_NAMES[op.type]} · ${SF_STAGE_NAMES[op.stage]}`;
     this.act(q, op, time, dist, tgtV, victim);
-    if ((op.stage === SfStage.FINISHING || op.stage === SfStage.RETREATING || op.stage === SfStage.EXTRACTING) && sit.home) this.end(q, time, done ? 'objective achieved' : op.lost ? 'target not found, came home' : 'came home', !done);
+    if ((op.stage === SfStage.FINISHING || op.stage === SfStage.RETREATING || op.stage === SfStage.EXTRACTING) && (sit.home || op.release)) {
+      this.end(q, time, done ? `objective achieved${op.release ? ' (released on the way home)' : ''}` : op.stalled ? `${op.stalled}${sit.home ? ', came home' : ', released in the field'}` : op.lost ? 'target not found, came home' : 'came home', !done);
+    }
+  }
+
+  /**
+   * Stage watchdog: every stage has a time budget, and the moving stages (to the infiltration point, the observation
+   * point, the target, home) must keep getting closer. A stalled stage moves on to the next sensible one instead of
+   * waiting for a condition that will not come: the team goes with whoever has gathered, acts on the intel it has,
+   * walks when the helicopter has not come, goes loud when the stalk stalls, breaks off an execution that is going
+   * nowhere, and is released where it stands when even the walk home is stuck.
+   */
+  watchdog(q, op, time, dist, strikeR) {
+    const st = op.stage, inStage = time - (op.stageT ?? op.since);
+    // Distance to the goal of a moving stage (-1: not a moving stage).
+    let goal = -1;
+    if (st === SfStage.LOCATING) goal = op.heli >= 0 ? -1 : Math.hypot(q.cx - (op.routeX ?? op.x), q.cz - (op.routeZ ?? op.z));
+    else if (st === SfStage.REQUEST_INTEL && op.obsX !== undefined) goal = Math.hypot(q.cx - op.obsX, q.cz - op.obsZ);
+    else if (st === SfStage.IDENTIFYING_PARAMETERS || st === SfStage.REPLANNING) goal = Math.max(0, dist - strikeR);
+    else if (st === SfStage.FINISHING || st === SfStage.RETREATING || st === SfStage.EXTRACTING) goal = this.homeDist(q);
+    if (goal >= 0 && goal < (op.bestD ?? 1e9) - 8) { op.bestD = goal; op.bestT = time; }
+    const noProgress = goal >= 0 && time - (op.bestT ?? op.stageT) > SF_NO_PROGRESS;
+    // A helicopter insertion that has not happened in two minutes: release the helicopter and walk.
+    if (st === SfStage.LOCATING && op.heli >= 0 && time - op.heliT > 120 && !this.aboard(q)) {
+      this.releaseLift(q, op);
+      op.stageT = time; op.bestD = 1e9; op.bestT = time;
+      this.note(`${q.sfName}: no lift after ${(time - op.heliT).toFixed(0)} s — going in on foot`);
+      return;
+    }
+    if (!noProgress && inStage < SF_STAGE_BUDGET[st]) return;
+    let next = -1, why = '';
+    switch (st) {
+      case SfStage.PLANNING: next = SfStage.ASSEMBLING; break;
+      case SfStage.ASSEMBLING: next = SfStage.RESEARCH; why = 'went with the men gathered'; break;
+      case SfStage.RESEARCH: next = SfStage.LOCATING; break;
+      case SfStage.REQUEST_INTEL: next = SfStage.LOCATING; why = 'acting on the intel it had'; break;
+      case SfStage.LOCATING: next = op.done ? SfStage.FINISHING : SfStage.REPLANNING; why = 'infiltration stalled, going in direct'; break;
+      case SfStage.ONSITE_CONTEMPLATING: next = SfStage.INDEPTH_PLANNING; break;
+      case SfStage.INDEPTH_PLANNING: op.entryX = op.entryX ?? op.x; op.entryZ = op.entryZ ?? op.z; next = SfStage.IDENTIFYING_PARAMETERS; break;
+      case SfStage.IDENTIFYING_PARAMETERS: next = SfStage.REPLANNING; why = 'stalk stalled, going loud'; break;
+      case SfStage.EXECUTING: next = SfStage.CONSIDERING; op.stalled = op.done ? '' : 'execution stalled'; break;
+      case SfStage.CONSIDERING: next = SfStage.FINISHING; break;
+      case SfStage.HOLDING: next = SfStage.EXTRACTING; op.stalled = 'pinned down'; break;
+      case SfStage.REPLANNING: next = SfStage.FINISHING; op.stalled = op.stalled || 'could not reach the target'; break;
+      default: // FINISHING / RETREATING / EXTRACTING: the walk home is stuck — release the team where it is
+        op.release = true; op.stalled = op.stalled || 'exfil stalled'; break;
+    }
+    this.stats.watchdog = (this.stats.watchdog || 0) + 1;
+    if (next >= 0) {
+      if (op.heli >= 0 && !this.aboard(q)) this.releaseLift(q, op);
+      this.note(`${q.sfName}: ${SF_STAGE_NAMES[st]} stalled after ${inStage.toFixed(0)} s${why ? ` — ${why}` : ''}`);
+      op.stage = next;
+    }
+  }
+
+  /** Anyone of the team inside a vehicle. */
+  aboard(q) {
+    const g = this.fo.game;
+    for (let i = 0; i < q.count; i++) { const s = g.soldiers[q.members[i]]; if (s && s.alive && s.vehicle) return true; }
+    return false;
+  }
+
+  /** Gives up a helicopter insertion that has not come: the seats and the aircraft are freed, the team walks. */
+  releaseLift(q, op) {
+    const orch = this.fo.game.ai.orchestrator;
+    if (op.heli >= 0 && orch) {
+      orch.cancelInsertion(op.heli, q.id);
+      const man = orch.manifests[op.heli];
+      if (man && man.insertSquad === q.id) { man.insertSquad = -1; man.squadId = -1; man.fieldPickup = false; }
+    }
+    if (q.vehicle === op.heli) q.vehicle = -1;
+    if (q.order === Order.AIRLIFT) q.order = Order.MOVE;
+    op.heli = -1;
   }
 
   /** Distance from the team to our nearest held flag. */

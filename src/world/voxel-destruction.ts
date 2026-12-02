@@ -768,6 +768,7 @@ export class TreeDestruction {
   private acc = 0;
   private readonly m = new THREE.Matrix4(); private readonly q = new THREE.Quaternion(); private readonly e = new THREE.Euler(); private readonly s = new THREE.Vector3(); private readonly p = new THREE.Vector3();
   private readonly felledList: any[] = [];
+  private _near: Set<any> | null = null;
 
   constructor(game: any) {
     this.game = game;
@@ -831,7 +832,24 @@ export class TreeDestruction {
     const G = this.game, P = G.physics;
     if (!P || !P.propsNear) return;
     for (const v of G.vehicles.list) {
-      if (!v.alive || v.isAircraft || Math.abs(v.speed) < 2) continue;
+      if (!v.alive) continue;
+      // Aircraft low over the trees (landing, hovering, taxiing): any trunk under the airframe's footprint goes
+      // down, so a helicopter settling into a clearing is never hung up on a tree collider.
+      if (v.isAircraft) {
+        if (!(v.altitude < 14)) continue;
+        const h = v.def.half, sy = Math.sin(v.yaw), cy = Math.cos(v.yaw), reach = Math.hypot(h[0], h[2]) + 1.5;
+        // (the airframe can span several hash cells: sample its corners and centre)
+        const seen = this._near || (this._near = new Set());
+        seen.clear();
+        for (const [ox, oz] of [[0, 0], [reach, reach], [reach, -reach], [-reach, reach], [-reach, -reach]]) for (const p of P.propsNear(v.pos.x + ox, v.pos.z + oz)) seen.add(p);
+        for (const p of seen) {
+          if (p.type !== 'tree' || p.felled) continue;
+          const dx = p.x - v.pos.x, dz = p.z - v.pos.z, lx = dx * cy - dz * sy, lz = dx * sy + dz * cy;
+          if (Math.abs(lx) < h[0] + 1.5 && Math.abs(lz) < h[2] + 1.0) { this.fell(p, v.yaw + Math.PI / 2); this.stats.byVehicle++; }
+        }
+        continue;
+      }
+      if (v.isAircraft || Math.abs(v.speed) < 2) continue;
       const heavy = v.def.armor === 'heavy' || v.def.type === 'cev';
       if (!heavy) continue;
       const list = P.propsNear(v.pos.x, v.pos.z);

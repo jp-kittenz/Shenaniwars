@@ -467,9 +467,12 @@ function fakeVehicle(id, type, seats, team = 0) {
   const eq = (a, b) => a[0] === b[0] && a[1] === b[1];
   check('capture: two phases (neutralize the owner, then secure from neutral)',
     eq(ph(0, 1, 0, -1), [CapPhase.NEUTRALIZING, 1]) && eq(ph(0, 1, -1, 0.2), [CapPhase.SECURING, 1]) && eq(ph(2, 0, 1, 0.5), [CapPhase.NEUTRALIZING, 0]) && eq(ph(0, 1, 1, 1), [CapPhase.IDLE, -1]));
-  check('capture: below 3:1 both sides present pauses (CONTESTED); at 3:1 the stronger side OVERRUNS',
-    eq(ph(2, 1, 0, -1), [CapPhase.CONTESTED, -1]) && eq(ph(1, 2.9, 0, -1), [CapPhase.CONTESTED, -1]) && eq(ph(1, 3, 0, -1), [CapPhase.OVERRUN, 1]) &&
-    eq(ph(CAP_POWER.heavy, CAP_POWER.rifleman, 1, 1), [CapPhase.OVERRUN, 0]));
+  check('capture: below 1.5:1 both sides present pauses (CONTESTED); from 1.5:1 the stronger side OVERRUNS',
+    eq(ph(1.4, 1, 0, -1), [CapPhase.CONTESTED, -1]) && eq(ph(1, 1.49, 0, -1), [CapPhase.CONTESTED, -1]) && eq(ph(1, 1.5, 0, -1), [CapPhase.OVERRUN, 1]) &&
+    eq(ph(1, 3, 0, -1), [CapPhase.OVERRUN, 1]) && eq(ph(CAP_POWER.heavy, CAP_POWER.rifleman, 1, 1), [CapPhase.OVERRUN, 0]));
+  const { overrunRate } = await import('../src/systems/capture-rate.js');
+  check('capture: the overrun crawl grows with the edge (0.10 at 1.5:1, 0.35 at 3:1, 0.50 from 5:1)',
+    near(overrunRate(1.5), 0.1) && near(overrunRate(3), 0.35) && near(overrunRate(5), 0.5) && near(overrunRate(9), 0.5) && overrunRate(2) > 0.1 && overrunRate(2) < 0.35);
 }
 
 // ---------------------------------------------------------------- Milestone 3: supply economy

@@ -25,7 +25,7 @@ for (let i = 0; i < 300; i++) {
   if (r.target?.kind !== 'terrain') continue;
   maxErr = Math.max(maxErr, Math.abs(300 - r.toi - terrain.height(x, z)));
 }
-check('heightfield matches terrain sampler', maxErr < 1.2, `maxErr=${maxErr.toFixed(2)}m`);
+check('heightfield matches terrain sampler (2 m grid, vehicles do not sink into pads)', maxErr < 0.25, `maxErr=${maxErr.toFixed(2)}m`);
 
 const nav = new NavigationSystem(map);
 const out = new Float32Array(96);

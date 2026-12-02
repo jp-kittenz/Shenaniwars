@@ -61,7 +61,9 @@ export class PhysicsSystem {
 
   _buildTerrain() {
     const t = this.map.terrain;
-    const step = 4;
+    // 2 m, the rendered terrain's finest grid (chunk 64 m / 32 segments): with 4 m samples the physics surface cut
+    // the corners of flattened pads, garage floors and road cuts, and vehicles parked on them sank into the drawn floor.
+    const step = 2;
     const nr = Math.round(t.size / step);
     const heights = new Float32Array((nr + 1) * (nr + 1));
     for (let ix = 0; ix <= nr; ix++) {

@@ -1,7 +1,7 @@
 import { inCaptureVolume } from '../world/flag-volume.js';
 import { CONFIG } from '../core/config.js';
 import { clamp } from '../core/math.js';
-import { CAP_POWER, CapPhase, capturePhase, captureRate } from './capture-rate.js';
+import { CAP_POWER, CapPhase, capturePhase, captureRate, overrunRate } from './capture-rate.js';
 import { WEAPONS } from '../entities/weapons.js';
 import { BASES, BASE } from '../world/layout.js';
 
@@ -36,7 +36,7 @@ const BARRAGE_DEF = { ...WEAPONS.howitzer, name: 'ARTILLERY BARRAGE', damage: 56
  * base (once per cooldown): a chance to break the siege, not a guaranteed
  * comeback. Tickets still decide the match if they run out first.
  */
-const _pw = new Float32Array(2), _veh = new Uint8Array(2), _ph = { phase: 0, team: -1 };
+const _pw = new Float32Array(2), _veh = new Uint8Array(2), _ph = { phase: 0, team: -1, ratio: 0 };
 /** Base rate: R_cap 1 moves control by CAP_BASE / captureTime per second (≈ the old three-man speed at R 1.35). */
 const CAP_BASE = 2.2;
 
@@ -226,7 +226,7 @@ export class CaptureSystem {
     if (ph.phase === CapPhase.CONTESTED) { f.capRate = 0; return; }
     const team = ph.team, target = team === 0 ? -1 : 1;
     let R;
-    if (ph.phase === CapPhase.OVERRUN) R = 0.35;
+    if (ph.phase === CapPhase.OVERRUN) R = overrunRate(ph.ratio);
     else {
       // Frontline context: whose ground is this flag on, from the side losing it.
       const F = g.ai && g.ai.frontline;

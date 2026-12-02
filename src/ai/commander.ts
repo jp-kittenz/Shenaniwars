@@ -259,6 +259,18 @@ export class TheaterCommander implements VehicleTasking {
   private readonly assemblyFails: Uint8Array;
   /** Situation from the last assessment. */
   readonly sit = { own: 0, theirs: 0, neutral: 0, trend: 0, threatened: 0, free: 0, behind: false, stalemate: false, lastFlip: 0 };
+  /**
+   * BREAK STALEMATE (no flag has changed hands for 3 minutes): one main-effort flag (Schwerpunkt), held for up to
+   * five minutes or until it falls. Against it the commander accepts 2:1 instead of the 3:1 doctrine, ignores the
+   * cool-down of earlier failures, releases spare garrisons in full and commits armour to the attack. Both sides run
+   * the same rule, so it breaks deadlocks without favouring either.
+   */
+  focus = -1;
+  private focusUntil = 0;
+  /** Support-by-fire flag per vehicle (idle armour on a quiet front) and when it was chosen. */
+  private readonly sbfFlag: Int16Array = new Int16Array(512).fill(-1);
+  private readonly sbfT: Float32Array = new Float32Array(512);
+  readonly stalemateStats = { focuses: 0, focusFell: 0 };
   /** Bar a candidate operation must clear (rises with every operation running) and the last decision taken. */
   threshold = 1;
   lastDecision = 'not assessed yet';
@@ -762,9 +774,11 @@ export class TheaterCommander implements VehicleTasking {
       // Standing by for its window (a stealth attack waiting for dusk / night / fog): nothing moves yet.
       if (op.waitSlot >= 0) {
         const env = (this.game as any).environment, slot = env ? timeSlotOf(env.timeOfDay) : op.waitSlot, w = env ? weatherOf(env.weather) : 2;
-        if (slot === op.waitSlot || darkSlot(slot) || w !== 2) {
+        // (a window is worth waiting for two and a half minutes at most; then it goes as it is)
+        const late = time - op.start > 150;
+        if (slot === op.waitSlot || darkSlot(slot) || w !== 2 || late) {
           op.waitSlot = -1; op.slot = slot; op.weather = w; op.opStatus = OpStatus.STARTING; op.progressAt = time; op.deadline = time + 60; op.reviewAt = time + 30;
-          this.note(`${op.name}: window reached (${TIME_SLOT_NAMES[slot]}, ${WEATHER_NAMES[w]}) — starting`);
+          this.note(`${op.name}: ${late ? 'stopped waiting for its window' : `window reached (${TIME_SLOT_NAMES[slot]}, ${WEATHER_NAMES[w]})`} — starting`);
         } else {
           op.opStatus = OpStatus.STANDBY; op.progressAt = time; op.deadline = time + 60; op.reviewAt = time + 30;
           op.pct[StdPhase.PLANNING] = Math.max(op.pct[StdPhase.PLANNING], 0.5);
@@ -1573,6 +1587,9 @@ export class TheaterCommander implements VehicleTasking {
     sit.free = this.freeStrength();
     sit.behind = own < theirs || sit.trend < -15;
     sit.stalemate = time > 240 && time - sit.lastFlip > 180;
+    if (this.focus >= 0 && flags[this.focus].owner === this.team) { this.stalemateStats.focusFell++; this.log(`main effort ${flags[this.focus].name} taken`); this.focus = -1; }
+    if (!sit.stalemate) { if (this.focus >= 0 && time > this.focusUntil) this.focus = -1; }
+    else if (this.focus < 0 || time > this.focusUntil) this.pickFocus(time);
     // Strategic reserves (Milestone 4): committed once, when what is at stake reaches 80 % importance.
     const bf = this.baseFlag(this.team);
     const hqThreat = bf >= 0 ? Math.min(1, this.enemyNear[bf] / 8) : 0;
@@ -1593,7 +1610,7 @@ export class TheaterCommander implements VehicleTasking {
     let worst = -1, wk = 2.5;
     for (let i = 0; i < this.killsBy.length; i++) if (this.killsBy[i] > wk && list[i].alive) { wk = this.killsBy[i]; worst = i; }
     if (worst >= 0) p.push(`DEGRADE: their ${list[worst].def.label} has killed ~${wk.toFixed(0)} of ours`);
-    if (sit.stalemate) p.push(`BREAK STALEMATE: no flag changed hands for ${(time - sit.lastFlip).toFixed(0)} s`);
+    if (sit.stalemate) p.push(`BREAK STALEMATE: no flag changed hands for ${(time - sit.lastFlip).toFixed(0)} s${this.focus >= 0 ? `; main effort ${flags[this.focus].name}` : ''}`);
     if (!sit.behind && own > theirs) p.push(`CONSOLIDATE: ahead ${own} vs ${theirs}`);
     // Territory (frontline grid): the length of the front, enemy loose in our rear, our forces cut off.
     const F = (this.game as any).ai && (this.game as any).ai.frontline;
@@ -1699,6 +1716,27 @@ export class TheaterCommander implements VehicleTasking {
     return fl.owner === this.team && (fl.contestedBy === this.enemy || this.enemyNear[f] > this.friendly[f] + 2);
   }
 
+  /**
+   * Main effort for breaking a stalemate: of the enemy-held or neutral flags on our front (reachable over land), the
+   * one where the most value is bought with the fewest defenders, nearest our lines; a flag just tried as the main
+   * effort is not picked again straight away.
+   */
+  private pickFocus(time: number): void {
+    const flags = this.game.capture.flags, prev = this.focus;
+    let best = -1, bu = -1e9;
+    for (let f = 0; f < this.F; f++) {
+      const fl = flags[f];
+      if (fl.owner === this.team || fl.base || !this.onOurLandmass(f) || !this.bordersUs(f)) continue;
+      let near = 1e9;
+      for (let o = 0; o < this.F; o++) if (flags[o].owner === this.team) near = Math.min(near, Math.hypot(flags[o].x - fl.x, flags[o].z - fl.z));
+      const u = this.value[f] * (fl.owner === this.enemy ? 1.3 : 1) / (1 + this.enemyEst[f] * Math.max(0.6, this.hardness[f])) - Math.min(near, 1500) / 900 - (f === prev ? 1 : 0);
+      if (u > bu) { bu = u; best = f; }
+    }
+    this.focus = best;
+    this.focusUntil = time + 300;
+    if (best >= 0) { this.stalemateStats.focuses++; this.log(`stalemate: main effort on ${flags[best].name} (~${this.enemyEst[best].toFixed(0)} defenders)`); }
+  }
+
   /** Urgency multiplier of gaining a flag, from the priorities (behind, own base exposed, stalemate). */
   private urgency(): number {
     const sit = this.sit;
@@ -1729,7 +1767,7 @@ export class TheaterCommander implements VehicleTasking {
     for (const q of this.squads.squads) if (this.eligibleFor(q, -1, false, time)) eligibleAll += q.alive;
     for (const q of this.squads.squads) if (q.team === this.team && q.garrison >= 0 && q.opId < 0 && this.enemyNear[q.garrison] < 1 && this.garrisonSurplus(q)) releasable += q.alive;
     // What a major operation could actually gather: free squads now, plus spare garrisons (released two at a time).
-    const avail = eligibleAll < 4 ? 0 : eligibleAll + releasable * 0.5;
+    const avail = eligibleAll < 4 ? 0 : eligibleAll + releasable * (this.focus >= 0 ? 1 : 0.5);
     const urg = this.urgency();
     let anyFront = false;
     for (let f = 0; f < F; f++) if (flags[f].owner !== this.team && !flags[f].base && this.bordersUs(f)) { anyFront = true; break; }
@@ -1762,7 +1800,8 @@ export class TheaterCommander implements VehicleTasking {
     // --- CAPTURE (direct capture or deliberate assault) and ATTACK by pressure.
     for (let f = 0; f < F && C.n < 40; f++) {
       const fl = flags[f];
-      if (fl.owner === this.team || fl.base || this.opOnFlag(f) || time < this.noForceUntil[f]) continue;
+      const main = f === this.focus;
+      if (fl.owner === this.team || fl.base || this.opOnFlag(f) || (time < this.noForceUntil[f] && !main)) continue;
       // Ground operations only where troops can walk / drive from our base; another landmass is taken by air.
       if (!this.onOurLandmass(f)) continue;
       if (anyFront && !this.bordersUs(f)) continue;
@@ -1777,17 +1816,18 @@ export class TheaterCommander implements VehicleTasking {
       const type = light ? OpType.SECURE : OpType.ASSAULT;
       // Doctrine: ~3:1 against a prepared defence, more after each failed attempt.
       const hard = Math.min(2.6, Math.max(this.hardness[f], this.attempts[f] > 0 ? 1 : 0.6) * (1 + 0.4 * this.attempts[f]));
-      const required = type === OpType.SECURE ? Math.max(4, est * 1.6 + 2) : Math.max(10, est * 2.6 * hard + 4);
+      // Main effort of a stalemate: 2:1 is enough (the overrun rule takes a circle from 1.5:1), past failures forgiven.
+      const required = type === OpType.SECURE ? Math.max(4, est * 1.6 + 2) : main ? Math.max(8, est * 2 * Math.min(1.4, hard) + 3) : Math.max(10, est * 2.6 * hard + 4);
       const value = this.value[f] * swing * urg;
       // After failed assemblies here, only go when clearly more troops are free than the plan needs.
-      const margin = 0.8 + 0.3 * Math.min(2, this.assemblyFails[f]);
+      const margin = main ? 0.75 : 0.8 + 0.3 * Math.min(2, this.assemblyFails[f]);
       const feasible = required <= ceiling && (type === OpType.SECURE ? this.availableFor(f, 450, time) >= required * 0.7 : avail >= required * margin);
-      const cooling = time < this.cooldown[f] && avail < required * 1.4;
-      const u = value - required / 24 - near / 700 - this.attempts[f] * 0.3;
+      const cooling = !main && time < this.cooldown[f] && avail < required * 1.4;
+      const u = value - required / 24 - near / 700 - (main ? 0 : this.attempts[f] * 0.3) + (main ? 0.9 : 0);
       add(type, f, required, -1, u,
-        type === OpType.SECURE
+        (main ? 'MAIN EFFORT to break the stalemate; ' : '') + (type === OpType.SECURE
           ? `${fl.owner < 0 ? 'neutral (~' + est.toFixed(0) + ' seen) and no squad of ours is taking it' : 'lightly held (~' + est.toFixed(0) + ')'}; worth ${this.value[f].toFixed(1)}`
-          : `held by ~${est.toFixed(0)}${this.attempts[f] ? `, attempt ${this.attempts[f] + 1} (hardness ${this.hardness[f].toFixed(1)})` : ''}; ${required.toFixed(0)} for ${(required / Math.max(1, est)).toFixed(1)}:1`,
+          : `held by ~${est.toFixed(0)}${this.attempts[f] ? `, attempt ${this.attempts[f] + 1} (hardness ${this.hardness[f].toFixed(1)})` : ''}; ${required.toFixed(0)} for ${(required / Math.max(1, est)).toFixed(1)}:1`),
         1, routine ? 0 : cooling ? 0.3 : 1, benefitOf(u), clamp(this.value[f] * swing, 0, 1), feasible ? 1 : 0);
       // Too hard to take now: wear it down from range so a later capture faces fewer defenders.
       if (fl.owner === this.enemy && est >= 3) {
@@ -2042,11 +2082,13 @@ export class TheaterCommander implements VehicleTasking {
     const why: string[] = [];
     switch (op.type) {
       case OpType.ASSAULT: case OpType.SIEGE:
-        armour = enemyArmour > 0 ? 2 : est >= 4 ? Math.min(3, Math.ceil(est / 5)) : 0;
+        // Every assault gets armour (it suppresses, shields and counts in the circle); more against a real defence.
+        armour = enemyArmour > 0 ? 2 : est >= 4 ? Math.min(3, Math.ceil(est / 4) + 1) : 1;
+        if (op.flag === this.focus) armour = Math.max(armour, 2); // the main effort goes in with armour
         aa = time - this.lastAirSeen < 120 ? 1 : 0;
         supply = op.required >= 14 ? 1 : 0;
         break;
-      case OpType.SECURE: armour = enemyArmour > 0 ? 1 : 0; break;
+      case OpType.SECURE: armour = enemyArmour > 0 || est >= 1.5 || this.game.capture.flags[op.flag].owner === this.enemy ? 1 : 0; break;
       case OpType.PRESSURE: armour = op.medium === Medium.REMOTE ? 0 : est >= 6 ? 2 : 1; break;
       case OpType.HUNT: armour = enemyArmour > 1 ? 2 : 1; break;
     }
@@ -2682,6 +2724,36 @@ export class TheaterCommander implements VehicleTasking {
    * with the force on our side of the line. Armour outside operations
    * overwatches the most threatened own flag.
    */
+  /**
+   * Idle armour on a quiet front (none of our flags threatened by more than a squad) does not sit behind its own
+   * flags: every other vehicle (all of them in a stalemate) takes a support-by-fire position on the enemy's nearest
+   * front flag — the main effort when there is one — and engages what it sees there. Re-chosen every 60 s.
+   */
+  private supportByFire(v: VehicleLike, time: number): boolean {
+    const flags = this.game.capture.flags;
+    let threat = 0;
+    for (let i = 0; i < this.F; i++) if (flags[i].owner === this.team && !flags[i].base) threat = Math.max(threat, this.enemyNear[i]);
+    if (threat >= 4 || (!this.sit.stalemate && (v.id & 1))) { this.sbfFlag[v.id] = -1; return false; }
+    if (this.sbfFlag[v.id] >= 0 && time - this.sbfT[v.id] < 60 && flags[this.sbfFlag[v.id]].owner !== this.team) return true;
+    let best = this.focus, bs = -1e9;
+    if (best < 0) for (let f = 0; f < this.F; f++) {
+      const fl = flags[f];
+      if (fl.owner === this.team || fl.base || !this.onOurLandmass(f) || !this.bordersUs(f)) continue;
+      const s = this.value[f] - Math.hypot(fl.x - v.pos.x, fl.z - v.pos.z) / 400 - this.enemyEst[f] * 0.05;
+      if (s > bs) { bs = s; best = f; }
+    }
+    this.sbfFlag[v.id] = best; this.sbfT[v.id] = time;
+    if (best >= 0) this.vehWhy[v.id] = `support by fire on ${flags[best].name}${best === this.focus ? ' (main effort)' : ''}`;
+    return best >= 0;
+  }
+
+  private nearestOwnFlag(x: number, z: number): number {
+    const flags = this.game.capture.flags;
+    let best = -1, bd = 1e12;
+    for (let i = 0; i < this.F; i++) if (flags[i].owner === this.team) { const d = (flags[i].x - x) ** 2 + (flags[i].z - z) ** 2; if (d < bd) { bd = d; best = i; } }
+    return best;
+  }
+
   vehicleOrder(v: VehicleLike, man: VehicleManifest, time: number): boolean {
     const flags = this.game.capture.flags;
     const opId = this.vehOp[v.id];
@@ -2727,6 +2799,14 @@ export class TheaterCommander implements VehicleTasking {
         // Siege: firing positions on the targeted HQ rather than the flagpole.
         tgtX = op.type === OpType.SIEGE && op.hq >= 0 ? op.tx : flags[f].x; tgtZ = op.type === OpType.SIEGE && op.hq >= 0 ? op.tz : flags[f].z;
       }
+    } else if (ARMOUR[man.archetype] && this.supportByFire(v, time)) {
+      // Quiet front: support by fire on the enemy's nearest flag (the main effort in a stalemate), from our side of it.
+      f = this.sbfFlag[v.id]; tgtX = flags[f].x; tgtZ = flags[f].z;
+      const own = this.nearestOwnFlag(tgtX, tgtZ);
+      fromYaw = own >= 0 ? Math.atan2(flags[own].x - tgtX, flags[own].z - tgtZ) : Math.atan2(v.pos.x - tgtX, v.pos.z - tgtZ);
+      minD = 110; maxD = 190;
+      man.opPhase = OpPhase.EXECUTE;
+      key = -100 - f;
     } else {
       if (!ARMOUR[man.archetype]) return false;
       // Overwatch the most threatened own flag from behind it. Commitment: the flag it is already watching keeps

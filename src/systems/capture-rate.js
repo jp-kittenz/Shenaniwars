@@ -9,12 +9,22 @@
  *         + defences and supply while neutralizing (−0.10 per intact emplacement or supply source on the flag,
  *                                                   capped at −0.30; +0.10 when it has none: un-supplied)
  * clamped to 0.35 … 2.50.
- * Both sides present: progress pauses (CONTESTED) unless one side has at least 3:1 local combat power, which then
- * advances at a fixed 0.35× OVERRUN crawl (one hidden defender does not stall a company forever).
+ * Both sides present: progress pauses (CONTESTED) while neither side has 1.5:1 local combat power. From 1.5:1 the
+ * stronger side OVERRUNS at a crawl that grows with its edge: 0.10× at 1.5:1, 0.35× at 3:1, 0.50× from 5:1 (a
+ * dug-in defender is no longer a permanent veto, and an even fight still holds the flag). Same rule for both sides.
  */
 
 export const CapPhase = { IDLE: 0, NEUTRALIZING: 1, SECURING: 2, CONTESTED: 3, OVERRUN: 4 };
 export const CAP_PHASE_NAMES = ['', 'NEUTRALIZING', 'SECURING', 'CONTESTED', 'OVERRUN'];
+
+/** Local power edge from which a side present with the enemy makes progress. */
+export const OVERRUN_RATIO = 1.5;
+
+/** OVERRUN crawl rate for a local power ratio (≥ OVERRUN_RATIO): 0.10 at 1.5:1, 0.35 at 3:1, 0.50 from 5:1. */
+export function overrunRate(ratio) {
+  if (ratio < 3) return 0.1 + 0.25 * Math.max(0, ratio - OVERRUN_RATIO) / (3 - OVERRUN_RATIO);
+  return Math.min(0.5, 0.35 + 0.15 * (ratio - 3) / 2);
+}
 
 /** Combat-power weights of what stands in a capture volume. */
 export const CAP_POWER = { rifleman: 1, specialist: 1.3, player: 1.5, light: 1.5, medium: 2.5, heavy: 3 };
@@ -43,13 +53,14 @@ export function captureRate(power, hasVehicle, context, assets) {
  * @param {number} owner current owner (−1 neutral) @param {number} v control value (−1 team 0 … +1 team 1)
  * @returns {{phase:number, team:number}} team whose progress runs (−1 none)
  */
-export function capturePhase(p0, p1, owner, v, out = { phase: 0, team: -1 }) {
+export function capturePhase(p0, p1, owner, v, out = { phase: 0, team: -1, ratio: 0 }) {
   out.phase = CapPhase.IDLE; out.team = -1;
   if (p0 <= 0 && p1 <= 0) return out;
   let team;
   if (p0 > 0 && p1 > 0) {
     const hi = Math.max(p0, p1), lo = Math.min(p0, p1);
-    if (hi < lo * 3) { out.phase = CapPhase.CONTESTED; return out; }
+    out.ratio = hi / lo;
+    if (hi < lo * OVERRUN_RATIO) { out.phase = CapPhase.CONTESTED; return out; }
     team = p0 > p1 ? 0 : 1;
     out.phase = CapPhase.OVERRUN; out.team = team;
     return out;

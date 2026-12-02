@@ -18,7 +18,7 @@ await page.evaluate(() => {
   const g = window.__game; g.stop(); g.render.render = () => {};
   const B = (window.__bal = {
     kills: [{}, {}], deaths: [{}, {}], vehLost: [{}, {}], vehKills: [{}, {}], ticketsDeath: [0, 0], flagEvents: [], contested: {}, timeline: [],
-    crewed: {}, modes: {}, shotsBy: [0, 0], hitsBy: [0, 0],
+    crewed: {}, modes: {}, grp: {}, vehShots: 0, shotsBy: [0, 0], hitsBy: [0, 0],
   });
   const inc = (o, k, n = 1) => { o[k] = (o[k] || 0) + n; };
   const who = (a) => {
@@ -52,6 +52,9 @@ await page.evaluate(() => {
       B.crewed[k] = B.crewed[k] || [0, 0, 0];
       B.crewed[k][0]++; if (v.alive && v.occupied) B.crewed[k][1]++; if (!v.alive) B.crewed[k][2]++;
       if (v.alive && v.occupied) inc(B.modes, `${t ? 'T' : 'P'}:${['PARKED','BOARDING','TRANSIT','DISMOUNT','OVERWATCH','RETURN','HOLD','FIRE','SCOOT','LOITER','ATTACK','EGRESS','LAND','UNLOAD','HIDE','POPUP','RESUPPLY','SUPPORT','FLANK','ROPE','PARA','SERVICE','MAYDAY','HOVER'][O.manifests[v.id].mode]}`);
+      // Combat vehicles by group: armour / aircraft, the share of crewed time spent moving to or in a fight.
+      const grp = v.isAircraft ? 'air' : ['mbt', 'ht', 'lt', 'ifv', 'ifv2', 'apc', 'tigr', 'brdm', 'tank'].includes(v.def.type) ? 'armour' : null;
+      if (grp && v.alive && v.occupied) { const m = O.manifests[v.id].mode; inc(B.grp, `${grp}:all`); if ([7, 10, 14, 15, 17, 18, 4].includes(m)) inc(B.grp, `${grp}:engaged`); if (m === 0) inc(B.grp, `${grp}:parked`); }
     }
   };
 });
@@ -62,7 +65,9 @@ const r = await page.evaluate(() => {
     hist: c.history.slice(-12).map((r) => `${r.type}@${r.area}: ${(r.outcome || '').slice(0, 70)}`) }));
   const SO = g.fieldOps.special, O = g.ai.orchestrator.stats, V = g.vdmg ? g.vdmg.stats : {};
   const sf = SO ? { launched: SO.stats.launched, byType: SO.stats.byType, declined: SO.stats.declined, history: SO.history.map((r) => `${r.type || r.kind || ''} ${(r.reason || '').slice(0, 90)} → ${(r.outcome || '').slice(0, 40)}`) } : null;
-  return { ...B, endTickets: cap.tickets, over: cap.over, winner: cap.winner, capStats: cap.capStats, cmd, ops: g.ai.commanders.map((c) => c.ops.filter((o) => o.active).length),
+  const stale = g.ai.commanders.map((c) => c.stalemateStats || null);
+  const wd = SO ? SO.stats.watchdog || 0 : 0;
+  return { ...B, stale, sfWatchdog: wd, sfDone: SO ? [SO.stats.completed, SO.stats.aborted] : null, endTickets: cap.tickets, over: cap.over, winner: cap.winner, capStats: cap.capStats, cmd, ops: g.ai.commanders.map((c) => c.ops.filter((o) => o.active).length),
     sf, selfTask: { liftOffers: O.liftOffers, selfFires: O.selfFires, selfCas: O.selfCas }, vdmg: { knockedOut: V.knockedOut, wrecked: V.wrecked, burntOut: V.burntOut, cookoffs: V.cookoffs, mKills: V.mKills } };
 });
 const bl = r.timeline;
@@ -81,6 +86,9 @@ console.log('modes (crewed samples):', JSON.stringify(Object.entries(r.modes).so
 console.log('flag events:', r.flagEvents.length, r.flagEvents.slice(0, 40).join(', '));
 console.log('contested seconds by flag:', JSON.stringify(r.contested), 'capStats', JSON.stringify(r.capStats));
 console.log('special ops:', JSON.stringify(r.sf));
+const G = r.grp, pct = (k) => G[`${k}:all`] ? `${Math.round(100 * (G[`${k}:engaged`] || 0) / G[`${k}:all`])}% engaged, ${Math.round(100 * (G[`${k}:parked`] || 0) / G[`${k}:all`])}% parked` : '-';
+console.log(`vehicle action: armour ${pct('armour')} · aircraft ${pct('air')}`);
+console.log('stalemate:', JSON.stringify(r.stale), ' special ops completed/aborted:', JSON.stringify(r.sfDone), ' watchdog trips:', r.sfWatchdog);
 console.log('self-tasking:', JSON.stringify(r.selfTask), ' vehicle kills by cause:', JSON.stringify(r.vdmg));
 console.log('errors', errors.length, errors.slice(0, 2).join(' | '));
 if (process.env.BAL_OUT) writeFileSync(process.env.BAL_OUT, JSON.stringify(r));
