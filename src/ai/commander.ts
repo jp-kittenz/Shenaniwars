@@ -267,10 +267,12 @@ export class TheaterCommander implements VehicleTasking {
    */
   focus = -1;
   private focusUntil = 0;
+  private focusSince = 0;
+  private massAt = 0;
   /** Support-by-fire flag per vehicle (idle armour on a quiet front) and when it was chosen. */
   private readonly sbfFlag: Int16Array = new Int16Array(512).fill(-1);
   private readonly sbfT: Float32Array = new Float32Array(512);
-  readonly stalemateStats = { focuses: 0, focusFell: 0 };
+  readonly stalemateStats: { focuses: number; focusFell: number; massed?: number } = { focuses: 0, focusFell: 0 };
   /** Bar a candidate operation must clear (rises with every operation running) and the last decision taken. */
   threshold = 1;
   lastDecision = 'not assessed yet';
@@ -1739,8 +1741,29 @@ export class TheaterCommander implements VehicleTasking {
       if (u > bu) { bu = u; best = f; }
     }
     this.focus = best;
-    this.focusUntil = time + 300;
+    this.focusUntil = time + 300; this.focusSince = time;
     if (best >= 0) { this.stalemateStats.focuses++; this.note(`stalemate: main effort on ${flags[best].name} (~${this.enemyEst[best].toFixed(0)} defenders)`); }
+  }
+
+  /**
+   * Concentration of force: when the main effort has had no operation for 40 s (nothing to spare for it), the
+   * least valuable other attack is called off (at most one every 30 s) so its squads can mass there. Defences,
+   * sieges, air assaults and attacks whose troops are already in their capture circle are never cancelled.
+   */
+  private massForMainEffort(time: number): void {
+    if (this.focus < 0 || time < this.massAt || time - this.focusSince < 40 || this.opOnFlag(this.focus)) return;
+    const flags = this.game.capture.flags;
+    let worst: Operation | null = null, wv = 1e9;
+    for (const op of this.ops) {
+      if (!op.active || op.flag < 0 || op.flag === this.focus || op.type === OpType.DEFEND || op.type === OpType.SIEGE || op.type === OpType.AIR_ASSAULT) continue;
+      if (flags[op.flag].count[this.team] > 0) continue;
+      const v = this.value[op.flag];
+      if (v < wv) { wv = v; worst = op; }
+    }
+    this.massAt = time + 30;
+    if (!worst) return;
+    this.stalemateStats.massed = (this.stalemateStats.massed || 0) + 1;
+    this.close(worst, OpPhase.CANCELLED, `forces massed for the main effort on ${flags[this.focus].name}`);
   }
 
   /** Urgency multiplier of gaining a flag, from the priorities (behind, own base exposed, stalemate). */
@@ -1759,6 +1782,7 @@ export class TheaterCommander implements VehicleTasking {
    */
   private decide(time: number): void {
     if (this.planSiege(time)) return;
+    this.massForMainEffort(time);
     let load = 0, n = 0;
     for (const op of this.ops) if (op.active) { load += op.major ? 2 : 1; n++; }
     // Operational logistic missions (Milestone 4) take theater slots too.
@@ -1774,7 +1798,10 @@ export class TheaterCommander implements VehicleTasking {
     for (const q of this.squads.squads) if (this.eligibleFor(q, -1, false, time)) eligibleAll += q.alive;
     for (const q of this.squads.squads) if (q.team === this.team && q.garrison >= 0 && q.opId < 0 && this.enemyNear[q.garrison] < 1 && this.garrisonSurplus(q)) releasable += q.alive;
     // What a major operation could actually gather: free squads now, plus spare garrisons (released two at a time).
-    const avail = eligibleAll < 4 ? 0 : eligibleAll + releasable * (this.focus >= 0 ? 1 : 0.5);
+    const avail = eligibleAll < 4 ? 0 : eligibleAll + releasable * 0.5;
+    // The main effort may draw on every spare squad, rear garrisons included (released for it once it opens).
+    let mainAvail = eligibleAll;
+    if (this.focus >= 0) for (const q of this.squads.squads) if (this.releasableMain(q)) mainAvail += q.alive;
     const urg = this.urgency();
     let anyFront = false;
     for (let f = 0; f < F; f++) if (flags[f].owner !== this.team && !flags[f].base && this.bordersUs(f)) { anyFront = true; break; }
@@ -1829,14 +1856,15 @@ export class TheaterCommander implements VehicleTasking {
       const value = this.value[f] * swing * urg;
       // After failed assemblies here, only go when clearly more troops are free than the plan needs.
       const margin = main ? 0.75 : 0.8 + 0.3 * Math.min(2, this.assemblyFails[f]);
-      const feasible = required <= (main ? ceiling * 1.27 : ceiling) && (type === OpType.SECURE ? this.availableFor(f, 450, time) >= required * 0.7 : avail >= required * margin);
+      const feasible = main ? required <= ceiling * 1.27 && (mainAvail >= required * margin || (type === OpType.SECURE && mainAvail >= 4 && this.freeArmour(fl.x, fl.z) >= 0))
+        : required <= ceiling && (type === OpType.SECURE ? this.availableFor(f, 450, time) >= required * 0.7 : avail >= required * margin);
       const cooling = !main && time < this.cooldown[f] && avail < required * 1.4;
       const u = value - required / 24 - near / 700 - (main ? 0 : this.attempts[f] * 0.3) + (main ? 0.9 : 0);
       add(type, f, required, -1, u,
         (main ? 'MAIN EFFORT to break the stalemate; ' : '') + (type === OpType.SECURE
           ? `${fl.owner < 0 ? 'neutral (~' + est.toFixed(0) + ' seen) and no squad of ours is taking it' : 'lightly held (~' + est.toFixed(0) + ')'}; worth ${this.value[f].toFixed(1)}`
           : `held by ~${est.toFixed(0)}${this.attempts[f] ? `, attempt ${this.attempts[f] + 1} (hardness ${this.hardness[f].toFixed(1)})` : ''}; ${required.toFixed(0)} for ${(required / Math.max(1, est)).toFixed(1)}:1`),
-        1, routine ? 0 : cooling ? 0.3 : 1, benefitOf(u), clamp(this.value[f] * swing, 0, 1), feasible ? 1 : 0);
+        1, main ? 1 : routine ? 0 : cooling ? 0.3 : 1, benefitOf(u), clamp(this.value[f] * swing, 0, 1), feasible ? 1 : 0);
       // Too hard to take now: wear it down from range so a later capture faces fewer defenders.
       if (fl.owner === this.enemy && est >= 3) {
         const pu = 0.5 * value * (1 + 0.3 * this.attempts[f]) + (sit.stalemate ? 0.4 : 0) - 0.25;
@@ -2182,12 +2210,26 @@ export class TheaterCommander implements VehicleTasking {
     return others > 0 || this.ownedCount(this.team) > 6;
   }
 
+  /**
+   * Main effort of a stalemate: garrisons may also be taken from quiet rear flags (no enemy near, no enemy-held flag
+   * next to them), even a flag's only squad — the rear is safe, the front is where the deadlock has to break.
+   */
+  private releasableMain(q: SquadBlackboard): boolean {
+    if (q.team !== this.team || q.kind !== SquadKind.INFANTRY || q.opId >= 0 || q.garrison < 0 || q.alive < 2) return false;
+    const f = q.garrison, flags = this.game.capture.flags;
+    if (this.enemyNear[f] >= 1 || flags[f].base) return false;
+    if (this.garrisonSurplus(q)) return true;
+    for (let o = 0; o < this.F; o++) if (this.adj[f * this.F + o] && flags[o].owner === this.enemy) return false;
+    return true;
+  }
+
   /** Frees up to `n` releasable garrison squads nearest to the operation's assembly area. */
   private releaseGarrisons(op: Operation, n: number): void {
+    const main = op.flag === this.focus;
     for (let k = 0; k < n; k++) {
       let best: SquadBlackboard | null = null, bd = 1e12;
       for (const q of this.squads.squads) {
-        if (!this.releasable(q, op)) continue;
+        if (!(this.releasable(q, op) || (main && this.releasableMain(q)))) continue;
         const d = (q.cx - op.stageX) ** 2 + (q.cz - op.stageZ) ** 2;
         if (d < bd) { bd = d; best = q; }
       }
