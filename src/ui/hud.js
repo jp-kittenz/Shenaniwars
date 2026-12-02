@@ -1,5 +1,6 @@
 import { OpsPanel } from './ops-panel.js';
-import { RadioPanel } from './radio-panel.js';
+import { RadioUI } from './radio-ui.ts';
+import { emblem } from '../core/entitlements.ts';
 import { CAP_PHASE_NAMES } from '../systems/capture-rate.js';
 import { CONFIG } from '../core/config.js';
 import { clamp } from '../core/math.js';
@@ -51,11 +52,25 @@ export class Hud {
     this._zones = [];
     // (above the touch-control layer, so the list scrolls and takes taps; the rest of the screen still drives the soldier)
     this.ops = new OpsPanel(game, document.getElementById('app') || document.body);
-    /** Radio panel: five toggles (minimise, infantry, ground vehicles, air, shared) over the side's radio calls. */
-    this.radio = new RadioPanel(game, this.minimap.parentElement);
-    // The touch-control layer sits above the HUD: catch taps inside the minimap's rectangle first.
+    /** MM1 radio UI (src/ui/radio-ui.ts): ticker pill, filtered cards, quick-order wheel; taps on cards ping the minimap. */
+    this._pings = [];
+    this.radio = new RadioUI(game, this.minimap.parentElement, this);
+    // One-tap Clean Feed: hides the whole HUD (radio included) for a clean view; the same button brings it back.
+    const cf = (this.cleanBtn = document.createElement('button'));
+    cf.id = 'cleanfeed'; cf.type = 'button'; cf.title = 'Clean Feed (U)'; cf.textContent = emblem() ? `◐${emblem()}` : '◐';
+    document.getElementById('app').appendChild(cf);
+    this.cleanFeed = false;
     window.addEventListener('pointerdown', (e) => {
       if (this.game.mode !== 'playing') return;
+      const r = cf.getBoundingClientRect();
+      if (e.clientX < r.left - 6 || e.clientX > r.right + 6 || e.clientY < r.top - 6 || e.clientY > r.bottom + 6) return;
+      e.stopPropagation(); e.preventDefault();
+      this.toggleCleanFeed();
+    }, true);
+    window.addEventListener('keydown', (e) => { if (e.code === 'KeyU' && this.game.mode === 'playing' && !e.repeat) this.toggleCleanFeed(); });
+    // The touch-control layer sits above the HUD: catch taps inside the minimap's rectangle first.
+    window.addEventListener('pointerdown', (e) => {
+      if (this.game.mode !== 'playing' || this.cleanFeed) return;
       const r = this.minimap.getBoundingClientRect();
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
       e.stopPropagation(); e.preventDefault();
@@ -88,6 +103,20 @@ export class Hud {
     });
     bus.on('notice', (text) => this.notice(text, '#fff'));
     bus.on('player:damaged', (amount) => { this.damageFlash = Math.min(1, this.damageFlash + amount / 45); });
+  }
+
+  /** Clean Feed: every HUD element (tickets, minimap, radio, crosshair, status, ops panel) hidden or shown. */
+  toggleCleanFeed(on = !this.cleanFeed) {
+    this.cleanFeed = on;
+    document.body.classList.toggle('clean-feed', on);
+    if (on && this.ops.open) this.ops.toggle(false);
+  }
+
+  /** Marks a point on the minimap for 6 s (a tapped radio card, an order's target). */
+  ping(x, z) {
+    this._pings.push({ x, z, t: this.game.time });
+    if (this._pings.length > 6) this._pings.shift();
+    this._mapTimer = 0;
   }
 
   /** Bakes a top-down colour image of the island for the minimap background. */
@@ -450,6 +479,15 @@ export class Hud {
       if (s.team !== me.team && s.spotted <= 0) continue; // enemies only appear while revealed by gunfire
       ctx.fillStyle = teams[s.team].css;
       ctx.beginPath(); ctx.arc(px(s.pos.x), pz(s.pos.z), 3.2, 0, 6.283); ctx.fill();
+    }
+    // Radio pings: pulsing rings (clamped to the edge when off the map's span).
+    for (let i = this._pings.length - 1; i >= 0; i--) {
+      const P = this._pings[i], age = g.time - P.t;
+      if (age > 6 || age < 0) { this._pings.splice(i, 1); continue; }
+      const x = Math.max(6, Math.min(size - 6, px(P.x))), z = Math.max(6, Math.min(size - 6, pz(P.z)));
+      ctx.strokeStyle = `rgba(255, 220, 90, ${(1 - age / 6).toFixed(2)})`; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(x, z, 5 + (age % 1.5) * 10, 0, 6.283); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, z, 3, 0, 6.283); ctx.stroke();
     }
     if (me.alive) {
       ctx.save();

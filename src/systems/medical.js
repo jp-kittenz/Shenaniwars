@@ -308,7 +308,9 @@ export class Medical {
       const left = this.stableUntil[s.id] > time ? this.stableUntil[s.id] - time : 40 - (time - FO.downT[s.id]) + (this.arrestT[s.id] >= 0 ? -28 : 0);
       medevacAnswers(n, taken, danger, eta, left, this.litterSeats(v, true), A5);
       cand.push({ s, n, d, a: Float32Array.from(A5), danger });
-      D.propose(cand.length - 1, n * 0.5 - d / 900 - danger * 0.05);
+      // MM1 radio quick order: a MEDEVAC called on a grid puts the casualties there first.
+      const P = this.priority && this.priority[team], called = P && time < P.until && (P.x - s.pos.x) ** 2 + (P.z - s.pos.z) ** 2 < 150 * 150 ? 2 : 0;
+      D.propose(cand.length - 1, n * 0.5 - d / 900 - danger * 0.05 + called);
       if (cand.length >= 40) break;
     }
     for (let k = D.next(); k >= 0; k = D.next()) {

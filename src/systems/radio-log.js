@@ -72,10 +72,23 @@ export class RadioLog {
     for (const f of game.capture.flags) this.flagOwner.set(f.id, f.owner);
   }
 
-  push(ch, team, from, text, reply) {
+  /**
+   * Adds a line. `meta` (MM1 radio cards, src/ui/radio-ui.ts): where it is about (x, z), the speaker / intent, and
+   * the outcome; missing fields come from the current say() context or the speaker's position.
+   */
+  push(ch, team, from, text, reply, meta = null) {
     if (team !== 0 && team !== 1 || !text) return;
-    this.entries.push({ seq: ++this.seq, t: this.game.time, team, ch, from, text, reply: !!reply });
+    const c = this._ctx, g = this.game;
+    let x = meta && meta.x !== undefined ? meta.x : c && c.x !== undefined ? c.x : NaN;
+    let z = meta && meta.z !== undefined ? meta.z : c && c.z !== undefined ? c.z : NaN;
+    const sp = meta && meta.speaker !== undefined ? meta.speaker : c ? c.speaker : -1;
+    if (Number.isNaN(x) && sp >= 0 && g.soldiers[sp]) { x = g.soldiers[sp].pos.x; z = g.soldiers[sp].pos.z; }
+    const intent = (meta && meta.intent) || (c && c.intent) || '';
+    const e = { seq: ++this.seq, t: g.time, team, ch, from, text, reply: !!reply, x, z, intent, speaker: sp,
+      net: netOf(ch, intent, text), outcome: (meta && meta.outcome) || outcomeOf(intent, text, !!reply), mine: !!(meta && meta.mine) };
+    this.entries.push(e);
     if (this.entries.length > MAX) this.entries.shift();
+    return e;
   }
 
   /** Lines of a side on the enabled channels, newest last, at most n and younger than maxAge seconds. */
@@ -122,11 +135,14 @@ export class RadioLog {
    */
   say(ch, team, intent, speaker, slots, imp = 0.4, key = '', cd = 0, opts = {}) {
     if (team !== 0 && team !== 1) return false;
+    if (speaker >= 0 && speaker === this._mute) return false;
     if (!this.allow(team, ch, key, cd, imp)) return false;
     const name = opts.name || (speaker >= 0 ? this.soldier(speaker) : 'HQ');
     const text = this.voice.say(intent, slots, speaker >= 0 ? speaker : opts.voiceId ?? -1, opts.stress ?? this.stress(speaker), imp, team);
     if (!text) return false;
+    this._ctx = { intent, speaker, x: opts.x, z: opts.z };
     this.push(ch, team, name, text, !!opts.reply);
+    this._ctx = null;
     this.stats.said++; this.stats.byIntent[intent] = (this.stats.byIntent[intent] || 0) + 1;
     return true;
   }
@@ -390,7 +406,7 @@ export class RadioLog {
     const log = this, g = this.game;
     const call = (m) => {
       const G = log.grid(m.x, m.z), sp = m.senderId, s = sp >= 0 ? g.soldiers[sp] : null;
-      const opts = sp < 0 ? { name: m.senderSquad >= 0 ? log.squadName(g.ai.squads.squads[m.senderSquad]) : 'HQ' } : {};
+      const opts = sp < 0 ? { name: m.senderSquad >= 0 ? log.squadName(g.ai.squads.squads[m.senderSquad]) : 'HQ', x: m.x, z: m.z } : { x: m.x, z: m.z };
       const dir = s ? dirWord(s.pos.x, s.pos.z, m.x, m.z) : '', dist = s ? distWords(Math.hypot(m.x - s.pos.x, m.z - s.pos.z)) : '';
       let ok = false;
       switch (m.type) {
@@ -423,7 +439,7 @@ export class RadioLog {
     const claim = R.claim.bind(R);
     R.claim = (type, team, claimerId, x, z, maxRange, time, minRange = 0) => {
       const m = claim(type, team, claimerId, x, z, maxRange, time, minRange);
-      if (m && answered(m)) log.say(Channel.SHARED, m.team, 'ack', -1, { to: m.senderId >= 0 ? log.soldier(m.senderId) : 'HQ', what: ACK[m.type] }, 0.55, `ack:${m.id}`, 600, { reply: true, name: log.vehicle(m.claimedBy), voiceId: 1000 + m.claimedBy });
+      if (m && answered(m)) log.say(Channel.SHARED, m.team, 'ack', -1, { to: m.senderId >= 0 ? log.soldier(m.senderId) : 'HQ', what: ACK[m.type] }, 0.55, `ack:${m.id}`, 600, { reply: true, name: log.vehicle(m.claimedBy), voiceId: 1000 + m.claimedBy, x: m.x, z: m.z });
       return m;
     };
     const complete = R.complete.bind(R);
@@ -431,21 +447,21 @@ export class RadioLog {
       const was = m.state;
       complete(m, outcome);
       if (was !== MsgState.DONE && answered(m)) {
-        if (outcome === 'done') log.say(Channel.SHARED, m.team, 'done', -1, {}, 0.45, `dn:${m.id}`, 600, { reply: true, name: m.claimedBy >= 0 ? log.vehicle(m.claimedBy) : 'HQ', voiceId: 1000 + m.claimedBy });
-        else if (log.allow(m.team, Channel.SHARED, `dn:${m.id}`, 600, 0.45)) log.push(Channel.SHARED, m.team, m.claimedBy >= 0 ? log.vehicle(m.claimedBy) : 'HQ', `${log._short(outcome).replace(/^./, (c) => c.toUpperCase())}. Out.`, true);
+        if (outcome === 'done') log.say(Channel.SHARED, m.team, 'done', -1, {}, 0.45, `dn:${m.id}`, 600, { reply: true, name: m.claimedBy >= 0 ? log.vehicle(m.claimedBy) : 'HQ', voiceId: 1000 + m.claimedBy, x: m.x, z: m.z });
+        else if (log.allow(m.team, Channel.SHARED, `dn:${m.id}`, 600, 0.45)) log.push(Channel.SHARED, m.team, m.claimedBy >= 0 ? log.vehicle(m.claimedBy) : 'HQ', `${log._short(outcome).replace(/^./, (c) => c.toUpperCase())}. Out.`, true, { x: m.x, z: m.z, outcome: 'ABORTED' });
       }
     };
     const release = R.release.bind(R);
     R.release = (m, why = '') => {
       const was = m.state, who = m.claimedBy;
       release(m, why);
-      if (was === MsgState.CLAIMED && why && answered(m) && log.allow(m.team, Channel.SHARED, `hb:${m.id}`, 120, 0.5)) log.push(Channel.SHARED, m.team, log.vehicle(who), `Handing back — ${why}.`, true);
+      if (was === MsgState.CLAIMED && why && answered(m) && log.allow(m.team, Channel.SHARED, `hb:${m.id}`, 120, 0.5)) log.push(Channel.SHARED, m.team, log.vehicle(who), `Handing back — ${why}.`, true, { x: m.x, z: m.z, outcome: 'ABORTED' });
     };
     const callOff = R.callOff.bind(R);
     R.callOff = (m, why, time) => {
       const was = m.state;
       callOff(m, why, time);
-      if (was !== MsgState.FREE && was !== MsgState.DONE && answered(m) && log.allow(m.team, Channel.SHARED, `co:${m.id}`, 120, 0.5)) log.push(Channel.SHARED, m.team, 'HQ', `Negative on ${log.grid(m.x, m.z)} — ${why}.`, true);
+      if (was !== MsgState.FREE && was !== MsgState.DONE && answered(m) && log.allow(m.team, Channel.SHARED, `co:${m.id}`, 120, 0.5)) log.push(Channel.SHARED, m.team, 'HQ', `Negative on ${log.grid(m.x, m.z)} — ${why}.`, true, { x: m.x, z: m.z, outcome: 'DENIED' });
     };
   }
 
@@ -477,7 +493,8 @@ export class RadioLog {
         const cht = type === NetType.CSAR || type === NetType.MAYDAY ? Channel.AIR : type === NetType.RECON ? Channel.GROUND : ch;
         const key = `net:${type}:${type === NetType.RESUPPLY_REQ || type === NetType.MEDEVAC || type === NetType.ESCORT_REQ ? subject : log.cell(x, z)}`;
         if (log.allow(team, cht, key, CD[type] || 30, IMP[type] || 0.4)) {
-          log.push(cht, team, from, pool[Math.floor(log.voice.rnd() * pool.length)].replace('{g}', log.grid(x, z)), false);
+          log.push(cht, team, from, pool[Math.floor(log.voice.rnd() * pool.length)].replace('{g}', log.grid(x, z)), false,
+            { x, z, intent: `net:${type}`, outcome: type === NetType.MAYDAY ? 'MAYDAY' : '' });
           shownNet.add(i * 1000 + (net.stats.sent[type] % 1000));
           net._shown = net._shown || new Set(); net._shown.add(i);
         }
@@ -491,7 +508,7 @@ export class RadioLog {
       if (!open || type < 0 || !net._shown || !net._shown.has(i)) return;
       net._shown.delete(i);
       const caller = log.soldier(net.sender[i]);
-      if (who < 0) { if (log.allow(team, ch, `nt:${i}`, 30, 0.4)) log.push(ch, team, 'HQ', `${caller}, negative — nobody free to answer.`, true); return; }
+      if (who < 0) { if (log.allow(team, ch, `nt:${i}`, 30, 0.4)) log.push(ch, team, 'HQ', `${caller}, negative — nobody free to answer.`, true, { x: net.x ? net.x[i] : undefined, z: net.z ? net.z[i] : undefined, outcome: 'DENIED' }); return; }
       if (type === NetType.ESCORT_REQ) {
         const q = g.ai.squads.squads.find((s) => s.id === who), v = who >= 1e5 ? g.vehicles.list[who - 1e5] : null;
         log.say(Channel.GROUND, team, 'ack', -1, { to: caller, what: v ? 'rolling to escort' : 'moving to escort' }, 0.5, `nt:${i}`, 30, { reply: true, name: v ? log.vehicle(v.id) : log.squadName(q), voiceId: who });
@@ -503,3 +520,27 @@ export class RadioLog {
 }
 
 const _c = new Float32Array(2);
+
+// ------------------------------------------------------------------ MM1 radio cards: net and outcome of a line
+
+/** Radio UI nets (src/ui/radio-ui.ts): command / ops, air, ground, logistics / engineers, squad. */
+export const Net = { CMD: 0, AIR: 1, GROUND: 2, LOG: 3, SQUAD: 4 };
+export const NET_NAMES = ['COMMAND / OPS', 'AIR NET', 'GROUND NET', 'LOGISTICS / ENG', 'SQUAD'];
+const LOG_RE = /resupply|supply|stock|pickup|pick you up|medevac|casualt|litter|engineer|trench|checkpoint|build|ammunition|escort|convoy|extract/i;
+const LOG_INTENT = /resupply|stock|pickup|net:3|net:5|net:6|medevac|build|engineer/;
+function netOf(ch, intent, text) {
+  if (ch === Channel.INFANTRY) return Net.SQUAD;
+  if (ch === Channel.AIR) return Net.AIR;
+  if (ch === Channel.GROUND) return LOG_INTENT.test(intent) || LOG_RE.test(text) ? Net.LOG : Net.GROUND;
+  return LOG_INTENT.test(intent) || LOG_RE.test(text) ? Net.LOG : Net.CMD;
+}
+/** ACCEPTED / ENROUTE / DENIED / COMPLETED / ABORTED / MAYDAY, or '' for ordinary traffic. */
+function outcomeOf(intent, text, reply) {
+  if (/mayday/i.test(text) || intent === 'net:0') return 'MAYDAY';
+  if (/^negative|negative —|nobody free|declined/i.test(text)) return 'DENIED';
+  if (/handing back|abort|called off/i.test(text)) return 'ABORTED';
+  if (intent === 'done' || /mission complete|complete\.|done\. out/i.test(text)) return 'COMPLETED';
+  if (!reply) return '';
+  if (/inbound|on the way|en route|rolling|moving|shot, over|airborne|wheels up/i.test(text)) return 'ENROUTE';
+  return 'ACCEPTED';
+}

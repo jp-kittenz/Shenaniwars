@@ -166,8 +166,8 @@ export function targetValue(game: any, board: any, team: number, x: number, z: n
       }
     }
   }
-  const cps = game.checkpoints && game.checkpoints.list;
-  if (cps) for (const cp of cps) if (cp && cp.team !== team && cp.alive !== false && (cp.x - x) ** 2 + (cp.z - z) ** 2 < r * r) { v += 5; break; }
+  const cps = game.fieldOps && game.fieldOps.cps && game.fieldOps.cps.list;
+  if (cps) for (const cp of cps) if (cp && cp.team !== team && !cp.dead && (cp.x - x) ** 2 + (cp.z - z) ** 2 < r * r) { v += 5; break; }
   return v;
 }
 
