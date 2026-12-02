@@ -3,7 +3,7 @@ import { RadioPanel } from './radio-panel.js';
 import { CAP_PHASE_NAMES } from '../systems/capture-rate.js';
 import { CONFIG } from '../core/config.js';
 import { clamp } from '../core/math.js';
-import { SIEGE_DELAY } from '../systems/capture.js';
+import { SIEGE_DELAY, SIEGE_MARGIN } from '../systems/capture.js';
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 /** Minimap colours for ground cover (Terrain.surf). */
@@ -291,11 +291,11 @@ export class Hud {
       this._set(`hqe${t}`, this.el.hq[t], 'class', `hq${exposed ? ' exposed' : ''}`);
       this._hqPips[t].forEach((u, k) => this._set(`hqp${t}${k}`, u, 'class', k < left ? '' : 'down'));
       if (exposed) {
-        text = t === me ? `OUR BASE IS EXPOSED · RETAKE ANY OBJECTIVE · HQ ${left}/4` : `${names[t]} BASE EXPOSED · DESTROY ITS HQ ${left}/4`;
+        text = t === me ? `OUR BASE IS EXPOSED · CLOSE THE GAP TO UNDER ${SIEGE_MARGIN} FLAGS · HQ ${left}/4` : `${names[t]} BASE EXPOSED · DESTROY ITS HQ ${left}/4`;
         alarm = t === me;
       } else if (!text && cap._zeroFor[t] > 0) {
         const sec = Math.max(0, Math.ceil(SIEGE_DELAY - cap._zeroFor[t]));
-        text = t === me ? `WE HOLD NO OBJECTIVE · BASE EXPOSED IN ${sec} s` : `${names[t]} HOLDS NO OBJECTIVE · BASE EXPOSED IN ${sec} s`;
+        text = t === me ? `${SIEGE_MARGIN}+ FLAGS BEHIND · BASE EXPOSED IN ${sec} s` : `${names[t]} ${SIEGE_MARGIN}+ FLAGS BEHIND · BASE EXPOSED IN ${sec} s`;
         alarm = t === me;
       }
     }

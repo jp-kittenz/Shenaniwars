@@ -203,7 +203,7 @@ export class TheaterCommander implements VehicleTasking {
     /** Major operations that formed up at their venue, and the total time it took. */
     formed: 0, formTime: 0,
     /** Garrisons sent back to work (front moved on), squads that joined an operation on their own. */
-    garrisonsReleased: 0, volunteers: 0, withdrawals: 0, watchChanges: 0, firePosMoves: 0, midReviews: 0, midReinforced: 0, cancelledEarly: 0,
+    garrisonsReleased: 0, volunteers: 0, opportunities: 0, opportunityTaken: 0, vehOpportunities: 0, withdrawals: 0, watchChanges: 0, firePosMoves: 0, midReviews: 0, midReinforced: 0, cancelledEarly: 0,
     /** Failure analysis: causes, and failures of execution vs failures of judgement. */
     failCauses: {} as Record<string, number>, executionFailures: 0, decisionFailures: 0,
   };
@@ -502,7 +502,7 @@ export class TheaterCommander implements VehicleTasking {
     return n;
   }
 
-  /** Endgame: the enemy holds no objective and its base buildings can be destroyed. */
+  /** Endgame: the enemy trails by three or more objectives and its base buildings can be destroyed. */
   private enemyExposed(): boolean {
     const ph = this.game.capture.phase;
     return !!ph && ph[this.enemy] === 'siege';
@@ -1610,7 +1610,7 @@ export class TheaterCommander implements VehicleTasking {
     if (time - this.prioT < 5) return;
     this.prioT = time;
     const p: string[] = [];
-    if (this.ownExposed()) p.push('SURVIVE: we hold no objective and our base is exposed; retake one');
+    if (this.ownExposed()) p.push('SURVIVE: we trail by three or more flags and our base is exposed; close the gap');
     if (this.enemyExposed()) p.push('FINISH: their base is exposed; destroy its HQ');
     if (threatened) p.push(`HOLD: ${threatened} flag${threatened > 1 ? 's' : ''} threatened`);
     if (sit.behind) p.push(`CATCH UP: ${own} vs ${theirs} flags, ticket trend ${sit.trend >= 0 ? '+' : ''}${sit.trend.toFixed(0)}`);
@@ -2185,7 +2185,7 @@ export class TheaterCommander implements VehicleTasking {
     for (const q of this.squads.squads) if (q.team === this.team && q.kind === SquadKind.INFANTRY) army += q.alive;
     const est = this.enemyEst[bf];
     const required = Math.min(Math.max(8, army * 0.55), Math.max(12, est * 2.2 + 6));
-    const op = this.open(OpType.SIEGE, bf, required, `they hold no objective: base exposed, ~${est.toFixed(0)} defending; concentrating ${required.toFixed(0)} to destroy its HQ`, time);
+    const op = this.open(OpType.SIEGE, bf, required, `they trail by three or more flags: base exposed, ~${est.toFixed(0)} defending; concentrating ${required.toFixed(0)} to destroy its HQ`, time);
     if (!op) return false;
     this.releaseGarrisons(op, 2);
     this.allocate(op, required, time);
@@ -2503,6 +2503,8 @@ export class TheaterCommander implements VehicleTasking {
       for (let i = 0; i < op.nsq; i++) {
         const q = this.squadById(op.squads[i]);
         if (q.opId !== op.id) continue;
+        // On the march (forming up / moving up): an undefended flag on the way is taken in passing.
+        if (op.phase <= OpPhase.PREP && op.type !== OpType.HUNT && this.opportunity(q, time, op.flag)) continue;
         q.objective = fl; q.objectiveTime = time;
         const task = op.task[i];
         if (task === Task.AIR && !op.airDone) {
@@ -2564,6 +2566,8 @@ export class TheaterCommander implements VehicleTasking {
         q.order = Order.NONE;
       }
       if (q.garrison >= 0 && flags[q.garrison].owner !== this.team) q.garrison = -1;
+      // Opportunist: an undefended flag close by is taken in passing (a garrison only while its own flag is quiet).
+      if ((q.garrison < 0 || (this.enemyNear[q.garrison] < 1 && !this.threatened(q.garrison))) && this.opportunity(q, time, -1)) continue;
       if (q.garrison < 0 && time < q.recoverUntil) {
         // Regroup after a failed or cancelled operation before taking on anything new.
         const t = flags[Math.max(0, q.lastOpTarget)];
@@ -2709,6 +2713,83 @@ export class TheaterCommander implements VehicleTasking {
     return open;
   }
 
+  /**
+   * Opportunism: a squad passing within 130 m of a flag that is not ours and that it can clearly take (believed
+   * defenders at most a third of its strength, nobody in the circle who would outgun it) goes and takes it, then
+   * returns to its task. It gives the chance up when the flag is ours, when it comes under heavy fire, when the
+   * flag turns out to be held, or after 75 s. Returns true while the squad is on it.
+   */
+  private opportunity(q: SquadBlackboard, time: number, skip: number): boolean {
+    const flags = this.game.capture.flags, Q = q as any;
+    const cur: number = Q.oppFlag ?? -1;
+    if (cur >= 0) {
+      const fl = flags[cur];
+      const held = this.enemyEst[cur] > Math.max(2, q.alive * 0.5) || fl.count[this.enemy] > fl.count[this.team] + 1;
+      if (fl.owner !== this.team && time < Q.oppUntil && q.suppressionAvg < 0.6 && !held && q.alive >= 2) {
+        q.objective = fl; q.objectiveTime = time; q.axisDone = true;
+        this.setOrder(q, Order.ATTACK, fl.x, fl.z, 8, Math.atan2(fl.x - q.cx, fl.z - q.cz));
+        return true;
+      }
+      if (fl.owner === this.team) { this.stats.opportunityTaken++; this.log(`squad ${q.id} took ${fl.name} in passing`); }
+      Q.oppFlag = -1; Q.oppNext = time + 20; q.planTime = -100; q.objectiveTime = -100;
+      return false;
+    }
+    if (time < (Q.oppNext ?? 0) || q.alive < 2 || q.vehicle >= 0 || Q.held || q.order === Order.AIRLIFT || q.suppressionAvg > 0.4) return false;
+    Q.oppNext = time + 3;
+    let best = -1, bd = 130 * 130;
+    for (let f = 0; f < this.F; f++) {
+      const fl = flags[f];
+      if (f === skip || fl.owner === this.team || fl.base) continue;
+      const d = (fl.x - q.cx) ** 2 + (fl.z - q.cz) ** 2;
+      if (d >= bd) continue;
+      if (this.enemyEst[f] > Math.max(1, q.alive * 0.34) || (fl.count[this.enemy] > 0 && fl.count[this.enemy] * 2 > q.alive)) continue;
+      if (!(this.game.nav as any).sameLandmass(q.cx, q.cz, fl.x, fl.z)) continue;
+      bd = d; best = f;
+    }
+    if (best < 0) return false;
+    const fl = flags[best];
+    Q.oppFlag = best; Q.oppUntil = time + 75;
+    this.stats.opportunities++;
+    q.assignWhy = `taking ${fl.name} in passing (~${this.enemyEst[best].toFixed(0)} defenders)`;
+    q.objective = fl; q.objectiveTime = time; q.axisDone = true;
+    this.setOrder(q, Order.ATTACK, fl.x, fl.z, 8, Math.atan2(fl.x - q.cx, fl.z - q.cz));
+    return true;
+  }
+
+  /**
+   * The same instinct for armour not committed to an assault: an empty flag (not ours) within 150 m, no enemy
+   * anti-tank team seen near it, is driven onto (a crewed vehicle counts toward the capture).
+   */
+  private vehicleOpportunity(v: VehicleLike, man: VehicleManifest, time: number): boolean {
+    const flags = this.game.capture.flags, V = v as any;
+    if (V.oppFlag >= 0) {
+      const fl = flags[V.oppFlag];
+      if (fl.owner !== this.team && time < V.oppUntil && this.enemyEst[V.oppFlag] <= 2 && !this.atNear(fl.x, fl.z, 130, time)) {
+        man.objective = fl; man.objectiveTime = time; man.fireX = fl.x; man.fireZ = fl.z; man.hasFire = true; man.opPhase = OpPhase.EXECUTE;
+        return true;
+      }
+      if (fl.owner === this.team) this.log(`${v.def.label} took ${fl.name} in passing`);
+      V.oppFlag = -1; V.oppNext = time + 30; this.fireFlag[v.id] = -9;
+      return false;
+    }
+    if (time < (V.oppNext ?? 0)) return false;
+    V.oppNext = time + 4;
+    let best = -1, bd = 150 * 150;
+    for (let f = 0; f < this.F; f++) {
+      const fl = flags[f];
+      if (fl.owner === this.team || fl.base || this.enemyEst[f] > 1 || fl.count[this.enemy] > 0) continue;
+      const d = (fl.x - v.pos.x) ** 2 + (fl.z - v.pos.z) ** 2;
+      if (d < bd && !this.atNear(fl.x, fl.z, 130, time)) { bd = d; best = f; }
+    }
+    if (best < 0) return false;
+    V.oppFlag = best; V.oppUntil = time + 60;
+    this.stats.vehOpportunities++;
+    this.vehWhy[v.id] = `taking ${flags[best].name} in passing`;
+    man.objective = flags[best]; man.objectiveTime = time; man.fireX = flags[best].x; man.fireZ = flags[best].z; man.hasFire = true; man.opPhase = OpPhase.EXECUTE;
+    this.fireAt[v.id] = time; this.fireFlag[v.id] = -9;
+    return true;
+  }
+
   /** Is q the garrison squad that should hold the bridgehead of a destroyed bridge by its flag? Writes the spot. */
   private bridgeCrew(q: SquadBlackboard, out: Float32Array): boolean {
     const g = this.game as any, br = g.map.bridge;
@@ -2821,6 +2902,8 @@ export class TheaterCommander implements VehicleTasking {
       man.objective = flags[f]; man.objectiveTime = time; man.opPhase = op.phase;
       return true;
     }
+    // Armour not in the thick of an assault: an empty flag close by is taken in passing.
+    if (ARMOUR[man.archetype] && (!op || (op.phase < OpPhase.EXECUTE && op.type !== OpType.HUNT)) && this.vehicleOpportunity(v, man, time)) return true;
     let f: number, fromYaw: number, minD: number, maxD: number, tgtX: number, tgtZ: number, key: number;
     if (op) {
       man.opPhase = op.phase;

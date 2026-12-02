@@ -1,5 +1,5 @@
-// Endgame verification (headless, accelerated): forces one side off every
-// objective, then checks the siege rules, HQ invulnerability, the AI's SIEGE
+// Endgame verification (headless, accelerated): forces one side three or more
+// objectives behind, then checks the siege rules, HQ invulnerability, the AI's SIEGE
 // operation, that the phase change does not make every squad drop its task at
 // once, the recapture → barrage rule and the HQ win condition.
 // Usage: npm run build && node tools/endgame-test.mjs
@@ -28,15 +28,21 @@ await page.evaluate(() => {
   g.bus.on('endgame:hq', (team, left) => window.__log.push(`${g.time.toFixed(0)}s HQ down ${team ? 'TORSA' : 'PAMPALONA'} (${left} left)`));
 });
 await sim(90);
-// Torsa takes every objective; Pampalona is pushed back into its base (its vehicles parked).
+// Torsa leads by at most two objectives for the first 40 s (operations settle first), then Pampalona loses one more
+// and trails by three or more; its infantry is pushed back into its base (its vehicles parked).
 await page.evaluate(() => {
   const g = window.__game, base = g.map.bases[0];
-  // Pampalona keeps FOXTROT for the first 40 s (operations settle first), then loses it too.
-  window.__keep = 'FOXTROT';
+  const names = g.capture.flags.filter((f) => !f.base && f.name !== 'LIMA').map((f) => f.name).sort();
+  const N = g.capture.flags.filter((f) => !f.base).length, k = Math.ceil((N - 2) / 2);
+  window.__keep = new Set(names.slice(0, k));
+  window.__drop = names.slice(0, 1); // (one more lost: three or four behind; retaking one closes the gap below three)
+  // While the test holds the flag map, no capture happens on its own (a real capture would legitimately move the gap).
+  const tick = g.capture._captureTick.bind(g.capture);
+  g.capture._captureTick = (f, step) => { if (!window.__hold) tick(f, step); };
   window.__force = () => {
     for (const f of g.capture.flags) {
       if (f.base) continue;
-      const want = f.name === window.__keep ? 0 : 1;
+      const want = window.__keep.has(f.name) ? 0 : 1;
       if (f.owner !== want) { f.owner = want; f.v = want ? 1 : -1; f.contestedBy = -1; g.bus.emit('flag:changed', f, want); }
     }
   };
@@ -57,7 +63,7 @@ const churn = await page.evaluate(() => {
   const snap = () => g.ai.squads.squads.filter((q) => q.team === 1 && q.kind === 0 && q.alive > 0).map((q) => `${q.id}:${q.opId}:${q.garrison}:${q.order}`);
   let prev = snap();
   for (let k = 0; k < 160; k++) {
-    if (k === 80) window.__keep = '';
+    if (k === 80) for (const n of window.__drop) window.__keep.delete(n);
     for (let i = 0; i < 15; i++) { g._simulate(1 / 30); window.__force(); }
     const cur = snap();
     const before = new Map(prev.map((s) => [s.split(':')[0], s]));
@@ -70,8 +76,8 @@ const churn = await page.evaluate(() => {
   return out;
 });
 const siegeAt = churn.find((c) => c.phase === 'siege');
-check('siege starts after holding nothing for the delay', !!siegeAt && siegeAt.t - churn[80].t > 19 && siegeAt.t - churn[80].t < 21.5,
-  siegeAt ? `+${(siegeAt.t - churn[80].t).toFixed(1)} s after losing the last objective` : '');
+check('siege starts after trailing by three or more objectives for the delay', !!siegeAt && siegeAt.t - churn[80].t > 19 && siegeAt.t - churn[80].t < 21.5,
+  siegeAt ? `+${(siegeAt.t - churn[80].t).toFixed(1)} s after falling three behind` : '');
 const around = churn.filter((c) => siegeAt && c.t >= siegeAt.t - 2 && c.t <= siegeAt.t + 12);
 const maxFrac = Math.max(0, ...around.map((c) => c.changed / Math.max(1, c.total)));
 for (const c of around) if (c.changed > 1) console.log(`      ${c.t.toFixed(1)}s ${c.diffs.join('  ')}`);
@@ -93,19 +99,21 @@ const dmg = await page.evaluate(() => {
 });
 console.log(`      HQ hit points after 150 s of siege: ${dmg}`);
 await page.evaluate(() => { window.__hold = false; });
-// Pampalona retakes LIMA: the siege lifts, the base is protected again, a barrage may fall on massed attackers.
+// Pampalona retakes LIMA and closes the gap below three: the siege lifts, the base is protected again, a barrage may fall on massed attackers.
 const rec = await page.evaluate(() => {
   const g = window.__game, f = g.capture.flags.find((x) => x.name === 'LIMA');
   // Place an attacking cluster outside the Pampalona walls so the barrage has a target.
   const b = g.map.bases[0];
   let placed = 0;
-  for (const s of g.soldiers) if (s.team === 1 && s.alive && !s.vehicle && placed < 6) { s.pos.set(b.x + 150 + placed * 3, g.map.terrain.height(b.x + 150, b.z + 40), b.z + 40); placed++; }
+  // (just outside the inland wall, 236 m from the base centre: the barrage only falls outside the walls)
+  const ox = b.x + 280 * (b.x < 0 ? 1 : -1);
+  for (const s of g.soldiers) if (s.team === 1 && s.alive && !s.vehicle && placed < 6) { s.pos.set(ox + placed * 3, g.map.terrain.height(ox, b.z + 40), b.z + 40); placed++; }
   f.owner = 0; f.v = -1; g.bus.emit('flag:changed', f, 0); g.bus.flush();
   for (let i = 0; i < 15; i++) g._simulate(1 / 30);
-  return { phase: g.capture.phase[0], protected: g.map.bases[0].hq.every((id) => g.map.buildings[id].invulnerable), barrage: !!g.capture.barrage };
+  return { phase: g.capture.phase[0], protected: g.map.bases[0].hq.every((id) => g.map.buildings[id].invulnerable), barrage: !!g.capture.barrage, barrageAt: g.capture.barrageAt[0], siegeStart: g.capture.siegeStart[0], t: g.time, log: window.__log.filter((l) => /PHASE|BARRAGE/.test(l)).slice(-6) };
 });
 check('recapture lifts the siege and restores invulnerability', rec.phase === 'normal' && rec.protected);
-check('recapture after a long siege calls the comeback barrage', rec.barrage);
+check('recapture after a long siege calls the comeback barrage', rec.barrage, JSON.stringify(rec));
 const deaths = await page.evaluate(() => { const g = window.__game; const k0 = g.capture.tickets[1]; for (let i = 0; i < 20 * 30; i++) g._simulate(1 / 30); return k0 - g.capture.tickets[1]; });
 console.log(`      Torsa tickets lost during the barrage window: ${deaths}`);
 const again = await page.evaluate(() => {
@@ -117,7 +125,7 @@ const again = await page.evaluate(() => {
   for (let i = 0; i < 30; i++) g._simulate(1 / 30);
   return { exposed, sameBarrage: g.capture.barrageAt[0] === pre };
 });
-check('flip-flopping a flag cannot chain barrages (cooldown)', again.exposed && again.sameBarrage);
+check('flip-flopping a flag cannot chain barrages (cooldown)', again.exposed && again.sameBarrage, JSON.stringify(again));
 // Win condition: expose again and level all four HQ buildings.
 const win = await page.evaluate(() => {
   const g = window.__game;

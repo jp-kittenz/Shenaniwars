@@ -62,7 +62,7 @@ await page.evaluate(() => {
 for (let t = 0; t < total; t += 5) await page.evaluate(() => { const g = window.__game; for (let i = 0; i < 150; i++) g._simulate(1 / 30); window.__sample(); });
 const r = await page.evaluate(() => {
   const g = window.__game, B = window.__bal, cap = g.capture;
-  const cmd = g.ai.commanders.map((c) => ({ planned: c.stats.planned, ok: c.stats.succeeded, failed: c.stats.failed, cancelled: c.stats.cancelled, causes: c.stats.failCauses,
+  const cmd = g.ai.commanders.map((c) => ({ opp: [c.stats.opportunities, c.stats.opportunityTaken, c.stats.vehOpportunities], planned: c.stats.planned, ok: c.stats.succeeded, failed: c.stats.failed, cancelled: c.stats.cancelled, causes: c.stats.failCauses,
     hist: c.history.slice(-12).map((r) => `${r.type}@${r.area}: ${(r.outcome || '').slice(0, 70)}`) }));
   const SO = g.fieldOps.special, O = g.ai.orchestrator.stats, V = g.vdmg ? g.vdmg.stats : {};
   const sf = SO ? { launched: SO.stats.launched, byType: SO.stats.byType, declined: SO.stats.declined, history: SO.history.map((r) => `${r.type || r.kind || ''} ${(r.reason || '').slice(0, 90)} → ${(r.outcome || '').slice(0, 40)}`) } : null;

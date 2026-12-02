@@ -5,7 +5,8 @@ import { CAP_POWER, CapPhase, capturePhase, captureRate, overrunRate } from './c
 import { WEAPONS } from '../entities/weapons.js';
 import { BASES, BASE } from '../world/layout.js';
 
-/** Seconds a side must hold no objective at all before its base is exposed (no flip-flop exploits). */
+/** Flags a side must trail by before its base is exposed, and for how long (s, no flip-flop exploits). */
+export const SIEGE_MARGIN = 3;
 export const SIEGE_DELAY = 20;
 /** A comeback barrage needs a siege of at least this long, and is available once per cooldown. */
 const BARRAGE_MIN_SIEGE = 25;
@@ -27,11 +28,11 @@ const BARRAGE_DEF = { ...WEAPONS.howitzer, name: 'ARTILLERY BARRAGE', damage: 56
  * Conquest rules: flag capture by presence, ticket bleed for the side
  * holding fewer flags, one ticket per death, match end; plus the endgame.
  *
- * Endgame: a side that has held none of the twelve objectives for
+ * Endgame: a side that has trailed by SIEGE_MARGIN (3) or more objectives for
  * SIEGE_DELAY seconds is under siege. Its base buildings lose their
  * invulnerability (damage taken before persists either way) and the attacker
- * wins by destroying all four of its HQ buildings. Recapturing any objective
- * lifts the siege at once and, if the siege had lasted a while, calls an
+ * wins by destroying all four of its HQ buildings. Closing the gap below three
+ * objectives lifts the siege at once and, if the siege had lasted a while, calls an
  * off-map artillery barrage onto the densest group of attackers outside the
  * base (once per cooldown): a chance to break the siege, not a guaranteed
  * comeback. Tickets still decide the match if they run out first.
@@ -97,7 +98,8 @@ export class CaptureSystem {
     for (let team = 0; team < 2; team++) {
       const mine = this.owned(team), theirs = this.owned(1 - team);
       if (this.phase[team] === 'normal') {
-        this._zeroFor[team] = mine === 0 && theirs > 0 ? this._zeroFor[team] + dt : 0;
+        // (_zeroFor: how long this side has trailed by the siege margin)
+        this._zeroFor[team] = theirs - mine >= SIEGE_MARGIN ? this._zeroFor[team] + dt : 0;
         if (this._zeroFor[team] >= SIEGE_DELAY) {
           this.phase[team] = 'siege';
           this.siegeStart[team] = g.time;
@@ -106,14 +108,14 @@ export class CaptureSystem {
           g.bus.emit('endgame:phase', team, 'siege');
           g.bus.emit('notice', `${CONFIG.teams[team].name} BASE EXPOSED — DESTROY ITS 4 HQ`);
         }
-      } else if (mine > 0) {
+      } else if (theirs - mine < SIEGE_MARGIN) {
         // Recapture: the final phase is postponed; a long enough siege earns the defenders a barrage.
         const lasted = g.time - this.siegeStart[team];
         this.phase[team] = 'normal';
         this._zeroFor[team] = 0;
         this._setExposed(team, false);
         g.bus.emit('endgame:phase', team, 'normal');
-        g.bus.emit('notice', `${CONFIG.teams[team].name} RECAPTURED AN OBJECTIVE — BASE SECURED`);
+        g.bus.emit('notice', `${CONFIG.teams[team].name} CLOSED THE GAP — BASE SECURED`);
         if (lasted >= BARRAGE_MIN_SIEGE && g.time - this.barrageAt[team] >= BARRAGE_COOLDOWN) this._callBarrage(team);
       }
     }
