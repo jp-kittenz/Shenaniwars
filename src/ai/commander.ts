@@ -1912,6 +1912,7 @@ export class TheaterCommander implements VehicleTasking {
     // initiative meanwhile, and the assembly allocates when it starts)
     if (bestReq > 0 && op.waitSlot < 0) this.allocate(op, bestReq, time);
     else this.commitVehicles(op, time);
+    if (bestType === OpType.SECURE && op.nsq === 0 && op.waitSlot < 0) this.commitVehicles(op, time);
     if (bestReq > 0 && op.nsq === 0 && op.nveh === 0) {
       this.noForceUntil[bestF] = time + 45;
       this.close(op, OpPhase.CANCELLED, 'nobody available without pulling units out of a fight');
@@ -2124,7 +2125,8 @@ export class TheaterCommander implements VehicleTasking {
         aa = time - this.lastAirSeen < 120 ? 1 : 0;
         supply = op.required >= 14 ? 1 : 0;
         break;
-      case OpType.SECURE: armour = enemyArmour > 0 || est >= 1.5 || this.game.capture.flags[op.flag].owner === this.enemy ? 1 : 0; break;
+      // (a secure with no infantry to spare goes with a vehicle: a crewed vehicle takes an empty flag on its own)
+      case OpType.SECURE: armour = enemyArmour > 0 || est >= 1.5 || this.game.capture.flags[op.flag].owner === this.enemy || op.nsq === 0 ? 1 : 0; break;
       case OpType.PRESSURE: armour = op.medium === Medium.REMOTE ? 0 : est >= 6 ? 2 : 1; break;
       case OpType.HUNT: armour = enemyArmour > 1 ? 2 : 1; break;
     }
@@ -2759,8 +2761,9 @@ export class TheaterCommander implements VehicleTasking {
   }
 
   /**
-   * The same instinct for armour not committed to an assault: an empty flag (not ours) within 150 m, no enemy
-   * anti-tank team seen near it, is driven onto (a crewed vehicle counts toward the capture).
+   * The same instinct for armour not committed to an assault: an empty flag (not ours) within 150 m, or an empty
+   * neutral one within 500 m, with no enemy anti-tank team seen near it, is driven onto (a crewed vehicle counts
+   * toward the capture).
    */
   private vehicleOpportunity(v: VehicleLike, man: VehicleManifest, time: number): boolean {
     const flags = this.game.capture.flags, V = v as any;
@@ -2776,12 +2779,14 @@ export class TheaterCommander implements VehicleTasking {
     }
     if (time < (V.oppNext ?? 0)) return false;
     V.oppNext = time + 4;
-    let best = -1, bd = 150 * 150;
+    let best = -1, bd = 1e12;
     for (let f = 0; f < this.F; f++) {
       const fl = flags[f];
       if (fl.owner === this.team || fl.base || this.enemyEst[f] > 1 || fl.count[this.enemy] > 0) continue;
+      // An empty neutral flag is worth a drive of 500 m; an enemy one (likely watched) only when it is right there.
+      const reach = fl.owner < 0 && this.enemyEst[f] < 0.5 ? 500 : 150;
       const d = (fl.x - v.pos.x) ** 2 + (fl.z - v.pos.z) ** 2;
-      if (d < bd && !this.atNear(fl.x, fl.z, 130, time)) { bd = d; best = f; }
+      if (d < reach * reach && d < bd && !this.atNear(fl.x, fl.z, 130, time) && (this.game.nav as any).sameLandmass(v.pos.x, v.pos.z, fl.x, fl.z)) { bd = d; best = f; }
     }
     if (best < 0) return false;
     V.oppFlag = best; V.oppUntil = time + 60;
