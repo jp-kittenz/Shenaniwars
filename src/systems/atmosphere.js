@@ -214,7 +214,8 @@ export class AtmosphereSystem {
     }
 
     // Dynamic light pool (nearest lamps / headlights / beams to the camera).
-    const poolSize = q.cascades === 0 ? 0 : q.ssao ? 4 : 2;
+    // (MM1: at most 6 dynamic lights in all — this pool, the headlight spots and the shared blast / rocket flash)
+    const poolSize = q.cascades === 0 ? 0 : q.ssao ? 3 : 2;
     /** @type {THREE.PointLight[]} */
     this.pool = [];
     for (let i = 0; i < poolSize; i++) {
@@ -224,7 +225,7 @@ export class AtmosphereSystem {
     }
     this._poolTimer = 0;
     // Headlight spot lights: the nearest lit vehicles throw real light on the ground, walls and other vehicles.
-    const spots = q.cascades === 0 ? 0 : q.ssao ? 3 : 2;
+    const spots = q.cascades === 0 ? 0 : 2;
     /** @type {{light: THREE.SpotLight, v: any}[]} */
     this.spots = [];
     for (let i = 0; i < spots; i++) {

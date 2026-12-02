@@ -13,7 +13,8 @@ import { tierOf } from '../core/quality.js';
  *  - rain puts fires out 2.5× faster;
  *  - every burning fire stamps its smoke into the AI's 8 m SmokeDensityGrid (smoke.ts).
  */
-const MAX = 48;
+// MM1: at most 32 burning sites (oldest dropped first).
+const MAX = 32;
 const EMBERS = 640;
 const _UP = new THREE.Vector3(0, 1, 0);
 /** sRGB of a 2,100 K blackbody (normalised), the colour of wood / fuel fire. */

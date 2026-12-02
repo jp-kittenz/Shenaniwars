@@ -642,7 +642,7 @@ export class VoxelDestruction {
     const F = this.game.fires;
     if (F && F.rebuild) F.rebuild();
     const C = this.game.chunks;
-    if (C && C._dirty && C.chunks) for (let i = 0; i < C.chunks.length; i++) C._dirty.add(i);
+    if (C && C._dirty && C.chunks) for (let i = 0; i < C.chunks.length; i++) if (C.chunks[i]) C._dirty.add(C.chunks[i]);
   }
 
   activeChunks(): number { let n = 0; for (const c of this.chunks) if (c) n++; return n; }

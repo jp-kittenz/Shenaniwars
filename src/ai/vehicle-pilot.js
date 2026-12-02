@@ -475,6 +475,9 @@ export function driveGround(a, v, dt) {
     a.stuck = 0; a.progressX = v.pos.x; a.progressZ = v.pos.z;
     return;
   }
+  // MM1 chokepoint yielding: a hull about to drive onto the bridge waits at its end while oncoming traffic too wide
+  // to pass is on the deck (10 s at most: then it goes, so a jam can never hold both ends for good).
+  if (bridgeYield(a, v, g)) { c.throttle = 0; c.steer = 0; c.brake = true; a.stuck = 0; a.progressX = v.pos.x; a.progressZ = v.pos.z; return; }
   // Leaving a garage bay: a hull cannot turn inside one, so it drives (or backs) straight out through the roller
   // door onto the apron before following its route; parking into a bay is unaffected (the goal is the bay).
   if (bayExit(a, v)) return;
@@ -703,6 +706,36 @@ export function driveGround(a, v, dt) {
 }
 
 function skidSteer(v) { return v.def.maxSteer === 0; }
+
+/** Bridge chokepoint (MM1 flow): true while this hull should wait at the bridge end for oncoming traffic. */
+function bridgeYield(a, v, g) {
+  const br = g.map.bridge;
+  if (!br || (Math.abs(v.speed) < 0.5 && !(a.bridgeWaitSince > 0))) { a.bridgeWaitSince = 0; return false; }
+  const dx0 = v.pos.x - br.x, dz0 = v.pos.z - br.z;
+  if (dx0 * dx0 + dz0 * dz0 > 90 * 90) { a.bridgeWaitSince = 0; return false; }
+  const b = g.map.buildings[br.building];
+  if (!b || b.state >= 2) return false;
+  const c = Math.cos(b.rot), sn = Math.sin(b.rot), L = b.d / 2, hw = b.w / 2;
+  const lz = dx0 * sn + dz0 * c, lx = dx0 * c - dz0 * sn;
+  // Approaching an end (outside the deck, within 25 m of it, in line with it) and heading onto it.
+  const ax = Math.sin(v.yaw) * sn + Math.cos(v.yaw) * c, dir = v.speed < -0.3 ? -1 : 1;
+  const toward = -Math.sign(lz) * ax * dir > 0.5;
+  if (Math.abs(lz) < L || Math.abs(lz) > L + 25 || Math.abs(lx) > hw + 4 || !toward) { a.bridgeWaitSince = 0; return false; }
+  for (const o of g.vehicles.list) {
+    if (o === v || !o.alive || o.isAircraft || Math.abs(o.speed) < 0.5) continue;
+    const ox = o.pos.x - br.x, oz = o.pos.z - br.z, olz = ox * sn + oz * c;
+    if (Math.abs(olz) > L + 2 || Math.abs(ox * c - oz * sn) > hw + 1) continue;
+    // Oncoming (axial velocity toward our end) and too wide to pass side by side.
+    const oax = (Math.sin(o.yaw) * sn + Math.cos(o.yaw) * c) * (Math.sign(o.speed) || 1);
+    if (oax * Math.sign(lz) <= 0.3) continue;
+    if (v.def.half[0] + o.def.half[0] + 0.8 < hw) continue;
+    if (!(a.bridgeWaitSince > 0)) { a.bridgeWaitSince = g.time; if (g.navStats) g.navStats.bridgeYields = (g.navStats.bridgeYields || 0) + 1; }
+    if (g.time - a.bridgeWaitSince > 10) { if (g.navStats && g.time - a.bridgeWaitSince < 10.2) g.navStats.bridgeYieldTimeouts = (g.navStats.bridgeYieldTimeouts || 0) + 1; return false; }
+    return true;
+  }
+  a.bridgeWaitSince = 0;
+  return false;
+}
 
 /** Free room behind the hull to back up (terrain / props / parked vehicles, then moving vehicles and friends). */
 function rearClear(a, v) {

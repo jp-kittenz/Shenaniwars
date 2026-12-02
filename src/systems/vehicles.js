@@ -482,7 +482,16 @@ export class VehicleSystem {
         }
       } else {
         v.respawnTimer -= dt;
-        if (v.respawnTimer <= 0) { this._parkFor(v); v.reset(); }
+        if (v.respawnTimer <= 0) {
+          // MM1 spawn queue: one ground vehicle per side's depot lane every 2.5 s (four lanes: by id), aircraft
+          // through the tower; a deferred respawn re-queues 1–2 s later instead of stacking hulls at the depot.
+          if (!v.isAircraft && !v.def.static) {
+            const lane = v.team * 4 + (v.id & 3), lt = this._laneT || (this._laneT = new Float32Array(8).fill(-1e9));
+            if (this.game.time - lt[lane] < 2.5) { v.respawnTimer = 1 + (v.id % 3) * 0.5; this.spawnDeferred = (this.spawnDeferred || 0) + 1; continue; }
+            lt[lane] = this.game.time;
+          }
+          this._parkFor(v); v.reset();
+        }
       }
     }
   }

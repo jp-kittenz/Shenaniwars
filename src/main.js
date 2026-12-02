@@ -188,8 +188,25 @@ async function boot() {
     // Leaving pointer lock with Esc is the desktop pause gesture.
     if (!isTouch && !document.pointerLockElement && game.mode === 'playing') game.pause();
   });
-  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); game.pause(); game.stop(); });
-  canvas.addEventListener('webglcontextrestored', () => location.reload());
+  // MM1 context loss (Android backgrounding, GPU resets): keep the match. The loop stops while the context is gone;
+  // on restore three.js rebuilds its GL state and re-uploads geometry / textures / programs lazily on the next frame,
+  // the voxel chunks rebake themselves (voxel-destruction.ts), and the loop resumes — paused, so the player picks up.
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    game.contextLost = (game.contextLost || 0) + 1;
+    if (game.mode === 'playing') game.pause();
+    game.stop();
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    game.contextRestored = (game.contextRestored || 0) + 1;
+    game.render.scene.traverse((o) => {
+      const m = o.material;
+      if (m) for (const mm of Array.isArray(m) ? m : [m]) mm.needsUpdate = true;
+    });
+    game.render.resize();
+    game.start();
+    game.bus.emit('notice', 'GRAPHICS RESTORED');
+  });
   // Block the iOS double-tap zoom and pinch gestures that would steal thumbs.
   document.addEventListener('gesturestart', (e) => e.preventDefault());
   document.addEventListener('dblclick', (e) => e.preventDefault());
