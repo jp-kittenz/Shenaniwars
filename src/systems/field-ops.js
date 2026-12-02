@@ -698,6 +698,13 @@ export class FieldOps {
     if (!eng && !sap) return;
     // Already working on a site.
     for (const s of this.sites) if (s.squad === q.id && !s.done && !s.dead) return;
+    // Stalemate (the commander has a main effort to feed): free squads do not dig in, and at most one squad of the
+    // side builds at a time — fortifying a frozen front is how it stays frozen.
+    const cmd = g.ai.commanders && g.ai.commanders[q.team];
+    if (cmd && cmd.focus >= 0) {
+      if (q.garrison < 0) return;
+      for (const s of this.sites) if (s.team === q.team && !s.done && !s.dead) return;
+    }
     const F = g.ai.frontline;
     if (!F) return;
     const team = q.team, c = F.index(q.cx, q.cz), zone = F.zone[team][c];

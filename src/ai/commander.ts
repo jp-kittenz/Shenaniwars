@@ -2217,8 +2217,10 @@ export class TheaterCommander implements VehicleTasking {
   private releasableMain(q: SquadBlackboard): boolean {
     if (q.team !== this.team || q.kind !== SquadKind.INFANTRY || q.opId >= 0 || q.garrison < 0 || q.alive < 2) return false;
     const f = q.garrison, flags = this.game.capture.flags;
-    if (this.enemyNear[f] >= 1 || flags[f].base) return false;
-    if (this.garrisonSurplus(q)) return true;
+    if (flags[f].base) return false;
+    // A second squad on a flag only lightly watched by the enemy can go; a flag's only squad only from the quiet rear.
+    if (this.garrisonSurplus(q)) return this.enemyNear[f] < 3;
+    if (this.enemyNear[f] >= 1) return false;
     for (let o = 0; o < this.F; o++) if (this.adj[f * this.F + o] && flags[o].owner === this.enemy) return false;
     return true;
   }
