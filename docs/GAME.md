@@ -88,6 +88,10 @@ fighting (`src/systems/freecam.js`).
 | Up | Hold UP (the JUMP button, renamed while freecam is on) | Space |
 | Down | | C |
 
+- Movement is smoothed like a camera dolly:
+  - it accelerates over about half a second and glides to a stop;
+  - fast mode ramps in over about 0.6 s;
+  - the view eases after a drag or mouse flick, settling within about 0.2 s.
 - The camera stays 1.5 m above the ground or water and inside the map. It works while you are dead.
 - Your soldier stands still and does not fire. At the wheel, the vehicle brakes.
 - The crosshair, weapon readout and every button except CAM, UP and pause are hidden.
