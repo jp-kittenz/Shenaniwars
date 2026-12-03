@@ -49,7 +49,7 @@ build-tools 35):
 
 ```
 npm run build && npx cap sync android        # copy dist/ into the Android project
-node tools/android-icons.mjs                 # launcher icons and splash screens from public/icon.svg
+node tools/android-icons.mjs                 # launcher icons and splash screens from public/logo.png
 cd android && ./gradlew assembleRelease      # → app/build/outputs/apk/release/app-release-unsigned.apk
 zipalign -p 4 … && apksigner sign --ks <your keystore> …   # sign to install
 ```
