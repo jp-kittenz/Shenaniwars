@@ -942,8 +942,8 @@ name, separately from the simulation ids, armour and ballistics.
 - All soldiers of a side are drawn in a few GPU-skinned draws; only those in view are drawn.
 - A frame-time governor scales render resolution to hold about 60 FPS; frames are capped near 60 FPS (menus 32).
 - Only visuals change with the tier: ballistics, cover, navigation and every AI decision are identical on all tiers.
-- Measured headless at 250 vs 250 (60 Hz frames, after the first 30 s): AI step median 1.7–1.8 ms; see
-  `ai-architecture.md` for the per-system table. The MEDIUM tier stays well within its 1,200 draw-call budget.
+- Measured headless at 250 vs 250 (60 Hz frames, after the first 30 s), the AI step median was 1.4–1.5 ms in the
+  150 s runs. The heaviest 300 s battle measured 1.9–2.1 ms, over the 1.75 ms budget. See `ai-architecture.md`. The MEDIUM tier stays well within its 1,200 draw-call budget.
 - Stylised look: hemisphere sky / ground bounce plus a soft sky-tinted rim on soldiers (strongest), vehicles and
   props (not terrain), so figures read against the ground at range; its strength follows the time of day.
 - No floating parts: an automatic pass adds a small steel bracket wherever a model piece would hang free (helicopter

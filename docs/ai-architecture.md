@@ -2448,7 +2448,35 @@ Measured with `tools/mm1-report.mjs`: 250 v 250, bots only, rendering off, `_sim
 | Vehicle controller ticks by a fractional accumulator (exactly 4 Hz per vehicle) | `vehicle-orchestrator.ts` | |
 | LoS ray budget 20–48 per frame by headcount, halved while the step is over 1.75 ms | `director.ts` | |
 
-Results are in the verification table below.
+The Micro-MLP forward pass now runs once a second per soldier (was 0.5 s), from pre-built per-slot views (no
+`subarray` per decision). This made no measurable difference to the step.
+
+**Verification** (`tools/mm1-report.mjs`, 250 v 250, AI step per 60 Hz frame, after the first 30 s):
+
+| Run | Median | Mean | p95 | Whole simulation step (median) | Errors |
+|---|---|---|---|---|---|
+| Seed 2, 150 s, learning off | 1.5 ms | 1.64 ms | 2.7 ms | 5.3 ms | none |
+| Seed 3, 150 s, learning off | 1.4 ms | 1.56 ms | 2.5 ms | 5.1 ms | none |
+| Seed 1, 300 s, learning on | 1.9 ms | 2.03 ms | 3.3 ms | 6.4 ms | none |
+| Seed 1, 300 s, learning off | 2.1 ms | 2.24 ms | 3.7 ms | 7.1 ms | none |
+
+- **Starting point.** At the start of MM1 the step was 4.2 ms, measured the M5 way (30 Hz frames, at 90–120 s).
+- **Budget not met in every battle.** The 1.75 ms median holds in the 150 s windows. It does not hold in seed 1's
+  busier 300 s window, with or without learning.
+  - In one 300 s run, 90 of the 100 reservists had been committed, so about 590 soldiers were active.
+  - There is no single hotspot left. With the split instrumentation, the parts are: soldiers' actuators ~0.4 ms,
+    tactics ~0.4 ms, perception ~0.35 ms, drivers ~0.3 ms, the vehicle orchestrator ~0.2 ms and pilots ~0.2 ms.
+- **What did not work.** A load-adaptive actuator budget (non-urgent updates slip a frame past 1.45 ms) was tried
+  and reverted. The work before the actuators already exceeded the threshold, so it only starved updates.
+- **Startup geometry sync** (seed 1):
+  - 279 buildings, 17,404 colliders, 421 ground doors, 101 multi-storey buildings with floor grids, 0 repairs needed.
+- **Destructive capability over 300 s** (seed 1, learning on):
+  - ρ classifications: 2,221 ineffective, 844 module hunting, 2,142 decisive.
+  - Infantry: 81 small-arms holds, 21 designations, 8 breaks of contact, 73 ambush holds, 3 smoke screens.
+  - Vehicle guns: 3 futile mounts held, 17 module-hunting engagements, 5 wall-bangs.
+  - Fire missions: 16 accepted, 100 declined as disproportionate.
+  - No CQB breach occurred in these windows. The breach is proven end to end by the probe instead: both the charge
+    and the IFV cannon hole the wall and add a nav portal.
 
 ### Destructive capability assessment (`src/ai/capability.ts`)
 

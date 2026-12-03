@@ -183,6 +183,8 @@ export class MicroMLP {
   readonly inputM5 = new Float32Array(MAX_SLOTS * N_IN_M5);
   readonly W1_M5 = new Float32Array(N_IN_M5 * N_HID);
   readonly mult = new Float32Array(MAX_SLOTS * N_OUT).fill(1);
+  /** Per-slot views of `mult`, built once (MM1 zero per-frame allocation: no subarray per decision). */
+  readonly multView: Float32Array[] = Array.from({ length: MAX_SLOTS }, (_, o) => this.mult.subarray(o * N_OUT, o * N_OUT + N_OUT));
   readonly cmdHidden = new Float32Array(2 * C_HID);
   readonly multCmd = new Float32Array(2 * C_OUT).fill(1);
   learningEnabled = true;
@@ -258,7 +260,7 @@ export class MicroMLP {
       const m = 1 + 0.5 * Math.tanh(a);
       this.mult[mb + o] = o === 5 ? Math.min(1.25, m) : m;
     }
-    return this.mult.subarray(mb, mb + N_OUT);
+    return this.multView[s];
   }
 
   /** Eligibility trace step: e2 ← clamp(decay·e2 + (1 − decay)·hidden·mask[action], ±1.5). */

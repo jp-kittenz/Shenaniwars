@@ -151,9 +151,9 @@ export class LearningSystem {
     const g = this.game, M = this.mlp;
     const FO = g.fieldOps, dk = FO && FO.duty ? FO.duty.kind[o] : -1;
     s._mlpMA = (action === Action.DUTY && dk >= 0 ? DUTY_MA[dk] : ACT[action]) ?? MA.NONE;
-    // The forward pass (and the trace step over the elapsed time) runs at most every 0.5 s per soldier: the inputs
-    // move slowly, and decisions in between reuse the slot's cached multipliers.
-    const mult = g.time - s._mlpTraceT >= 0.5 ? this._forward(o, s, hp, morale, ammo, threatSum, cover, nearest, sup) : M.mult.subarray(o * 6, o * 6 + 6);
+    // The forward pass (and the trace step over the elapsed time) runs at most once a second per soldier (MM1: 500
+    // soldiers; 0.5 s before): the inputs move slowly, and decisions in between reuse the slot's cached multipliers.
+    const mult = g.time - s._mlpTraceT >= 1 ? this._forward(o, s, hp, morale, ammo, threatSum, cover, nearest, sup) : M.multView[o];
     for (let i = 0; i < actionCount; i++) {
       if (sc[i] === 0 || FIXED[i]) continue;
       const mi = (i === Action.DUTY && dk >= 0 ? DUTY_MA[dk] : ACT[i]) ?? MA.NONE; // (an unmapped action or duty is never re-weighed)
