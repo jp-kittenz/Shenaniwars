@@ -158,7 +158,8 @@ buildings are destroyed.
   attack or right on the front), at a forward barracks his engineers built nearer the objective, or at the base
   (infantry inside the barracks, crews at the vehicle assembly area, pilots on the flight line). Crewmen and pilots
   respawn beside a vehicle of their side that still needs a crew.
-- **Vehicles** return 35 seconds after they are destroyed, at a free parking slot at their base.
+- **Vehicles** return 35 seconds after they are destroyed, at a free parking slot at their base. Each depot lane
+  releases one ground vehicle every 2.5 s, so respawns do not pile up at the gate.
 
 ### 3.2 Capturing a flag
 
@@ -197,7 +198,7 @@ most once every four minutes).
 
 ### 3.4 Strategic reserves
 
-Each side holds **20 permadeath reservists** off the map. The commander commits them only when the moment is worth
+Each side holds **50 permadeath reservists** off the map. The commander commits them only when the moment is worth
 it: its importance gauge reaches 80 % (its base exposed after holding ground, down to two flags against five, or a
 decisive window). They deploy at the HQ, usually form an emergency battalion together, and are never replaced.
 
@@ -294,39 +295,42 @@ cavalry, airborne, airmobile, marine, alpine.
 ### 5.2 Pampalona vehicles
 
 Pampalona's whole roster is its own: the ground forces (part 1) and the artillery and air arm (part 2). Each vehicle
-has its own model, armour profile, weapons and crew layout, and is operated by the AI exactly like its Torsa
-counterpart (same class, same behaviour, same pad, hangar or garage bay).
+has its own model, armour profile, weapons and crew layout. The **Torsa counterpart** column is its row in the
+34 ↔ 34 parity table (section 8.13), which pairs vehicles by role.
 
-| Vehicle | Count | Counterpart class | Weapons | Notes |
+The AI drives each vehicle by its **class**, which decides its behaviour and its pad, hangar or garage bay. Usually
+the counterpart has the same class. Where it does not, the notes give the class the vehicle behaves as.
+
+| Vehicle | Count | Torsa counterpart | Weapons | Notes |
 |---|---|---|---|---|
-| **PiM1A2 MBT** | 3 | T-90 MBT | 120 mm M256, coaxial M240, commander's M2HB | 7 road wheels, bustle rack, riders on the deck |
-| **PiM1A2 SEPv3 Heavy Tank** | 2 | T-80U heavy tank | 120 mm M256 (M829A4), M240, remote M2HB | Desert tan, reactive side tiles, APS, rear APU |
-| **PiM2A4E1 Stanley IFV** | 3 | Kurganets-25 IFV | 25 mm M242, TOW-2B, M240 | 6 passengers, reactive tiles, rear ramp |
-| **AICV-30 AMPH-IFV** | 2 | BMP-2 amphibious IFV | 30 mm Mk44, M240 | 8×8 boat hull, swims, 8 passengers |
-| **PiM1126 APC** | 3 | BTR-90 APC | Remote M2HB | 8×8, 8 passengers, bolted ceramic panels |
-| **PiM1127 Recon Car** | 1 | BRDM-2 recon | Remote M2HB, pintle M240 | Mast sensor: an artillery observer and laser designator |
+| **PiM1A2 MBT** | 3 | T-90 | 120 mm M256, coaxial M240, commander's M2HB | 7 road wheels, bustle rack, riders on the deck |
+| **PiM1A2 SEPv3 Heavy Tank** | 2 | T-80U | 120 mm M256 (M829A4), M240, remote M2HB | Desert tan, reactive side tiles, APS, rear APU |
+| **PiM2A4E1 Stanley IFV** | 3 | Kurganets-25 | 25 mm M242, TOW-2B, M240 | 6 passengers, reactive tiles, rear ramp |
+| **AICV-30 AMPH-IFV** | 2 | BMP-2 | 30 mm Mk44, M240 | 8×8 boat hull, swims, 8 passengers |
+| **PiM1126 APC** | 3 | BTR-90 | Remote M2HB | 8×8, 8 passengers, bolted ceramic panels |
+| **PiM1127 Recon Car** | 1 | BRDM-2 | Remote M2HB, pintle M240 | Mast sensor: an artillery observer and laser designator |
 | **PiM1301 Jeep** | 2 | UAZ-469 | None | Open roll-cage light vehicle: bucket seats in three rows, long-travel suspension, 6 seats |
-| **VAMP A4 Transport** | 3 | KamAZ transport | None | 8×8, 8 troops on the bed |
-| **AT-VAMP A4** | 1 | AT-CST (combat supply) | 4-tube TOW pod | Carries 20 crate loads |
-| **CST-VAMP A4** | 2 | CST (combat supply) | Armoured M2HB pod on the cab | Carries 20 crate loads |
-| **PiM1087 Operations Supply** | 1 | OST armoured supply | None | 6×6 expansible van, 40 crate loads, protected cargo |
-| **PiM202 LTQRFV** | 2 | Tigr-M QRF | 25 mm M242 turret | Armoured four-door 4×4 |
-| **MRT-53 Mobile Radar** | 1 | 96L6E radar | None | 6×6 with a 2.9 × 3.7 m rotating phased array (2.4 km, counter-battery), tows its generator trailer |
-| **Hurricane Missile System** | 1 | Iskander-M TEL | 2 Hurricane missiles | 8×8 tractor and an articulated launcher semi-trailer; the erector stands the canisters vertical at the trailer's rear |
-| **PiM-SHORAA SPAAG** | 1 | Shilka SPAAG | 30 mm XM914, 4 Stingers, 2 Hellfires, M240 | 8×8, radar faces on the corners |
-| **PAN/PA-1 Vengeance SAM** | 1 | Pantsir-S1 SAM | 8 Stingers, M2HB | Turret with two pods on a 4×4 |
-| **PiM270 MLRS** | 1 | Uragan-1M MLRS | 12 × 227 mm M26 rockets | Tracked, louvred armoured cab |
-| **PiM270A2 MLRS** | 1 | Smerch MLRS | 12 × 227 mm GMLRS (1.6 km, precise) | Armoured-glass cab |
-| **PiM1150 Engineer** | 1 | IMR-2 engineer | Remote M2HB | Mine plough, line-charge launchers, lane markers |
+| **VAMP A4 Transport** | 3 | Kamaz | None | 8×8, 8 troops on the bed |
+| **AT-VAMP A4** | 1 | AT-CST | 4-tube TOW pod | Carries 20 crate loads |
+| **CST-VAMP A4** | 2 | CST | Armoured M2HB pod on the cab | Carries 20 crate loads |
+| **PiM1087 Operations Supply** | 1 | OST | None | 6×6 expansible van, 40 crate loads, protected cargo |
+| **PiM202 LTQRFV** | 2 | GAZ Tigr | 25 mm M242 turret | Armoured four-door 4×4 |
+| **MRT-53 Mobile Radar** | 1 | 96L6E | None | 6×6 with a 2.9 × 3.7 m rotating phased array (2.4 km, counter-battery), tows its generator trailer |
+| **Hurricane Missile System** | 1 | Iskander-M | 2 Hurricane missiles | 8×8 tractor and an articulated launcher semi-trailer; the erector stands the canisters vertical at the trailer's rear |
+| **PiM-SHORAA SPAAG** | 1 | ZSU-23-4 Shilka | 30 mm XM914, 4 Stingers, 2 Hellfires, M240 | 8×8, radar faces on the corners |
+| **PAN/PA-1 Vengeance SAM** | 1 | Pantsir S1 | 8 Stingers, M2HB | Turret with two pods on a 4×4 |
+| **PiM270 MLRS** | 1 | BM-21 Grad | 12 × 227 mm M26 rockets | Tracked, louvred armoured cab; behaves as the Uragan's class |
+| **PiM270A2 MLRS** | 1 | Uragan M1 | 12 × 227 mm GMLRS (1.6 km, precise) | Armoured-glass cab; behaves as the Smerch's class |
+| **PiM728 Engineer** | 1 | IMR-2 | Remote M2HB | Mine plough, line-charge launchers, lane markers |
 | **PiM997A3 Ambulance** | 2 | ZSA-T Linza | None | Four litters, MEDEVAC runs |
-| **PiM142 MORAS Advanced MLRS** | 1 | BM-21 Grad | 6 × 227 mm GMLRS (one pod, 1.6 km) | 6×6 with an armoured cab, turntable pod |
-| **PiM109A7 Crusader Mobile Howitzer** | 2 | Msta-S howitzer | 155 mm M284, commander's M2HB | Tracked, slab turret with side doors |
-| **PHA-64 Athabas Attack Helicopter** | 2 | Ka-52 | 30 mm M230 chin gun, 19-tube Hydra 70 pods, 8 Hellfires | Stepped tandem cockpit (gunner front, pilot behind), mast radar |
-| **PHU-72 Utility Helicopter** | 1 | Mi-8 transport | None | Glazed nose, sliding door, 6 passengers, skids |
-| **PHT-53K Grand Monarch Heavy Transport Helicopter** | 1 | Mi-26 heavy lift | 2 × 12.7 mm GAU-21 window guns | 20 troops, rear ramp, seven-blade rotor, sponsons |
-| **PHUT-60 Raven Transport Helicopter** | 1 | Mi-8 transport | 2 × M240 door guns | 8 troops, sliding doors, canted tail rotor |
-| **PHA-1Z Seal Gunship Helicopter** | 1 | Mi-17 gunship | 20 mm M197 chin turret, Hydra 70, 8 Hellfires, 2 AIM-9X | Narrow tandem attack helicopter, skids |
-| **PHAREC-6 Small Eagle Recon Helicopter** | 1 | Mi-2 recon | 2 × M134 miniguns, 7-tube Hydra pods | 2 pilots + 2 in the back, open doorways; an observer |
+| **PiM142 MORAS Advanced MLRS** | 1 | BM-30 Smerch | 6 × 227 mm GMLRS (one pod, 1.6 km) | 6×6 with an armoured cab, turntable pod; behaves as the Grad's class |
+| **PiM109A7 Crusader Mobile Howitzer** | 2 | MSTA-S | 155 mm M284, commander's M2HB | Tracked, slab turret with side doors |
+| **PHA-64 Athabas Attack Helicopter** | 2 | KA-50 | 30 mm M230 chin gun, 19-tube Hydra 70 pods, 8 Hellfires | Stepped tandem cockpit (gunner front, pilot behind), mast radar |
+| **PHU-72 Sioux Utility Helicopter** | 1 | Mi-2 | None | Glazed nose, sliding door, 6 passengers, skids; behaves as a transport helicopter |
+| **PHT-53K Grand Monarch Heavy Transport Helicopter** | 1 | Mi-26 | 2 × 12.7 mm GAU-21 window guns | 20 troops, rear ramp, seven-blade rotor, sponsons |
+| **PHUT-60 Raven Transport Helicopter** | 1 | Mi-17 | 2 × M240 door guns | 8 troops, sliding doors, canted tail rotor |
+| **PHA-1Z Seal Gunship Helicopter** | 1 | Mi-24 | 20 mm M197 chin turret, Hydra 70, 8 Hellfires, 2 AIM-9X | Narrow tandem attack helicopter, skids |
+| **PHAREC-6 Small Eagle Recon Helicopter** | 1 | Mi-8 (Recon/SOF) | 2 × M134 miniguns, 7-tube Hydra pods | 2 pilots + 2 in the back, open doorways; an observer |
 | **PAN-10 Colt Strike Jet** | 1 | Su-25 | 30 mm GAU-8, Hydra 70 pods, Mk 82 bombs | Straight wing, engines over the tail, twin fins |
 | **FP-35 Tempest II Fighter** | 1 | Su-30 | 25 mm GAU-22, 4 AIM-120 and 2 GBU-32 in internal bays | Single engine, canted fins |
 | **FP-22 Tyrant Fighter** | 1 | Su-27 | 20 mm M61A2, 4 AIM-120, 2 AIM-9X (bays) | Diamond wing, 2-D nozzles |
@@ -338,14 +342,17 @@ counterpart (same class, same behaviour, same pad, hangar or garage bay).
 
 | Category | Vehicles (count) |
 |---|---|
-| Tanks | T-90 MBT (3), T-80U heavy tank (2), Sprut-SD light tank (2) |
-| Infantry carriers | BTR-90 APC (3), BMP-2 amphibious IFV (3), Kurganets-25 IFV (1), Tigr-M QRF (2), BRDM-2 recon (1), UAZ-469 jeep (2) |
-| Logistics | KamAZ transport (3), CST KamAZ-63501 with Kord (2), AT-CST KamAZ-44108 with Kornet (1), OST armoured supply (1), ZSA-T Linza ambulance (2) |
+| Tanks | T-90 MBT (3), T-80U heavy tank (3) |
+| Infantry carriers | BTR-90 APC (3), BMP-2 amphibious IFV (3), Kurganets-25 IFV (2), GAZ Tigr QRF (2), BRDM-2 recon (1), UAZ-469 jeep (2) |
+| Logistics | Kamaz transport (3), CST Kamaz-63501 with Kord (2), AT-CST Kamaz-44108 with Kornet (1), OST armoured supply (1), ZSA-T Linza ambulance (2) |
 | Engineers | IMR-2 combat engineer (1): dozer blade, crane, repairs vehicles within 16 m while halted |
-| Artillery | Msta-S 152 mm howitzer (2), Uragan-1M 300 mm MLRS (1), BM-21 Grad 122 mm (1), BM-30 Smerch 300 mm (1), Iskander-M TEL (1) |
-| Air defence | Pantsir-S1 (1), Shilka ZSU-23-4 (1), 96L6E radar (1) |
-| Helicopters | Ka-52 attack (2), Mi-8 transport (2), Mi-17 gunship (1), Mi-2 recon (1), Mi-26 heavy lift (1) |
+| Artillery | MSTA-S 152 mm howitzer (2), Uragan M1 300 mm MLRS (1), BM-21 Grad 122 mm (1), BM-30 Smerch 300 mm (1), Iskander-M TEL (1) |
+| Air defence | Pantsir S1 (1), ZSU-23-4 Shilka (1), 96L6E radar (1) |
+| Helicopters | KA-50 attack (2), Mi-17 transport (2), Mi-24 gunship (1), Mi-2 utility (1), Mi-8 recon / SOF insertion (1), Mi-26 heavy lift (1) |
 | Fixed wing | Su-25 strike (1), Yak-130 light attack (1), Su-30 fighter (1), Su-27 fighter (1), MiG-31 interceptor (1), Il-212 transport (1) |
+
+The Sprut-SD light tank is still in the code but no longer fielded: it has no row in the parity table, and its two
+slots went to a third T-80U and a second Kurganets-25. The Mi-8 recon / SOF is the Mi-8 airframe on the recon class.
 
 ### 5.4 Weapons
 
@@ -480,7 +487,7 @@ friendly-fire cone check before every burst holds fire and side-steps when an al
 ### 7.3 Indirect fire
 
 - **Accuracy** (circular error) grows with range: tube artillery 0.6 % + 6 m, rockets 1.2 % + 10 m, missiles
-  0.3 % + 5 m. A forward observer with eyes on the target (scout, sniper, special forces, BRDM-2, PiM1127, Mi-2)
+  0.3 % + 5 m. A forward observer with eyes on the target (scout, sniper, special forces, BRDM-2, PiM1127, PHAREC-6, Mi-2, Mi-8 recon)
   tightens it by 60 % and walks the rounds in; a laser mark halves it again.
 - Fire missions fly the high plunging arc where the mount allows, so they come down on roofs.
 - **Counter-battery**: any launch within reach of a healthy enemy radar (96L6E or MRT-53) is back-traced: the enemy
@@ -549,8 +556,11 @@ deep sea, soil, mud, concrete, building, forest, armour) and what charge (HE, HE
 One **director** owns every decision; each bot's agent only carries out what it is told (moving, stance, aim, fire,
 vehicle controls). The director runs a fixed 60 Hz clock: each soldier perceives five times a second and thinks six
 times a second, the same everywhere on the map (nothing degrades away from the camera). Line-of-sight raycasts go
-through one prioritised queue with a fixed per-frame budget. The whole AI step measures about 1.5–1.7 ms per frame
-(headless).
+through one prioritised queue with a per-frame budget that grows with the headcount and halves when the AI runs over
+budget.
+
+At 250 vs 250 the AI step measures a median of 1.4–1.5 ms per 60 Hz frame (headless) in the 150 s test runs, and
+1.9–2.1 ms in the heaviest 300 s battle. Section 8.11 explains how it scales.
 
 Decisions are layered:
 
@@ -605,7 +615,8 @@ retreat, resupply, board, investigate, ambush, screen armour, hold, regroup, rep
 - Soldiers climb stairs floor by floor to upper-floor and roof posts; snipers pick overwatch posts on height,
   distance band and concealment, including watchtowers.
 - Committed attackers fire on the move at distant enemies (marching fire) and only stop for real danger.
-- A line-of-fire check before every burst; three blocked bursts and the soldier moves.
+- A line-of-fire check before every burst; three blocked bursts and the soldier moves, unless the round goes
+  through what blocks the line (a fence, a tent, a thin shed), in which case he fires through it.
 - Soldiers step out of the path of friendly vehicles.
 - Light discipline: flashlights on while searching, off in a fight.
 - **Investigation**: gunfire, blasts, muzzle flashes at night, a body found, or a close friend found dead raise
@@ -655,7 +666,8 @@ reputation of the enemies they actually saw kill their comrades; past a threshol
   outnumbered, it is pinned, holds and keeps its support requests going; with enough to work forward, it does
   **suppress-and-bound** (one team smokes and suppresses, the other bounds).
 - **CQB**: in dense buildings the squad stacks in entry pairs; breachers and shock troopers lead; grenades go into
-  rooms with a known enemy; a breacher clears tall buildings floor by floor.
+  rooms with a known enemy; a breacher clears tall buildings floor by floor. A defended brick or concrete building is
+  entered through a new hole blown by a charge or a supporting cannon, not its defended door (section 8.10).
 - **Baiting** emerges from the gate: a frontal push against a held angle fails, so one element suppresses while the
   other flanks; a scout vehicle that cannot beat the armour it sees lures it onto friendly AT teams or mines; a squad
   expecting a quick reaction force before its capture completes sets an ambush 38 m out, springs it, then takes the
@@ -679,7 +691,6 @@ seat, then leaves.
 | Archetype | Behaviour |
 |---|---|
 | MBT / heavy tank | Stand-off firing positions on the objective (hull-down where possible), frontal armour toward trouble, drive onto a lightly held flag once no AT has been seen near it; a holding tank with nothing in sight moves to a new firing position round the objective after 75 s |
-| Light tank | Recon flanker: avoids frontal duels with heavy armour, shoots and scoots, lases targets for artillery and air |
 | IFV / APC | Carry their squad, then escort it or support it by fire |
 | Transport truck / jeep | Carry squads; offer lifts to squads walking more than 350 m; shadow their squad and come back for it when the next goal is far |
 | Supply trucks | Deliver crates to locations (with escorts) or to squads on request |
@@ -819,7 +830,7 @@ medical relocation. They run as routine duty while the route is safe, and escala
 slot, armoured escort, air cover, smoke) on a dangerous corridor or after an ambush.
 
 **Battalions**: squads that share space, intent and combined-arms synergy, and trust each other, coalesce into a
-battalion (up to four per side), commanded by the senior surviving squad leader, with a doctrine read from its live
+battalion (up to eight per side, 20–35 troops each), commanded by the senior surviving squad leader, with a doctrine read from its live
 composition (motor rifle, heavy armour, mechanised recon, air assault, artillery / air defence, tactical air,
 logistics / engineers, special operations). Cut-off squads splinter; weak battalions merge or dissolve.
 
@@ -946,16 +957,15 @@ name, separately from the simulation ids, armour and ballistics.
   | Registry name | Was |
   |---|---|
   | PiM728 | PiM1150 |
+  | PHU-72 Sioux | PHU-72 utility helo |
   | KA-50 | KA-52 |
   | Mi-17 transport | Mi-8 transport |
   | Mi-24 gunship | Mi-17 gunship |
   | Mi-2 utility | Mi-2 recon |
+  | GAZ Tigr | Tigr-M |
+  | Uragan M1 | Uragan-1M |
   | ZSU-23-4 Shilka | Shilka (retained) |
-- **Roster changes.**
-  - Torsa gained an **Mi-8 recon / SOF** helicopter (the Mi-8 airframe on the recon class), the counterpart of
-    the PHAREC-6.
-  - The Sprut-SD light tank has no row, so it left the Torsa roster. Its two slots went to a T-80U and a
-    Kurganets-25.
+- **Roster changes**: Torsa gained the Mi-8 recon / SOF, and the Sprut-SD left its roster (section 5.3).
 
 ---
 
@@ -986,7 +996,8 @@ name, separately from the simulation ids, armour and ballistics.
 - A frame-time governor scales render resolution to hold about 60 FPS; frames are capped near 60 FPS (menus 32).
 - Only visuals change with the tier: ballistics, cover, navigation and every AI decision are identical on all tiers.
 - Measured headless at 250 vs 250 (60 Hz frames, after the first 30 s), the AI step median was 1.4–1.5 ms in the
-  150 s runs. The heaviest 300 s battle measured 1.9–2.1 ms, over the 1.75 ms budget. See `ai-architecture.md`. The MEDIUM tier stays well within its 1,200 draw-call budget.
+  150 s runs. The heaviest 300 s battle measured 1.9–2.1 ms, over the 1.75 ms budget. See `ai-architecture.md`.
+- The MEDIUM tier stays within its 1,200 draw-call budget (about 1,140 in the e2e run).
 - Stylised look: hemisphere sky / ground bounce plus a soft sky-tinted rim on soldiers (strongest), vehicles and
   props (not terrain), so figures read against the ground at range; its strength follows the time of day.
 - No floating parts: an automatic pass adds a small steel bracket wherever a model piece would hang free (helicopter
@@ -1035,9 +1046,12 @@ any vehicle models, `/tools/soldiers.html` renders both factions' soldiers.
 Source layout: `src/world` (terrain, layout, map generation, buildings, voxels), `src/systems` (game loop, rendering,
 physics, navigation, combat, ballistics, explosions, fires, capture, logistics, field operations, radio),
 `src/entities` (soldiers, vehicles, damage, weapons, factions, models), `src/ai` (director, perception, squads,
-vehicles, commander, operations, battalions, intel, learning), `src/ui` (HUD, radio and operations panels). Vehicle
-definitions carry their own key (model, interior, armour profile) and a class shared by both factions' equivalents
-(behaviour).
+vehicles, commander, operations, battalions, intel, learning, destructive capability), `src/ui` (HUD, radio UI,
+operations panel), `src/data` (the naming registry), `src/core` (config, quality tiers, entitlements),
+`android/` (the Capacitor app).
+
+Vehicle definitions carry their own key (model, interior, armour profile) and a class shared by both factions'
+equivalents (behaviour). Display names come from the naming registry.
 
 ---
 
