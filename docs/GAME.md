@@ -44,6 +44,8 @@ The menu offers:
 
 Everyone first deploys at their own base. On a phone, the game asks for landscape and goes full screen.
 
+The game also comes as an Android app (section 2.5).
+
 ### 2.2 Controls
 
 | | Touch (landscape) | Keyboard / mouse |
@@ -56,6 +58,9 @@ Everyone first deploys at their own base. On a phone, the game asks for landscap
 | Seat view (eyes of the occupant) | VIEW | V |
 | Doors / hatch over your seat | | G / H |
 | Flashlight or vehicle lights | | L |
+| Freecam (detach the camera) | CAM (top right) | B |
+| Clean Feed (hide the HUD) | ◐ (below CAM) | U |
+| Radio log / orders wheel | Tap the radio ticker, then ORDERS | |
 | Pause | | Esc or P |
 | Drive | Left thumb = throttle and steer, right thumb aims the turret, JUMP = brake, SWAP = next weapon | WASD, mouse, Space, Q |
 | Helicopter | Left thumb = cyclic (pitch / roll), right thumb = yaw and climb | WASD, ← / →, Space / C |
@@ -72,6 +77,23 @@ Weapon handling notes:
 - **Transport aircraft**: walk up the ramp of a parked friendly transport into the hold, then take a seat. From
   outside only the flight deck can be entered ("BOARD UP THE RAMP").
 
+**Freecam.** CAM (or B) detaches the camera from your soldier so you can fly over the battlefield and watch the
+fighting (`src/systems/freecam.js`).
+
+| | Touch | Keyboard / mouse |
+|---|---|---|
+| Fly where you look | Left thumb (camera at 22 m/s) | WASD |
+| Fly fast | Push the stick to the rim (90 m/s) | Shift |
+| Look | Drag | Mouse |
+| Up | Hold UP (the JUMP button, renamed while freecam is on) | Space |
+| Down | | C |
+
+- The camera stays 1.5 m above the ground or water and inside the map. It works while you are dead.
+- Your soldier stands still and does not fire. At the wheel, the vehicle brakes.
+- The crosshair, weapon readout and every button except CAM, UP and pause are hidden.
+- Tap CAM again to return to your soldier.
+- With Clean Feed on as well, nothing is drawn over the scene except the CAM and UP buttons.
+
 ### 2.3 The screen
 
 - **HUD**: health, weapon and ammunition, the capture label of the flag you stand on (its phase and capture-rate
@@ -82,12 +104,15 @@ Weapon handling notes:
 - **Minimap**: both sides' ground shaded by the live frontline, the contested line (solid where fighting is active,
   dashed where quiet, pulsing red around a cut-off pocket), flags, convoys linked together, and prisoners shown as a
   "P" in their captors' colour.
-- **Radio panel** (next to the minimap): five touch toggles: minimise (a RADIO button with a count of unheard calls),
-  **INF** (infantry net: contacts and danger-close calls near you or from your squad), **VEH** (ground vehicle net:
-  MEDEVAC, escorts, battalion and truck resupply, armour sightings, hits and losses, mine strikes), **AIR** (tower,
-  MAYDAY, CSAR, SEAD and recon calls, smoke marks) and **SHARED** (HQ orders, your squad's tasking, air strikes,
-  fire missions, resupply and pickups, flags, recon intel, kill zones). Every line is a real event on your side's
-  nets, written as a call and its answers. The panel never takes touches, so the move stick works underneath it.
+- **Radio** (below the minimap): a two-line ticker of your side's latest calls. Tap it to open the full log.
+  - Filters: ALL, COMMAND / OPS, AIR NET, GROUND NET, LOGISTICS / ENG and SQUAD.
+  - Each call is a card showing the callsign, net, grid, age and outcome. The outcome is ACCEPTED, ENROUTE, DENIED,
+    COMPLETED, ABORTED or MAYDAY.
+  - Tap a card to ping its position on the minimap.
+  - The ORDERS wheel sends CAS, artillery, MEDEVAC, extraction, resupply and engineer requests. Losing radars and
+    COMMUNICATION checkpoints blurs grids and delays calls. Section 8.12 has the details.
+  - Every line is a real event on your side's nets.
+- **Clean Feed** (◐, top right): hides everything for screenshots and video. The controls keep working.
 - **Operations panel** (tap the minimap): every operation your side is running or has finished, standard, special
   and logistic, in a scrollable list with ALL / STANDARD / SPECIAL / LOGISTIC tabs. Tap an operation for its full
   record: codename and ID, importance, status, every stage with its percentage, the squads and vehicles in it,
@@ -98,7 +123,25 @@ Weapon handling notes:
 
 `?debug` (FPS, draw calls and an explanation overlay: aim at a soldier or vehicle to see what it is doing and why),
 `?q=low|medium|high`, `?bots=N` (soldiers per side), `?time=…`, `?weather=…`, `?daycycle=N`, `?nolearn` (learning
-off), `?simseed=N` (repeatable session, learning off unless `&learn=1`), `?noreserves`.
+off), `?simseed=N` (repeatable session, learning off unless `&learn=1`), `?noreserves`, `?ent=nameframe,emblem`
+(preview the entitlement cosmetics; section 8.12).
+
+### 2.5 Android app
+
+**Installing.** `Shenaniwars.apk` is the same game in a full-screen app; it needs Android 6 or newer. Allow
+installs from unknown apps for the browser or file manager that holds the APK, then open it.
+
+**What the app does.**
+- The game runs in the system WebView, landscape only.
+- The status and navigation bars are hidden; swipe from an edge to show them for a moment.
+- The screen stays on during a match.
+
+**Leaving and returning.** Switching away and back pauses the match. If Android drops the graphics context in the
+meantime, the match is kept: the GPU state is rebuilt and play resumes from the pause menu.
+
+**Updates.** An update must be signed with the same key as the installed copy. Builds from a different key need
+the old app uninstalled first, which also clears its saved match. Building the APK yourself is covered in
+section 11.
 
 ---
 
@@ -971,6 +1014,16 @@ npm run typecheck  # strict TypeScript check of the AI core (src/ai/*.ts)
 npm run e2e        # build + headless-browser gameplay run
 ```
 
+Android app (Capacitor, `android/`; needs JDK 21 and the Android SDK, platform 35):
+
+```
+npm run build && npx cap sync android        # copy dist/ into the Android project
+node tools/android-icons.mjs                 # launcher icons and splash screens from public/icon.svg
+cd android && ./gradlew assembleRelease      # unsigned APK in app/build/outputs/apk/release/
+```
+
+Then `zipalign` and sign it with `apksigner` using your own keystore. Keys and APKs are kept out of the repository.
+
 Probes (after a build): `tools/mm1-report.mjs` (250 v 250: AI step median / p95 per 60 Hz frame and per system,
 scheduler, battalions, ObservationBoard, MLP, destructive capability, geometry sync; `MM1_SPLIT=1` splits the AI
 step), `tools/balance-report.mjs` (kills, deaths, tickets, flags per side),
@@ -997,6 +1050,8 @@ definitions carry their own key (model, interior, armour profile) and a class sh
 - Trenches render wider than their nominal width (they are cut into the 2 m terrain grid).
 - Window glass renders opaque, so a soldier at an intact upper window is hard to see from outside.
 - Single player only; there is no netcode. The radio is text, with no spoken voice lines.
+- The Android app has been built and its signature verified, but not yet run on a phone or emulator. Performance
+  on phones is unmeasured.
 - The MM1 graphics pass is global (lighting, rim, brackets). The soldiers, vehicles, props and map landmarks have
   not been individually re-modelled.
 - Steel sheds (warehouses, hangars) are not breached: their walls do not voxelise.
