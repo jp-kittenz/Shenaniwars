@@ -47,6 +47,7 @@ import { VehicleSignals } from './vehicle-signals.js';
 import { AIAgent } from '../entities/ai-agent.js';
 import { AIDirector } from '../ai/director.ts';
 import { PlayerController } from '../entities/player.js';
+import { FreeCam } from './freecam.js';
 import { Hud } from '../ui/hud.js';
 
 const _v = new THREE.Vector3();
@@ -212,6 +213,8 @@ export class Game {
     this.audio = new AudioSystem(this.bus);
     this.input = new InputSystem(touchLayer);
     this.playerCtl = new PlayerController(this, this.player);
+    /** Free camera (CAM button / B). */
+    this.freecam = new FreeCam(this);
     this.hud = new Hud(this);
     for (const f of this.capture.flags) this.chunks.setFlagOwner(f.id, f.owner);
     this.bus.on('match:over', (winner) => this._onMatchOver(winner));
@@ -508,7 +511,8 @@ export class Game {
     input.update();
     if (playing) {
       if (input.take('pause')) { this.pause(); return; }
-      this.playerCtl.update(dt);
+      if (input.take('freecam')) this.freecam.toggle();
+      if (this.freecam.on) this.freecam.update(dt); else this.playerCtl.update(dt);
     }
     this.ai.update(dt);
     this.atc.update(dt);
@@ -560,7 +564,8 @@ export class Game {
 
     // 5) Presentation.
     const cam = this.render.camera;
-    if (playing || this.mode === 'over') this.playerCtl.updateCamera(dt);
+    if (this.freecam.on && playing) { /* the free camera placed itself in step 1 */ }
+    else if (playing || this.mode === 'over') this.playerCtl.updateCamera(dt);
     else this._menuCamera(dt);
     this.vehicles.update(dt, cam.position);
     this.vehicleSignals.update(dt, cam.position);
@@ -586,7 +591,7 @@ export class Game {
       const seatMounts = v ? v.mountList(player.seat) : null;
       const aimable = v ? this.playerCtl.mount >= 0 && v.def.mounts[this.playerCtl.mount].turnRate > 0 : true;
       input.setContext({
-        inVehicle: !!v, canEnter: this.playerCtl.nearVehicle !== null, canSupply: this.playerCtl.nearCrate >= 0, canSwitchSeat: !!v && v.hasFreeSeat(),
+        freecam: this.freecam.on, inVehicle: !!v, canEnter: this.playerCtl.nearVehicle !== null, canSupply: this.playerCtl.nearCrate >= 0, canSwitchSeat: !!v && v.hasFreeSeat(),
         hasWeapon: player.alive && (!v || this.playerCtl.mount >= 0), onFoot: player.alive && !v,
         canAim: player.alive && aimable && (!v || this.playerCtl.mount >= 0),
         canSwap: player.alive && (v ? !!seatMounts && seatMounts.length > 1 : player.weapons.length > 1),

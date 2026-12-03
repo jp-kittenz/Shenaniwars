@@ -129,6 +129,10 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 .tbtn-seat { right: calc(186px + var(--sr)); bottom: calc(124px + var(--sb)); width: 48px; height: 48px; }
 .tbtn-view { right: calc(252px + var(--sr)); bottom: calc(124px + var(--sb)); width: 48px; height: 48px; }
 .tbtn-pause { right: calc(12px + var(--sr)); top: calc(8px + var(--st)); width: 34px; height: 34px; border-radius: 8px; font-size: 12px; }
+.tbtn-freecam { right: calc(54px + var(--sr)); top: calc(8px + var(--st)); width: 46px; height: 34px; border-radius: 8px; font-size: 11px; }
+.tbtn-freecam.latched { background: rgba(226, 179, 92, 0.85); color: #1a1206; }
+/* Freecam: no crosshair or weapon readout (the camera is not the soldier). */
+body.freecam #crosshair, body.freecam #status, body.freecam #prompt { visibility: hidden; }
 
 /* ---------- Overlays ---------- */
 .overlay { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(6, 10, 13, 0.35), rgba(6, 10, 13, 0.82)); z-index: 10; }
@@ -301,8 +305,9 @@ body.touch .mouse-only, body:not(.touch) .touch-only { display: none; }
 .rui-wc { left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; }
 
 /* ---------------------------------------------------------------- MM1 Clean Feed */
-#cleanfeed { position: absolute; right: calc(10px + var(--sr, 0px)); top: calc(8px + var(--st)); z-index: 25; width: 34px; height: 34px; border-radius: 17px;
+#cleanfeed { position: absolute; right: calc(54px + var(--sr, 0px)); top: calc(48px + var(--st)); z-index: 25; width: 34px; height: 34px; border-radius: 17px;
   border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(10, 16, 20, 0.55); color: #fff; font: 700 15px/32px system-ui, sans-serif; display: none; }
 body.playing #cleanfeed, #hud:not(.hidden) ~ #cleanfeed { display: block; }
-body.clean-feed #hud, body.clean-feed #ops, body.clean-feed #touch > * { visibility: hidden !important; }
+body.clean-feed #hud, body.clean-feed #ops, body.clean-feed #touch > :not(.tbtn-freecam):not(.tbtn-jump) { visibility: hidden !important; }
+body.clean-feed:not(.freecam) #touch > .tbtn-jump { visibility: hidden !important; }
 body.clean-feed #cleanfeed { opacity: 0.35; }

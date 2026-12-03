@@ -83,6 +83,16 @@ export class InputSystem {
     const b = this.buttons;
     if (!b.fire) return;
     const show = (el, on) => { const v = on ? '' : 'none'; if (el.style.display !== v) el.style.display = v; };
+    // Freecam (MM1): only the camera controls — CAM to return, JUMP to rise, pause.
+    if (c.freecam) {
+      for (const k in b) if (k !== 'freecam' && k !== 'jump' && k !== 'pause') show(b[k], false);
+      show(b.jump, true);
+      if (b.jump.textContent !== 'UP') b.jump.textContent = 'UP';
+      b.freecam.classList.add('latched');
+      return;
+    }
+    if (b.freecam) b.freecam.classList.remove('latched');
+    if (b.jump.textContent !== 'JUMP') b.jump.textContent = 'JUMP';
     show(b.interact, c.canEnter || c.inVehicle || c.canSupply);
     const label = c.inVehicle ? 'EXIT' : c.canEnter ? 'ENTER' : 'SUPPLY';
     if (b.interact.textContent !== label) b.interact.textContent = label;
@@ -109,6 +119,7 @@ export class InputSystem {
     const defs = [
       ['fire', 'FIRE', 'hold'], ['ads', 'AIM', 'toggle'], ['jump', 'JUMP', 'edge'], ['reload', 'RELOAD', 'edge'],
       ['swap', 'SWAP', 'edge'], ['interact', 'ENTER', 'edge'], ['seat', 'SEAT', 'edge'], ['pause', 'II', 'edge'], ['view', 'VIEW', 'edge'],
+      ['freecam', 'CAM', 'edge'],
     ];
     for (const [name, label, mode] of defs) {
       const el = document.createElement('button');
@@ -143,7 +154,7 @@ export class InputSystem {
       el.addEventListener('pointerup', up);
       el.addEventListener('pointercancel', up);
     }
-    if (!this.isTouch) for (const k in this.buttons) if (k !== 'pause') this.buttons[k].style.visibility = 'hidden';
+    if (!this.isTouch) for (const k in this.buttons) if (k !== 'pause' && k !== 'freecam') this.buttons[k].style.visibility = 'hidden';
 
     layer.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' || !this.enabled) return;
@@ -195,7 +206,7 @@ export class InputSystem {
   // --- Keyboard / mouse ---------------------------------------------------------
 
   _bindKeyboardMouse() {
-    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', Escape: 'pause', KeyP: 'pause', Space: 'jump' };
+    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', Escape: 'pause', KeyP: 'pause', Space: 'jump' };
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this._keys[e.code] = true;
