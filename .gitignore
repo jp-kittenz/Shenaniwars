@@ -3,3 +3,9 @@ dist
 *.log
 dist2/
 tools/_*.mjs
+
+# Android build outputs and signing keys
+*.apk
+*.jks
+*.keystore
+*.idsig

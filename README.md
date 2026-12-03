@@ -41,6 +41,22 @@ URL options: `?debug` (FPS / draw calls / chunks overlay), `?q=low|medium|high` 
 `npx vite`): `/tools/gallery.html` renders every vehicle model, `/tools/soldiers.html` renders
 both factions' soldiers in a set of poses and reload frames.
 
+## Android APK
+
+The game is wrapped as an Android app with Capacitor (`android/`, `capacitor.config.json`): a full-screen landscape
+WebView with immersive mode and the screen kept on. To build it you need JDK 21 and the Android SDK (platform 35,
+build-tools 35):
+
+```
+npm run build && npx cap sync android        # copy dist/ into the Android project
+node tools/android-icons.mjs                 # launcher icons and splash screens from public/icon.svg
+cd android && ./gradlew assembleRelease      # → app/build/outputs/apk/release/app-release-unsigned.apk
+zipalign -p 4 … && apksigner sign --ks <your keystore> …   # sign to install
+```
+
+Signing keys are not in the repository. An update has to be signed with the same key as the installed copy;
+otherwise uninstall the old one first.
+
 ## Major Milestone 1
 
 - **250 vs 250** with 16 battalion slots, 100 permadeath reservists, and a 1.75 ms AI-step budget per 60 Hz frame.

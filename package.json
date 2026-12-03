@@ -18,6 +18,9 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
     "typescript": "^5.9.3",
     "vite": "^8.3.8"
   }

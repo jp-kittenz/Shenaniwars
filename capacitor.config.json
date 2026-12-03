@@ -1,0 +1,9 @@
+{
+  "appId": "com.shenaniwars.game",
+  "appName": "Shenaniwars",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#0b1014",
+    "webContentsDebuggingEnabled": false
+  }
+}
