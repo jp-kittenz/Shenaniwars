@@ -133,7 +133,7 @@ export class Game {
       const faction = FACTIONS[CONFIG.teams[team].faction];
       const cc = crewCounts(faction, perTeam), plan = crewPlan(faction, perTeam);
       const infantry = perTeam - cc.crew - cc.pilots;
-      let linzaCrew = 0;
+      let linzaCrew = 0, mechN = 0;
       for (let i = 0; i < perTeam; i++) {
         // The human takes the second slot of the first fire team (a rifleman, never squad leader).
         const isPlayer = team === 0 && i === 1;
@@ -144,7 +144,7 @@ export class Game {
         const veh = cls === CLASS.PILOT ? plan.pilots[i - infantry - cc.crew] || '' : cls === CLASS.CREWMAN ? plan.crew[i - infantry] || '' : '';
         // Each ambulance musters a driver (VeOp, M.) and an attendant medic.
         if (veh === 'linza' && (linzaCrew++ & 1)) { role = Role.MEDIC; skin0 = Role.MEDIC; }
-        const profile = profileFor(role, cls, veh, role === Role.SF ? i % 6 : -1, role === Role.MECHANIC && Math.floor(i / 6) % 2 === 1);
+        const profile = profileFor(role, cls, veh, role === Role.SF ? i % 6 : -1, role === Role.MECHANIC && (mechN++ % 3) === 2);
         const skin = isPlayer ? 0 : profileSkin(profile, role, sfTeam, skin0 !== role && role === Role.MORTAR);
         this._addSoldier(team, isPlayer, faction, i, cls, role, skin, sfTeam, squadKind, profile, veh, false);
       }
@@ -157,7 +157,8 @@ export class Game {
       for (let i = 0; i < reserves; i++) {
         const cls = [CLASS.LEADER, CLASS.RIFLEMAN, CLASS.AT, CLASS.SUPPORT, CLASS.RIFLEMAN, CLASS.SPOTTER][i % 6];
         // Reserve squads are line / assault / engineer squads (kind of squad 1..3: never the player's template).
-        const [role, skin0, , squadKind] = roleFor(i + 6, cls, 60);
+        // (A large infantry count keeps the reserve out of the special-forces squads: SF are only the named teams.)
+        const [role, skin0, , squadKind] = roleFor(i + 6, cls, 1e6);
         const profile = profileFor(role, cls);
         const skin = profileSkin(profile, role, -1, skin0 !== role && role === Role.MORTAR);
         this._addSoldier(team, false, faction, i + 6, cls, role, skin, -1, squadKind, profile, '', true);

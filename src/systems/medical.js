@@ -37,7 +37,8 @@ export class Medical {
     this.Ds = new Deliberation(Domain.SOLDIER);
     this.amb = g.vehicles.list.filter((v) => v.def.medical);
     for (const v of this.amb) v.medevac = { state: MSTATE.IDLE, x: 0, z: 0, hold: false, why: '', next: 0, target: -1, since: 0 };
-    this.stats = { arrests: 0, cpr: 0, cprSaved: 0, arrestDeaths: 0, tier1: 0, tier2: 0, playDead: 0, feignDiscovered: 0, medevacRuns: 0, medevacDeclined: 0, loaded: 0, delivered: 0, aboardStabilised: 0 };
+    this.stats = { arrests: 0, cpr: 0, cprSaved: 0, arrestDeaths: 0, tier1: 0, tier2: 0, playDead: 0, feignDiscovered: 0, medevacRuns: 0, medevacDeclined: 0, loaded: 0, delivered: 0, aboardStabilised: 0, medicCalls: 0, medicCallsNoAmbulance: 0, medevacTooLate: 0 };
+    this.callAt = new Float32Array(cap);
     this.log = [];
     fo.dutyHandlers[Duty.CPR] = (o, dt) => this.cprTick(o, dt);
     fo.dutyHandlers[Duty.PLAY_DEAD] = (o) => { this.feignUntil[o] = fo.game.time + 1.2; fo.game.soldiers[o].feignUntil = this.feignUntil[o]; };
@@ -61,11 +62,55 @@ export class Medical {
   }
 
   healCap(patient, medic) {
-    const cap = this.capFor(patient, medic);
+    let cap = this.capFor(patient, medic);
     if (cap === TIER2_CAP) { this.stats.tier2++; patient.woundCap = Math.max(patient.woundCap ?? 0, TIER2_CAP); } else this.stats.tier1++;
+    // A downed casualty under Tier-1 care with an ambulance of ours able to reach him within the tourniquet's time
+    // stays on the ground, stabilised, for the litter (surgery, back at 90 %); with none, the medic patches him up
+    // enough to walk (revived at 30 %, capped at 45 %).
+    patient._litterHold = cap !== TIER2_CAP && patient.downed && this.litterCase(patient);
+    if (patient._litterHold) cap = 29;
     // Tier-1 on a downed casualty: bandage and tourniquet stop the bleeding for a while (time for the MEDEVAC).
     if (patient.downed && this.stableUntil[patient.id] < this.fo.game.time + 60) this.stableUntil[patient.id] = this.fo.game.time + 180;
+    if (medic && (patient.downed || patient.health < 25)) this.medicCall(medic, patient, this.fo.game.time);
     return cap;
+  }
+
+  /** A downed man worth keeping on the ground for the MEDEVAC: a free ambulance of his side can get to him in about a minute. */
+  litterCase(s) {
+    const t = this.fo.game.time;
+    if (s._litterT !== undefined && t - s._litterT < 3) return s._litterV;
+    let ok = false;
+    for (const v of this.amb) {
+      if (!v.alive || v.team !== s.team || !v.seats[0] || this.litterSeats(v, true) === 0 || t - (v.medevac.stuckT ?? -1e9) < 90) continue;
+      // (Road speed through a battlefield, as measured: ~8 m/s, so about 500 m.)
+      if (Math.hypot(v.pos.x - s.pos.x, v.pos.z - s.pos.z) / 8 < 60) { ok = true; break; }
+    }
+    s._litterT = t; s._litterV = ok;
+    return ok;
+  }
+
+  /** Stabilised on the ground, waiting for the litter (nothing more a field medic can do). */
+  stabilised(s) { return !!s.downed && !!s._litterHold && this.stableUntil[s.id] > this.fo.game.time && s.health >= 28; }
+
+  /**
+   * The medic at a serious casualty asks for evacuation (a medical reason, throttled to once per 40 s per medic): the
+   * casualty's grid becomes his side's MEDEVAC priority for two minutes (ambulances weigh it first) and the call goes
+   * out on the ground vehicle net. Nothing is ordered — each ambulance crew still weighs the run.
+   */
+  medicCall(medic, patient, time) {
+    const team = medic.team;
+    if (time < (this.callAt[medic.id] || 0)) return;
+    this.callAt[medic.id] = time + 40;
+    if (!this.amb.some((v) => v.alive && v.team === team)) { this.stats.medicCallsNoAmbulance++; return; }
+    // Already covered: an ambulance outbound to this spot.
+    if (this.amb.some((v) => v.alive && v.medevac.state === MSTATE.OUTBOUND && (v.medevac.x - patient.pos.x) ** 2 + (v.medevac.z - patient.pos.z) ** 2 < 60 * 60)) return;
+    (this.priority || (this.priority = [null, null]))[team] = { x: patient.pos.x, z: patient.pos.z, until: time + 120, by: medic.id };
+    const net = this.fo.game.ai && this.fo.game.ai.groundNet;
+    if (net) net.send(net.T.MEDEVAC, team, medic.id, -1, patient.pos.x, patient.pos.z, 3, time);
+    this.stats.medicCalls++;
+    // A called-in casualty runs with the time a tourniquet gives: wake every idle ambulance's next weighing now.
+    for (const v of this.amb) if (v.alive && v.team === team && v.medevac.state === MSTATE.IDLE) v.medevac.next = Math.min(v.medevac.next, time);
+    if (this.stats.medicCalls <= 12) this.note(`${medic.callsign} ${medic.id}: MEDEVAC requested for ${patient.callsign} ${patient.id} (${patient.downed ? 'down, tourniquet on' : 'badly wounded'})`);
   }
 
   /** A downed casualty bled out: cardiac arrest (12 s CPR window) instead of death. @returns true when handled */
@@ -255,6 +300,16 @@ export class Medical {
           }
           continue;
         }
+        // Watchdog: no headway (blocked route, a jam at the gate) for 25 s — give the run up and weigh again, so a
+        // nearer or freer ambulance can take it instead of the casualty waiting on a stuck one.
+        if (M.progD === undefined || d < M.progD - 8) { M.progD = d; M.progT = time; }
+        else if (time - M.progT > 25) {
+          this.stats.medevacStuck = (this.stats.medevacStuck || 0) + 1;
+          this.note(`${v.def.label} ${v.id}: MEDEVAC run stalled ${d.toFixed(0)} m out — handed back`);
+          M.state = MSTATE.IDLE; M.hold = false; M.next = time + 20; M.progD = undefined; M.target = -1; M.stuckT = time;
+          if (aboard > 0) M.state = MSTATE.INBOUND;
+          continue;
+        }
         // Outbound: the casualties may be gone (revived, dragged away, dead).
         if (time > M.next) { M.next = time + 3; if (!this.pickCasualties(v, M, time, 1800) && aboard === 0) M.state = MSTATE.IDLE; else if (!M.target && aboard > 0) M.state = MSTATE.INBOUND; }
         continue;
@@ -306,6 +361,8 @@ export class Medical {
       // Time he has: 40 s of bleeding, or the tourniquet's 3 minutes once a medic has stabilised him.
       const eta = d / Math.max(4, v.def.maxSpeed * 0.6);
       const left = this.stableUntil[s.id] > time ? this.stableUntil[s.id] - time : 40 - (time - FO.downT[s.id]) + (this.arrestT[s.id] >= 0 ? -28 : 0);
+      // He would be dead before the ambulance gets there: not a run (a medic's tourniquet buys the time first).
+      if (eta > left) { this.stats.medevacTooLate = (this.stats.medevacTooLate || 0) + 1; continue; }
       medevacAnswers(n, taken, danger, eta, left, this.litterSeats(v, true), A5);
       cand.push({ s, n, d, a: Float32Array.from(A5), danger });
       // MM1 radio quick order: a MEDEVAC called on a grid puts the casualties there first.
@@ -317,7 +374,7 @@ export class Medical {
       const c = cand[k];
       if (D.check(c.a[0], c.a[1], c.a[2], c.a[3], c.a[4]) !== 0) continue;
       D.choose(k);
-      M.state = MSTATE.OUTBOUND; M.x = c.s.pos.x; M.z = c.s.pos.z; M.hold = false; M.target = c.s.id; M.since = time;
+      M.state = MSTATE.OUTBOUND; M.x = c.s.pos.x; M.z = c.s.pos.z; M.hold = false; M.target = c.s.id; M.since = time; M.progD = undefined;
       M.why = `${c.n} casualt${c.n > 1 ? 'ies' : 'y'} ${c.d.toFixed(0)} m away, ${c.danger.toFixed(0)} enemy known near`;
       const net = g.ai.groundNet; if (net) net.send(net.T.MEDEVAC, team, v.driver ? v.driver.id : -1, v.id, M.x, M.z, 3, time);
       return true;

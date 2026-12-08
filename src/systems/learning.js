@@ -15,7 +15,7 @@ ACT[Action.BUILD] = MA.BUILD; ACT[Action.DRAG] = MA.BUDDY_DRAG; ACT[Action.ESCOR
 /** Field duty → contract action. */
 const DUTY_MA = [MA.OVERWATCH_SNIPE, MA.BUDDY_DRAG, MA.BUDDY_DRAG, MA.TAKE_COVER, MA.FINAL_ASSAULT, MA.TAKE_COVER, MA.BUILD, MA.REPAIR,
   MA.LOOT_CHECKPOINT, MA.HOLD_POST, MA.RESCUE_POW, MA.RETREAT, MA.RECON_OBSERVE, MA.TAKE_COVER, MA.REBOARD_TRANSPORT, MA.ADVANCE,
-  MA.FINAL_ASSAULT]; // (16 BREACH_WALL, MM1: a breaching charge is the start of an assault)
+  MA.FINAL_ASSAULT, MA.REPAIR, MA.RECON_OBSERVE]; // (16 BREACH_WALL, MM1: a breaching charge is the start of an assault; 17 MECH_POST, 18 RECON_OP)
 /** Actions the network never re-weighs: deterministic authority (danger-close holds, seat tickets, crew posts). */
 const FIXED = new Uint8Array(32); FIXED[Action.HOLD] = 1; FIXED[Action.BOARD] = 1; FIXED[Action.CREW_WAIT] = 1;
 

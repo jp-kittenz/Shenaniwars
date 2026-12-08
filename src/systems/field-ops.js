@@ -23,7 +23,7 @@ import { Signals } from './signals.js';
 import { Medical } from './medical.js';
 import { SpecialOps } from './special-ops.js';
 import { Checkpoints } from './checkpoints.js';
-import { SOLDIER_CAPACITY } from '../ai/roles.ts';
+import { SOLDIER_CAPACITY, SKIN_MORTAR_B } from '../ai/roles.ts';
 import { breachChargeKg, canBreach, capabilityStats } from '../ai/capability.ts';
 import { buildingArmour, Mat } from './ballistics.ts';
 
@@ -49,7 +49,7 @@ import { buildingArmour, Mat } from './ballistics.ts';
  *    fortification masks.
  */
 
-const MAX_MINES = 200;
+const MAX_MINES = 320;
 const PERIOD_SQUAD = 1.0;
 const _v = new THREE.Vector3(), _o = new THREE.Vector3(), _d = new THREE.Vector3();
 const SCORES = new Float32Array(6);
@@ -193,7 +193,7 @@ export class FieldOps {
     if (!this._cpSeeded && time > 1) { this._cpSeeded = true; this.cps.seed(); }
     this.cps.update(dt);
     this._m4T -= dt;
-    if (this._m4T <= 0) { this._m4T = 0.5; this.overwatch.tick(time); this.medical.update(time); this._airDuties(time); }
+    if (this._m4T <= 0) { this._m4T = 0.5; this.overwatch.tick(time); this.medical.update(time); this._airDuties(time); this._copeCages(time); this._mechanicPosts(time); this._reconPosts(time); }
     // Freed prisoners recover their pace on friendly ground (or after two minutes).
     if ((this._freeT = (this._freeT || 0) - dt) <= 0) {
       this._freeT = 2;
@@ -305,6 +305,191 @@ export class FieldOps {
   }
 
   /** Squad has a fresh known enemy within r of its centre. */
+  /**
+   * Cope cages (sappers): a friendly armoured vehicle halted within 120 m of a free sapper, with no cage yet, gets one
+   * welded on (10 s of work beside the hull). Offered as a duty; the sapper's own brain weighs it against the fight.
+   */
+  _copeCages(time) {
+    const g = this.game, D = this.duty;
+    if (time < (this._cageT || 0)) return;
+    this._cageT = time + 2;
+    if (!this.dutyHandlers[Duty.COPE_CAGE]) this.dutyHandlers[Duty.COPE_CAGE] = (o) => {
+      const v = g.vehicles.list[D.ref[o]], s = g.soldiers[o];
+      if (!v || !v.alive || g.vdmg.state(v).cage > 0) { D.clear(o); return; }
+      // The hull moved off: follow it (the duty point is re-offered beside it), the welds so far stay.
+      if ((s.pos.x - v.pos.x) ** 2 + (s.pos.z - v.pos.z) ** 2 > 9 * 9 || v.speed > 2) { D.work[o] = Math.max(0, D.work[o] - 0.2); this._cagePoint(v, s, o); return; }
+      if (D.work[o] >= 8) {
+        g.vdmg.state(v).cage = 1; this.stats.copeCages = (this.stats.copeCages || 0) + 1; D.clear(o);
+        if (this.stats.copeCages <= 12) this.note(`${this._who(s)} welds a cope cage onto ${v.def.label} ${v.id}`);
+      }
+    };
+    for (const v of g.vehicles.list) {
+      if (!v.alive || v.isAircraft || v.speed > 1.5 || v.pooled || (v.dmgState && v.dmgState.cage > 0)) continue;
+      if (v.def.armor !== 'heavy' && v.def.armor !== 'medium') continue;
+      const team = v.occupied ? v.team : v.spawn.team;
+      let busy = false;
+      for (const s of g.soldiers) if (D.kind[s.id] === Duty.COPE_CAGE && D.ref[s.id] === v.id) { busy = true; break; }
+      if (busy) continue;
+      let best = null, bd = 120 * 120;
+      for (const s of g.soldiers) {
+        if (!s.alive || s.role !== Role.SAPPER || s.team !== team || s.vehicle || s.downed || s.pow || s.isPlayer || D.active(s.id, time) || this.job[s.id] >= 0) continue;
+        if (this.st.suppression[s.id] > 0.4) continue;
+        const d = (s.pos.x - v.pos.x) ** 2 + (s.pos.z - v.pos.z) ** 2;
+        if (d < bd) { bd = d; best = s; }
+      }
+      if (!best) continue;
+      // Q1 why (armour without a cage), Q2 need (no enemy close to the hull), Q3 benefit, Q4 outcome (it is halted), Q5 kit.
+      D.offer(best.id, Duty.COPE_CAGE, v.pos.x, v.pos.z, 0.64, time + 45, 1, 1, 0.9, 1, 1, v.id);
+      this._cagePoint(v, best, best.id);
+      D.stance[best.id] = 1; D.fire[best.id] = 1; D.r[best.id] = 3.5;
+    }
+  }
+
+  /** A walkable spot beside the hull (nearest free side to the sapper) for the cope-cage duty. */
+  _cagePoint(v, s, o) {
+    const D = this.duty, nav = this.game.nav, R = Math.max(v.def.half[0], v.def.half[2]) + 1.6;
+    let bx = v.pos.x, bz = v.pos.z, bd = 1e12;
+    for (let k = 0; k < 8; k++) {
+      const a = k * 0.785, x = v.pos.x + Math.sin(a) * R, z = v.pos.z + Math.cos(a) * R;
+      if (nav.blocked(x, z)) continue;
+      const d = (x - s.pos.x) ** 2 + (z - s.pos.z) ** 2;
+      if (d < bd) { bd = d; bx = x; bz = z; }
+    }
+    D.x[o] = bx; D.z[o] = bz;
+  }
+
+  /**
+   * Combat mechanics' stations (repair points). Ground mechanics hold the owned supply zone or checkpoint nearest the
+   * front (not one under attack), at most three to a post; aviation mechanics stay with our landed aircraft (airfields,
+   * helipads, forward strips). A mechanic with a damaged vehicle in reach repairs it (Action.REPAIR outranks the post);
+   * damaged vehicles look for these posts first (vehicle-orchestrator repairPoint via mechPosts()).
+   */
+  _mechanicPosts(time) {
+    const g = this.game, D = this.duty;
+    if (time < (this._mechT || 0)) return;
+    this._mechT = time + 4;
+    if (!this.mechPost) { this.mechPost = new Map(); this.stats.mechPosted = 0; }
+    const flags = g.capture.flags, supplies = g.map.supplies || [];
+    const front = (team, x, z) => { let d = 1e9; for (const f of flags) if (f.owner === 1 - team) d = Math.min(d, Math.hypot(f.x - x, f.z - z)); return d; };
+    const posts = [[], []];
+    for (const team of [0, 1]) {
+      for (const p of supplies) {
+        const owner = p.team >= 0 ? p.team : p.flag !== undefined && p.flag >= 0 ? flags[p.flag].owner : -1;
+        if (owner !== team) continue;
+        posts[team].push({ x: p.x, z: p.z });
+      }
+      for (const c of this.cps.list) if (!c.dead && c.team === team) posts[team].push({ x: c.x, z: c.z });
+      for (const p of posts[team]) {
+        p.front = front(team, p.x, p.z);
+        // Under attack: a contested flag or fresh enemy contact within 120 m is no workshop.
+        p.hot = flags.some((f) => f.contestedBy === 1 - team && Math.hypot(f.x - p.x, f.z - p.z) < 120) || (g.ai.board && g.ai.board.strengthNear(team, p.x, p.z, 120, time, 30) > 2);
+        p.n = 0;
+      }
+    }
+    // Landed friendly aircraft (where aviation mechanics belong).
+    const air = [[], []];
+    for (const v of g.vehicles.list) if (v.alive && v.isAircraft && v.altitude < 1.5 && Math.abs(v.speed) < 2) air[v.occupied ? v.team : v.spawn.team].push({ x: v.pos.x, z: v.pos.z, n: 0 });
+    for (const [, p] of this.mechPost) { const L = p.air ? air[p.team] : posts[p.team]; for (const q of L) if (Math.hypot(q.x - p.x, q.z - p.z) < 25) q.n++; }
+    for (const s of g.soldiers) {
+      if (!s.alive || s.role !== Role.MECHANIC || s.vehicle || s.downed || s.pow || s.isPlayer || (s.reserve && !s.committed)) { this.mechPost.delete(s.id); continue; }
+      if (this.st.action[s.id] === 15) continue; // repairing
+      if (D.active(s.id, time) && D.kind[s.id] !== Duty.MECH_POST) continue;
+      const aviation = s.profile === 13;
+      const cur = this.mechPost.get(s.id);
+      let best = null, bs = 1e12;
+      for (const p of aviation ? air[s.team] : posts[s.team]) {
+        if (p.hot) continue;
+        const mine = cur && Math.hypot(cur.x - p.x, cur.z - p.z) < 25;
+        if (p.n >= (aviation ? 2 : 3) && !mine) continue;
+        const walk = Math.hypot(p.x - s.pos.x, p.z - s.pos.z);
+        // Ground: close behind the front (a workshop the fighting vehicles can reach), then near him.
+        const sc = (aviation ? 0 : Math.abs((p.front ?? 400) - 350)) + walk * 0.5 + p.n * 60 - (mine ? 80 : 0);
+        if (sc < bs) { bs = sc; best = p; }
+      }
+      if (!best) { this.mechPost.delete(s.id); continue; }
+      if (!cur || Math.hypot(cur.x - best.x, cur.z - best.z) > 25) { best.n++; this.stats.mechPosted++; if (this.stats.mechPosted <= 10) this.note(`${this._who(s)} takes post as ${aviation ? 'aviation' : 'field'} mechanic at (${best.x.toFixed(0)}, ${best.z.toFixed(0)})`); }
+      this.mechPost.set(s.id, { x: best.x, z: best.z, team: s.team, air: aviation });
+      const a = (s.id * 2.399963) % 6.2832;
+      // Q1 why (a repair point needs hands), Q2 need, Q3 benefit, Q4 outcome (the post is not under attack), Q5 kit.
+      D.offer(s.id, Duty.MECH_POST, best.x + Math.cos(a) * 6, best.z + Math.sin(a) * 6, 0.72, time + 10, 1, 1, 0.9, 1, 1, -1);
+      D.stance[s.id] = 1; D.fire[s.id] = 1; D.r[s.id] = 4;
+    }
+  }
+
+  /**
+   * Scouts' own reconnaissance: every ~12 s each scout on foot weighs an observation post 80–200 m out from his squad
+   * toward what his side does not know yet — the squad's objective, the nearest enemy-held flag, or the freshest
+   * enemy observation — scoring height (overlook), concealment (foliage), standoff from known enemies and his
+   * walk. He moves there crouched with weapons tight (fires only to defend himself), lies up and watches; what he
+   * sees goes out as recon reports with his confidence (perception-utility fileRecon). Scouts of one squad spread
+   * to different bearings, so a pair covers two lanes.
+   */
+  _reconPosts(time) {
+    const g = this.game, D = this.duty, T = g.map.terrain, B = g.ai.board, F = g.ai.foliage, flags = g.capture.flags;
+    if (time < (this._reconT || 0)) return;
+    this._reconT = time + 2;
+    if (!this._reconNext) {
+      this._reconNext = new Float32Array(g.soldiers.length); this.stats.reconPosts = 0; this.stats.reconDeclined = 0; this.stats.reconOnPost = 0;
+      // On the post: lie up (prone, concealed) and watch.
+      this.dutyHandlers[Duty.RECON_OP] = (o, dt) => { if (D.stance[o] !== 2) { D.stance[o] = 2; this.stats.reconOnPost++; } void dt; };
+    }
+    for (const s of g.soldiers) {
+      if (!s.alive || s.role !== Role.SCOUT || s.vehicle || s.downed || s.pow || s.isPlayer || !s.squad) continue;
+      if (time < this._reconNext[s.id]) continue;
+      this._reconNext[s.id] = time + 10 + (s.id % 5);
+      if (D.active(s.id, time) && D.kind[s.id] !== Duty.RECON_OP) continue;
+      const q = s.squad;
+      // Not while the squad is mounted / boarding, in a close fight, or he is pinned.
+      if (q.vehicle >= 0 || this.st.suppression[s.id] > 0.45 || (s.ai && s.ai.target && s.ai.targetVisible && Math.hypot(s.ai.target.pos.x - s.pos.x, s.ai.target.pos.z - s.pos.z) < 70)) { this.stats.reconDeclined++; continue; }
+      // What we want to know about: the objective, the nearest enemy flag, or the freshest observation near the squad.
+      let ax = q.objective ? q.objective.x : NaN, az = q.objective ? q.objective.z : NaN;
+      let bf = 1e12;
+      if (Number.isNaN(ax)) for (const f of flags) if (f.owner !== s.team) { const d = (f.x - q.cx) ** 2 + (f.z - q.cz) ** 2; if (d < bf) { bf = d; ax = f.x; az = f.z; } }
+      if (B) {
+        let best = -1, bt = 40;
+        for (let i = 0; i < B.cap; i++) {
+          if (B.team[i] !== s.team || time - B.last[i] > bt || (B.x[i] - q.cx) ** 2 + (B.z[i] - q.cz) ** 2 > 400 * 400) continue;
+          bt = time - B.last[i]; best = i;
+        }
+        if (best >= 0) { ax = Number.isNaN(ax) ? B.x[best] : (ax + B.x[best]) / 2; az = Number.isNaN(az) ? B.z[best] : (az + B.z[best]) / 2; }
+      }
+      if (Number.isNaN(ax)) continue;
+      const yaw0 = Math.atan2(ax - q.cx, az - q.cz);
+      // Each scout of the squad takes his own lane (−25° / +25° / straight).
+      let k = 0;
+      for (let i = 0; i < q.count; i++) { const m = g.soldiers[q.members[i]]; if (m === s) break; if (m && m.role === Role.SCOUT) k++; }
+      const lane = [0.42, -0.42, 0][k % 3] * (s.id & 1 ? 1 : -1);
+      const toA = Math.hypot(ax - q.cx, az - q.cz);
+      let bx = 0, bz = 0, bs = -1e9;
+      const h0 = T.height(q.cx, q.cz);
+      for (let d = 80; d <= 200; d += 30) for (const off of [-0.3, 0, 0.3]) {
+        if (d > toA - 40) continue; // not past the thing he is watching
+        const yaw = yaw0 + lane + off, x = q.cx + Math.sin(yaw) * d, z = q.cz + Math.cos(yaw) * d;
+        if (g.nav.blocked(x, z)) continue;
+        const h = T.height(x, z), fol = F ? F.at(x, z) : 0;
+        const enemy = B ? B.strengthNear(s.team, x, z, 70, time, 30) : 0;
+        const sc = (h - h0) * 0.12 + fol * 1.2 - enemy * 0.8 - Math.hypot(x - s.pos.x, z - s.pos.z) / 250 + (d >= 110 ? 0.2 : 0);
+        if (sc > bs) { bs = sc; bx = x; bz = z; }
+      }
+      if (bs === -1e9) continue;
+      // Q1 why (unknowns ahead), Q2 need, Q3 benefit (concealment / overlook),
+      // Q4 outcome (not walking into known enemies), Q5 resources (binoculars).
+      D.offer(s.id, Duty.RECON_OP, bx, bz, 0.66, time + 40, 1, 1, Math.max(0.5, Math.min(1, 0.6 + bs)), bs > -1.5 ? 1 : 0.3, 1, -1);
+      D.stance[s.id] = 1; D.fire[s.id] = 0; D.sprint[s.id] = 0; D.r[s.id] = 4;
+      D.look[s.id] = Math.atan2(ax - bx, az - bz);
+      this.stats.reconPosts++;
+      if (this.stats.reconPosts <= 10) this.note(`${this._who(s)} moves out alone to an observation post ${Math.hypot(bx - q.cx, bz - q.cz).toFixed(0)} m ahead of his squad`);
+    }
+  }
+
+  /** Ground repair points with a combat mechanic on station (for vehicles going for repairs). */
+  mechPosts(team, out) {
+    out.length = 0;
+    if (!this.mechPost) return out;
+    for (const [id, p] of this.mechPost) if (p.team === team && !p.air) { const s = this.game.soldiers[id]; if (s && s.alive && Math.hypot(s.pos.x - p.x, s.pos.z - p.z) < 20) out.push(p); }
+    return out;
+  }
+
   _closeContactQ(q, r) {
     const t = this.game.time;
     for (let i = 0; i < q.cTarget.length; i++) if (q.cTarget[i] >= 0 && t - q.cT[i] < 8 && (q.cX[i] - q.cx) ** 2 + (q.cZ[i] - q.cz) ** 2 < r * r) return true;
@@ -452,7 +637,10 @@ export class FieldOps {
     const was = this.cqb[q.id] > 0.5;
     this.cqb[q.id] = k;
     q.cqb = k;
-    if (k > 0.5) this._breachLane(q, time);
+    // Breachers work buildings in CQB geometry, and at the objective itself (a flag among buildings) whatever the
+    // street layout: that is where an enemy holed up indoors holds the capture.
+    const atObj = q.objective && Math.hypot(q.objective.x - q.cx, q.objective.z - q.cz) < 90;
+    if (k > 0.5 || atObj) this._breachLane(q, time);
     if (k > 0.5 && !was) { this.stats.cqbSquads++; if (this.stats.cqbSquads <= 30) this.note(`squad ${q.id} enters CQB geometry (density ${dens.toFixed(2)}, ${storeys} storeys${ruins ? ', ruins' : ''}, clearance ${clear.toFixed(0)} m): stacked entry pairs, breachers lead`); }
     void time;
   }
@@ -469,12 +657,17 @@ export class FieldOps {
     q.laneT = time + 5;
     let bi = -1;
     const obj = q.objective, host = obj && obj.hostIndex >= 0 ? obj.hostIndex : -1;
+    const B = g.ai.board;
     for (const id of g.structures.near(q.cx, q.cz)) {
-      if (fl.top(id) < 2 || !fl.ok(id, null, 1)) continue;
+      if (fl.top(id) < 1 || !fl.ok(id, null, 1)) continue;
       const b = g.map.buildings[id];
-      if ((b.x - q.cx) ** 2 + (b.z - q.cz) ** 2 > 60 * 60) continue;
+      if ((b.x - q.cx) ** 2 + (b.z - q.cz) ** 2 > 70 * 70) continue;
+      const rr = (Math.max(b.w, b.d) / 2 + 6) ** 2;
       let hot = id === host;
-      for (let i = 0; i < q.cTarget.length && !hot; i++) if (q.cTarget[i] >= 0 && time - q.cT[i] < 20 && (q.cX[i] - b.x) ** 2 + (q.cZ[i] - b.z) ** 2 < (Math.max(b.w, b.d) / 2 + 6) ** 2) hot = true;
+      for (let i = 0; i < q.cTarget.length && !hot; i++) if (q.cTarget[i] >= 0 && time - q.cT[i] < 20 && (q.cX[i] - b.x) ** 2 + (q.cZ[i] - b.z) ** 2 < rr) hot = true;
+      // Or our side saw enemies at it in the last 30 s (any observer), or it overlooks the squad's objective.
+      if (!hot && B) B.each(q.team, time, 30, (i) => { if (!hot && (B.x[i] - b.x) ** 2 + (B.z[i] - b.z) ** 2 < rr) hot = true; });
+      if (!hot && obj && (b.x - obj.x) ** 2 + (b.z - obj.z) ** 2 < 35 * 35 && obj.owner !== q.team) hot = true;
       if (hot) { bi = id; break; }
     }
     if (bi < 0) return;
@@ -821,7 +1014,8 @@ export class FieldOps {
     const opts = [];
     if (eng >= 2) { opts.push(Build.TRENCH); if (eng >= 3) { opts.push(Build.CHECKPOINT); opts.push(Build.BARRACKS); } }
     if (sap) { opts.push(Build.MINEFIELD); opts.push(Build.MG_NEST); }
-    for (const k of opts) D.propose(k, k === Build.TRENCH ? 0.6 : k === Build.MINEFIELD ? 0.55 : k === Build.MG_NEST ? 0.5 : k === Build.CHECKPOINT ? 0.45 : 0.4);
+    opts.push(Build.SANDBAGS);
+    for (const k of opts) D.propose(k, k === Build.TRENCH ? 0.6 : k === Build.MINEFIELD ? 0.55 : k === Build.SANDBAGS ? 0.52 : k === Build.MG_NEST ? 0.5 : k === Build.CHECKPOINT ? 0.45 : 0.4);
     const near = (kind, r) => this.sites.some((s) => s.team === team && !s.dead && s.kind === kind && Math.hypot(s.x - q.cx, s.z - q.cz) < r);
     for (let k = D.next(); k >= 0; k = D.next()) {
       let why = false, need = 0, benefit = 0, outcome = false, res = false, x = q.cx, z = q.cz;
@@ -839,6 +1033,10 @@ export class FieldOps {
         why = frontD < 400; need = this.mineN < MAX_MINES - 6 && !this._minesNear(team, q.cx + Math.sin(yaw) * 70, q.cz + Math.cos(yaw) * 70, 60) ? 1 : 0;
         const p = this._corridor(q.cx, q.cz, yaw, 40, 110); outcome = !!p; if (p) { x = p.x; z = p.z; }
         benefit = q.suppressionAvg < 0.6 ? 1 : 0.3; res = sap > 0;
+      } else if (k === Build.SANDBAGS) {
+        // Hasty cover where the squad holds ground (a flag it owns, a garrison) and nothing better is dug in yet.
+        why = holding && frontD < 450; need = near(Build.SANDBAGS, 30) || near(Build.TRENCH, 35) ? 0 : 1; benefit = q.suppressionAvg < 0.6 ? 1 : 0.3;
+        x = q.cx + Math.sin(yaw) * 6; z = q.cz + Math.cos(yaw) * 6; outcome = !g.nav.blocked(x, z, true); res = sap + eng > 0;
       } else if (k === Build.MG_NEST) {
         why = holding && frontD < 350; need = near(Build.MG_NEST, 80) ? 0 : 1; benefit = 1;
         x = q.cx + Math.sin(yaw) * 8; z = q.cz + Math.cos(yaw) * 8; outcome = !g.nav.blocked(x, z, true); res = this._pooledMg(team) !== null;
@@ -883,9 +1081,11 @@ export class FieldOps {
     this.sites.push(site);
     this.stats.builds[BUILD_NAMES[kind]] = (this.stats.builds[BUILD_NAMES[kind]] || 0) + 1;
     const fo = q.objective ? ` near ${q.objective.name}` : '';
-    this.note(`squad ${q.id} (${kind === Build.MINEFIELD || kind === Build.MG_NEST ? 'sappers' : 'combat engineers'}) starts a ${site.name}${fo} facing the threat vector`);
+    let hasSapper = false;
+    for (let i = 0; i < q.count; i++) { const s = this.game.soldiers[q.members[i]]; if (s && s.alive && s.role === Role.SAPPER) hasSapper = true; }
+    const cap = kind === Build.MINEFIELD || kind === Build.MG_NEST || (kind === Build.SANDBAGS && hasSapper) ? Role.SAPPER : Role.ENGINEER;
+    this.note(`squad ${q.id} (${cap === Role.SAPPER ? 'sappers' : 'combat engineers'}) starts a ${site.name}${fo} facing the threat vector`);
     // Assign the builders.
-    const cap = kind === Build.MINEFIELD || kind === Build.MG_NEST ? Role.SAPPER : Role.ENGINEER;
     for (let i = 0; i < q.count; i++) { const s = this.game.soldiers[q.members[i]]; if (s && s.alive && s.role === cap) this.job[s.id] = site.id; }
     // The squad holds at the site while it works (the commander leaves it be).
     q.held = `building ${site.name}`;
@@ -1027,6 +1227,11 @@ export class FieldOps {
       if (t.kind !== Build.TRENCH || t.dead || t.stage === 0 || t.team !== s.team) continue;
       if ((s.pos.x - t.x) ** 2 + (s.pos.z - t.z) ** 2 < 6 * 6) return t.stage >= 3 ? 0.4 : t.stage >= 2 ? 0.55 : 0.75;
     }
+    // Sandbag ring (sappers' hasty cover): behind it, crouched or prone.
+    for (const t of this.sites) {
+      if (t.kind !== Build.SANDBAGS || !t.done || t.dead || t.team !== s.team) continue;
+      if ((s.pos.x - t.x) ** 2 + (s.pos.z - t.z) ** 2 < 3.2 * 3.2) return s.stance >= 1 ? 0.6 : 0.8;
+    }
     return 1;
   }
 
@@ -1143,7 +1348,7 @@ export class FieldOps {
       // Rounds: the bearer close by carries the rack.
       let bearer = false;
       const q = s.squad;
-      if (q) for (let i = 0; i < q.count; i++) { const b = g.soldiers[q.members[i]]; if (b && b.alive && b.skin === 13 && Math.hypot(b.pos.x - s.pos.x, b.pos.z - s.pos.z) < 15) bearer = true; }
+      if (q) for (let i = 0; i < q.count; i++) { const b = g.soldiers[q.members[i]]; if (b && b.alive && b.skin === SKIN_MORTAR_B && Math.hypot(b.pos.x - s.pos.x, b.pos.z - s.pos.z) < 15) bearer = true; }
       const ws = m.ws;
       if (ws.reserve <= 0 && bearer) ws.reserve = 6;
       if (time - m.t < (bearer ? 4.5 : 7)) continue;

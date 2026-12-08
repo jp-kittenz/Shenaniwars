@@ -479,7 +479,9 @@ export class RadioLog {
       [NetType.ESCORT_REQ]: ['Convoy needs escort at {g}. Over.', 'Supply run at {g} under threat — escort?', 'Need armour with us at {g}.'],
       [NetType.CSAR]: ['Crew on the ground at {g}, request CSAR.', 'We\'re down at {g}, need a pickup.', 'Downed crew at {g}, alive, waiting.'],
     };
-    const GREEN = ['Green smoke, friendly position {g}.', 'Friendlies marked green, {g}.'];
+    /** A medic's own evacuation call (ground net MEDEVAC with no vehicle subject). */
+const MEDIC_CALL = ['MEDEVAC, MEDEVAC: casualty at {g}, tourniquet on.', 'Need a litter at {g}, man down.', 'Medic at {g}: urgent surgical, request evac.'];
+const GREEN = ['Green smoke, friendly position {g}.', 'Friendlies marked green, {g}.'];
     const IMP = { [NetType.MAYDAY]: 1, [NetType.CSAR]: 0.85, [NetType.MEDEVAC]: 0.55, [NetType.ESCORT_REQ]: 0.55, [NetType.SEAD]: 0.5, [NetType.RECON]: 0.45, [NetType.SMOKE_MARK]: 0.4, [NetType.RESUPPLY_REQ]: 0.35 };
     const CD = { [NetType.MAYDAY]: 30, [NetType.CSAR]: 60, [NetType.MEDEVAC]: 45, [NetType.ESCORT_REQ]: 60, [NetType.SEAD]: 90, [NetType.RECON]: 60, [NetType.SMOKE_MARK]: 25, [NetType.RESUPPLY_REQ]: 150 };
     const shownNet = new Set();
@@ -489,9 +491,9 @@ export class RadioLog {
       if (net.stats.sent[type] > before) {
         const veh = subject >= 0 && (type === NetType.MEDEVAC || type === NetType.MAYDAY);
         const from = veh ? log.vehicle(subject) : sender >= 0 ? log.soldier(sender) : 'HQ';
-        const pool = type === NetType.SMOKE_MARK && priority >= 4 ? GREEN : LINES[type] || ['{g}.'];
+        const pool = type === NetType.SMOKE_MARK && priority >= 4 ? GREEN : type === NetType.MEDEVAC && subject < 0 ? MEDIC_CALL : LINES[type] || ['{g}.'];
         const cht = type === NetType.CSAR || type === NetType.MAYDAY ? Channel.AIR : type === NetType.RECON ? Channel.GROUND : ch;
-        const key = `net:${type}:${type === NetType.RESUPPLY_REQ || type === NetType.MEDEVAC || type === NetType.ESCORT_REQ ? subject : log.cell(x, z)}`;
+        const key = `net:${type}:${(type === NetType.RESUPPLY_REQ || type === NetType.MEDEVAC || type === NetType.ESCORT_REQ) && subject >= 0 ? subject : log.cell(x, z)}`;
         if (log.allow(team, cht, key, CD[type] || 30, IMP[type] || 0.4)) {
           log.push(cht, team, from, pool[Math.floor(log.voice.rnd() * pool.length)].replace('{g}', log.grid(x, z)), false,
             { x, z, intent: `net:${type}`, outcome: type === NetType.MAYDAY ? 'MAYDAY' : '' });

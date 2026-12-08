@@ -12,10 +12,12 @@ import { Role } from '../ai/roles.ts';
 export const Duty = {
   OVERWATCH: 0, CPR: 1, LITTER: 2, PLAY_DEAD: 3, VENGEANCE: 4, GRIEF: 5, COPE_CAGE: 6, PREFLIGHT: 7, LOOT: 8, GUARD: 9,
   CSAR: 10, REVOLT: 11, BODY_CHECK: 12, MAYDAY_WAIT: 13, LINK_UP: 14, CLEAR_FLOOR: 15, BREACH_WALL: 16,
+  /** A combat mechanic's station at a repair point (supply zone, checkpoint, airfield / helipads). */
+  MECH_POST: 17, /** A scout's own observation post ahead of his squad. */ RECON_OP: 18,
 };
 export const DUTY_NAMES = ['overwatch post', 'CPR', 'litter carry', 'playing dead', 'vengeance', 'grief', 'cope cage', 'pre-flight prep',
   'looting', 'guard post', 'CSAR', 'revolt', 'body check', 'awaiting CSAR', 'link-up with dropped vehicle', 'clearing floor',
-  'breaching charge'];
+  'breaching charge', 'mechanic post', 'recon observation post'];
 
 export class DutyBoard {
   /** @param {number} cap soldier capacity */

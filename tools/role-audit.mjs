@@ -144,7 +144,7 @@ const out = await page.evaluate(() => {
   const g = window.__game, FO = g.fieldOps, A = window.__A;
   const NAMES = ['Soldier', 'Vehicle Operator', 'Medic', 'Sapper', 'Combat Engineer', 'Combat Mechanic', 'Scout', 'Shock Trooper', 'Breacher', 'Marksman', 'Special Forces', 'Mortar Team', 'Sniper'];
   const ACT = ['patrol', 'advance', 'engage', 'suppress', 'cover', 'bound', 'flank', 'retreat', 'resupply', 'board', 'investigate', 'ambush', 'screen', 'hold', 'regroup', 'repair', 'heal', 'crew', 'build', 'drag', 'escort', 'mortar', 'duty'];
-  const DUTY = ['overwatch', 'CPR', 'litter', 'play dead', 'vengeance', 'grief', 'cope cage', 'preflight', 'loot', 'guard', 'CSAR', 'revolt', 'body check', 'mayday wait', 'link-up', 'clear floor', 'breach wall'];
+  const DUTY = ['overwatch', 'CPR', 'litter', 'play dead', 'vengeance', 'grief', 'cope cage', 'preflight', 'loot', 'guard', 'CSAR', 'revolt', 'body check', 'mayday wait', 'link-up', 'clear floor', 'breach wall', 'mechanic post', 'recon post'];
   const med = (a) => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); return +b[b.length >> 1].toFixed(1); };
   const pct = (n, d) => (d ? +(100 * n / d).toFixed(1) : 0);
   const roles = {};

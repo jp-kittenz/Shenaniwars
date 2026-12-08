@@ -2588,3 +2588,64 @@ The Micro-MLP forward pass now runs once a second per soldier (was 0.5 s), from 
   - A latent M5 bug was fixed: the voxel restore handler queued chunk indices instead of chunk objects into the
     streaming manager's dirty set, which threw on every frame after a restore.
   - Checked with `WEBGL_lose_context`: the match resumes rendering with no errors.
+
+## Role audit: does every role do its job?
+
+`tools/role-audit.mjs [seconds] [simseed]` (after `npm run build`) runs a bots-only match and samples every soldier
+once a second: action, field duty, build job, seat, elevation, distance to the nearest enemy and to his squad. It
+also hooks the role systems (kills and their range, recon reports with confidence / uncertainty / identity, builds,
+mines, heals, repairs, drags, prisoners, extraction calls, mortar rounds) and prints a scorecard per role.
+
+### Found and fixed
+
+- **Medics** only treated their own squad, within 35 m, and never under fire, so downed men bled out (57 down,
+  5 revived, 38 bled out in a 10-minute match). Now a medic takes any wounded friendly within 70 m, a downed man
+  first, and crawls to him under moderate fire (Q3 holds to 0.8 suppression). With a free ambulance within about a
+  minute he leaves the man stabilised on the ground for the litter (tourniquet, 3 minutes); otherwise he patches him
+  up to walk. Treating a downed or badly wounded man, he asks for evacuation (`medical.js medicCall`): the grid
+  becomes his side's MEDEVAC priority for two minutes and the call goes out on the ground net in his own words.
+- **MEDEVAC** ambulances drove to casualties who would bleed out long before they arrived and loaded nobody. A run
+  now goes only where the casualty's remaining time covers the drive, and a run that makes no headway for 25 s is
+  handed back (`medevacStuck`) so a freer ambulance can take it.
+- **Mortar bearer**: the gunner looked for his bearer by the wrong skin (13, the second SF team, instead of 14), so
+  rounds were never fed. Fixed.
+- **Sappers** had a cope-cage duty and an armour bonus for it, but nothing ever offered it, and the sandbag build
+  was never started. Sappers now weld cages onto halted friendly medium / heavy armour within 120 m
+  (`_copeCages`, 8 s at the hull), and squads holding ground raise sandbag rings (sappers, else engineers), which
+  give cover. The mine cap is 320 (it was reached at 200 every match).
+- **Recon intel** named the exact enemy unit on nearly every report and counted the whole enemy squad around the
+  target, seen or not. Strength is now estimated from the men the observer actually sees (scaled up for those
+  likely hidden), identity resolves only with a chance that falls with range and concealment, the plotted
+  position is off by up to the uncertainty radius, and confidence drops for half-hidden targets.
+- **Scouts** stayed with their squad like riflemen. Every ~12 s each scout on foot weighs his own observation post
+  80–200 m out toward the objective, the nearest enemy flag or the freshest enemy observation (height,
+  foliage, standoff from known enemies), on his own lane when the squad has two; he goes there crouched with
+  weapons tight and lies up to watch (`Duty.RECON_OP`).
+- **Combat mechanics**: 12 in the whole army, 10 of them labelled aviation by a squad-parity quirk, all fighting
+  with their squads. The second line squad now carries one (23 in all, every third an aviation mechanic), and they
+  take station (`Duty.MECH_POST`): ground mechanics at the owned supply zone or checkpoint nearest the front that is
+  not under attack (three to a post), aviation mechanics with our landed aircraft. Vehicles going for repairs head
+  for a manned post first.
+- **Breachers** only worked buildings of two or more upper floors with enemies the squad itself had seen. Now any
+  building with an upper floor qualifies, enemies seen there by anyone on our side count, and a building at an
+  enemy-held objective is cleared whether or not the street layout counts as CQB.
+- **Special forces**: strategic reservists were mustered into the SF role (the reserve squads ran through the same
+  role table with a small infantry count), so 40 men wore SF kit instead of the four named teams' 24.
+
+### Measured (10-minute matches, seeds 1 / 7, before → after)
+
+| | Seed 1 | Seed 7 |
+|---|---|---|
+| Downed men revived / bled out | 5 / 38 → 1 / 21 (40 downed, was 57) | 2 / 33 → 18 / 12 |
+| MEDEVAC litters loaded | 0 → 2 | 0 → 1 |
+| Cope cages welded | 0 → 5 | 0 → 8 |
+| Sandbag rings | 0 → 38 | 0 → 40 |
+| Mortar rounds | 64 → 83 | 62 → 80 |
+| Recon reports naming the unit | 99.8 % → 71 % | 99.8 % → 79 % |
+| Scout distance from his squad (median) | 43 m → 75 m | 39 m → 74 m |
+| Mechanics on station (share of samples) | 0 → 81 % | 0 → 79 % |
+
+Not yet: an ambulance seldom completes a delivery inside ten minutes (the drive back to a hospital is long);
+mechanics are on station but few vehicles come in for repairs (most are destroyed outright or keep fighting above
+half health); special operations still rarely finish; shock troopers and marksmen behave much like riflemen (no
+seeking of high ground for marksmen, no siege / POW role for shock troopers beyond what the squad does).

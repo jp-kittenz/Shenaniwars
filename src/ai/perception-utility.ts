@@ -396,7 +396,18 @@ export class PerceptionAndUtilityEngine {
       if (e.muzzleFlash > 0) flags |= RFlag.HAS_MUZZLE_FLASH;
       if ((e as any).role === 12 && e.muzzleFlash > 0) flags |= RFlag.IS_SNIPER_GLINT;
       const q = e.squad as SquadBlackboard | null;
-      if (q) { strength = 0; for (let i = 0; i < q.count; i++) { const m = g.soldiers[q.members[i]]; if (m.alive && !m.vehicle && (m.pos.x - tx) ** 2 + (m.pos.z - tz) ** 2 < 40 * 40) strength++; } }
+      // Strength is an estimate from what this observer can actually see around the target (no peeking at the
+      // enemy squad's roster): the men in sight, scaled up for the ones likely hidden — more so the less he can see.
+      if (q) {
+        let seen = 0;
+        for (let i = 0; i < q.count; i++) {
+          const m = g.soldiers[q.members[i]];
+          if (!m.alive || m.vehicle || (m.pos.x - tx) ** 2 + (m.pos.z - tz) ** 2 > 40 * 40) continue;
+          const sl = this.memory.find(s.id, m.id);
+          if (sl >= 0 && (this.memory.flags[sl] & PF.VISIBLE)) seen++;
+        }
+        strength = Math.max(1, Math.round(Math.max(1, seen) * (1 + (0.15 + 0.5 * (1 - hidden)) * hash01(s.id, t + (time | 0)))));
+      }
       threat = e.launcher ? 0.55 : 0.3;
     } else {
       const ev = g.vehicles.list[t - this.S], A = ARCHETYPE_OF[ev.def.type];
@@ -421,9 +432,16 @@ export class PerceptionAndUtilityEngine {
     const fol = this.foliage.at(tx, tz);
     const vuln = Math.max(0, Math.min(1, (1 - fol) * 0.5 + (strength <= 2 ? 0.3 : 0) + (posture === RPosture.RETREATING || posture === RPosture.ROUTED ? 0.3 : 0)));
     const unc = sightingUncertainty(dist, 1 - hidden, optics);
-    const conf = Math.min(1, RQ[0] + 0.15 * optics * (1 - Math.min(1, dist / 700)));
-    const id = dist < 120 + 220 * optics ? t : -1;
-    this.recon!.report(s.team, s.id, time, tx, tz, unc, conf, decay, strength, comp, posture, Math.atan2(vx, vz), Math.min(1, threat + (posture === RPosture.ADVANCING ? 0.2 : 0)), vuln, id, flags);
+    // Confidence falls with distance and with how hidden the target is: a report is an assessment, not a fact.
+    const conf = Math.max(0.2, Math.min(1, RQ[0] + 0.15 * optics * (1 - Math.min(1, dist / 700)) - 0.25 * (1 - hidden)));
+    // Identity only when the optics resolve the man or vehicle: certain up close, a growing chance of "unknown"
+    // with distance and concealment (otherwise the side would know exactly who is where).
+    const idRange = 120 + 220 * optics, idP = dist < idRange ? (1 - dist / idRange) * (0.4 + 0.6 * hidden) + (dist < 40 ? 0.5 : 0) : 0;
+    const id = hash01(s.id * 7 + 3, t + (time | 0)) < idP ? t : -1;
+    // The plotted position is off by up to the uncertainty radius (a range-and-bearing estimate, not a GPS fix).
+    const ea = hash01(t, s.id + (time | 0)) * 6.2832, er = unc * 0.6 * hash01(s.id, t * 3 + (time | 0));
+    const px = tx + Math.cos(ea) * er, pz = tz + Math.sin(ea) * er;
+    this.recon!.report(s.team, s.id, time, px, pz, unc, conf, decay, strength, comp, posture, Math.atan2(vx, vz), Math.min(1, threat + (posture === RPosture.ADVANCING ? 0.2 : 0)), vuln, id, flags);
     // Air defence or armour spotted: on the air net (SEAD target / recon) for the aircrews.
     const net = (g as any).ai && (g as any).ai.airNet;
     if (net && (comp & (Comp.AA_THREAT | Comp.ARMOR))) net.send(comp & Comp.AA_THREAT ? net.T.SEAD : net.T.RECON, s.team, s.id, t, tx, tz, comp & Comp.AA_THREAT ? 3 : 2, time);
@@ -906,8 +924,13 @@ export class PerceptionAndUtilityEngine {
     // Engineering triad / medics (Milestone 3 capability gates): only medics (and special forces) treat wounds;
     // combat mechanics do full vehicle repairs, sappers patch wheels and tyres on wheeled vehicles only.
     const role = (s as any).role ?? 0;
+    // Medics: a downed casualty is worth crawling to under moderate fire; light wounds wait for a lull.
+    if (can(role, Cap.HEAL) && sup < 0.8) {
+      const h = this.findHeal(s);
+      st.healTarget[o] = h;
+      if (h >= 0) sc[Action.HEAL] = (g.soldiers[h] as any).downed ? 0.88 - 0.25 * sup : sup < 0.5 ? 0.6 : 0;
+    }
     if (sup < 0.5) {
-      if (can(role, Cap.HEAL) && this.findHeal(s) >= 0) sc[Action.HEAL] = 0.6;
       if (repairCeiling(role, false) > 0 && this.findRepair(s) >= 0) sc[Action.REPAIR] = role === Role.MECHANIC ? 0.66 : 0.5;
     }
     // --- Milestone 3: field operations (the candidates come from src/systems/field-ops.js; the gate below decides).
@@ -1103,7 +1126,10 @@ export class PerceptionAndUtilityEngine {
         return D.check(true, 1, !(visible && tdist < 30) || bold > 0.8 ? 1 : 0.4, 1, 1);
       case Action.HEAL: case Action.REPAIR: {
         const others = q ? this.squadDoing(q, o, act) : 0;
-        return D.check(true, others < 1 ? 1 : 0.3, sup < 0.5 ? 1 : 0.3, 1, 1);
+        // A downed casualty: the medic goes in under moderate fire (Q3 holds up to 0.8 suppression).
+        const ht = act === Action.HEAL ? this.st.healTarget[o] : -1;
+        const downed = ht >= 0 && (this.game.soldiers[ht] as any).downed;
+        return D.check(true, others < 1 || downed ? 1 : 0.3, sup < 0.5 || (downed && sup < 0.8) ? 1 : 0.3, 1, 1);
       }
       case Action.SCREEN:
         return D.check(true, held ? 0 : 1, !(visible && tdist < 60) ? 1 : 0.4, 1, 1);
@@ -1849,20 +1875,24 @@ export class PerceptionAndUtilityEngine {
   }
 
   private findHeal(s: SoldierLike): number {
-    const q = s.squad as SquadBlackboard | null;
-    if (!q) return -1;
-    let best = -1, low = 60;
-    for (let i = 0; i < q.count; i++) {
-      const m = this.game.soldiers[q.members[i]];
-      if (m === s || !m.alive || m.vehicle || m.health >= low) continue;
+    // Any wounded friendly within 70 m (not only his own squad): a downed man first, the nearest and worst after.
+    const FO = (this.game as any).fieldOps;
+    const n = this.grid.queryRadius(s.pos.x, s.pos.z, 70, IDS, 0, this.S);
+    let best = -1, bs = -1e9;
+    for (let i = 0; i < n; i++) {
+      const m = this.game.soldiers[IDS[i]];
+      if (!m || m === s || !m.alive || m.team !== s.team || m.vehicle || (m as any).pow || m.health >= 60) continue;
       // Nothing more a medic can do here (Tier-1 cap without an ambulance / tent).
-      const FO = (this.game as any).fieldOps;
-      if (FO && FO.medical && m.health >= FO.medical.capFor(m, s) - 1) continue;
-      if ((m.pos.x - s.pos.x) ** 2 + (m.pos.z - s.pos.z) ** 2 > 35 * 35) continue;
-      low = m.health; best = m.id;
+      if (FO && FO.medical && !(m as any).downed && m.health >= FO.medical.capFor(m, s) - 1) continue;
+      if (FO && FO.medical && FO.medical.stabilised(m)) continue; // tourniquet on, waiting for the litter
+      const d = Math.hypot(m.pos.x - s.pos.x, m.pos.z - s.pos.z);
+      if (!(m as any).downed && d > 35) continue;
+      const sc = ((m as any).downed ? 100 : 0) + (60 - m.health) * 0.5 - d * 0.6 + (m.squad === s.squad ? 8 : 0);
+      if (sc > bs) { bs = sc; best = m.id; }
     }
     return best;
   }
+
 }
 
 /** Squadmates (other than o) already firing the mortar. */

@@ -26,6 +26,8 @@ import type { AgentLike, FlagLike, GameLike, SoldierLike, VehicleLike } from './
 
 // ---------------------------------------------------------------- data
 
+/** Scratch list of mechanic posts (repairPoint). */
+const MECH_POSTS: { x: number; z: number }[] = [];
 /** An atomic reservation of one seat by one soldier, with a time-to-live. */
 export class SeatTicket {
   id = 0;
@@ -1529,6 +1531,14 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   private repairPoint(v: VehicleLike, out: Float32Array): boolean {
     const list = this.game.vehicles.list;
     let bd = 700 * 700, found = false;
+    // A combat mechanic on station within 900 m first (full repairs, modules included).
+    const FO = (this.game as any).fieldOps;
+    if (FO && FO.mechPosts && !v.isAircraft) {
+      const posts = FO.mechPosts(v.team, MECH_POSTS);
+      let md = 900 * 900;
+      for (const p of posts) { const d = (p.x - v.pos.x) ** 2 + (p.z - v.pos.z) ** 2; if (d < md) { md = d; out[0] = p.x; out[1] = p.z; found = true; } }
+      if (found) return true;
+    }
     for (let i = 0; i < list.length; i++) {
       const t = list[i];
       if (t === v || !t.alive || this.manifests[i].archetype !== A.SUPPLY || (t.occupied ? t.team : t.spawn.team) !== v.team) continue;

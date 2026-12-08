@@ -204,7 +204,7 @@ export const SQUAD_ROLES: readonly (readonly number[])[] = [
   /* engineers */ [Role.ENGINEER, Role.ENGINEER, Role.ENGINEER, Role.MEDIC, Role.ENGINEER, Role.ENGINEER],
   /* pioneers  */ [Role.SOLDIER, Role.SAPPER, Role.SOLDIER, Role.MECHANIC, Role.SAPPER, Role.SCOUT],
   /* fire spt  */ [Role.SOLDIER, Role.MORTAR, Role.SOLDIER, Role.MORTAR, Role.SNIPER, Role.SCOUT],
-  /* line 2    */ [Role.SOLDIER, Role.SOLDIER, Role.SOLDIER, Role.MEDIC, Role.SAPPER, Role.MARKSMAN],
+  /* line 2    */ [Role.SOLDIER, Role.MECHANIC, Role.SOLDIER, Role.MEDIC, Role.SAPPER, Role.MARKSMAN],
 ];
 export const SQUAD_KIND_NAMES = ['line', 'assault', 'engineers', 'pioneers', 'fire support', 'line'];
 
