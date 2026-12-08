@@ -33,16 +33,15 @@ const _jf = new THREE.Vector3(), _ju = new THREE.Vector3(), _jl = new THREE.Vect
  * and trims with the rudder. Held bank buttons override the roll. Low over the ground it will not dive steeply.
  * Writes the stick (c.pitch / c.roll / c.yaw) of the raw rate-commanded flight model.
  */
-function instructor(v, c, aimYaw, aimPitch, lr) {
-  const alt = v.altitude, sink = Math.max(0, -v.vel.y);
-  // Ground-collision guard: where the aircraft will be in ~4 s at this sink rate. Heading into the ground: pull out
-  // whatever the cursor says; low down the commanded dive shallows (a ~7° approach stays possible).
-  const pred = alt - sink * (4 + sink * 0.03);
-  // (held until well clear: on / off at one threshold chattered between pull-out and push-over)
-  const recover = v._gcas = pred < 45 || (!!v._gcas && pred < 110);
-  // Steepest dive that keeps ~5 s of height in hand at this speed (continuous, so no porpoising); ~5° near the ground.
-  const sp0 = Math.max(30, v.airspeed);
-  const floor = recover ? 0.12 : Math.min(-0.08, -Math.asin(clamp((alt - 60) / (sp0 * 5), 0, 1)));
+function instructor(v, c, aimYaw, aimPitch, lr, dt) {
+  const alt = v.altitude, sink = Math.max(0, -v.vel.y), sp0 = Math.max(30, v.airspeed);
+  // Ground-collision guard. Height a pull-out from this sink rate needs (~2 s to rotate the nose up, plus the
+  // arc): below it, pull out whatever the cursor says; held until well clear (no chatter).
+  const need = sink * 1.4 + sink * sink * 0.006 + 20;
+  const recover = v._gcas = alt < need || (!!v._gcas && alt < need + 35);
+  // Steepest dive the cursor may command: ~3 s to the ground at this speed with a 40 m margin (a 40° dive from 200 m
+  // at 90 m/s; a shallow approach close to the ground).
+  const floor = recover ? 0.12 : Math.min(-0.08, -Math.asin(clamp((alt - 40) / (sp0 * 2.6), 0, 1)));
   const ap = Math.max(aimPitch, floor), cp = Math.cos(ap);
   const Tx = Math.sin(aimYaw) * cp, Ty = Math.sin(ap), Tz = Math.cos(aimYaw) * cp;
   const q = v.quat;
@@ -52,20 +51,45 @@ function instructor(v, c, aimYaw, aimPitch, lr) {
   const av = v.body.angvel();
   const rollRate = av.x * _jf.x + av.y * _jf.y + av.z * _jf.z, pitchRate = -(av.x * _jl.x + av.y * _jl.y + av.z * _jl.z);
   // Roll: toward the cursor (overhead) when it is well off the nose, wings level as it comes onto the nose.
-  const w = clamp((off - 0.06) / 0.3, 0, 1);
+  const w = clamp((off - 0.08) / 0.4, 0, 1);
   // (a cursor below the nose is reached by banking toward its side and pushing, not by rolling inverted; only a
   // cursor far behind and below gets the roll-over-and-pull)
-  const rollToT = ty < 0 && off < 1.3 ? Math.atan2(tx, -ty) * 0.6 : Math.atan2(tx, ty), level = -_jl.y; // (right wing up → roll right)
-  const rollErr = w * rollToT + (1 - w) * level * 1.2;
-  c.roll = lr !== 0 && !recover ? lr : clamp(rollErr * 2 - rollRate * 0.4, -0.85, 0.85);
-  // Pitch: pull toward the cursor once the lift vector points at it (a gentle push only for small corrections).
-  const pe = Math.atan2(ty, Math.max(tz, 0.05));
-  const aligned = lr !== 0 ? 1 : clamp(1.4 - Math.abs(rollToT) * w, 0.15, 1);
+  // A cursor well round to the side at about the same height: a level banked turn (bank grows with the heading change,
+  // up to ~70°), the direction chosen from the world heading and held through it (a cursor nearly behind otherwise
+  // flipped sides as the aircraft rolled, and the wings rocked instead of turning).
+  // (bank right positive, full range: past 90° and inverted are told apart by the up vector)
+  const bankNow = Math.atan2(_jl.y, _ju.y), dh = Math.atan2(Math.sin(aimYaw - Math.atan2(_jf.x, _jf.z)), Math.cos(aimYaw - Math.atan2(_jf.x, _jf.z)));
+  const flatTurn = Math.abs(dh) > 0.45 && Math.abs(Ty) < 0.6 && Math.abs(_jf.y) < 0.8 && !recover;
+  let rollToT;
+  if (flatTurn) {
+    const side = Math.abs(dh) > 2.7 && v._tside ? v._tside : dh > 0 ? -1 : 1;
+    v._tside = side;
+    // Bank to split the pull between "round" and "up/down": a nose above the cursor's height steepens the bank,
+    // one below it shallows it, so the turn holds its height instead of climbing away.
+    const h = clamp(Math.abs(dh) * 1.2, 0.3, 1), vErr = clamp((Math.asin(Ty) - Math.asin(clamp(_jf.y, -1, 1))) * 2, -1, 1);
+    v._tturn = [h, vErr];
+    rollToT = side * clamp(Math.atan2(h, vErr), 0.5, 1.45) - bankNow;
+  } else {
+    v._tside = 0;
+    rollToT = ty < 0 && off < 1.3 ? Math.atan2(tx, -ty) * 0.6 : Math.atan2(tx, ty);
+  }
+  const level = -_jl.y; // (right wing up → roll right)
+  const rollErr = w * rollToT + (1 - w) * level;
+  const rollT = lr !== 0 && !recover ? lr * 0.8 : clamp(rollErr * 1.3 - rollRate * 0.85, -0.65, 0.65);
+  // Pitch: pull toward the cursor once the lift vector points at it; push down for a cursor below the nose.
+  // (in a level turn: pull by what the bank can turn into "round" plus "up", never a push)
+  const ab = Math.min(Math.abs(bankNow), Math.PI / 2);
+  const pe = flatTurn ? Math.max(0.05, (v._tturn[0] * Math.sin(ab) + v._tturn[1] * Math.cos(ab)) * 0.55) : Math.atan2(ty, Math.max(tz, 0.05));
+  // (roll first, then pull: pulling before the bank is set turns a turn into a loop)
+  const aligned = lr !== 0 ? 1 : clamp(1.15 - Math.abs(rollToT) * w * 1.3, 0.08, 1);
   // (the pull is limited by airspeed: no snapping round at the stall)
-  const sp = v.airspeed, fl = v.def.flight, pullMax = recover ? 1 : clamp((sp - fl.stall * 0.9) / (fl.stall * 1.2), 0.25, 0.9);
-  c.pitch = -clamp((pe * 2.6 - pitchRate * 0.5) * aligned, -0.45, pullMax);
+  const sp = v.airspeed, fl = v.def.flight, pullMax = recover ? 1 : clamp((sp - fl.stall * 0.9) / (fl.stall * 1.4), 0.2, 0.7);
+  const pitchT = -clamp((pe * 1.8 - pitchRate * 0.6) * (recover ? 1 : aligned), -0.6, pullMax);
   // Rudder: fine aiming near the nose.
-  c.yaw = off < 0.35 ? -clamp(Math.atan2(tx, tz) * 2.5, -0.6, 0.6) : 0;
+  const yawT = off < 0.35 ? -clamp(Math.atan2(tx, tz) * 1.6, -0.45, 0.45) : 0;
+  // The stick moves at a hand's pace (no snapping from one stop to the other); a pull-out gets it at once.
+  const k = recover ? 1 : 1 - Math.exp(-5 * dt);
+  c.roll += (rollT - c.roll) * k; c.pitch += (pitchT - c.pitch) * k; c.yaw += (yawT - c.yaw) * k;
 }
 
 /**
@@ -325,8 +349,9 @@ export class PlayerController {
           this.aimYaw = Math.atan2(_fwd.x, _fwd.z); this.aimPitch = 0.16; // (~9° climb-out, not the rotation attitude)
           this.aimOn = true; this._steer = 0;
         }
-        this.aimYaw -= _look.x; this.aimPitch = clamp(this.aimPitch - _look.y, -1.35, 1.35);
-        instructor(v, c, this.aimYaw, this.aimPitch, lr);
+        // (a touch slower than on foot: the cursor steers a whole aircraft)
+        this.aimYaw -= _look.x * 0.75; this.aimPitch = clamp(this.aimPitch - _look.y * 0.75, -1.35, 1.35);
+        instructor(v, c, this.aimYaw, this.aimPitch, lr, dt);
       }
       c.brake = false;
       s.yaw = v.yaw; s.pitch = 0;
