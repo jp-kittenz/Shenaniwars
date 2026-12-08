@@ -1,3 +1,4 @@
+import { TeamSlots } from './manifests.ts';
 /**
  * Global tunables. Everything gameplay- or budget-related lives here so that
  * balancing never requires touching system code.
@@ -46,10 +47,8 @@ export const CONFIG = {
     navCell: 2,       // metres per navigation cell (fine enough for doorways)
     waterLevel: 0,
   },
-  teams: [
-    { name: 'PAMPALONA', color: 0x1fb8a8, css: '#1fb8a8', faction: 'pampalona' },
-    { name: 'TORSA', color: 0xf2762e, css: '#f2762e', faction: 'torsa' },
-  ],
+  /** Team slots 0..1 bound from the faction manifests (src/core/manifests.ts). */
+  teams: TeamSlots.slice(0, 2).map((t) => ({ name: t.faction.teamName, color: t.faction.colour, css: t.faction.css, faction: t.faction.id })),
   match: {
     /** Soldiers per side, the human included. `?bots=N` overrides it for testing. */
     soldiersPerTeam: 250,

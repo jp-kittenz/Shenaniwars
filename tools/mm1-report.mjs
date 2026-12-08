@@ -99,7 +99,7 @@ const r = await page.evaluate(() => {
   return {
     t: g.time, steps: window.__N.steps, T: window.__T, aiMs: window.__aiMs, aiFrames: window.__aiFrames, stepMs: window.__stepMs,
     stats: ai.stats, active, reserves, committed, alive: [0, 1].map((t) => soldiers.filter((s) => s.team === t && s.alive).length),
-    bnSide, bnStats: bn.stats, obsUsed, obsCap: B.cap || null, mlp: L ? { enabled: L.enabled, eligible: L.stats.eligible, modulated: L.stats.modulated } : null,
+    bnSide, bnStats: bn.stats, obsUsed, obsCap: B.cap ? B.cap / 2 : null, mlp: L ? { enabled: L.enabled, eligible: L.stats.eligible, modulated: L.stats.modulated } : null,
     flags: g.capture.flags.filter((f) => !f.base).map((f) => f.owner), tickets: g.capture.tickets, cap: g.capability ? { ...g.capability } : null, sync: g.syncReport || null, nav: g.navStats || null, spawnDeferred: g.vehicles.spawnDeferred || 0,
     kills: [0, 1].map((t) => soldiers.filter((s) => s.team !== t && !s.alive).length),
   };
@@ -112,7 +112,7 @@ console.log(`whole simulation step: median ${q(r.stepMs, 0.5).toFixed(2)} ms, p9
 console.log(`scheduler: perception ${r.stats.perceptionHz?.toFixed(0)} Hz, tactical ${r.stats.tacticalHz?.toFixed(0)} Hz, rays ${r.stats.raysHz?.toFixed(0)} Hz, LoS queue ${r.stats.losQueue}`);
 console.log('per system, ms per simulation step:');
 for (const [k, v] of Object.entries(r.T).sort((a, b) => b[1] - a[1])) console.log(`  ${k.padEnd(34)} ${(v / r.steps).toFixed(3)}`);
-console.log(`battalions active per side: ${r.bnSide.join(' / ')} (cap 8 / 8); ObservationBoard records in use: ${r.obsUsed.join(' / ')} (cap 256 / 256)`);
+console.log(`battalions active per side: ${r.bnSide.join(' / ')} (cap 8 / 8); ObservationBoard records in use: ${r.obsUsed.join(' / ')} (cap ${r.obsCap} / ${r.obsCap})`);
 console.log(`Micro-MLP: ${JSON.stringify(r.mlp)}; flags ${r.flags.map((o) => (o < 0 ? '·' : o ? 'T' : 'P')).join('')}; tickets ${r.tickets.map(Math.round).join(' / ')}`);
 if (r.cap) console.log(`destructive capability: ${JSON.stringify(r.cap)}`);
 if (r.sync) console.log(`startup geometry sync: ${JSON.stringify(r.sync)}`);

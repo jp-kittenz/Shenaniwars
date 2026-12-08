@@ -20,6 +20,7 @@ import { CoverField, FoliageField } from './terrain-analysis.ts';
 import { TruckClass, escortsWanted, routeRisk, truckClassOf } from './logistics.ts';
 import { lureAnswers } from './emergent.ts';
 import { Role, profileAffinity } from './roles.ts';
+import { towRatingTons, towWeightTons } from '../data/naming-registry.ts';
 import {
   AI_TUNING, Action, Archetype, ARCHETYPE_OF, Insert, Logistics, MsgState, Order, Posture, RADIO_TYPE_COUNT, RadioType, SeatRole, SoldierClass, TicketState,
   clamp, hash01, rand,
@@ -1056,6 +1057,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (time < man.declineUntil) return null;
     const m = this.radio.claim(type as any, v.team, v.id, v.pos.x, v.pos.z, range, time, minR);
     if (!m) return null;
+    // M1 radio SUPPLY (AIR): an airdrop request is left to the transport aircraft for 40 s before trucks take it over.
+    if ((m as any).preferAir && !v.isAircraft && time - m.time < 40) { this.radio.release(m, 'airdrop requested'); return null; }
     const hp = v.health / v.def.health;
     const D = this.delib.begin(v.id, time, hash01(v.id, 13), clamp(1 - hp, 0, 1));
     D.propose(type, 1); D.next();
@@ -1875,6 +1878,19 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   }
 
   /** Passenger exit (crew keep their seats); the squad resumes the assault from the drop point. */
+  /**
+   * M1 radio "Open for Squads" / lift commissions: a squad books passenger seats on a (player-driven) vehicle and
+   * walks to it through the normal ticket path. Returns the seats booked.
+   */
+  boardSquad(v: VehicleLike, q: SquadBlackboard): number {
+    const man = this.manifests[v.id], time = this.game.time, before = man.reserved;
+    if (!man || !v.alive) return 0;
+    if (q.leader >= 0) this.reservePassenger(this.game.soldiers[q.leader], v, man, q, time);
+    for (let i = 0; i < q.count; i++) this.reservePassenger(this.game.soldiers[q.members[i]], v, man, q, time);
+    if (man.reserved > before) man.squadId = q.id;
+    return man.reserved - before;
+  }
+
   dismountPassengers(v: VehicleLike): number {
     const man = this.manifests[v.id];
     const carried = man.squadId >= 0 ? this.squads.squads[man.squadId] : null;
@@ -2213,7 +2229,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         const o = list[i], m = this.manifests[i];
         if (o === car || !o.alive || o.team !== car.team || !o.driver || !o.driver.ai || !V.canTow(o) || this.recov.has(o.id)) continue;
         // Weight class: a light truck does not go for a heavy tank on its own (it would only dig itself in).
-        if (o.def.mass < car.def.mass * 0.35) continue;
+        // (M1 towWeightClassTons: a hull rated for the car's tonnage; a player's request wants one rated for it alone.)
+        const rated = towRatingTons(o.def), w = towWeightTons(car.def);
+        if (rated > 0 && w > 0 ? rated < w * (R.reason === 2 && R.helpers.length === 0 ? 1 : 0.34) : o.def.mass < car.def.mass * 0.35) continue;
         if (m.towJob >= 0 || m.insertSquad >= 0 || this.passengersAboard(o, m) > 0 || m.servicing || m.fillRw || m.digSquad >= 0) continue;
         const d = (o.pos.x - car.pos.x) ** 2 + (o.pos.z - car.pos.z) ** 2;
         // A squad's empty vehicle close by lends a hand (its squad is on foot nearby anyway).
@@ -2230,6 +2248,11 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (!R.helpers.length) { if (!R.noHelp) { R.noHelp = true; this.stats.recovNoHelper++; } }
     else if (R.pull < R.need && !R.under) { R.under = true; this.stats.recovUnder++; }
   }
+
+  /** Tow helpers sent for a car (empty when none / no request). */
+  recoveryHelpers(carId: number): readonly number[] { const R = this.recov.get(carId); return R ? R.helpers : []; }
+  /** Calls off a car's recovery (player CANCEL). */
+  cancelRecovery(carId: number): void { const R = this.recov.get(carId); if (R) this.endRecovery(R, 'cancel'); }
 
   /** Ends a request: every helper unhooks and stands down. */
   private endRecovery(R: Recovery, outcome: 'cancel' | 'freed' | 'delivered' | 'failed'): void {
@@ -4099,7 +4122,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         if (!man.planeJob && man.insertSquad < 0 && time - man.idleSince > 20 && time > man.waitUntil) {
           const m = this.take(v, man, RadioType.LOGISTICS_REQUEST, 2600, time);
           if (m) {
-            if (time - m.time < 20 || Math.hypot(m.x - v.pos.x, m.z - v.pos.z) < 650) { this.radio.release(m, 'a truck is closer'); man.waitUntil = time + 15; }
+            if (!(m as any).preferAir && (time - m.time < 20 || Math.hypot(m.x - v.pos.x, m.z - v.pos.z) < 650)) { this.radio.release(m, 'a truck is closer'); man.waitUntil = time + 15; }
             else { man.msg = m; man.msgId = m.id; man.planeJob = 'supply'; startRun(m.x, m.z); this.stats.planeSupplyRuns++; }
           } else if (time - man.idleSince > 75 && this.forwardDrop(v, P2)) {
             // Nothing asked for: a standing resupply run to the held flag furthest forward where our troops are
@@ -4821,6 +4844,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
    */
   private declareMayday(v: VehicleLike, man: VehicleManifest, time: number): void {
     man.mayday = true; this.stats.mayday++;
+    (this.game as any).bus.emit('mayday', v, false);
     const T = this.game.map.terrain;
     const home = (this.game.capture.flags as any[]).find((f) => f.base && f.owner === v.team) || null;
     let bx = v.pos.x, bz = v.pos.z, bs = -1e9;
@@ -4848,6 +4872,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
 
   private declareFixedWingMayday(v: VehicleLike, man: VehicleManifest, time: number): void {
     man.mayday = true; this.stats.mayday++; this.stats.maydayFixedWing++;
+    (this.game as any).bus.emit('mayday', v, true);
     if (man.msg && this.radio.holds(man.msg, v.id, man.msgId)) this.radio.release(man.msg, 'MAYDAY');
     man.msg = null;
     const net = (this.game as any).ai && (this.game as any).ai.airNet;

@@ -5,7 +5,7 @@
 export const QUALITY_TIERS = /** @type {const} */ ({
   LOW: { lod: [90, 300], rebakeMs: 0.2, debrisDynamic: 40, debrisStatic: 1000, wrecks: 36, gear: 128, plumeSites: 10, plumeHeight: 220, plumeQuads: 0.5, softPlume: false },
   MEDIUM: { lod: [140, 450], rebakeMs: 0.3, debrisDynamic: 80, debrisStatic: 2000, wrecks: 54, gear: 128, plumeSites: 18, plumeHeight: 300, plumeQuads: 1, softPlume: false },
-  HIGH: { lod: [180, 550], rebakeMs: 0.35, debrisDynamic: 120, debrisStatic: 3000, wrecks: 72, gear: 128, plumeSites: 32, plumeHeight: 400, plumeQuads: 1, softPlume: true },
+  HIGH: { lod: [180, 550], rebakeMs: 0.35, debrisDynamic: 120, debrisStatic: 4500, wrecks: 72, gear: 128, plumeSites: 32, plumeHeight: 400, plumeQuads: 1, softPlume: true },
 });
 
 /** @param {string} q 'low' | 'medium' | 'high' (URL / settings) → tier key. */

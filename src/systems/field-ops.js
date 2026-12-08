@@ -27,6 +27,7 @@ import { Checkpoints } from './checkpoints.js';
 import { SOLDIER_CAPACITY, SKIN_MORTAR_B } from '../ai/roles.ts';
 import { breachChargeKg, canBreach, capabilityStats } from '../ai/capability.ts';
 import { buildingArmour, Mat } from './ballistics.ts';
+import { teamDisplayName } from '../core/manifests.ts';
 
 /**
  * Field operations (Milestone 3, stages 2–4): what infantry does beyond shooting, all of it decided through the
@@ -844,7 +845,7 @@ export class FieldOps {
         q.posture = Posture.FLANK; q.postureTime = time; q.flankTeam = shock0 > shock1 ? 0 : 1; q.flankX = fx; q.flankZ = fz; q.flankUntil = time + 25;
         q.decisionWhy = `feint: frontal ✗benefit (${A[0].toFixed(2)}) → flank ✓ (outcome ${A[1].toFixed(2)})`;
         this.stats.feints++;
-        if (this.stats.feints <= 40) this.note(`squad ${q.id} peek & feint: element A suppresses ${e.team === 0 ? 'Pampalona' : 'Torsa'} rifleman holding an angle at ${bd.toFixed(0)} m, element B (team ${q.flankTeam}) flanks — frontal Q3 ${A[0].toFixed(2)}, flank Q4 ${A[1].toFixed(2)}`);
+        if (this.stats.feints <= 40) this.note(`squad ${q.id} peek & feint: element A suppresses ${teamDisplayName(e.team)} rifleman holding an angle at ${bd.toFixed(0)} m, element B (team ${q.flankTeam}) flanks — frontal Q3 ${A[0].toFixed(2)}, flank Q4 ${A[1].toFixed(2)}`);
         return;
       }
     }

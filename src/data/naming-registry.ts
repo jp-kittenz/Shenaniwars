@@ -188,3 +188,128 @@ export function vehicleCallsign(def: any, id: number): string {
   const n = VehicleRegistry[def.key] || VehicleRegistry[def.type];
   return `${n ? n.callsign : 'UNIT'} ${(id % 9) + 1}`;
 }
+
+// ================================================================ M1: sensor rigs, tow weights, PMC, MM3 slots
+
+/**
+ * DiegeticSensorRig (M1 schema; M2 renders it). `opticCapability` is what the vehicle's physical optics can show,
+ * `veilRadiusScale` the constant radius of the concentric veil shell (every pane of one hull shares it so
+ * overlapping panes merge without clipping the hull), `opticPanes` the viewports. Zero runtime cost in M1: nothing
+ * reads it per frame. Vehicles without physical optics (open jeeps, unarmoured trucks, RHIBs) are strictly NONE
+ * with no panes.
+ */
+export type OpticCapability = 'NONE' | 'NVG_ONLY' | 'NVG_THERMAL';
+export type OpticPane = 'DRIVER' | 'TURRET' | 'GUNNER' | 'OPT1' | 'OPT2' | 'OPT3' | 'OPT4' | 'HUD' | 'BOTTOM_CAM' | 'SIDE_CAM' | 'BOMB_CAM' | 'AA_TURRET';
+export interface DiegeticSensorRig { opticCapability: OpticCapability; veilRadiusScale: number; opticPanes: readonly OpticPane[] }
+/** Per-vehicle physical facts the radio and recovery read: the rig and the vehicle's tow weight class (tonnes). */
+export interface VehicleMeta { rig: DiegeticSensorRig; towWeightClassTons: number }
+
+const P_MBT: readonly OpticPane[] = ['DRIVER', 'GUNNER', 'OPT1', 'OPT2'];
+const P_IFV: readonly OpticPane[] = ['DRIVER', 'GUNNER', 'OPT1', 'OPT2', 'OPT3', 'OPT4'];
+const P_RCN: readonly OpticPane[] = ['DRIVER', 'TURRET', 'OPT1'];
+const P_CAB: readonly OpticPane[] = ['DRIVER', 'OPT1'];
+const P_ART: readonly OpticPane[] = ['DRIVER', 'GUNNER'];
+const P_AA: readonly OpticPane[] = ['DRIVER', 'AA_TURRET'];
+const P_ROT: readonly OpticPane[] = ['HUD', 'BOTTOM_CAM'];
+const P_JET: readonly OpticPane[] = ['HUD', 'SIDE_CAM', 'BOMB_CAM'];
+const P_LIFT: readonly OpticPane[] = ['HUD', 'SIDE_CAM'];
+const NO_PANES: readonly OpticPane[] = [];
+const M = (optic: OpticCapability, veil: number, panes: readonly OpticPane[], tons: number): VehicleMeta =>
+  ({ rig: { opticCapability: optic, veilRadiusScale: veil, opticPanes: optic === 'NONE' ? NO_PANES : panes }, towWeightClassTons: tons });
+const T = 'NVG_THERMAL', N = 'NVG_ONLY', O = 'NONE';
+
+/** Every vehicle key → sensor rig and tow weight class (same keys as VehicleRegistry). */
+export const VehicleMetaRegistry: Record<string, VehicleMeta> = {
+  // Pampalona
+  pim1a2: M(T, 1.3, P_MBT, 62), pim1a2sep3: M(T, 1.3, P_MBT, 67), pim2a4: M(T, 1.2, P_IFV, 34), aicv30: M(T, 1.2, P_IFV, 30),
+  pim1126: M(T, 1.2, P_MBT, 19), pim1127: M(T, 1.1, P_RCN, 18), pim1301: M(O, 1, P_CAB, 3), vampa4: M(O, 1.1, P_CAB, 12),
+  atvampa4: M(O, 1.1, P_CAB, 13), cstvampa4: M(O, 1.1, P_CAB, 13), pim1087: M(N, 1.1, P_CAB, 22), pim202: M(N, 1, P_CAB, 7),
+  mrt53: M(N, 1.1, P_CAB, 18), hurricane: M(N, 1.2, P_CAB, 25), pimshoraa: M(T, 1.2, P_AA, 20), vengeance: M(T, 1.2, P_AA, 22),
+  pim270: M(N, 1.2, P_ART, 25), pim270a2: M(N, 1.2, P_ART, 26), pim1150: M(N, 1.3, P_CAB, 60), pim997: M(O, 1, P_CAB, 4),
+  pim142: M(N, 1.1, P_ART, 16), pim109a7: M(T, 1.3, P_ART, 39), pha64: M(T, 1.4, P_ROT, 10), phu72: M(N, 1.3, P_ROT, 4),
+  pht53k: M(N, 1.7, P_ROT, 33), phut60: M(N, 1.4, P_ROT, 10), pha1z: M(T, 1.4, P_ROT, 8), pharec6: M(T, 1.3, P_ROT, 4),
+  pan10: M(T, 1.6, P_JET, 23), fp35: M(T, 1.6, P_JET, 22), fp22: M(T, 1.6, P_JET, 30), fp16: M(T, 1.5, P_JET, 14),
+  pan1k: M(T, 1.5, P_JET, 6), pan27j: M(N, 1.8, P_LIFT, 32),
+  // Torsa
+  mbt: M(T, 1.3, P_MBT, 46), ht: M(T, 1.3, P_MBT, 46), ifv2: M(T, 1.2, P_IFV, 25), ifv: M(T, 1.2, P_IFV, 14),
+  apc: M(T, 1.2, P_MBT, 22), brdm: M(T, 1.1, P_RCN, 7), uaz: M(O, 1, P_CAB, 2), truck: M(O, 1.1, P_CAB, 15),
+  atcst: M(O, 1.1, P_CAB, 15), supply: M(O, 1.1, P_CAB, 15), ost: M(N, 1.1, P_CAB, 20), tigr: M(N, 1, P_CAB, 7),
+  radar: M(N, 1.1, P_CAB, 20), tel: M(N, 1.2, P_CAB, 40), spaag: M(T, 1.2, P_AA, 21), sam: M(T, 1.2, P_AA, 30),
+  grad: M(N, 1.1, P_ART, 14), mlrs: M(N, 1.2, P_ART, 20), cev: M(N, 1.3, P_CAB, 45), linza: M(N, 1.1, P_CAB, 14),
+  smerch: M(N, 1.2, P_ART, 43), howitzer: M(T, 1.3, P_ART, 42), attackheli: M(T, 1.4, P_ROT, 10), reconheli: M(N, 1.3, P_ROT, 3),
+  heavyheli: M(N, 1.8, P_ROT, 56), transportheli: M(N, 1.4, P_ROT, 12), gunship: M(T, 1.4, P_ROT, 12), mi8r: M(T, 1.4, P_ROT, 12),
+  strikejet: M(T, 1.6, P_JET, 17), fighter: M(T, 1.6, P_JET, 34), fighter2: M(T, 1.6, P_JET, 30), fighter3: M(T, 1.7, P_JET, 46),
+  lightattack: M(T, 1.5, P_JET, 10), transportplane: M(N, 1.8, P_LIFT, 50),
+  // outside the parity table
+  jeep: M(O, 1, P_CAB, 3), tank: M(T, 1.3, P_MBT, 55), heli: M(T, 1.4, P_ROT, 9), lt: M(T, 1.2, P_MBT, 18),
+  hmgturret: M(O, 1, P_CAB, 1), aaturret: M(O, 1, P_CAB, 1), searchlight: M(O, 1, P_CAB, 1),
+};
+
+/** Recovery rating (tonnes) of each tow-capable hull: the heaviest single vehicle it is rated to recover. */
+export const TowRating: Record<string, number> = { pim1150: 70, cev: 60, vampa4: 22, truck: 22, pim1087: 28, ost: 28, ifv: 20 };
+
+/** Tow weight class of a vehicle def (tonnes; 0 when unknown). */
+export function towWeightTons(def: any): number { const m = VehicleMetaRegistry[def.key] || VehicleMetaRegistry[def.type]; return m ? m.towWeightClassTons : 0; }
+/** Tow rating of a recovery hull (0 = cannot tow). */
+export function towRatingTons(def: any): number { return TowRating[def.key] ?? TowRating[def.type] ?? 0; }
+/** Sensor rig of a vehicle def. */
+export function sensorRig(def: any): DiegeticSensorRig { return (VehicleMetaRegistry[def.key] || VehicleMetaRegistry[def.type] || VehicleMetaRegistry.jeep).rig; }
+
+// ---------------------------------------------------------------- PMC contracted detachments
+
+/** What a contracted detachment is hired to do (drives its kit and the commander's use of it). */
+export type PMCRoleMix = 'HEAVY_ASSAULT' | 'ANTI_ARMOR' | 'RECON_SNIPER' | 'AIRBORNE_QRF';
+/** How it reaches the fight when the contract is activated. */
+export type PMCInsertion = 'PARADROP' | 'FAST_ROPE' | 'MOTORIZED';
+/** Contractor kit bits (rendered in the instanced soldier shader, see soldier-model.js KIT_* constants). */
+export const PMCKit = { PLATE_CARRIER: 1, BALL_CAP: 2, BOONIE: 4, HIGH_CUT: 8, ROLLED_SLEEVES: 16, CHEST_RIG: 32 } as const;
+
+export interface PMCManifest {
+  id: string;
+  /** User-authored display name (edit freely; also the HQ compromise alert's name). */
+  displayName: string;
+  /** Radio callsign stem. */
+  callsign: string;
+  alignedFactions: readonly string[];
+  roleMix: PMCRoleMix;
+  insertion: PMCInsertion;
+  /** PMCKit bits. */
+  contractorKitBits: number;
+  /** Doctrine bias of the veterans: [aggression, caution, accuracy bonus, morale floor]. */
+  veteranDoctrineWeights: readonly [number, number, number, number];
+}
+
+const K = PMCKit;
+/** Two contracted detachments per faction (25 contractors each at 250v250, 50 at MM2 500v500). Names are user-authored placeholders. */
+export const PMCRegistry: Record<string, PMCManifest> = {
+  halberd: { id: 'halberd', displayName: 'Halberd Risk Group', callsign: 'HALBERD', alignedFactions: ['pampalona'], roleMix: 'HEAVY_ASSAULT', insertion: 'MOTORIZED',
+    contractorKitBits: K.PLATE_CARRIER | K.HIGH_CUT | K.ROLLED_SLEEVES, veteranDoctrineWeights: [0.8, 0.3, 0.12, 0.5] },
+  kestrel: { id: 'kestrel', displayName: 'Kestrel Aviation Services', callsign: 'KESTREL', alignedFactions: ['pampalona'], roleMix: 'AIRBORNE_QRF', insertion: 'PARADROP',
+    contractorKitBits: K.CHEST_RIG | K.BALL_CAP, veteranDoctrineWeights: [0.6, 0.5, 0.1, 0.45] },
+  kremen: { id: 'kremen', displayName: 'Kremen Security Contract', callsign: 'KREMEN', alignedFactions: ['torsa'], roleMix: 'ANTI_ARMOR', insertion: 'MOTORIZED',
+    contractorKitBits: K.PLATE_CARRIER | K.BOONIE, veteranDoctrineWeights: [0.7, 0.4, 0.1, 0.5] },
+  buran: { id: 'buran', displayName: 'Buran Expeditionary Detachment', callsign: 'BURAN', alignedFactions: ['torsa'], roleMix: 'RECON_SNIPER', insertion: 'FAST_ROPE',
+    contractorKitBits: K.CHEST_RIG | K.HIGH_CUT | K.ROLLED_SLEEVES, veteranDoctrineWeights: [0.5, 0.6, 0.15, 0.45] },
+};
+/** Contractors per detachment by match scale. */
+export const PMC_SIZE_M1 = 25, PMC_SIZE_MM2 = 50;
+
+// ---------------------------------------------------------------- MM3 schema slots (data only, quarantined)
+
+/** Status of a slot: reserved for a later milestone, never instantiated in M1. */
+export type SlotStatus = 'RESERVED_M3' | 'RESERVED_MM2';
+export interface ExclusiveSlot { key: string; name: string; faction: string; status: SlotStatus }
+/** The four faction exclusives (M3): schema slots only, no defs, models or spawns. */
+export const EXCLUSIVE_SLOTS: readonly ExclusiveSlot[] = [
+  { key: 'tsfv', name: 'TSFV [BMP-T Terminator II]', faction: 'torsa', status: 'RESERVED_M3' },
+  { key: 'tos1', name: 'TOS-1', faction: 'torsa', status: 'RESERVED_M3' },
+  { key: 'ac27j', name: 'AC-27J', faction: 'pampalona', status: 'RESERVED_M3' },
+  { key: 'mv22', name: 'MV-22 Osprey', faction: 'pampalona', status: 'RESERVED_M3' },
+];
+/** Naval roster size per faction (M3); every slot is empty in M1. */
+export const NAVAL_SLOTS = 10;
+/** Factions beyond the two active ones (MM2 closed test / MM3): names only. */
+export const FACTION_SLOTS: readonly { id: string; name: string; status: SlotStatus }[] = [
+  { id: 'maiandros', name: 'Maiandros', status: 'RESERVED_MM2' },
+  { id: 'maiandrian_demo_group', name: 'Maiandrian Demo Group', status: 'RESERVED_MM2' },
+];

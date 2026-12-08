@@ -37,8 +37,7 @@ const NEAR_INF = 420;
 export class RadioLog {
   constructor(game) {
     this.game = game;
-    /** @type {{seq:number, t:number, team:number, ch:number, from:string, text:string, reply:boolean}[]} */
-    this.entries = [];
+    /** Lines land in the M1 radio rings (src/ai/radio-dialogue.ts, game.radioDialogue); this counts them. */
     this.seq = 0;
     this.voice = new Voice();
     this.tokens = new Float32Array(8).fill(3);
@@ -84,22 +83,17 @@ export class RadioLog {
     const sp = meta && meta.speaker !== undefined ? meta.speaker : c ? c.speaker : -1;
     if (Number.isNaN(x) && sp >= 0 && g.soldiers[sp]) { x = g.soldiers[sp].pos.x; z = g.soldiers[sp].pos.z; }
     const intent = (meta && meta.intent) || (c && c.intent) || '';
-    const e = { seq: ++this.seq, t: g.time, team, ch, from, text, reply: !!reply, x, z, intent, speaker: sp,
-      net: netOf(ch, intent, text), outcome: (meta && meta.outcome) || outcomeOf(intent, text, !!reply), mine: !!(meta && meta.mine) };
-    this.entries.push(e);
-    if (this.entries.length > MAX) this.entries.shift();
-    return e;
+    const outcome = (meta && meta.outcome) || outcomeOf(intent, text, !!reply);
+    this.seq++;
+    const D = g.radioDialogue;
+    return D ? D.legacy(team, ch, from, text, !!reply, x, z, intent, sp, outcome, !!(meta && meta.mine)) : -1;
   }
 
-  /** Lines of a side on the enabled channels, newest last, at most n and younger than maxAge seconds. */
-  recent(team, enabled, n = 8, maxAge = 90) {
-    const out = [], t = this.game.time;
-    for (let i = this.entries.length - 1; i >= 0 && out.length < n; i--) {
-      const e = this.entries[i];
-      if (t - e.t > maxAge) break;
-      if (e.team === team && enabled[e.ch]) out.push(e);
-    }
-    return out.reverse();
+  /** Restart: flood-control state cleared (the lines themselves live in the radio rings). */
+  reset() {
+    this.cool.clear(); this.shown.clear(); this.squadState.clear(); this.tokens.fill(3);
+    for (const m of this.enemyNear) m.clear();
+    for (const f of this.game.capture.flags) this.flagOwner.set(f.id, f.owner);
   }
 
   // ------------------------------------------------------------------ flood control and speaking
@@ -528,14 +522,6 @@ const _c = new Float32Array(2);
 /** Radio UI nets (src/ui/radio-ui.ts): command / ops, air, ground, logistics / engineers, squad. */
 export const Net = { CMD: 0, AIR: 1, GROUND: 2, LOG: 3, SQUAD: 4 };
 export const NET_NAMES = ['COMMAND / OPS', 'AIR NET', 'GROUND NET', 'LOGISTICS / ENG', 'SQUAD'];
-const LOG_RE = /resupply|supply|stock|pickup|pick you up|medevac|casualt|litter|engineer|trench|checkpoint|build|ammunition|escort|convoy|extract/i;
-const LOG_INTENT = /resupply|stock|pickup|net:3|net:5|net:6|medevac|build|engineer/;
-function netOf(ch, intent, text) {
-  if (ch === Channel.INFANTRY) return Net.SQUAD;
-  if (ch === Channel.AIR) return Net.AIR;
-  if (ch === Channel.GROUND) return LOG_INTENT.test(intent) || LOG_RE.test(text) ? Net.LOG : Net.GROUND;
-  return LOG_INTENT.test(intent) || LOG_RE.test(text) ? Net.LOG : Net.CMD;
-}
 /** ACCEPTED / ENROUTE / DENIED / COMPLETED / ABORTED / MAYDAY, or '' for ordinary traffic. */
 function outcomeOf(intent, text, reply) {
   if (/mayday/i.test(text) || intent === 'net:0') return 'MAYDAY';

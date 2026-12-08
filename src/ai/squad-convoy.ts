@@ -392,7 +392,7 @@ export class SquadAndConvoyManager {
           if (!crew || crew.count >= 6) { crew = new SquadBlackboard(this.squads.length, team, SquadKind.CREW); this.squads.push(crew); }
           this.join(s, crew);
         } else {
-          if (!inf || (inf.count >= 6 && s.cls === SoldierClass.LEADER)) {
+          if (!inf || (inf.count >= 6 && s.cls === SoldierClass.LEADER) || (s as any).squadBreak) {
             inf = new SquadBlackboard(this.squads.length, team, SquadKind.INFANTRY);
             inf.defensive = this.squads.filter((q) => q.team === team && q.kind === SquadKind.INFANTRY).length % 4 === 2;
             this.squads.push(inf);

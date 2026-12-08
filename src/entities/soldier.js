@@ -114,6 +114,10 @@ export class Soldier {
     this.woundCap = 100; this.paceMul = 1;
     /** Strategic reserve (held at the HQ until committed), permadeath, committed by the commander, ever deployed. */
     this.reserve = false; this.permadeath = false; this.committed = true; this.everSpawned = false;
+    /** M1 PMC: detachment index (-1 none), contractor kit bits, fire-team start, insertion (0 HQ, 1 paradrop, 2 fast-rope) and drop point. */
+    /** M1 radio tasking: patient id a medic was sent to, vehicle id a mechanic was sent to (-1 none). */
+    this.medTask = -1; this.repTask = -1;
+    this.pmc = -1; this.pmcKit = 0; this.goggle = 0; this.gear = 0; this.squadBreak = false; this.pmcInsert = 0; this.pmcX = 0; this.pmcZ = 0;
     /** Squad morale 0..1 (mirrors the AI buffer) and POW state (0 free, 1 surrendered / escorted, 2 delivered). */
     this.pow = 0;
   }

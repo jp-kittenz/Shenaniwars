@@ -11,6 +11,15 @@ import { ObservationBoard, ObsCat } from '../src/ai/intel.ts';
 import { PARITY, VehicleRegistry, WeaponRegistry, NON_ROSTER, applyNamingRegistry } from '../src/data/naming-registry.ts';
 import { FACTIONS } from '../src/entities/factions.js';
 import { WEAPONS } from '../src/entities/weapons.js';
+import { FactionManifests, TeamSlots, MapManifests, factionOf, teamName, pmcOf } from '../src/core/manifests.ts';
+import { Entitlement, hasEntitlement } from '../src/core/entitlements.ts';
+import { PMCRegistry, PMC_SIZE_M1, VehicleMetaRegistry, towWeightTons, towRatingTons } from '../src/data/naming-registry.ts';
+import { RadioRing, RING_SIZE, NORMAL_CHANNELS, CHANNEL_COUNT, gridRef, clockOf } from '../src/ai/radio-dialogue.ts';
+import {
+  SoldierPoseBuffers, POSE_CAPACITY, RAGDOLL_BONES, JOINT_COUNT, JOINT_PARENT, BODY_PARENT, SOCKET_NAMES, GoggleTier, goggleTierFor, packInstance,
+} from '../src/entities/soldier-skeleton.ts';
+import { Profile, PROFILE_COUNT } from '../src/ai/roles.ts';
+import { ReplaySystem, CHECKPOINT_FRAMES, REPLAY_HZ, HL } from '../src/systems/replay.ts';
 
 let failures = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${info}`); if (!ok) failures++; };
@@ -94,6 +103,78 @@ const rho = (w, key, at, d = 300) => rhoPen(w, d, hull(key), at[0], at[1]);
     [strayP, strayT, unfieldedP, unfieldedT].map((a) => a.join(',')).join(' | '));
   check('non-roster keys are named too (placeholders, Sprut-SD, emplacements)', NON_ROSTER.every((k) => VehicleRegistry[k] && VEHICLE_DEFS[k]));
   check('weapon registry covers every weapon id', Object.keys(WEAPONS).every((id) => WeaponRegistry[id]));
+}
+
+// ---------------------------------------------------------------- Milestone 1 contracts
+{
+  const active = Object.values(FactionManifests).filter((f) => f.active);
+  check('two active factions bound to the base team slots', active.length === 2 && TeamSlots.length >= 2 && teamName(0) !== teamName(1));
+  check('every active faction has 2 PMC contracts in the registry', active.every((f) => f.pmcContracts.length === 2 && f.pmcContracts.every((k) => PMCRegistry[k])));
+  check('PMC reserve detachments are 25 strong (2 × 25 per side)', PMC_SIZE_M1 === 25 && pmcOf(factionOf(0)).length === 2);
+  check('expansion content is entitlement-gated and inactive', !FactionManifests.maiandros.active && MapManifests.city_of_vierris && !MapManifests.city_of_vierris.active);
+  check('FREE_BASE is always owned, packs are not', hasEntitlement(Entitlement.FREE_BASE) && !hasEntitlement(Entitlement.PACK_MAIANDROS));
+  check('team 0 resolves to its faction manifest', factionOf(0) === active[0] || factionOf(0).active);
+  const tankW = towWeightTons({ key: 'pim1a2' }), arv = towRatingTons({ key: 'pim1150' }), jeep = towRatingTons({ key: 'jeep' });
+  check(`tow weights: an ARV (${arv} t) tows an MBT (${tankW} t), a jeep (${jeep} t) cannot`, arv >= tankW && jeep < tankW);
+  check('every vehicle has an optic capability entry', Object.keys(VEHICLE_DEFS).every((k) => VehicleMetaRegistry[k]));
+}
+{
+  const r = new RadioRing();
+  for (let i = 0; i < RING_SIZE + 37; i++) r.next(i + 1);
+  check('radio ring wraps at 512 slots, newest first', r.count === RING_SIZE && r.seq[r.newest(0)] === RING_SIZE + 37 && r.seq[r.newest(RING_SIZE - 1)] === 38);
+  check('9 normal + 5 special radio channels', NORMAL_CHANNELS === 9 && CHANNEL_COUNT === 14);
+  check('grid refs; clock: ahead 12, right (-x) 3, left (+x) 9, behind 6', /^\d{4}$/.test(gridRef(120, -340, 1000)) && clockOf(0, 0, 10) === 0 && clockOf(0, -10, 0) === 3 && clockOf(0, 10, 0) === 9 && clockOf(0, 0, -10) === 6);
+}
+{
+  const P = new SoldierPoseBuffers();
+  check('pose buffers are 1,000-slot typed arrays', POSE_CAPACITY === 1000 && P.ragdollBoneQuats.length === 1000 * 16 * 4 && P.ragdollImpulseVec.length === 4000
+    && P.recoilKickState.length === 4000 && P.semanticPoseFlags.length === 1000 && P.ragdollBoneQuats[3] === 1);
+  check('16 ragdoll bodies, parents before children', RAGDOLL_BONES === 16 && Array.from(BODY_PARENT).every((p, i) => p < i));
+  check('19 canonical joints, parents before children', JOINT_COUNT === 19 && Array.from(JOINT_PARENT).every((p, i) => p < i));
+  check('weapon grip and helmet-cam sockets', SOCKET_NAMES.join() === 'WEAPON_GRIP_R,WEAPON_GRIP_L,HELMET_CAM_MOUNT');
+  check('goggle tiers: SF operator QUAD, SF recon COTI, rifleman none, PMC BINO',
+    goggleTierFor(Profile.SF_OPERATOR, false, false) === GoggleTier.QUAD_4 && goggleTierFor(Profile.SF_RECON, false, false) === GoggleTier.FUSION_COTI
+    && goggleTierFor(Profile.RIFLEMAN, false, false) === GoggleTier.NONE && goggleTierFor(Profile.RIFLEMAN, false, true) === GoggleTier.BINO_2);
+  const packed = packInstance(16, 4, 63);
+  check('instance packing (skin | tier | kit) round-trips', (packed & 31) === 16 && ((packed >> 5) & 7) === 4 && ((packed >> 8) & 63) === 63 && PROFILE_COUNT >= 24);
+  P.impulse(999, 3, 4, 0); P.impulse(1000, 1, 1, 1);
+  check('impulses record in range and ignore overflow', P.ragdollImpulseVec[999 * 4 + 3] === 5);
+}
+
+{
+  // Replay: 5 Hz binary deltas with 60 s checkpoints, exact decode after seeks, highlights from bus events.
+  const handlers = {};
+  const P = (x, y, z) => ({ x, y, z, set(a, b, c) { this.x = a; this.y = b; this.z = c; } });
+  const soldiers = Array.from({ length: 600 }, (_, i) => ({ id: i, pos: P(i * 3 - 900, 10, 0), yaw: 0, alive: true, stance: 0, downed: false, vehicle: null, parachute: false, rappel: false, grounded: true }));
+  const vehicles = Array.from({ length: 80 }, (_, i) => ({ pos: P(0, 5, i * 10), quat: { x: 0, y: 0, z: 0, w: 1 }, alive: true }));
+  const game = { time: 0, soldiers, vehicles: { list: vehicles }, bus: { on: (t, f) => { handlers[t] = f; } } };
+  const R = new ReplaySystem(game);
+  const truth = [];
+  for (let f = 0; f < 4 * CHECKPOINT_FRAMES + 17; f++) {
+    game.time = f / REPLAY_HZ;
+    for (let i = 0; i < soldiers.length; i += 2) { const s = soldiers[i]; s.pos.x += Math.sin(f * 0.1 + i) * 1.1; s.pos.z += 0.9; s.yaw = f * 0.05; }
+    soldiers[7].pos.x += f === 333 ? 400 : 0; // a teleport (respawn): absolute int16 path
+    soldiers[9].alive = f < 500;
+    const v = vehicles[f % 80]; v.pos.x += 30; v.quat = { x: 0, y: Math.sin(f * 0.01), z: 0, w: Math.cos(f * 0.01) };
+    R.update(game.time);
+    if (f === 340 || f === 900 || f === 1000) truth.push([f, soldiers.map((s) => [s.pos.x, s.pos.z, s.alive])]);
+  }
+  check(`5 Hz frames with a checkpoint every 60 s (${R.nFrames} frames, ${R.stats.checkpoints} checkpoints)`, R.nFrames === 4 * CHECKPOINT_FRAMES + 17 && R.stats.checkpoints === 5);
+  let err = 0;
+  for (const [f, st] of [truth[2], truth[0], truth[1]]) { // forward, backward (checkpoint path), forward
+    R.sample(f / REPLAY_HZ);
+    st.forEach(([x, z, alive], i) => { err = Math.max(err, Math.abs(R.A.s[i * 4] - x), Math.abs(R.A.s[i * 4 + 2] - z)); if (!!(R.A.sf[i] & 1) !== alive) err = 99; });
+  }
+  check(`replay decodes exactly after seeks (max error ${err.toFixed(3)} m ≤ quantisation 0.0625)`, err <= 0.0626);
+  const perMin = R.bytes.len / (R.duration / 60);
+  check(`replay size: ${(perMin / 1024).toFixed(0)} KB/min here, 45 min ≈ ${(R.projected(45) / 1048576).toFixed(1)} MB`, R.projected(45) < 64 * 1048576);
+  handlers['pmc'](0, 0, 'COMPROMISED', 'Halberd Risk Group', 'HALBERD', 0, 10, 20);
+  handlers['vehicle:cookoff']({ pos: { x: 1, z: 2 }, def: { key: 'pim1a2' }, team: 1 });
+  handlers['mayday']({ pos: { x: 1, z: 2 }, def: { key: 'mi24' }, team: 1 }, false);
+  handlers['flag:changed']({ x: 0, z: 0, name: 'ALPHA' }, 1);
+  check('auto-highlights: PMC compromise, ammo-rack cook-off, MAYDAY, flag capture', R.nHl === 4 && [HL.PMC_COMPROMISED, HL.COOKOFF, HL.MAYDAY, HL.FLAG_CAPTURE].every((t, i) => R.hlType[i] === t));
+  R.reset();
+  check('replay reset clears the recording', R.nFrames === 0 && R.nHl === 0 && R.bytes.len === 0);
 }
 
 console.log(failures ? `\n${failures} MM1 test(s) FAILED` : '\nall MM1 tests passed');

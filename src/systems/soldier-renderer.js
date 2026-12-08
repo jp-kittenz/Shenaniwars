@@ -36,8 +36,20 @@ mat4 soldierBone() {
 }
 // Role skins (Milestones 3-4): each vertex carries the set of skins it belongs to (bits 0..SKIN_COUNT-1) and whether
 // it is uniform cloth (bit SKIN_COUNT, tinted per skin); each instance carries its skin. Kit of other roles collapses to a point.
-bool soldierHidden() { int m = int(aRoles + 0.5); int k = int(aSkin + 0.5); return ((m >> k) & 1) == 0; }
-vec3 soldierTint() { int m = int(aRoles + 0.5); int k = int(aSkin + 0.5); return ((m >> ${SKIN_COUNT}) & 1) == 1 ? uTint[k] : vec3(1.0); }`;
+// (+0.25, not +0.5: from 2^23 up a float steps by 1, so +0.5 would round odd masks up.)
+// Gear (Milestone M1-5): vertex bits 18..20 gear class (1-4 goggle tier, 5 standard headgear, 6 standard vest,
+// 7 goggle mount), bits 21..23 PMC kit piece; instance bits 5..7 goggle tier, 8..13 PMC kit.
+bool soldierHidden() {
+  int m = int(aRoles + 0.25); int a = int(aSkin + 0.5); int k = a & 31;
+  if (((m >> k) & 1) == 0) return true;
+  int gc = (m >> 18) & 7; int pk = (m >> 21) & 7; int gt = (a >> 5) & 7; int kit = (a >> 8) & 63;
+  if (gc >= 1 && gc <= 4 && gc != gt) return true;
+  if (gc == 7 && gt == 0) return true;
+  if (gc == 5 && (kit & 14) != 0) return true;
+  if (gc == 6 && (kit & 33) != 0) return true;
+  return pk > 0 && ((kit >> (pk - 1)) & 1) == 0;
+}
+vec3 soldierTint() { int m = int(aRoles + 0.25); int k = int(aSkin + 0.5) & 31; return ((m >> ${SKIN_COUNT}) & 1) == 1 ? uTint[k] : vec3(1.0); }`;
 /** Uniform-cloth tint per skin: operators slate coveralls, mechanics grease-dark, scouts earth, SF charcoal / midnight. */
 const SKIN_TINT = [
   [1, 1, 1], [0.62, 0.66, 0.68], [1.04, 1.04, 1.02], [0.92, 0.9, 0.84], [0.86, 0.86, 0.82], [0.55, 0.54, 0.5], [0.95, 0.88, 0.72],
@@ -149,6 +161,8 @@ export class SoldierRenderer {
       weaponBone: -1, magBone: -1, torso0Inv: new THREE.Matrix4(), weapon0Inv: new THREE.Matrix4(),
     }));
     this._time = 0;
+    /** M2 pose buffers (game.pose), set by the game. */
+    this.pose = null;
     /** @type {import('../entities/soldier.js').Soldier[]} scratch list of visible soldiers */
     this._visible = [];
   }
@@ -177,7 +191,7 @@ export class SoldierRenderer {
     for (let i = 0; i < this.ragdolls.active; i++) { const it = this.ragdolls.items[i]; if (it !== r && it.team === s.team) taken.add(it.slot); }
     let slot = 0;
     while (taken.has(slot)) slot++;
-    r.slot = slot; r.team = s.team; r.skin = s.skin || 0; r.life = RAGDOLL_LIFE;
+    r.slot = slot; r.team = s.team; r.skin = (s.skin || 0) | s.gear; r.life = RAGDOLL_LIFE;
     s.ragdollPose = true;
     poseSoldier(s, team.faction, this._time, r.pose, 0, _tmpJoints);
     s.ragdollPose = false;
@@ -314,11 +328,14 @@ export class SoldierRenderer {
     // Gather visible soldiers with their distance; the nearest few get the detailed body.
     const vis = this._visible;
     vis.length = 0;
+    const pf = this.pose ? this.pose.semanticPoseFlags : null, rk = this.pose ? this.pose.recoilKickState : null;
     for (const team of this.teams) {
       team.lods[0].count = 0; team.lods[1].count = 0;
       const n = team.members.length;
       for (let i = 0; i < n; i++) {
         const s = team.members[i];
+        // M2 contract: semantic pose flags for every soldier (one byte; PoseFlag bits in soldier-skeleton.ts).
+        if (pf && s.id < pf.length) pf[s.id] = !s.alive ? 128 : (s.vehicle ? 8 : s.stance === 2 ? 4 : s.stance === 1 ? 2 : 1) | (s.downed ? 16 : 0) | (s.parachute || s.rappel || !s.grounded ? 32 : 0) | (rk[s.id * 4 + 3] > 0 && this._time - rk[s.id * 4 + 3] < 1.5 ? 64 : 0);
         if (!s.alive || s === hidden) continue;
         // Occupants of closed vehicles are drawn when turned out, or when the player looks from inside that vehicle.
         // Glazed cabs and cockpits: the crew shows through the windows while the interior is drawn (near).
@@ -339,7 +356,7 @@ export class SoldierRenderer {
       // Skeleton refresh: every frame within 60 m, 25 Hz to 200 m, 10 Hz beyond.
       const due = s.camDist2 < POSE_NEAR2 ? 0 : s.camDist2 < POSE_MID2 ? POSE_MID_DT : POSE_FAR_DT;
       if (due === 0 || this._time - (s.poseT || -1) >= due || s.poseRow !== s.row) { poseSoldier(s, team.faction, this._time, team.data, s.row * MAT_FLOATS); s.poseT = this._time; s.poseRow = s.row; this.posed++; }
-      l.skins.array[l.count] = s.skin || 0;
+      l.skins.array[l.count] = (s.skin || 0) | s.gear;
       l.slots.array[l.count++] = s.row;
     }
     const pool = this.ragdolls;

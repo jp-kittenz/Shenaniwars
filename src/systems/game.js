@@ -2,7 +2,7 @@ import { AirLedger } from './air-ledger.js';
 import { Airspace } from '../ai/airspace.js';
 import { VehicleDamageSystem, armourOfDef, ERA_KE, ERA_CE } from '../entities/vehicle-damage.ts';
 import { setArmourSource, capabilityStats } from '../ai/capability.ts';
-import { applyNamingRegistry } from '../data/naming-registry.ts';
+import { applyNamingRegistry, PMCRegistry, PMC_SIZE_M1 } from '../data/naming-registry.ts';
 import { VEHICLE_DEFS as _VDEFS } from '../entities/vehicle-defs.js';
 import { WEAPONS as _WDEFS } from '../entities/weapons.js';
 // MM1: display names, HUD labels and callsigns from the user-authored registry (sim ids untouched).
@@ -32,6 +32,7 @@ import { ChunkManager } from './chunk-manager.js';
 import { RocketFX } from './rocket-fx.js';
 import { ParticleSystem } from './particles.js';
 import { SoldierRenderer } from './soldier-renderer.js';
+import { goggleTierFor, packInstance, SoldierPoseBuffers } from '../entities/soldier-skeleton.ts';
 import { VehicleSystem } from './vehicles.js';
 import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
@@ -50,7 +51,10 @@ import { AIAgent } from '../entities/ai-agent.js';
 import { AIDirector } from '../ai/director.ts';
 import { PlayerController } from '../entities/player.js';
 import { FreeCam } from './freecam.js';
+import { ReplaySystem, ReplayTheater } from './replay.ts';
 import { Hud } from '../ui/hud.js';
+import { WorldBundle, factionOf } from '../core/manifests.ts';
+import { RadioDialogue } from '../ai/radio-dialogue.ts';
 
 const _v = new THREE.Vector3();
 const _qi = new THREE.Quaternion();
@@ -155,23 +159,39 @@ export class Game {
         if (mechK === 1 && sol) { sol.desant = true; sol.desantV = -1; }
       }
     }
-    // Strategic reserves (Milestone 4): 20 per side after the active 200 (indices 200..239), held at the HQ until
-    // the commander judges a moment worth them (IMPORTANCE >= 80 %); permadeath, never replaced.
-    const reserves = new URLSearchParams(location.search).has('noreserves') ? 0 : STRATEGIC_RESERVE_PER_SIDE;
+    // M1 contracted PMC detachments (replace the anonymous permadeath reserve): two per side, PMC_SIZE_M1 contractors
+    // each, held off-map on retainer until the commander activates the contract (IMPORTANCE >= 80 % or an HQ crisis).
+    // Each detachment is five fire teams of five whose roles follow the contract's role mix; contractors are
+    // permadeath (a compromised detachment is never replaced).
+    const pmcSize = new URLSearchParams(location.search).has('noreserves') ? 0 : Math.min(PMC_SIZE_M1, STRATEGIC_RESERVE_PER_SIDE >> 1);
+    const FT = [CLASS.LEADER, CLASS.RIFLEMAN, CLASS.AT, CLASS.SUPPORT, CLASS.SPOTTER];
+    const MIX = {
+      HEAVY_ASSAULT: [Role.SOLDIER, Role.SHOCK, Role.SOLDIER, Role.BREACHER, Role.MEDIC],
+      ANTI_ARMOR: [Role.SOLDIER, Role.SOLDIER, Role.SOLDIER, Role.MEDIC, Role.SCOUT],
+      RECON_SNIPER: [Role.SCOUT, Role.SNIPER, Role.SOLDIER, Role.MEDIC, Role.MARKSMAN],
+      AIRBORNE_QRF: [Role.SOLDIER, Role.SHOCK, Role.SOLDIER, Role.MEDIC, Role.MARKSMAN],
+    };
     for (let team = 0; team < 2; team++) {
-      const faction = FACTIONS[CONFIG.teams[team].faction];
-      for (let i = 0; i < reserves; i++) {
-        const cls = [CLASS.LEADER, CLASS.RIFLEMAN, CLASS.AT, CLASS.SUPPORT, CLASS.RIFLEMAN, CLASS.SPOTTER][i % 6];
-        // Reserve squads are line / assault / engineer squads (kind of squad 1..3: never the player's template).
-        // (A large infantry count keeps the reserve out of the special-forces squads: SF are only the named teams.)
-        const [role, skin0, , squadKind] = roleFor(i + 6, cls, 1e6);
-        const profile = profileFor(role, cls);
-        const skin = profileSkin(profile, role, -1, skin0 !== role && role === Role.MORTAR);
-        this._addSoldier(team, false, faction, i + 6, cls, role, skin, -1, squadKind, profile, '', true);
+      const faction = FACTIONS[CONFIG.teams[team].faction], fm = factionOf(team);
+      for (let d = 0; d < 2; d++) {
+        const pm = PMCRegistry[fm.pmcContracts[d]], mix = MIX[pm ? pm.roleMix : 'HEAVY_ASSAULT'];
+        for (let i = 0; i < pmcSize; i++) {
+          const k = i % 5, cls = FT[k], role = mix[k];
+          const profile = profileFor(role, cls);
+          const skin = profileSkin(profile, role, -1, false);
+          const s = this._addSoldier(team, false, faction, i + 6, cls, role, skin, -1, 1, profile, '', true);
+          s.pmc = d; s.pmcKit = pm ? pm.contractorKitBits : 0; s.squadBreak = k === 0;
+          s.goggle = goggleTierFor(profile, k === 0, true); s.gear = packInstance(0, s.goggle, s.pmcKit);
+          s.callsign = `${pm ? pm.callsign : 'PMC'} ${s.callsign}`;
+        }
       }
     }
     this.player = /** @type {Soldier} */ (this.soldiers.find((s) => s.isPlayer));
+    /** M2 pose / impulse buffers (1,000 slots; written in M1, integrated from M2). */
+    this.pose = new SoldierPoseBuffers();
+    for (const s of this.soldiers) if (s.id < this.pose.goggleTier.length) this.pose.goggleTier[s.id] = s.goggle;
     this.soldierRenderer = new SoldierRenderer(this.render, this.soldiers, this.map.terrain);
+    this.soldierRenderer.pose = this.pose;
     this.vehicles = new VehicleSystem(this);
     /** Time of day and weather (lighting, lamps, rain, sight for the AI). */
     this.atmosphere = new AtmosphereSystem(this);
@@ -217,6 +237,8 @@ export class Game {
     /** Reward-modulated real-time Micro-MLP (soldier 14→8→6 nets, faction doctrine, commander 10→6→5 net). */
     this.learning = new LearningSystem(this);
     /** Conversational radio log (calls, acknowledgements, outcomes) read by the HUD's radio panel. */
+    /** M1 radio rework: 14 channels, 512-slot rings per side, orders / COM / CREW / commissions (radio-dialogue.ts). */
+    this.radioDialogue = new RadioDialogue(this);
     this.radioLog = new RadioLog(this);
     /** Milestone 4: brake / turn / hazard lamps on ground vehicles (one instanced draw). */
     this.vehicleSignals = new VehicleSignals(this);
@@ -225,9 +247,15 @@ export class Game {
     this.playerCtl = new PlayerController(this, this.player);
     /** Free camera (CAM button / B). */
     this.freecam = new FreeCam(this);
+    /** M1-7 replay: 5 Hz binary delta recording (always on) and the theater viewer. */
+    this.replay = new ReplaySystem(this);
+    this.theater = new ReplayTheater(this, this.replay);
     this.hud = new Hud(this);
     for (const f of this.capture.flags) this.chunks.setFlagOwner(f.id, f.owner);
     this.bus.on('match:over', (winner) => this._onMatchOver(winner));
+
+    /** M1: the match's world resources (map manifest, base-complex view, deterministic dispose). */
+    this.world = new WorldBundle(this, 'island_prime');
 
     this._registerState();
     this._muster();
@@ -254,6 +282,7 @@ export class Game {
     s.cls = cls;
     s.role = role; s.skin = skin; s.sfTeam = sfTeam; s.squadKind = squadKind;
     s.profile = profile; s.musterVeh = veh; s.callsign = callsign(profile, role, cls === CLASS.LEADER);
+    s.goggle = goggleTierFor(profile, cls === CLASS.LEADER, false); s.gear = packInstance(0, s.goggle, 0);
     s.reserve = reserve; s.permadeath = reserve; s.committed = !reserve;
     this.soldiers.push(s);
     return s;
@@ -335,6 +364,14 @@ export class Game {
     if (!best) best = flags[base.flag];
     // Forward barracks (engineer-built) nearer the squad's objective: reinforce from there.
     const fb = !crewFlag && this.fieldOps ? this.fieldOps.barracksFor(s, objective, objective ? Math.hypot(best.x - objective.x, best.z - objective.z) - 80 : 0) : null;
+    // M1 PMC insertion: paradrop (250 m, canopy) or fast-rope (25 m, rope) onto the contract's drop point.
+    if (s.reserve && s.pmcInsert) {
+      const a = Math.random() * Math.PI * 2, r = 6 + Math.random() * (s.pmcInsert === 1 ? 40 : 10);
+      const x = s.pmcX + Math.cos(a) * r, z = s.pmcZ + Math.sin(a) * r, gy = this.map.terrain.baseHeight(x, z);
+      s.spawn(x, gy + (s.pmcInsert === 1 ? 250 : 25), z, Math.atan2(-x, -z));
+      s.grounded = false; s.velY = 0; if (s.pmcInsert === 1) s.parachute = true; else s.rappel = true;
+      s.downed = false; s.pow = 0; s.everSpawned = true; if (s.ai) s.ai.reset(); this.bus.emit('spawn', s); return;
+    }
     if (fb && !s.reserve) { s.everSpawned = true; const x = fb.x + (Math.random() - 0.5) * 8, z = fb.z + (Math.random() - 0.5) * 8; s.spawn(x, this.map.terrain.baseHeight(x, z), z, fb.yaw); s.downed = false; s.pow = 0; if (s.ai) s.ai.reset(); this.bus.emit('spawn', s); return; }
     let cx = best.x, cz = best.z, spread = 13;
     if (best.base) {
@@ -459,10 +496,18 @@ export class Game {
     for (const v of this.vehicles.list) for (let i = 0; i < v.seats.length; i++) if (v.seats[i]) v.exit(/** @type {Soldier} */ (v.seats[i]));
     this.state.restore(this._initial);
     for (const s of this.soldiers) { s.kills = 0; s.deaths = 0; }
+    this.world.resetTransient();
     this._muster();
     this.time = 0;
     this.mode = 'paused';
     this.resume();
+  }
+
+  /** Match exit / map change: stops the loop and releases every world resource (WorldBundle.dispose). */
+  disposeWorld() {
+    this.stop();
+    this.mode = 'menu';
+    if (this.world) this.world.dispose();
   }
 
   /** Restores a quick-save; returns false when there is none or it is incompatible. */
@@ -495,12 +540,13 @@ export class Game {
     // Frame cap (about 60 FPS): on 90-144 Hz screens rendering every refresh doubles the GPU/CPU load for little
     // gain and drives phones and laptops into thermal throttling, which then costs far more frame rate than it won.
     // Menus and pause screens need far less: 30 FPS there keeps the device cool for the match itself.
-    const minMs = this.mode === 'playing' || this.mode === 'over' ? MIN_FRAME_MS : IDLE_FRAME_MS;
+    const minMs = this.mode === 'playing' || this.mode === 'over' || this.mode === 'replay' ? MIN_FRAME_MS : IDLE_FRAME_MS;
     if (now - this._last < minMs) return;
     const dt = Math.min(CONFIG.maxFrameDt, Math.max(0.0005, (now - this._last) / 1000));
     this._last = now;
     try {
-      if (this.mode === 'playing' || this.mode === 'menu') this._simulate(dt);
+      if (this.mode === 'replay') this.theater.view(dt);
+      else if (this.mode === 'playing' || this.mode === 'menu') this._simulate(dt);
       else if (this.mode === 'over') this._simulate(dt * 0.25); // slow-motion epilogue
       this.render.render(dt);
     } catch (err) {
@@ -572,7 +618,9 @@ export class Game {
     this.logisticOps.update(dt);
     this.learning.update(dt);
     this.radioLog.update(dt);
+    this.radioDialogue.update(dt);
     this.bus.flush();
+    if (playing) this.replay.update(this.time);
 
     // 5) Presentation.
     const cam = this.render.camera;

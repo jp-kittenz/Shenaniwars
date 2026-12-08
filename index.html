@@ -48,7 +48,7 @@
     <div id="menu" class="overlay">
       <div class="panel">
         <h1>SHENANI<span>WARS</span></h1>
-        <p class="tag">Combined-arms sandbox · 100 v 100 · infantry · armour · air</p>
+        <p class="tag">Combined-arms sandbox · 250 v 250 · infantry · armour · air</p>
         <div id="loading"><i><span id="loading-bar"></span></i><em id="loading-text">Preparing battlefield…</em></div>
         <div id="menu-main" class="hidden">
           <div class="row side" id="side-row">
@@ -60,11 +60,13 @@
           <button id="btn-resume" class="primary hidden" type="button">RESUME</button>
           <div class="row">
             <button id="btn-save" class="hidden" type="button">SAVE</button>
+            <button id="btn-replay" class="hidden" type="button">REPLAY</button>
             <button id="btn-load" type="button">LOAD</button>
             <button id="btn-mute" type="button">SOUND ON</button>
           </div>
           <div class="row env" id="time-row"><span>TIME</span></div>
           <div class="row env" id="weather-row"><span>WEATHER</span></div>
+          <div class="row env" id="map-row"><span>MAP</span></div>
           <div class="row quality">
             <span>GRAPHICS</span>
             <button data-q="low" type="button">LOW</button>
@@ -82,6 +84,7 @@
         <h1 id="gameover-title">VICTORY</h1>
         <p id="gameover-stats" class="tag"></p>
         <button id="btn-restart" class="primary" type="button">PLAY AGAIN</button>
+        <button id="btn-replay-over" type="button">WATCH REPLAY</button>
       </div>
     </div>
 

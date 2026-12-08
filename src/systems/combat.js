@@ -140,6 +140,7 @@ export class CombatSystem {
       for (let i = 0; i < this.projectiles.active; i++) if (P[i].target === opts.lock && P[i].def && P[i].def.homing === 'arm') return false;
     }
     weapon.consume();
+    if (g.pose && !shooter.vehicle && shooter.id !== undefined) g.pose.recoil(shooter.id, def.recoil || 0, (Math.random() - 0.5) * (def.recoil || 0), g.soldierRenderer ? g.soldierRenderer._time : 0);
     const spread = def.spread * spreadMul;
     _d.set(dir.x + (Math.random() - 0.5) * 2 * spread, dir.y + (Math.random() - 0.5) * 2 * spread, dir.z + (Math.random() - 0.5) * 2 * spread).normalize();
     const vehicle = opts && opts.vehicle ? opts.vehicle : shooter.vehicle;
@@ -880,6 +881,7 @@ export class CombatSystem {
     const g = this.game;
     if (victim.vehicle) victim.vehicle.exit(victim);
     g.soldierRenderer.spawnRagdoll(victim, dx * 3, dy * 2, dz * 3);
+    if (g.pose) { g.pose.impulse(victim.id, dx * 3, dy * 2, dz * 3); if (victim.id < g.pose.semanticPoseFlags.length) g.pose.semanticPoseFlags[victim.id] = 128; }
     victim.alive = false;
     victim.health = 0;
     victim.deaths++;

@@ -267,7 +267,7 @@ export const RW = {
 } as const;
 export const REPORT_WORDS = 16;
 /** Pre-allocated reports per side (MM1 capacity). */
-export const MAX_OBSERVATIONS_PER_SIDE = 256;
+export const MAX_OBSERVATIONS_PER_SIDE = 384;
 
 /**
  * Epistemic recon reports (Milestone 4): what scouts, snipers, marksmen and SF recon specialists actually
@@ -408,7 +408,7 @@ export function sightingUncertainty(dist: number, obscured: number, optics: numb
 export const Stim = { AUDIO: 0, VISUAL_CUE: 1, FORENSIC: 2, SOCIAL_CUE: 3 } as const;
 export const STIM_NAMES = ['AUDIO', 'VISUAL_CUE', 'FORENSIC', 'SOCIAL_CUE'];
 /** Events per side in the fixed ring. */
-export const STIMULUS_RING = 512;
+export const STIMULUS_RING = 1024;
 /** Suspicion decays this much per second; LKP cones widen at this speed (m/s, a man walking away) up to 60 m. */
 export const SUSPICION_DECAY = 0.05, LKP_CONE_SPEED = 1.6, LKP_CONE_MAX = 60;
 /** Acoustic masking: suppressor 0.28×, indoors 0.65×, ambient battle noise up to 0.45× more. */

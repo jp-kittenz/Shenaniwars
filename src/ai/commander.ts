@@ -18,6 +18,8 @@ import { reserveImportance } from './battalion.ts';
 import { StdPhase, STD_PHASE_NAMES, OpKind, OP_KIND_NAMES, classifyOperation, windowBonus, assemblingPct, assembled, locatingPct, fightPlanningPct, consolidatingPct, exploitationAnswers, fallbackPhase } from './operations.ts';
 import { Posture } from './types.ts';
 import type { FlagLike, GameLike, SoldierLike, VehicleLike } from './types.ts';
+import { teamName, factionOf } from '../core/manifests.ts';
+import { PMCRegistry } from '../data/naming-registry.ts';
 
 /**
  * Theater commander (one per side).
@@ -98,6 +100,14 @@ const VENUE_CAPACITY: Record<string, number> = {
   base: 3, 'depot-large': 2.6, 'depot-forest': 2, 'outpost-turrets': 2, 'outpost-river': 1.6, 'outpost-helipad': 2, 'outpost-runway': 2.2,
   'town-ruined': 1.6, 'town-intact': 1.8, 'town-farm': 1.4, village: 1.2, harbor: 1.6, 'harbor-cranes': 1.8,
 };
+
+/** M1 PMC contract lifecycle. */
+export const PMCState = { STANDBY: 0, DEPLOYING: 1, ATTRITION: 2, COMPROMISED: 3 } as const;
+export const PMC_STATE_NAMES = ['STANDBY', 'DEPLOYING', 'ATTRITION', 'COMPROMISED'] as const;
+export interface PMCContract {
+  index: number; id: string; name: string; callsign: string; insertion: string;
+  state: number; members: number[]; effective: number; deployedAt: number; attritionAt: number; compromisedAt: number;
+}
 
 export class Operation {
   id = 0; active = false; type = 0; phase = 0; flag = -1;
@@ -1606,7 +1616,7 @@ export class TheaterCommander implements VehicleTasking {
     this.maxOwn = Math.max(this.maxOwn, own);
     const held = this.maxOwn >= 3;
     this.importance = reserveImportance(held ? own : 3, held ? theirs : 3, held && this.ownExposed(), this.enemyExposed() && this.enemyHeldGround(), threatened, hqThreat);
-    if (!this.reservesCommitted && this.importance >= 0.8 && time > 60) this.commitReserves(time);
+    this.pmcUpdate(time, hqThreat);
     if (time - this.prioT < 5) return;
     this.prioT = time;
     const p: string[] = [];
@@ -1702,21 +1712,103 @@ export class TheaterCommander implements VehicleTasking {
   /** The enemy held ground before (its base being exposed is a breakthrough, not the empty opening). */
   private enemyHeldGround(): boolean { this.maxTheirs = Math.max(this.maxTheirs, this.sit.theirs); return this.maxTheirs >= 3; }
 
-  /**
-   * Commits the side's strategic reserve: 20 permadeath reservists held at the HQ go into the theater as free
-   * squads (they usually coalesce into an emergency battalion at once: same place, same intent). There is no
-   * replacement pool afterwards.
-   */
-  private commitReserves(time: number): void {
-    let n = 0, sq = 0;
-    for (const q of this.squads.squads) {
-      if (q.team !== this.team || !(q as any).reserveHeld) continue;
-      (q as any).reserveHeld = false; (q as any).held = ''; q.order = Order.NONE; sq++;
-      for (let i = 0; i < q.count; i++) { const s: any = this.game.soldiers[q.members[i]]; s.committed = true; s.respawnTimer = Math.min(s.respawnTimer, 1 + i * 0.3); n++; }
+  // ---------------------------------------------------------------- M1 contracted PMC detachments
+
+  /** The side's two contracted detachments (replace the permadeath strategic reserve; lazily bound). */
+  readonly pmc: PMCContract[] = [];
+  private pmcT = -1;
+
+  /** Binds the reserve soldiers (s.reserve, s.pmc = detachment index) to the faction's PMC manifests. */
+  private pmcBind(): void {
+    const f = factionOf(this.team);
+    for (let d = 0; d < 2; d++) {
+      const m = PMCRegistry[f.pmcContracts[d]];
+      const c: PMCContract = { index: d, id: m ? m.id : `pmc${d}`, name: m ? m.displayName : `Contract ${d + 1}`, callsign: m ? m.callsign : `PMC${d + 1}`,
+        insertion: m ? m.insertion : 'MOTORIZED', state: PMCState.STANDBY, members: [], effective: 0, deployedAt: -1, attritionAt: -1, compromisedAt: -1 };
+      for (const s of this.game.soldiers as any[]) if (s.team === this.team && s.reserve && (s.pmc | 0) === d) c.members.push(s.id);
+      c.effective = c.members.length;
+      this.pmc.push(c);
     }
-    this.reservesCommitted = true;
-    if (sq) this.note(`STRATEGIC RESERVE committed (importance ${(this.importance * 100).toFixed(0)} %): ${n} reservists in ${sq} squads leave the HQ — no replacements after them`);
   }
+
+  /**
+   * PMC lifecycle (1 Hz): STANDBY → DEPLOYING when IMPORTANCE ≥ 80 % (or the HQ is in crisis; the second detachment
+   * follows 90 s after the first if the pressure holds) → ATTRITION below 25 % effectives (smoke, fall back, ask for
+   * extraction / resupply) → COMPROMISED at zero (slot locked for the match, HQ alert).
+   */
+  private pmcUpdate(time: number, hqThreat: number): void {
+    if (this.pmc.length === 0) this.pmcBind();
+    if (time - this.pmcT < 1) return;
+    this.pmcT = time;
+    const crisis = hqThreat >= 0.75 || (this.maxOwn >= 3 && this.ownExposed());
+    const pressing = (this.importance >= 0.8 || crisis) && time > 60;
+    const [a, b] = this.pmc;
+    if (pressing && a.state === PMCState.STANDBY && a.members.length) this.pmcDeploy(a, time, crisis);
+    else if (pressing && b && b.state === PMCState.STANDBY && b.members.length && a.state !== PMCState.STANDBY && time - a.deployedAt > 90) this.pmcDeploy(b, time, crisis);
+    const S: any[] = this.game.soldiers as any[];
+    for (const c of this.pmc) {
+      if (c.state === PMCState.STANDBY || c.state === PMCState.COMPROMISED) continue;
+      let eff = 0, cx = 0, cz = 0, n = 0;
+      for (const id of c.members) {
+        const s = S[id];
+        const lost = s.everSpawned ? (!s.alive || s.pow > 0) : false;
+        if (!lost) eff++;
+        if (s.alive && s.everSpawned && !(s.pow > 0)) { cx += s.pos.x; cz += s.pos.z; n++; }
+      }
+      c.effective = eff;
+      if (eff === 0) {
+        c.state = PMCState.COMPROMISED; c.compromisedAt = time; this.pmcStats.compromised++;
+        this.note(`PMC ${c.name} COMPROMISED: all ${c.members.length} contractors KIA or captured — slot locked for the match`);
+        this.game.bus.emit('pmc', this.team, c.index, 'COMPROMISED', c.name, c.callsign, 0, 0, 0);
+      } else if (c.state === PMCState.DEPLOYING && eff < 0.25 * c.members.length) {
+        c.state = PMCState.ATTRITION; c.attritionAt = time; this.pmcStats.attrition++;
+        const x = n ? cx / n : 0, z = n ? cz / n : 0;
+        // Pop smoke over the survivors and fall back to the nearest friendly flag to preserve the contract.
+        const smoke = (this.game as any).ai && (this.game as any).ai.smoke;
+        if (smoke && n) smoke.deploy(x, this.game.map.terrain.height(x, z) + 1, z, 14, 40, time);
+        const ri = this.nearestOwnFlag(x, z), rally = ri >= 0 ? this.game.capture.flags[ri] : null;
+        for (const q of this.squads.squads) {
+          if (q.team !== this.team || !(q as any).pmcIndex || (q as any).pmcIndex !== c.index + 1) continue;
+          if (rally) { q.objective = rally; q.objectiveTime = time; q.order = Order.DEFEND; }
+        }
+        this.note(`PMC ${c.name} at ATTRITION (${eff}/${c.members.length} effective): smoke, falling back${rally ? ` to ${rally.name}` : ''}, extraction and resupply requested`);
+        this.game.bus.emit('pmc', this.team, c.index, 'ATTRITION', c.name, c.callsign, eff, x, z);
+      }
+    }
+    this.reservesCommitted = this.pmc.some((c) => c.state !== PMCState.STANDBY);
+  }
+
+  /** Releases a detachment from retainer: its squads become free, its contractors insert by the contract's mode. */
+  private pmcDeploy(c: PMCContract, time: number, crisis: boolean): void {
+    const g = this.game, flags = g.capture.flags;
+    // Insertion point: the most threatened own flag, else the main effort, else the HQ; drops land 120 m on the near side.
+    let fi = -1;
+    for (let i = 0; i < flags.length; i++) if (this.threatened(i) && (fi < 0 || this.enemyNear[i] > this.enemyNear[fi])) fi = i;
+    if (fi < 0) fi = this.focus >= 0 ? this.focus : this.baseFlag(this.team);
+    const fl = fi >= 0 ? flags[fi] : null, base = (g.map as any).bases[this.team];
+    let px = fl ? fl.x : base.x, pz = fl ? fl.z : base.z;
+    if (fl) { const dx = base.x - fl.x, dz = base.z - fl.z, d = Math.hypot(dx, dz) || 1, k = Math.min(120, d * 0.5) / d; px += dx * k; pz += dz * k; }
+    const mode = c.insertion === 'PARADROP' ? 1 : c.insertion === 'FAST_ROPE' ? 2 : 0;
+    const S: any[] = g.soldiers as any[];
+    let i = 0;
+    for (const id of c.members) {
+      const s = S[id];
+      s.committed = true; s.respawnTimer = Math.min(s.respawnTimer, 1 + i * (mode ? 0.25 : 0.3));
+      s.pmcInsert = mode; s.pmcX = px; s.pmcZ = pz; i++;
+    }
+    for (const q of this.squads.squads) {
+      if (q.team !== this.team || !(q as any).reserveHeld || (q as any).pmcIndex !== c.index + 1) continue;
+      (q as any).reserveHeld = false; (q as any).held = ''; q.order = Order.NONE;
+      if (fl) { q.objective = fl; q.objectiveTime = time; }
+    }
+    c.state = PMCState.DEPLOYING; c.deployedAt = time; this.pmcStats.deployed++;
+    const how = mode === 1 ? 'paradrop' : mode === 2 ? 'fast-rope' : 'motorized QRF column';
+    this.note(`PMC ${c.name} DEPLOYING (importance ${(this.importance * 100).toFixed(0)} %${crisis ? ', HQ crisis' : ''}): ${c.members.length} contractors by ${how}${fl ? ` toward ${fl.name}` : ''}`);
+    g.bus.emit('pmc', this.team, c.index, 'DEPLOYING', c.name, c.callsign, mode, px, pz);
+  }
+
+  /** PMC lifecycle counters (tests / report). */
+  readonly pmcStats = { deployed: 0, attrition: 0, compromised: 0 };
 
   /** Own flag under threat: the enemy on it, or massing nearby and outnumbering what we have there. */
   private threatened(f: number): boolean {
@@ -3266,7 +3358,7 @@ export class TheaterCommander implements VehicleTasking {
    */
   debugText(): string {
     const time = this.game.time, flags = this.game.capture.flags, list = this.game.vehicles.list;
-    const side = this.team === 0 ? 'PAMPALONA' : 'TORSA', st = this.stats;
+    const side = teamName(this.team), st = this.stats;
     const out: string[] = [];
     out.push(`== ${side}  ops ${this.activeOps()}  bar ${this.threshold.toFixed(2)}  planned ${st.planned} ok ${st.succeeded} fail ${st.failed} cxl ${st.cancelled} declined ${st.declined}`);
     const fc = Object.entries(st.failCauses).map(([k, n]) => `${k} ${n}`).join(', ');

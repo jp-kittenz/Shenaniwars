@@ -1,6 +1,7 @@
 import { TAU } from '../core/math.js';
 import { baseToWorld } from './layout.js';
 import { K, buildingParts } from './buildings.js';
+import { factionOf } from '../core/manifests.ts';
 
 /**
  * Military base (one per side, point-symmetric), in four connected parts laid out from the design sketches.
@@ -100,7 +101,7 @@ export function buildBase(ctx, b, B) {
   /** World yaw for a building whose front faces the local direction (du, dv). */
   const face = (du, dv) => Math.atan2(du * b.inland, dv * b.inland);
   const IN = face(1, 0), SEA = face(-1, 0), PV = face(0, 1), NV = face(0, -1);
-  const torsa = b.team === 1, style = torsa ? 'torsa' : 'pampalona';
+  const fm = factionOf(b.team), style = fm.buildingStyle;
   const own = { style, team: b.team, invulnerable: true, military: true, force: true };
   ctx.zone(b.x, b.z, 430, 'base');
   const rec = {
@@ -225,7 +226,7 @@ export function buildBase(ctx, b, B) {
   // were trapped when the four blocks met at the corners, and the old diamond reached into the side-gate road.
   for (let k = 0; k < 4; k++) {
     const a = k * Math.PI / 2, cu = 116 + Math.cos(a) * 21, cv = -268 + Math.sin(a) * 21;
-    bld('barracks', cu, cv, face(-Math.cos(a), -Math.sin(a)), { w: 22, d: 10, floors: 2, roof: torsa ? 'flat' : 'flat', doors: [{ side: 0 }, { side: 1 }] });
+    bld('barracks', cu, cv, face(-Math.cos(a), -Math.sin(a)), { w: 22, d: 10, floors: 2, roof: 'flat', doors: [{ side: 0 }, { side: 1 }] });
   }
   pave(116, -268, 16, 16);
   flood(116, -268);
@@ -251,7 +252,7 @@ export function buildBase(ctx, b, B) {
   const rwy = ctx.runway(b.team, r0.x, r0.z, r1.x, r1.z, R.width);
   const hangar = (types, v, w, d, fh = 10) => {
     // Aircraft hangar: doors open across nearly the whole front (wingspans), no floor slab (it taxis in and out).
-    const h = bld('hangar', 36, v, SEA, { style: torsa ? 'metal' : 'pampalona', w, d, fh, doors: [{ side: 0, w: w - 3 }], drive: true });
+    const h = bld('hangar', 36, v, SEA, { style: fm.hangarStyle, w, d, fh, doors: [{ side: 0, w: w - 3 }], drive: true });
     pave(36, v, d / 2, w / 2);
     pave(36 - d / 2 - 7, v, 7, w / 2 - 1);
     rec.stands.push({ types, v, u: 36 - d / 2, x: W(36, v).x, z: W(36, v).z, w, building: h ? h.id : -1 });

@@ -5,6 +5,7 @@ import { FACTIONS } from '../factions.js';
 import { WEAPON_MODELS } from './weapon-models.js';
 import { BONE, BONE_COUNT, RIG } from '../soldier-rig.js';
 import { Role, SKIN_COUNT, SKIN_SF_B, SKIN_MORTAR_B, SKIN_SNIPER, SKIN_AIRCREW, SKIN_AMBULANCE } from '../../ai/roles.ts';
+import { factionById } from '../../core/manifests.ts';
 
 /**
  * Soldier geometry. Every body part, weapon, magazine and accessory is a
@@ -101,7 +102,8 @@ function kitPart(geos) {
 export function buildSoldierParts(factionId, team, lod) {
   const f = FACTIONS[factionId], u = f.uniform, hi = lod === 0;
   const teamHex = CONFIG.teams[team].color;
-  const camo = u.camo, vest = u.vest[0], helmet = factionId === 'torsa' ? camo : u.helmet, skin = u.skin[0];
+  const fm = factionById(factionId), eastern = fm.kitStyle === 'eastern';
+  const camo = u.camo, vest = u.vest[0], helmet = eastern ? camo : u.helmet, skin = u.skin[0];
   const gloves = u.gloves[0], boots = u.boots[0], strap = u.strap[0], cloth = u.cloth[0];
   const R = hi ? 8 : 5, C = hi ? 2 : 1;
   /** @type {THREE.BufferGeometry[][]} */
@@ -109,7 +111,10 @@ export function buildSoldierParts(factionId, team, lod) {
   // Role skins (Milestone 3): every part carries the set of skins it is drawn for (ALL by default) and, for
   // uniform cloth (camo, vest, cloth), the tint flag the shader uses per skin.
   const isCloth = (c) => c === camo || c === vest || c === cloth;
-  const add = (b, g, mask = ALL_SKINS) => { g.userData.roles = mask | (isCloth(g.userData.col) ? CLOTH : 0); bones[b].push(g); };
+  // M1-5 gear bits above the cloth flag: gear class (bits 18..20) and PMC kit piece (21..23); see soldier-renderer.
+  const add = (b, g, mask = ALL_SKINS, gear = 0, pk = 0) => {
+    g.userData.roles = mask | (isCloth(g.userData.col) ? CLOTH : 0) + gear * GEAR_SHIFT + pk * KIT_SHIFT; bones[b].push(g);
+  };
   const only = (...skins) => skins.reduce((m, k) => m | (1 << k), 0);
   const except = (...skins) => ALL_SKINS & ~only(...skins);
   const RO = Role;
@@ -125,15 +130,15 @@ export function buildSoldierParts(factionId, team, lod) {
   // --- Torso: body, plate carrier, pouches, pack ----------------------------------------
   const PACK = only(RO.SOLDIER, RO.SAPPER, RO.SHOCK, RO.BREACHER);
   add(BONE.TORSO, part(rbox(0.46, 0.52, 0.3, 0.14, 2), camo, 0, 0.26, 0, 0, 0, 0, 3));
-  add(BONE.TORSO, part(rbox(0.5, 0.33, 0.37, 0.07, 1), vest, 0, 0.27, 0));
+  add(BONE.TORSO, part(rbox(0.5, 0.33, 0.37, 0.07, 1), vest, 0, 0.27, 0), ALL_SKINS, GEAR.VEST);
   if (hi) add(BONE.TORSO, part(cyl(0.12, 0.14, 0.08, R), cloth, 0, 0.51, 0));
   if (hi) {
-    for (const x of [-0.11, 0, 0.11]) add(BONE.TORSO, part(rbox(0.085, 0.12, 0.055, 0.02, 1), vest, x, 0.19, 0.2));
+    for (const x of [-0.11, 0, 0.11]) add(BONE.TORSO, part(rbox(0.085, 0.12, 0.055, 0.02, 1), vest, x, 0.19, 0.2), ALL_SKINS, GEAR.VEST);
     add(BONE.TORSO, part(rbox(0.07, 0.15, 0.06, 0.02, 1), strap, 0.15, 0.36, 0.19));
     add(BONE.TORSO, part(cyl(0.008, 0.008, 0.25, 4), 0x1d1e1f, 0.17, 0.52, 0.14));
     add(BONE.TORSO, part(bx(0.08, 0.06, 0.012), teamHex, -0.12, 0.38, 0.19));
     for (const x of [-0.16, 0.16]) add(BONE.TORSO, part(bx(0.07, 0.03, 0.36), strap, x, 0.45, 0));
-    add(BONE.TORSO, part(rbox(0.32, 0.32, 0.15, 0.05, 1), factionId === 'torsa' ? strap : vest, 0, 0.28, -0.24), PACK);
+    add(BONE.TORSO, part(rbox(0.32, 0.32, 0.15, 0.05, 1), eastern ? strap : vest, 0, 0.28, -0.24), PACK);
     add(BONE.TORSO, part(rbox(0.26, 0.08, 0.08, 0.03, 1), cloth, 0, 0.47, -0.22), PACK);
   } else add(BONE.TORSO, part(bx(0.28, 0.28, 0.12), strap, 0, 0.28, -0.22), PACK);
 
@@ -148,17 +153,17 @@ export function buildSoldierParts(factionId, team, lod) {
   }
   if (hi) for (const x of [-0.055, 0.055]) add(BONE.HEAD, part(ball(0.022, 5, 3, 1, 1.2, 0.6), 0x15171a, x, hy + 0.02, 0.152));
   const HELMET = except(RO.SAPPER, RO.MECHANIC, RO.SCOUT, RO.MARKSMAN, RO.OPERATOR, SKIN_SNIPER, SKIN_AIRCREW, SKIN_AMBULANCE);
-  add(BONE.HEAD, part(dome(0.188, R + 2, hi ? 4 : 2, 1.0, 0.95, 1.07), helmet, 0, hy + 0.03, -0.005, 0, 0, 0, 5), HELMET);
-  add(BONE.HEAD, part(ring(0.193, 0.035, R + 2), teamHex, 0, hy + 0.07, 0), HELMET);
+  add(BONE.HEAD, part(dome(0.188, R + 2, hi ? 4 : 2, 1.0, 0.95, 1.07), helmet, 0, hy + 0.03, -0.005, 0, 0, 0, 5), HELMET, GEAR.HEADGEAR);
+  add(BONE.HEAD, part(ring(0.193, 0.035, R + 2), teamHex, 0, hy + 0.07, 0), HELMET, GEAR.HEADGEAR);
   if (hi) {
     const STOCK = only(RO.SOLDIER, RO.MEDIC, RO.MORTAR, SKIN_MORTAR_B);
-    if (factionId === 'torsa') {
-      add(BONE.HEAD, part(rbox(0.22, 0.065, 0.06, 0.025, 1), 0x2a2d2a, 0, hy + 0.15, 0.15, -0.35), STOCK);
-      add(BONE.HEAD, part(bx(0.16, 0.04, 0.02), 0x5d8a8f, 0, hy + 0.15, 0.18, -0.35), STOCK);
+    if (eastern) {
+      add(BONE.HEAD, part(rbox(0.22, 0.065, 0.06, 0.025, 1), 0x2a2d2a, 0, hy + 0.15, 0.15, -0.35), STOCK, GEAR.HEADGEAR);
+      add(BONE.HEAD, part(bx(0.16, 0.04, 0.02), 0x5d8a8f, 0, hy + 0.15, 0.18, -0.35), STOCK, GEAR.HEADGEAR);
     } else {
-      add(BONE.HEAD, part(rbox(0.21, 0.045, 0.05, 0.02, 1), 0x1b1d20, 0, hy + 0.02, 0.15), STOCK);
-      for (const x of [-0.175, 0.175]) add(BONE.HEAD, part(cyl(0.06, 0.06, 0.05, 8), 0x2a2b2c, x, hy - 0.005, 0, 0, 0, Math.PI / 2), STOCK);
-      add(BONE.HEAD, part(bx(0.06, 0.05, 0.04), 0x2a2b2c, 0, hy + 0.16, 0.17), STOCK);
+      add(BONE.HEAD, part(rbox(0.21, 0.045, 0.05, 0.02, 1), 0x1b1d20, 0, hy + 0.02, 0.15), STOCK, GEAR.HEADGEAR);
+      for (const x of [-0.175, 0.175]) add(BONE.HEAD, part(cyl(0.06, 0.06, 0.05, 8), 0x2a2b2c, x, hy - 0.005, 0, 0, 0, Math.PI / 2), STOCK, GEAR.HEADGEAR);
+      add(BONE.HEAD, part(bx(0.06, 0.05, 0.04), 0x2a2b2c, 0, hy + 0.16, 0.17), STOCK, GEAR.HEADGEAR);
     }
   }
 
@@ -181,6 +186,7 @@ export function buildSoldierParts(factionId, team, lod) {
   }
 
   roleKit(add, only, hi, R, hy, { camo, vest, strap, cloth, helmet, skin, teamHex, factionId });
+  gogglesAndKit(add, hi, R, hy, { camo, skin });
 
   // --- Weapons, magazines, AT pack and parachute -------------------------------------------
   const weaponBones = [[f.rifles[0], BONE.RIFLE_A, BONE.MAG_A], [f.rifles[1] || f.rifles[0], BONE.RIFLE_B, BONE.MAG_B], [f.launcher, BONE.LAUNCHER, BONE.ROCKET]];
@@ -195,7 +201,7 @@ export function buildSoldierParts(factionId, team, lod) {
     add(BONE.PACK, part(cyl(0.035, 0.035, 0.24, 6), 0x4c5a32, x, 0.22, 0.01));
     add(BONE.PACK, part(cyl(0.0, 0.045, 0.14, 6), 0x4c5a32, x, 0.4, 0.01));
   }
-  add(BONE.CHUTE, part(dome(2.3, hi ? 10 : 6, 2, 1, 0.55, 1), factionId === 'torsa' ? [0x6b7348, 0x59603c] : [0xb5a27a, 0x9c8a62], 0, 3.0, 0));
+  add(BONE.CHUTE, part(dome(2.3, hi ? 10 : 6, 2, 1, 0.55, 1), [fm.chute[0], fm.chute[1]], 0, 3.0, 0));
   add(BONE.CHUTE, part(ring(2.3, 0.18, hi ? 10 : 6), teamHex, 0, 3.05, 0));
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
@@ -210,6 +216,44 @@ export function buildSoldierParts(factionId, team, lod) {
 /** Skins bit set: every skin (bits 0..SKIN_COUNT-1), and the uniform-cloth tint flag above them. */
 const ALL_SKINS = (1 << SKIN_COUNT) - 1;
 const CLOTH = 1 << SKIN_COUNT;
+/** Gear class (vertex bits 18..20) and PMC kit piece (21..23); all below 2^24, exact in the float attribute. */
+const GEAR_SHIFT = 1 << 18, KIT_SHIFT = 1 << 21;
+const GEAR = { MONO: 1, BINO: 2, QUAD: 3, COTI: 4, HEADGEAR: 5, VEST: 6, MOUNT: 7 };
+/** PMC kit piece ids: bit (id-1) of PMCKit (PLATE_CARRIER, BALL_CAP, BOONIE, HIGH_CUT, ROLLED_SLEEVES, CHEST_RIG). */
+const PK = { PLATE_CARRIER: 1, BALL_CAP: 2, BOONIE: 3, HIGH_CUT: 4, ROLLED_SLEEVES: 5, CHEST_RIG: 6 };
+
+/**
+ * Goggle tiers (MONO_1 / BINO_2 / QUAD_4 / FUSION_COTI, worn flipped up on the helmet mount) and the PMC contractor
+ * kit. Every piece lives in the same instanced batch; the instance's goggle tier and kit bits select what is drawn.
+ */
+function gogglesAndKit(add, hi, R, hy, c) {
+  const NVG = 0x0f1011, A = ALL_SKINS, tube = (x, gear, rz = 0) => add(BONE.HEAD, part(cyl(0.021, 0.021, 0.09, 6), NVG, x, hy + 0.2, 0.17, -0.6, 0, rz), A, gear);
+  add(BONE.HEAD, part(bx(0.066, 0.056, 0.046), 0x17181a, 0, hy + 0.16, 0.172), A, GEAR.MOUNT);
+  if (hi) add(BONE.HEAD, part(bx(0.07, 0.05, 0.03), 0x1c1e20, 0, hy + 0.13, -0.19), A, GEAR.MOUNT);
+  if (hi) {
+    tube(-0.035, GEAR.MONO);
+    for (const x of [-0.035, 0.035]) { tube(x, GEAR.BINO); tube(x, GEAR.COTI); }
+    for (const x of [-0.028, 0.028]) tube(x, GEAR.QUAD);
+    for (const x of [-0.075, 0.075]) tube(x, GEAR.QUAD, x > 0 ? -0.25 : 0.25);
+    add(BONE.HEAD, part(bx(0.045, 0.035, 0.06), 0x3a3d33, -0.035, hy + 0.255, 0.2, -0.6, 0, 0), A, GEAR.COTI);
+  }
+  // PMC kit.
+  const TAN = 0xa08a63, BLK = 0x1b1c1e;
+  add(BONE.TORSO, part(rbox(0.52, 0.34, 0.385, 0.07, 1), TAN, 0, 0.27, 0), A, 0, PK.PLATE_CARRIER);
+  if (hi) for (const x of [-0.11, 0, 0.11]) add(BONE.TORSO, part(rbox(0.085, 0.11, 0.05, 0.02, 1), 0x8f7a55, x, 0.2, 0.205), A, 0, PK.PLATE_CARRIER);
+  add(BONE.TORSO, part(rbox(0.48, 0.2, 0.36, 0.05, 1), BLK, 0, 0.22, 0.005), A, 0, PK.CHEST_RIG);
+  if (hi) for (const x of [-0.13, -0.045, 0.045, 0.13]) add(BONE.TORSO, part(rbox(0.07, 0.12, 0.05, 0.015, 1), 0x26282b, x, 0.2, 0.2), A, 0, PK.CHEST_RIG);
+  add(BONE.HEAD, part(dome(0.172, R + 2, 2, 1.0, 0.55, 1.03), 0x2c2f33, 0, hy + 0.06, 0), A, 0, PK.BALL_CAP);
+  add(BONE.HEAD, part(bx(0.15, 0.014, 0.1), 0x2c2f33, 0, hy + 0.06, 0.18, 0.12, 0, 0), A, 0, PK.BALL_CAP);
+  add(BONE.HEAD, part(dome(0.18, R + 2, 2, 1.0, 0.7, 1.02), 0x6d6a4c, 0, hy + 0.05, 0), A, 0, PK.BOONIE);
+  add(BONE.HEAD, part(cyl(0.27, 0.27, 0.014, R + 4), 0x6d6a4c, 0, hy + 0.055, 0), A, 0, PK.BOONIE);
+  add(BONE.HEAD, part(dome(0.186, R + 2, hi ? 4 : 2, 1.0, 0.85, 1.02), 0x3b3d35, 0, hy + 0.05, -0.01), A, 0, PK.HIGH_CUT);
+  for (const x of [-0.18, 0.18]) add(BONE.HEAD, part(cyl(0.055, 0.055, 0.05, 8), 0x1c1e20, x, hy - 0.01, 0, 0, 0, Math.PI / 2), A, 0, PK.HIGH_CUT);
+  if (hi) for (const fb of [BONE.FARM_L, BONE.FARM_R]) {
+    add(fb, part(limb(0.074, RIG.foreArm - 0.1, 5, 1), c.skin, 0, -0.04, 0), A, 0, PK.ROLLED_SLEEVES);
+    add(fb, part(cyl(0.085, 0.085, 0.05, 7), c.camo, 0, 0.0, 0), A, 0, PK.ROLLED_SLEEVES);
+  }
+}
 
 /**
  * Role kit (Milestone 3): headgear, rigs, packs and weapon silhouettes that make each of the twelve roles
@@ -219,7 +263,7 @@ const CLOTH = 1 << SKIN_COUNT;
 function roleKit(add0, only, hi, R, hy, c) {
   const RO = Role;
   // Far LOD: only the pieces that carry the silhouette at distance (headgear, packs and back kit).
-  const add = hi ? add0 : (b, g, m) => { if (b === BONE.HEAD || b === BONE.TORSO) add0(b, g, m); else g.dispose(); };
+  const add = (b, g, m) => { if (hi || b === BONE.HEAD || b === BONE.TORSO) add0(b, g, m, b === BONE.HEAD ? GEAR.HEADGEAR : 0); else g.dispose(); };
   const M = (...k) => only(...k);
   const dark = 0x23262a, steel = 0x6f7377, olive = 0x4b5433, white = 0xf0efe8, red = 0xb3242b;
   const seg = hi ? Math.max(5, R) : 4;
@@ -321,11 +365,10 @@ function roleKit(add0, only, hi, R, hy, c) {
     if (hi) add(wb, part(bx(0.02, 0.025, 0.06), 0x2b2e1f, 0.035, 0.05, 0.25), M(RO.SF, SKIN_SF_B));
   }
 
-  // --- 10 Special forces: high-cut helmet with dual-tube NVG mount and headset; low-profile plate carrier;
+  // --- 10 Special forces: high-cut helmet with NVG mount (the tubes come from the goggle tier) and headset; low-profile plate carrier;
   //     team shoulder patch (gold for the first team, crimson for the second).
   add(BONE.HEAD, part(dome(0.186, R + 2, hi ? 4 : 2, 1.0, 0.85, 1.02), 0x2b2f33, 0, hy + 0.05, -0.01), M(RO.SF, SKIN_SF_B));
   add(BONE.HEAD, part(bx(0.06, 0.05, 0.04), 0x141516, 0, hy + 0.16, 0.17), M(RO.SF, SKIN_SF_B));
-  for (const x of [-0.035, 0.035]) add(BONE.HEAD, part(cyl(0.022, 0.022, 0.09, 7), 0x0f1011, x, hy + 0.2, 0.17, -0.6, 0, 0), M(RO.SF, SKIN_SF_B));
   for (const x of [-0.18, 0.18]) add(BONE.HEAD, part(cyl(0.055, 0.055, 0.05, seg), 0x1c1e20, x, hy - 0.01, 0, 0, 0, Math.PI / 2), M(RO.SF, SKIN_SF_B));
   add(BONE.TORSO, part(rbox(0.48, 0.3, 0.34, 0.05, 1), 0x24272b, 0, 0.29, 0), M(RO.SF, SKIN_SF_B));
   add(BONE.UARM_L, part(bx(0.024, 0.08, 0.08), 0xd4a017, 0.08, -0.06, 0), M(RO.SF));

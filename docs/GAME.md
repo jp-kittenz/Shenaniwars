@@ -200,11 +200,24 @@ siege, and if the siege
 had lasted a while, an off-map **comeback barrage** falls on the densest group of attackers outside the walls (at
 most once every four minutes).
 
-### 3.4 Strategic reserves
+### 3.4 Contracted reserves (PMCs)
 
-Each side holds **50 permadeath reservists** off the map. The commander commits them only when the moment is worth
-it: its importance gauge reaches 80 % (its base exposed after holding ground, down to two flags against five, or a
-decisive window). They deploy at the HQ, usually form an emergency battalion together, and are never replaced.
+Each side's reserve is two private military contractors, **25 permadeath contractors each** (five fire teams of five),
+named in the faction's manifest. Pampalona holds Halberd Risk Group (heavy assault, motorised) and Kestrel Aviation
+Services (airborne QRF, paradrop); Torsa holds Kremen Security Contract (anti-armour, motorised) and Buran
+Expeditionary Detachment (recon / sniper, fast-rope). Contractors wear their company's kit (plate carrier or chest
+rig, ball cap, boonie or high-cut helmet, rolled sleeves) and binocular NVGs.
+
+Each contract moves through four states:
+
+| State | When | What happens |
+|---|---|---|
+| STANDBY | From the start | Held off the map |
+| DEPLOYING | Importance ≥ 80 % (or a crisis), after 60 s; the second contract 90 s later | Inserted by its own method toward the most threatened flag: a column, a 250 m paradrop or a 25 m fast-rope |
+| ATTRITION | Below 25 % effective | Pops smoke, falls back to the nearest friendly flag, asks for resupply and extraction |
+| COMPROMISED | No one left in the fight | HQ broadcasts **"[PMC Name] is now unavailable — the contracted force is compromised."** |
+
+Contractors are never replaced.
 
 ---
 
@@ -896,11 +909,12 @@ from where they stand (`src/ai/capability.ts`, inside the Q1 / Q5 gate):
   armour, a battery, a radar or a fortified checkpoint. Disproportionate missions are declined and left to lighter
   assets.
 
-### 8.11 Scale: 250 vs 250
+### 8.11 Scale: 250 vs 250 (sized for 500 v 500)
 
-- Each side has up to 8 active battalions (16 in all) of 20–35 troops, and 50 permadeath reservists committed when
-  an operation's importance is 80 % or more.
-- The ObservationBoard holds 256 records per side, and the stimulus ring holds 512 events per side.
+- Each side has up to 8 active battalions (16 in all) of 20–35 troops, and two 25-strong PMC contracts (3.4).
+- Every per-soldier array is allocated for **1,000 slots** once (MM2's 500 v 500 changes counts, not layouts). The
+  ObservationBoard holds 384 records per side, the stimulus ring 1,024 events per side, the social system 900
+  corpses, and the HIGH graphics tier 4,500 settled debris pieces.
 - Every soldier runs the same decision gate and Micro-MLP, wherever the camera is. Perception runs at 5 Hz and
   tactics at 6 Hz (10 buckets of 50 soldiers per frame).
 - The motor layer runs on a cadence set by what each soldier is doing:
@@ -920,37 +934,43 @@ from where they stand (`src/ai/capability.ts`, inside the Q1 / Q5 gate):
 
 ### 8.12 Radio screen
 
-The radio is a two-line ticker at the top left.
+The radio is a compact monospace bezel at the top left, never wider than 28 % of the screen. Collapsed, it shows one
+line: the newest call on the selected channel, a severity dot and the ORDERS key. Tap ▾ to expand it.
 
-**The expanded log.** Tap the ticker to open the full log.
-- Filters: ALL, COMMAND / OPS, AIR NET, GROUND NET, LOGISTICS / ENG and SQUAD.
-- Each call is a card showing the callsign, net, grid, age and outcome. The outcome is ACCEPTED, ENROUTE, DENIED,
-  COMPLETED, ABORTED or MAYDAY.
-- Tap a card to ping its position on the minimap.
+**Channels.** Nine normal channels (REC, ENG, INF, SPF, HQ, LOG, AIR, VEH, NAV) and five special ones (SQUAD, COM,
+OPS, FLAG, CREW). NAV reads UNAVAILABLE — SUPERSEDED until the navy arrives. Each pill shows unread calls by
+severity (ROUTINE, TACTICAL, URGENT, MAYDAY). Tap a line to ping its grid on the minimap. Each side's traffic is a
+512-slot ring of typed arrays; text is put together only for the lines on screen.
 
-**The ORDERS wheel.** The wheel sends requests into the same radio bus the bots use, at the point the crosshair is
-on. The providers' own decision gates still decide whether to take a request.
+**Infantry orders.** Six orders, each with a QUICK mode and a DETAILED form (tap a field to cycle it, then SEND):
 
-| Order | What it sends |
+| Order | Modes |
 |---|---|
-| CAS | A close air support request |
-| Artillery | A creeping barrage: the first mission, then two more lifted 60 m further each, 10 s apart |
-| MEDEVAC | Ambulances give the marked casualties priority |
-| Extraction | A pickup request |
-| Resupply | A resupply request |
-| Engineers | The nearest engineer squad digs in |
+| BACKUP | QUICK, DETAILED |
+| SUPPLY | GROUND, AIR |
+| EXTRACTION | QUICK, DETAILED; your squad votes, and 60 % must agree |
+| MEDICAL | SELF, ALL, OTHER, DETAILED |
+| AIR SUPPORT | QUICK, DETAILED |
+| ARTILLERY | QUICK, DETAILED (a creeping barrage adds two lifts 60 m and 120 m further, 10 s apart) |
 
-Each order needs a crewed provider on your side and has a cooldown.
+An accepted order shows a banner under the radio with the unit's callsign and ETA. The unit then reports on COM:
+position and ETA, delays, a hand-off when it is knocked out, its arrival and completion. Artillery reports readiness
+and splash, and asks for updated target intel. On COM, each live order has sub-orders: CANCEL, REQUEST INFO,
+ADDITIONS (choose INF, ARM or AIR on the wheel), more medics, URGENCY and UPDATE TARGET.
+
+**Vehicle orders** (when you are in a vehicle): REQUEST REPAIR, REQUEST TOWING (only a hull rated for your weight
+is sent), AVAILABLE FOR COMMISSIONS, OPEN FOR SQUADS and RUNWAY REQUEST. While you are available, bots offer you
+PLAYER COMMISSIONS (lifts, supply runs, fire support): ACCEPT or DECLINE under the radio.
+
+**Crew.** In a crewed vehicle the CREW channel calls contacts by clock direction and range ("Enemy infantry,
+2 o'clock, 340 metres"). When you hit a module the crew calls it, and when your own vehicle is hit they say which
+part is out.
 
 **Comm nodes.** A side's comm nodes are its radar trucks and its COMMUNICATION checkpoints. As they are destroyed:
 - grids coarsen from 100 m to 300 m, then to 1 km;
 - calls arrive up to 8 s late.
 
 **Clean Feed.** The ◐ button (or U) hides the whole HUD, the radio and the on-screen buttons; the controls still work.
-
-**Entitlements.** `src/core/entitlements.ts` holds stubs only: Special Nameframe, the "Sparks of the Cave" emblem,
-Special Badge, expansion factions and maps. Nothing is checked or sold yet. `?ent=nameframe` previews the nameframe
-on your radio cards.
 
 ### 8.13 Names and the 34 ↔ 34 roster
 
@@ -973,6 +993,54 @@ name, separately from the simulation ids, armour and ballistics.
   | Uragan M1 | Uragan-1M |
   | ZSU-23-4 Shilka | Shilka (retained) |
 - **Roster changes**: Torsa gained the Mi-8 recon / SOF, and the Sprut-SD left its roster (section 5.3).
+
+### 8.14 Factions, maps and entitlements
+
+`src/core/manifests.ts` describes the content each match loads:
+- **FactionManifest**: name, colours, doctrine weights, vehicle roster, role loadouts, PMC contracts, SF teams,
+  callsigns, kit and building style, and the entitlement that unlocks it.
+- **TeamSlot**: up to four teams, each bound to a faction.
+- **MapManifest** and **BaseComplexManifest**: base zones PT1–PT4, spawn lanes, hangar slots, repair bays and dock
+  berths. The base complex is a schema only: bases are still built from the map.
+
+`WorldBundle.dispose()` frees every GPU geometry, material and texture, the physics world, voxels, smoke and debris
+when the match ends. Restarting clears the replay, radio rings and intel in place.
+
+Entitlements (`src/core/entitlements.ts`) are still stubs: FREE_BASE is always owned; CLOSED_TESTER, PACK_MAIANDROS,
+PACK_VIERRIS and the three PACK_MM3 slots are not. Locked factions and maps show greyed out in the menu. The naming
+registry gives each vehicle its optic (NONE, NVG_ONLY or NVG_THERMAL), its sensor veil radius and panes, and its
+tow weight class in tonnes. `?ent=nameframe` previews the nameframe on your radio cards.
+
+### 8.15 Soldier model and the ragdoll contract
+
+There are 13 roles in 25 profiles (the 24 base profiles plus the SF sniper), plus the PMC kits, all still drawn in 4 instanced draw calls. Each soldier carries
+a goggle tier as instance bits: NONE, MONO_1 (scouts, snipers, leaders), BINO_2 (SF medics, contractors), QUAD_4 (SF
+leaders and operators) or FUSION_COTI (SF recon and snipers). The shader shows only the matching NVG tubes and the
+company kit pieces.
+
+`src/entities/soldier-skeleton.ts` is the contract a future physics-driven ragdoll will use. No physics runs on it
+yet. It defines:
+- 19 canonical joints and 16 ragdoll bodies, mapped onto the render bones;
+- the WEAPON_GRIP_R / L and HELMET_CAM_MOUNT sockets;
+- 1,000-slot typed arrays: `ragdollBoneQuats`, `ragdollImpulseVec`, `recoilKickState` and `semanticPoseFlags`. The
+  game writes pose flags every frame and records kill impulses and recoil kicks.
+
+### 8.16 Replay
+
+Every match is recorded at 5 Hz as binary deltas: positions are quantised, only what changed is written, and a full
+checkpoint is stored every 60 s. A 45-minute match takes about 17–25 MB, and recording costs about 0.14 ms every
+0.2 s.
+
+Highlights are marked automatically: PMC compromised, ammo-rack cook-off, MAYDAY, flag captured, and your kills.
+
+**REPLAY** (pause menu) or **WATCH REPLAY** (end screen) opens the theater:
+- play / pause, 0.25× to 8× speed, a scrub bar with coloured highlight markers, and ◀◆ / ◆▶ to jump between
+  highlights;
+- the damped free camera;
+- **HELMET**, which rides the HELMET_CAM_MOUNT socket of the soldier nearest the centre of the view;
+- ◐ Clean Feed.
+
+Keys: P play, [ and ] highlights, H helmet, U Clean Feed, Esc exit. EXIT puts the live match back exactly as it was.
 
 ---
 
@@ -1086,3 +1154,7 @@ equivalents (behaviour). Display names come from the naming registry.
 - The MM1 graphics pass is global (lighting, rim, brackets). The soldiers, vehicles, props and map landmarks have
   not been individually re-modelled.
 - Steel sheds (warehouses, hangars) are not breached: their walls do not voxelise.
+- Replays are kept in memory for the current match only; they are not saved or exported. The replay shows soldiers
+  and vehicles, not shots, explosions or smoke.
+- The ragdoll contract (joints, sockets, pose buffers) is in place, but no physics drives it yet: deaths still use
+  the M1 ragdoll.

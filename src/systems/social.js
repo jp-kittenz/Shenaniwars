@@ -9,7 +9,7 @@ import { SOLDIER_CAPACITY } from '../ai/roles.ts';
 import { Duty } from './field-duty.js';
 
 /** Pre-allocated capacities (MM1). */
-export const MAX_SQUADS = 64, REP_K = 8, MAX_CORPSES = 450;
+export const MAX_SQUADS = 64, REP_K = 8, MAX_CORPSES = 900;
 const D4 = new Float32Array(4), AT2 = new Float32Array(2), BR = new Float32Array(2), CP = new Float32Array(2);
 const NEM = { FIRE: 0, SMOKE: 1, OVERWATCH: 2, KEEP: 3 };
 const NEM_NAMES = ['fire mission on its last known position', 'white smoke across its firing lane', 'marksman / AT overwatch on its last known position', 'carry on'];

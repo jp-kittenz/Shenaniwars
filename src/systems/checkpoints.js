@@ -5,6 +5,7 @@ import {
 } from '../ai/checkpoint.ts';
 import { Deliberation, Domain } from '../ai/deliberation.ts';
 import { RPosture, Comp } from '../ai/intel.ts';
+import { teamName } from '../core/manifests.ts';
 
 const FN = new Int8Array(3), A5 = new Float32Array(5), NEEDS = new Float32Array(CP_FN_COUNT);
 const RAYS = 16, R_MIN = 12, R_MAX = 34;
@@ -135,7 +136,7 @@ export class Checkpoints {
     const L = g.logistics;
     if (L && cp.assets.includes(Asset.SUPPLY_ZONE)) { cp.loc = L.addCheckpoint(x - Math.sin(yaw) * 8, z - Math.cos(yaw) * 8, team, cp.name); if (FN[0] === CpFn.SUPPLY_DEPOT) { cp.loc.max = Math.round(cp.loc.max * 1.6); cp.loc.current = Math.round(cp.loc.max * 0.7); } }
     if (cp.assets.includes(Asset.HMG)) { const v = this.fo._pooledMg(team); if (v) { v.spawn.x = x + Math.sin(yaw) * 8; v.spawn.z = z + Math.cos(yaw) * 8; v.spawn.yaw = yaw; v.spawn.team = team; v.pooled = false; v.reset(); cp.hmg = v.id; } }
-    this.note(`${cp.name} (${['PAMPALONA', 'TORSA'][team]}) ${origin === 'seed' ? 'established' : 'built by engineers'}: ${cp.primary}${sec.length ? ' + ' + sec.map((f) => CP_FN_NAMES[f]).join(' + ') : ''} (depth ${depth.toFixed(2)}, ${cp.assets.length} assets)`);
+    this.note(`${cp.name} (${teamName(team)}) ${origin === 'seed' ? 'established' : 'built by engineers'}: ${cp.primary}${sec.length ? ' + ' + sec.map((f) => CP_FN_NAMES[f]).join(' + ') : ''} (depth ${depth.toFixed(2)}, ${cp.assets.length} assets)`);
     return cp;
   }
 
@@ -320,7 +321,7 @@ export class Checkpoints {
     }
     const depth = this.depth(team, c.x, c.z);
     const hold = repurposeOrDemolish(depth, q.alive);
-    this.note(`${c.name} (${c.primary}) looted by ${['PAMPALONA', 'TORSA'][team]} squad ${q.id}: ${n} rearmed, ${intel} intel dossiers → reports; ${hold ? 'repurposed as theirs' : 'demolished'}`);
+    this.note(`${c.name} (${c.primary}) looted by ${teamName(team)} squad ${q.id}: ${n} rearmed, ${intel} intel dossiers → reports; ${hold ? 'repurposed as theirs' : 'demolished'}`);
     if (hold) {
       this.stats.repurposed++;
       c.team = team; c.looted = false; c.emptyT = 0; c.name = `CP-${team ? 'T' : 'P'}${c.id + 1}*`;

@@ -935,10 +935,10 @@ export class PerceptionAndUtilityEngine {
     if (can(role, Cap.HEAL) && sup < 0.8) {
       const h = this.findHeal(s);
       st.healTarget[o] = h;
-      if (h >= 0) sc[Action.HEAL] = (g.soldiers[h] as any).downed ? 0.88 - 0.25 * sup : sup < 0.5 ? 0.6 : 0;
+      if (h >= 0) sc[Action.HEAL] = (g.soldiers[h] as any).downed ? 0.88 - 0.25 * sup : (s as any).medTask >= 0 ? 0.86 : sup < 0.5 ? 0.6 : 0;
     }
     if (sup < 0.5) {
-      if (repairCeiling(role, false) > 0 && this.findRepair(s) >= 0) sc[Action.REPAIR] = role === Role.MECHANIC ? 0.66 : 0.5;
+      if (repairCeiling(role, false) > 0 && this.findRepair(s) >= 0) sc[Action.REPAIR] = (s as any).repTask >= 0 ? 0.86 : role === Role.MECHANIC ? 0.66 : 0.5;
     }
     // --- Milestone 3: field operations (the candidates come from src/systems/field-ops.js; the gate below decides).
     const FO = (this.game as any).fieldOps;
@@ -1868,6 +1868,9 @@ export class PerceptionAndUtilityEngine {
   }
 
   private findRepair(s: SoldierLike): number {
+    // M1 radio Request Repair: a mechanic tasked to a named hull goes to it whatever the distance.
+    const rt = (s as any).repTask;
+    if (rt >= 0) { const v = this.game.vehicles.list[rt]; if (v && v.alive && v.team === s.team && v.speed < 2) return rt; }
     const role = (s as any).role ?? 0;
     const n = this.grid.queryRadius(s.pos.x, s.pos.z, role === Role.MECHANIC ? 90 : 60, IDS, this.S, this.S + this.V);
     let best = -1, worst = 0.7;
@@ -1884,6 +1887,9 @@ export class PerceptionAndUtilityEngine {
   }
 
   private findHeal(s: SoldierLike): number {
+    // M1 radio MEDICAL order: a medic tasked to a named patient goes to him whatever the distance.
+    const mt = (s as any).medTask;
+    if (mt >= 0) { const m = this.game.soldiers[mt]; if (m && m.alive && m.team === s.team && !m.vehicle) return mt; }
     // Any wounded friendly within 70 m (not only his own squad): a downed man first, the nearest and worst after.
     const FO = (this.game as any).fieldOps;
     const n = this.grid.queryRadius(s.pos.x, s.pos.z, 70, IDS, 0, this.S);

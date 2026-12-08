@@ -190,10 +190,13 @@ export const MAX_SOLDIERS = 500;
 /** Strategic reserves per side (MM1: 50): held at the HQ, committed at IMPORTANCE ≥ 80 %, never replaced. */
 export const STRATEGIC_RESERVE_PER_SIDE = 50;
 /**
- * Every soldier object the match creates: the 500 active plus the 100 reserves (indices 500..599). Per-soldier typed
- * arrays are allocated at this size; the Micro-MLP keeps its 500-slot layout (reserves decide at neutral 1×).
+ * Per-soldier SoA slot capacity: MM2 headroom (500 v 500 = 1,000). MM1 fills 500 active plus the 2 × 2 × 25 PMC
+ * contractors (indices 500..599); every per-soldier typed array is allocated at this size once, so MM2's activation
+ * changes counts, not layouts. The Micro-MLP keeps its 500-slot layout (reserves decide at neutral 1×).
  */
-export const SOLDIER_CAPACITY = MAX_SOLDIERS + 2 * STRATEGIC_RESERVE_PER_SIDE;
+export const SOLDIER_CAPACITY = 1000;
+/** Soldier objects MM1 musters (active + reserves). */
+export const MM1_SOLDIERS = MAX_SOLDIERS + 2 * STRATEGIC_RESERVE_PER_SIDE;
 
 /** Soldier classes (mirrors types.ts SoldierClass, kept local so this module has no imports). */
 const C = { LEADER: 0, RIFLEMAN: 1, AT: 2, SUPPORT: 3, SPOTTER: 4, CREWMAN: 5, PILOT: 6 };

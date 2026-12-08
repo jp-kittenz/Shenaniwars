@@ -19,6 +19,7 @@ import { TacticalNet, NetType } from './nets.ts';
 import { TASK_NAMES, VMODE_NAMES, VehicleOrchestrator } from './vehicle-orchestrator.ts';
 import { Action, ACTION_NAMES, AILod, AI_TUNING, CLASS_NAMES, MsgState, ORDER_NAMES, SoldierClass, clamp } from './types.ts';
 import type { AgentLike, FlagLike, GameLike, PropLike, SoldierLike, VehicleLike } from './types.ts';
+import { teamName } from '../core/manifests.ts';
 
 /** Slices of the fixed 60 Hz AI clock: observer o perceives when frame % 12 == o % 12 (5 Hz) … */
 const PERCEPTION_SLICES = AI_TUNING.clockHz / AI_TUNING.perceptionHz; // 12
@@ -214,7 +215,7 @@ export class AIDirector {
     for (const q of this.squads.squads) {
       let all = q.count > 0;
       for (let i = 0; i < q.count; i++) if (!(game.soldiers[q.members[i]] as any).reserve) all = false;
-      if (all) { (q as any).reserveHeld = true; (q as any).held = 'strategic reserve at HQ'; }
+      if (all) { const d = (game.soldiers[q.members[0]] as any).pmc ?? -1; (q as any).reserveHeld = true; (q as any).pmcIndex = d + 1; (q as any).held = 'PMC on retainer'; }
     }
     // Diegetic nets (Milestone 4): typed packets heard as squelch, no text on screen.
     this.airNet = new TacticalNet('air'); this.groundNet = new TacticalNet('ground');
@@ -697,7 +698,7 @@ export class AIDirector {
     if (!s.alive) return `${s.name}: dead`;
     const sa = s as any, FO = (g as any).fieldOps;
     const mo = this.st.morale[s.id];
-    const L: string[] = [`${s.name} ${CLASS_NAMES[s.cls]} · ${ROLE_NAMES[sa.role ?? 0]}${sa.sfTeam >= 0 && q && q.sfName ? ` (${q.sfName})` : ''} ${s.team ? 'TORSA' : 'PAMPALONA'}` +
+    const L: string[] = [`${s.name} ${CLASS_NAMES[s.cls]} · ${ROLE_NAMES[sa.role ?? 0]}${sa.sfTeam >= 0 && q && q.sfName ? ` (${q.sfName})` : ''} ${teamName(s.team)}` +
       ` · morale ${MORALE_NAMES[moraleBand(mo)]} ${mo.toFixed(2)}${FO && FO.panicking(s.id) ? ' (PANIC)' : ''}${sa.downed ? ' · DOWNED' : ''}${sa.pow ? ' · POW' : ''}`];
     if (q) {
       L.push(` squad ${q.id} [${q.classTag || 'LIGHT'}]${q.cqb > 0.5 ? ' [CQB]' : ''}${q.held ? ` [${q.held}]` : ''} (${q.alive} alive): order ${ORDER_NAMES[q.order]}, posture ${['assault', 'defend', 'bound', 'flank', 'regroup', 'mounted', 'hold'][q.posture]}`);
@@ -764,7 +765,7 @@ export class AIDirector {
   /** Role, assignment, crew, trip and the reason it is moving / stopped / unused, for one vehicle. */
   explainVehicle(v: VehicleLike): string {
     const m = this.orchestrator.manifests[v.id], a = v.driver && v.driver.ai ? v.driver.ai : null;
-    const L: string[] = [`${v.def.label} ${v.team ? 'TORSA' : 'PAMPALONA'} ${v.alive ? `${Math.round((100 * v.health) / v.def.health)}%` : 'destroyed'}`];
+    const L: string[] = [`${v.def.label} ${teamName(v.team)} ${v.alive ? `${Math.round((100 * v.health) / v.def.health)}%` : 'destroyed'}`];
     if (!v.alive) return L[0];
     let crew = 0, pax = 0;
     for (let i = 0; i < v.seats.length; i++) if (v.seats[i]) { if (m.seatRole[i] >= 4) pax++; else crew++; }

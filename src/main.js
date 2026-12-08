@@ -1,6 +1,8 @@
 import './ui/styles.css';
 import { CONFIG, QUALITY, detectQuality } from './core/config.js';
 import { Game } from './systems/game.js';
+import { FactionManifests, MapManifests } from './core/manifests.ts';
+import { canSelect } from './core/entitlements.ts';
 import { TIMES, WEATHERS, TIME_KEYS, WEATHER_KEYS } from './systems/atmosphere.js';
 
 /**
@@ -127,6 +129,16 @@ async function boot() {
   const markSide = () => sideButtons.forEach((b) => b.classList.toggle('sel', +(/** @type {string} */ (b.dataset.team)) === game.player.team));
   sideButtons.forEach((b) => b.addEventListener('click', () => { game.setPlayerTeam(+(/** @type {string} */ (b.dataset.team))); markSide(); }));
   markSide();
+  // M1 manifests: factions and maps beyond the base game are listed locked until entitled (MM2 content stays quarantined).
+  for (const f of Object.values(FactionManifests)) if (!f.active) {
+    const b = document.createElement('button'); b.type = 'button'; b.disabled = true; b.className = 'locked';
+    b.textContent = `🔒 ${f.teamName}`; b.title = canSelect(f.entitlementId) ? 'Closed test (MM2)' : 'Requires the faction pack'; $('side-row').appendChild(b);
+  }
+  for (const m of Object.values(MapManifests)) {
+    const b = document.createElement('button'); b.type = 'button';
+    b.textContent = m.active ? m.displayName.toUpperCase() : `🔒 ${m.displayName.toUpperCase()}`;
+    b.disabled = !m.active; b.className = m.active ? 'sel' : 'locked'; $('map-row').appendChild(b);
+  }
   const setMenu = (open, paused) => {
     menu.classList.toggle('hidden', !open);
     hud.classList.toggle('hidden', open);
@@ -134,6 +146,7 @@ async function boot() {
     $('btn-deploy').classList.toggle('hidden', paused);
     $('btn-resume').classList.toggle('hidden', !paused);
     $('btn-save').classList.toggle('hidden', !paused);
+    $('btn-replay').classList.toggle('hidden', !paused);
     $('side-row').classList.toggle('hidden', paused);
     $('btn-load').classList.toggle('hidden', !game.state.hasSave());
   };
@@ -156,6 +169,9 @@ async function boot() {
     $('btn-mute').textContent = game.audio.muted ? 'SOUND OFF' : 'SOUND ON';
   });
   $('btn-restart').addEventListener('click', () => { over.classList.add('hidden'); game.restart(); });
+  // M1-7 replay theater (from the pause menu or the end screen; EXIT returns there).
+  $('btn-replay').addEventListener('click', () => { if (game.theater.enter()) menu.classList.add('hidden'); });
+  $('btn-replay-over').addEventListener('click', () => game.theater.enter());
 
   game.bus.on('mode', (mode, winner) => {
     if (mode === 'playing') setMenu(false, false);
@@ -182,6 +198,8 @@ async function boot() {
   window.addEventListener('orientationchange', onResize);
   /** @type {any} */ (window).visualViewport?.addEventListener('resize', onResize);
   document.addEventListener('visibilitychange', () => { if (document.hidden) game.pause(); });
+  // M1: match exit (page unload, not a bfcache freeze) releases the world deterministically (no GPU / WASM leaks).
+  window.addEventListener('pagehide', (e) => { if (!e.persisted) game.disposeWorld(); });
   const portrait = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
   portrait.addEventListener?.('change', (e) => { if (e.matches) game.pause(); });
   document.addEventListener('pointerlockchange', () => {

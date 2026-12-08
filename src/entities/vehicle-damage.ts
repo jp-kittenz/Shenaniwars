@@ -549,6 +549,7 @@ export class VehicleDamageSystem {
     C.damageSoldier(s, dmg, attacker && attacker.team !== s.team ? attacker : null, 0, 1, 0, false, `${v.def.label} spall`);
     if (!s.alive) {
       this.stats.crewKills++;
+      if (attacker) this.game.bus.emit('vdmg:crew', v, s, attacker);
       // Every crewman inside is dead: the vehicle is knocked out (a kill, as in War Thunder).
       if (S.hadCrew && !v.occupied && v.alive) { this.stats.knockedOut++; v.knockedOut = true; if (attacker) v.lastAttacker = attacker; v.destroy(); }
     }
@@ -684,6 +685,8 @@ export class VehicleDamageSystem {
     const m = S.table.type[i];
     S.integ[i] = Math.max(0, S.integ[i] - dmg / MOD_HP[m]);
     S.condDirty = true;
+    // M1 radio CREW callouts (radio-dialogue.ts): probabilistic battle-damage assessments by the shooter's crew.
+    if (attacker) this.game.bus.emit('vdmg:module', v, m, S.integ[i], attacker);
     if (S.integ[i] > 0) return;
     this.stats.moduleRed++; this.byModuleRed[m]++;
     const g = this.game, time = g.time;
