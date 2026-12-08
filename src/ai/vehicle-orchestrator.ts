@@ -166,6 +166,8 @@ export class VehicleManifest {
   probeX = 0; probeZ = 0; probeUntil = 0; probeSide = 1;
   /** Milestone 5: runway crater being graded by this IMR-2 (index into runway.craters of `fillRw`; -1 none). */
   fillRw: any = null; fillAt = 0;
+  /** IMR-2 dig assist: the engineers' build site it is blading for (null none), and when it was tasked. */
+  digSite: any = null; digAt = 0; digSquad = -1;
   /** Resupply run (finite stowage): heading for a Bay 1 / supply truck until rearmed, and when it last weighed one. */
   rearming = false; rearmT = -100;
   /** Supply truck logistics: 0 idle, 1 loading at HQ, 2 en route, 3 offloading, 4 returning; target location. */
@@ -274,7 +276,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   readonly stats = {
     /** Milestone 4 air operations. */
     /** Milestone 5: crews out on an ammunition cook-off or a flooding hull; 81 mm smoke on paint / mobility kill. */
-    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, groundTows: 0, holdBailouts: 0, holdParaDrops: 0,
+    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, digJobs: 0, digOnSite: 0, digSwitch: 0, digEnd: {} as Record<string, number>, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, groundTows: 0, holdBailouts: 0, holdParaDrops: 0,
     cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayFixedWing: 0, ejections: 0, csarBeacons: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, truckHoverSupply: 0, truckHoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
     reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
@@ -365,7 +367,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     for (let i = 0; i < this.tickets.length; i++) if (this.tickets[i].state !== TicketState.FREE) this.releaseTicket(i);
     for (const m of this.manifests) {
       m.mode = VMode.PARKED; m.squadId = -1; m.msg = null; m.objective = null; m.radarOn = false; m.missions = 0;
-      m.riderSquad = -1; m.mech = -1; m.mechHoldUntil = 0; m.servicing = false; m.svcAt = -100; m.supports = -1; m.supportState = 'none'; m.extracting = false;
+      m.riderSquad = -1; m.mech = -1; m.mechHoldUntil = 0; m.digSite = null; m.digSquad = -1; m.servicing = false; m.svcAt = -100; m.supports = -1; m.supportState = 'none'; m.extracting = false;
     }
   }
 
@@ -505,6 +507,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0) this.releaseTicket(man.ticket[i]);
     if (man.msg && this.radio.holds(man.msg, v.id, man.msgId)) this.radio.release(man.msg, `${v.def.label.toLowerCase()} destroyed`);
     if (man.insertSquad >= 0) { const q = this.squads.squads[man.insertSquad]; if (q.vehicle === v.id) q.vehicle = -1; }
+    man.digSite = null; man.digSquad = -1;
     if (man.supports >= 0) {
       const q = this.squads.squads[man.supports];
       if (q.transport === v.id) {
@@ -990,7 +993,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       this.radio.capacityKnown = true;
     }
     this.assignTimer -= dt;
-    if (this.assignTimer <= 0) { this.assignTimer = 1; this.assignCrews(time); this.squadSyncBoarding(time); this.riderBoarding(time); this.mechanicDesant(time); }
+    if (this.assignTimer <= 0) { this.assignTimer = 1; this.assignCrews(time); this.squadSyncBoarding(time); this.riderBoarding(time); this.mechanicDesant(time); this.cevAttach(time); }
     // Air: radar-lock warnings and low fly-by shock, four times a second.
     this.airTimer -= dt;
     if (this.airTimer <= 0) { this.airTimer = 0.25; this.scanLocks(time); this.flybyShock(); }
@@ -1139,6 +1142,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     // Maintenance before duties: a badly damaged ground vehicle with nobody to deliver goes to be repaired.
     if (v.def.kind === 'ground' && man.towJob >= 0) { this.ctlTow(v, man, a, time); return; }
     if (v.def.kind === 'ground' && man.fillRw) { this.ctlFill(v, man, a, time); return; }
+    if (v.def.kind === 'ground' && man.digSquad >= 0) { this.ctlDig(v, man, a, time); return; }
     if (v.def.kind === 'ground' && this.needsService(v, man, time)) { this.ctlService(v, man, a, time); this.squads.applySlot(v, a); this.trackTask(v, man, time); return; }
     // A vehicle stolen by a special-forces team (Milestone 4 vehicle capture): straight back to friendly lines.
     const sfDrive = (v as any).sfDrive as { x: number; z: number } | null;
@@ -1986,6 +1990,86 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       }
       if (best >= 0) { const m = this.manifests[best]; m.fillRw = rw; m.fillAt = this.game.time; m.objective = null; this.stats.fillJobs++; }
     }
+  }
+
+  /**
+   * Combat engineers broke ground on a trench / checkpoint / barracks: their side's nearest free IMR-2 within 1.5 km
+   * drives over and blades the earthworks with them (the site works twice as fast while it is within 25 m).
+   * @returns whether a vehicle was tasked
+   */
+  private cevAt = 0;
+
+  requestDig(site: any, time: number): boolean {
+    const g: any = this.game, list = g.vehicles.list, nav: any = g.nav;
+    // Already attached to this engineer squad: it just gets the new site.
+    for (let i = 0; i < list.length; i++) { const m = this.manifests[i]; if (m.digSquad === site.squad && list[i].alive) { m.digSite = site; m.digAt = time; return true; } }
+    let best = -1, bd = 1500 * 1500;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i], m = this.manifests[i];
+      if (!o.alive || o.def.type !== 'cev' || o.team !== site.team || !o.driver || !o.driver.ai) continue;
+      // Attached to another engineer squad that is not digging right now: it goes where the work is.
+      const busy = m.digSquad >= 0 && m.digSite && !m.digSite.done && !m.digSite.dead;
+      if (m.fillRw || busy || m.towJob >= 0 || m.squadId >= 0 || m.insertSquad >= 0 || m.servicing) continue;
+      if (nav.sameLandmass && !nav.sameLandmass(o.pos.x, o.pos.z, site.x, site.z)) continue;
+      const d = (o.pos.x - site.x) ** 2 + (o.pos.z - site.z) ** 2;
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) return false;
+    const m = this.manifests[best];
+    if (m.msg && this.radio.holds(m.msg, list[best].id, m.msgId)) this.radio.release(m.msg, 'tasked to dig');
+    if (m.digSquad >= 0 && m.digSquad !== site.squad) this.stats.digSwitch = ((this.stats as any).digSwitch || 0) + 1;
+    m.msg = null; m.digSite = site; m.digSquad = site.squad; m.digAt = time; m.objective = null;
+    this.stats.digJobs++;
+    return true;
+  }
+
+  /**
+   * Every 10 s: a free, crewed IMR-2 attaches to its side's nearest combat-engineer squad (3+ engineers alive, no
+   * other IMR-2 with it) within 1.5 km, so it is already with the group when the group breaks ground.
+   */
+  private cevAttach(time: number): void {
+    if (time < this.cevAt) return;
+    this.cevAt = time + 10;
+    const g: any = this.game, list = g.vehicles.list, nav: any = g.nav;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i], m = this.manifests[i];
+      if (!v.alive || v.def.type !== 'cev' || !v.driver || !v.driver.ai) continue;
+      if (m.fillRw || m.digSquad >= 0 || m.towJob >= 0 || m.squadId >= 0 || m.insertSquad >= 0 || m.servicing) continue;
+      let best: any = null, bd = 1500;
+      for (const q of this.squads.squads) {
+        if (q.team !== v.team || q.kind !== SquadKind.INFANTRY || q.alive < 3 || (q as any).sfName) continue;
+        let eng = 0;
+        for (let k = 0; k < q.count; k++) { const s: any = g.soldiers[q.members[k]]; if (s && s.alive && s.role === Role.ENGINEER) eng++; }
+        if (eng < 3 || this.manifests.some((o: VehicleManifest) => o.digSquad === q.id)) continue;
+        const d = Math.hypot(q.cx - v.pos.x, q.cz - v.pos.z);
+        if (d < bd && (!nav.sameLandmass || nav.sameLandmass(v.pos.x, v.pos.z, q.cx, q.cz))) { bd = d; best = q; }
+      }
+      if (!best) continue;
+      if (m.msg && this.radio.holds(m.msg, v.id, m.msgId)) this.radio.release(m.msg, 'attached to engineers');
+      m.msg = null; m.digSquad = best.id; m.digSite = null; m.digAt = time; m.objective = null;
+      this.stats.digJobs++;
+    }
+  }
+
+  /**
+   * IMR-2 attached to an engineer squad: blades beside its current site, otherwise follows the squad (25 m back) so
+   * it is there when the next one is started. Released 4 minutes after the squad's last site, when the squad is
+   * gone, or when it is being aimed at by AT or a gun, or enemy heavy armour is in sight.
+   */
+  private ctlDig(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
+    const q: any = this.squads.squads[man.digSquad], s = man.digSite;
+    const release = (k: string) => { this.stats.digEnd[k] = (this.stats.digEnd[k] || 0) + 1; man.digSite = null; man.digSquad = -1; man.setMode(VMode.PARKED, time); man.idleSince = time; };
+    if (!q || q.alive < 2) return release('squad gone');
+    if (time - man.digAt > 360) return release('no more work');
+    // Earthworks are front-line work: it pulls out only when a launcher or a gun is laid on it, or enemy heavy armour is in sight.
+    if (this.crewThreat(v, P3) >= 4 || P3[2] === 1) return release('threat');
+    man.setMode(VMode.SERVICE, time);
+    const live = s && !s.done && !s.dead;
+    if (!live) man.digSite = null;
+    const tx = live ? s.x + Math.sin(s.yaw + Math.PI / 2) * 10 : q.cx, tz = live ? s.z + Math.cos(s.yaw + Math.PI / 2) * 10 : q.cz;
+    const d = Math.hypot(tx - v.pos.x, tz - v.pos.z);
+    if (d > (live ? 12 : 25)) { this.drive(a, tx, tz); a.arriveR = live ? 8 : 20; }
+    else { a.holdVehicle = true; if (live) this.stats.digOnSite++; }
   }
 
   /** IMR-2 grading a cratered runway: drive to the first crater, blade it for 10 s, move on to the next. */
@@ -2932,7 +3016,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       let best = -1, bd = 1200 * 1200;
       for (let i = 0; i < list.length; i++) {
         const e = list[i], em = this.manifests[i];
-        if (e === v || !e.alive || e.team !== v.team || !e.seats[0] || e.isAircraft || em.escortOf >= 0 || em.servicing || em.rearming) continue;
+        if (e === v || !e.alive || e.team !== v.team || !e.seats[0] || e.isAircraft || em.escortOf >= 0 || em.digSquad >= 0 || em.servicing || em.rearming) continue;
         const ar = em.archetype;
         if (ar !== A.APC && ar !== A.IFV && ar !== A.LT) continue;
         if (this.passengersAboard(e, em) > 0 || em.mode === VMode.BOARDING || em.mode === VMode.TRANSIT || em.mode === VMode.DISMOUNT) continue;
@@ -2966,7 +3050,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     let best = -1, bd = 900 * 900;
     for (let i = 0; i < list.length; i++) {
       const e = list[i], em = this.manifests[i];
-      if (e === t || !e.alive || e.team !== team || !e.seats[0] || e.isAircraft || !em || em.escortOf >= 0 || em.servicing || em.rearming) continue;
+      if (e === t || !e.alive || e.team !== team || !e.seats[0] || e.isAircraft || !em || em.escortOf >= 0 || em.digSquad >= 0 || em.servicing || em.rearming) continue;
       const ar = em.archetype;
       if (ar !== A.MBT && ar !== A.HT && ar !== A.IFV && ar !== A.APC && ar !== A.LT) continue;
       if (this.passengersAboard(e, em) > 0 || em.mode === VMode.BOARDING || em.mode === VMode.TRANSIT || em.mode === VMode.DISMOUNT) continue;

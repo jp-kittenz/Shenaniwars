@@ -1108,6 +1108,11 @@ export class FieldOps {
     for (let i = 0; i < q.count; i++) { const s = this.game.soldiers[q.members[i]]; if (s && s.alive && s.role === Role.SAPPER) hasSapper = true; }
     const cap = kind === Build.MINEFIELD || kind === Build.MG_NEST || kind === Build.HEDGEHOGS || (kind === Build.SANDBAGS && hasSapper) ? Role.SAPPER : Role.ENGINEER;
     this.note(`squad ${q.id} (${cap === Role.SAPPER ? 'sappers' : 'combat engineers'}) starts a ${site.name}${fo} facing the threat vector`);
+    // Earthworks: the side's IMR-2 is asked to come and blade with the engineers.
+    if (cap === Role.ENGINEER && (kind === Build.TRENCH || kind === Build.CHECKPOINT || kind === Build.BARRACKS)) {
+      const orch = this.game.ai.orchestrator;
+      if (orch && orch.requestDig && orch.requestDig(site, time)) this.note(`${CONFIG.teams[q.team].name} IMR-2 tasked to blade the ${site.name}`);
+    }
     // Assign the builders.
     for (let i = 0; i < q.count; i++) { const s = this.game.soldiers[q.members[i]]; if (s && s.alive && s.role === cap) this.job[s.id] = site.id; }
     // The squad holds at the site while it works (the commander leaves it be).
@@ -1133,7 +1138,7 @@ export class FieldOps {
     if (!sol || (sol.pos.x - s.x) ** 2 + (sol.pos.z - s.z) ** 2 > 7 * 7) return;
     // Milestone 5: an IMR-2 engineering vehicle working the site halves the build time.
     let rate = 1;
-    if (s.kind === Build.TRENCH) for (const v of this.game.vehicles.list) if (v.alive && v.def.type === 'cev' && v.team === s.team && (v.pos.x - s.x) ** 2 + (v.pos.z - s.z) ** 2 < 25 * 25) { rate = 2; if (this.game.trenches) this.game.trenches.stats.imrAssists++; break; }
+    if (s.kind === Build.TRENCH || s.kind === Build.CHECKPOINT || s.kind === Build.BARRACKS) for (const v of this.game.vehicles.list) if (v.alive && v.def.type === 'cev' && v.team === s.team && (v.pos.x - s.x) ** 2 + (v.pos.z - s.z) ** 2 < 25 * 25) { rate = 2; if (this.game.trenches) this.game.trenches.stats.imrAssists++; (this.stats.imrByTeam || (this.stats.imrByTeam = [0, 0]))[s.team]++; break; }
     s.work += dt * rate;
     const per = BUILD_WORK[s.kind] / Math.max(1, BUILD_CREW[s.kind]);
     if (s.work >= per * (s.stage + 1) * (s.kind === Build.TRENCH ? 1 : 1)) this._advance(s);
