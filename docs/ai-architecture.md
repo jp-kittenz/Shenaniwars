@@ -2688,3 +2688,73 @@ Every rule here is the same for both sides. Behaviour comes out of the existing 
 - **Crew ↔ infantry talk-on.** Every 2 s, a vehicle and the squad it supports, carries or has riding on it pass each other contacts seen in the last 4 s, as last-known positions. That comes to about 2,000 exchanges per 10-minute match.
 
 Runs of the same seed are not bit-identical in the browser probe, so single-run numbers vary. Compare several runs.
+
+### Fifth pass: aviation (airfield graph, CAS, ProNav AAMs, SPAAG)
+
+The same rules apply to both sides: same weapons, same tower and same graph builder. Nothing reads the enemy's true positions except a seeker or radar inside its own envelope.
+
+- **Airfield graph** (`src/ai/airfield-graph.js`, built in `world/base.js`): each home runway carries a socket graph. Nodes are thresholds, runway entries, taxiway junctions, hangar doors and stands (23 per home field). A bare strip (GOLF, NOVEMBER) gets a derived graph: thresholds, an entry about every 110 m, a junction and an apron.
+  - `departurePlan` picks the entry with the shortest taxi that still leaves the aircraft's take-off run plus 50 m ahead. That gives an intersection departure when one qualifies, otherwise a threshold.
+  - `taxiInRoute` picks the runway exit with the shortest path to the stand.
+  - `towRoute` gives ground-crew tow paths. No taxi coordinates are hard-coded.
+- **No teleports on the ground.**
+  - Stand parking, pushback and the 90 s stuck rule are now tows (`tugStep`, `vehicle.tugTo`): 1.2–3 m/s with render interpolation, replacing the old snaps.
+  - Soldiers dodge taxiing aircraft and wait at the dodge point (`dodgeHold`).
+- **Tower.** The runway rules:
+  - **Clearance.** An aircraft taxis out to the hold-short point without a clearance. It holds on the taxiway line, with its wings clear of the runway corridor. The runway is given only to an aircraft that is ready there (`mayDepart(v, ready)`). Before, the next aircraft in the queue held the runway for its whole taxi or loading, which allowed about one departure a minute.
+  - **Release.** The runway is released once the departure is rolling above 20 m/s, but never while the aircraft still stands on the strip.
+  - **Second departure.** One intersection departure may also go (`sub`) in two cases:
+    - while a transport loads at the threshold, if its whole roll leads away from the transport;
+    - while the aircraft cleared to land is still more than 1.4 km out.
+  - **Rolling merge.** An intersection departure joins the runway 40 m down the take-off direction, in one curve.
+  - **Ground pivot.** The pivot is held at 0.45 rad/s. Before, the main gear's side friction left it at about 0.07 rad/s.
+- **Ground deadlocks found by the audit's snapshots** (`snaps`, every 100 s):
+  - **Soldiers under a transport's wing.** Men dodging a transport now get time enough to walk out from under its 12 m wing. An aircraft held by someone standing in its path also makes them dodge.
+  - **Edge holders.** The runway-ahead check ignores aircraft holding at the runway edge and anything past the runway end.
+  - **Turning back and forth mid-strip.** A jet stopped mid-strip with too little runway either way backtracks to the nearer threshold.
+  - **Wandering on the strip.** A route that has not lined up after 50 s on the strip is given up.
+  - **Wait for landers.** A departure waits only for the lander the tower has cleared, not for one still in the circuit.
+  - **Nose-to-nose pairs.** A queued aircraft is not towed back to its stand, unless it has been wedged nose to nose with another aircraft for 30 s. In that case one aircraft of the pair is towed after 35 s.
+- **Shoot-look-shoot.** A launcher (AI or player) keeps at most two missiles in flight at one target. SAMs used to ripple their 12-round magazine at a single jet.
+- **Flights.** Strike and fighter jets of a side pair up as 2-ships (`jetFlights`).
+  - The wingman joins the lead's strike on an axis swung 40°, shoots at the lead's air target, and otherwise flies a slot 90 m to the side, 110 m back and 12 m up.
+  - A jet with more than 20 % of its ordnance and fuel left takes the next CAS ticket within 2.6 km instead of loitering (`casChained`).
+  - Otherwise it returns to base: `rtbOrdnance`, or the fuel limit.
+- **4-stage CAS** (`src/ai/cas.js`):
+  - **IP:** 320–480 m above ground. The run-in is planned at 2.2–2.8 km, but the 2.28 km map caps the IP offset at about 1–1.6 km: the axis is swung in 20° steps to keep the IP inside the map.
+  - **Roll-in, then a dive** of 18–28°. The aim point takes in round time of flight, drop and target motion (CCIP).
+  - **Release** at a slant range of 450 m to 0.9–1.35 km (`casRelease` gates the fixed guns).
+  - **Egress:** 35° off the attack axis with flares, climbing above 260 m. The next pass swings the axis ±40°.
+- **BFM** (`src/ai/bfm.js`), against a visible air target: defensive break, rolling scissors inside 450 m, high or low yo-yo, then lag, lead or pure pursuit.
+- **AAMs** (`src/systems/missile-guidance.js`) use augmented proportional navigation (N 4).
+  - **Flight:** 0.25 s rail clearance, then a 2.5–4.2 s boost. In the coast, drag grows with the square of the G pulled. A missile below 145 m/s stalls.
+  - **Seeker gimbal:** ±45° IR, ±60° radar.
+  - **IR seekers:** flares decoy them 35–65 % of the time (more from the rear aspect).
+  - **Radar seekers:** chaff, beaming or notching, and ground clutter below 22 m.
+  - **Fuze:** proximity, on the closest approach within the step.
+- **SPAAG.** Gun mounts elevate from −5° to +85°.
+  - **Reach:** 2.6 km against air targets on their own radar. With a cue from a crewed MRT-53 / 96L6E radar (`air-picture.js`) it is 3.5 km. Below 22 m the radar needs line of sight.
+  - **Aiming:** a time-of-flight intercept on the target's lagged velocity. Inside 2.6 km a random lead cone is added (a barrage).
+  - **Hits:** air hitscan rounds are resolved as a closest approach in the aircraft's frame (`combat._airShot`), replacing a ray that always missed a moving aircraft.
+- **LTA.** An idle transport flies a standing resupply drop (`forwardDrop`) after 75 s with no job. The drop goes to the farthest held flag at least 1.2 km away with friendlies present and no enemies.
+- **Hot loops** reuse preallocated scratch: `_lead`, `_fo`, `_airOpts` and the air picture's arrays.
+
+Telemetry: three 600 s runs (seeds 1, 3 and 7).
+
+| Measure | Result |
+|---|---|
+| Jet take-offs, team 0 v team 1 | 8 v 8, 15 v 9, 10 v 13; 63 in all. The first audits of this pass saw 5–14 per run. |
+| Transport (LTA) sorties | 1–2 per side per 10 min |
+| Departures | 23 intersection and 5–6 full-length per run. No fallbacks to the old fixed offsets. |
+| Missiles fired, per run | 87–109 |
+| Proximity-fuze kills, per run | 31–45 |
+| Missile stalls, per run | 30–38 |
+| Seeker countermeasure events, per run | flares 7–16, chaff 6–8, notch 3–5, clutter 4–10 |
+| SPAAG elevation | up to 77° |
+| SPAAG air kills, per run | 2–6 |
+| CAS passes completed, per run | 1–4 (IP, roll-in, dive, release, egress with flares) |
+| BFM modes seen | all five |
+
+Attrition is high. SAMs kill most jets, and most sorties end in a loss rather than a landing. As a result `casChained`, `rtbOrdnance`, the forward-strip diversions and forward landings rarely or never fire. Runs of the same seed differ considerably.
+
+`tools/air-audit.mjs <seconds> <seed>` prints the aviation telemetry: air kills by weapon, the cause and phase of each jet loss (`jetDeaths`), gun and missile counters, BFM modes, departures, CAS stages, tows, the air picture, sorties and losses per aircraft, and the ground-deadlock snapshots.

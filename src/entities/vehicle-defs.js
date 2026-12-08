@@ -269,7 +269,7 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     seats: [{ role: 'driver', pos: [0.55, 1.95, 3.7] }, { role: 'gunner', pos: [-0.55, 1.95, 3.7] }],
     mounts: [
       {
-        seat: 1, fallbackSeat: 0, weapon: 'aa30', pos: [0, 3.2, -2.0], trunnion: [0, 0.45, 0.2], barrel: 1.7, turnRate: 1.6, pitchMin: -0.05, pitchMax: 1.3,
+        seat: 1, fallbackSeat: 0, weapon: 'aa30', pos: [0, 3.2, -2.0], trunnion: [0, 0.45, 0.2], barrel: 1.7, turnRate: 1.6, pitchMin: -0.087, pitchMax: 1.484,
         muzzles: [[1.3, -0.22, 0], [-1.3, -0.22, 0], [1.3, 0.02, 0], [-1.3, 0.02, 0]],
       },
       { seat: 1, fallbackSeat: 0, weapon: 'sam', coax: 0, offset: [0, 0, 0], barrel: 1.6, muzzles: [0.78, -0.78, 1.02, -1.02].flatMap((x) => [0.36, 0.63, 0.9].map((y) => [x, y, 0])) },
@@ -283,7 +283,7 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     engineForce: 33000, brakeForce: 70000, maxSpeed: 13, turnRate: 0.9,
     seats: [{ role: 'driver', pos: [0.5, 1.2, 2.3] }, { role: 'gunner', pos: [-0.4, 1.8, 0] }],
     mounts: [{
-      seat: 1, fallbackSeat: 0, weapon: 'aa23', pos: [0, 1.98, 0.3], trunnion: [0, 0.18, 1.0], barrel: 2.1, turnRate: 1.8, pitchMin: -0.07, pitchMax: 1.4,
+      seat: 1, fallbackSeat: 0, weapon: 'aa23', pos: [0, 1.98, 0.3], trunnion: [0, 0.18, 1.0], barrel: 2.1, turnRate: 1.8, pitchMin: -0.087, pitchMax: 1.484,
       muzzles: [[0.3, 0.2, 0], [-0.3, 0.2, 0], [0.3, -0.04, 0], [-0.3, -0.04, 0]],
     }],
     camDist: 12, camHeight: 4.4,
@@ -591,7 +591,7 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     mass: 1100, health: 800, half: [1.4, 0.4, 1.6], ride: 0.4, openSeats: true, padRadius: 2.4,
     seats: [{ role: 'gunner', pos: [0, 0.75, -0.55] }],
     mounts: [{
-      seat: 0, weapon: 'aa23', aa: true, pos: [0, 0.95, 0.25], trunnion: [0, 0.35, 0.25], barrel: 1.9, turnRate: 1.9, pitchMin: -0.1, pitchMax: 1.45,
+      seat: 0, weapon: 'aa23', aa: true, pos: [0, 0.95, 0.25], trunnion: [0, 0.35, 0.25], barrel: 1.9, turnRate: 1.9, pitchMin: -0.1, pitchMax: 1.484,
       muzzles: [[0.28, 0, 0], [-0.28, 0, 0]],
     }],
     camDist: 6, camHeight: 2.8, crashDamage: 0,
@@ -815,7 +815,7 @@ const PAMPALONA_DEFS = {
     engineForce: 30000, brakeForce: 60000, maxSpeed: 20, reverseSpeed: 7, grip: 1.3, lateralGrip: 0.6, maxSteer: 0.5,
     seats: [{ role: 'driver', pos: [0.6, 1.6, 2.45] }, { role: 'gunner', pos: [-0.45, 1.6, 1.6] }, { role: 'commander', pos: [0.45, 1.6, 1.4] }],
     mounts: [
-      { seat: 1, fallbackSeat: 0, weapon: 'xm914', pos: [0, 2.62, -0.35], trunnion: [0, 0.22, 0.3], barrel: 2.1, turnRate: 1.8, pitchMin: -0.12, pitchMax: 1.3 },
+      { seat: 1, fallbackSeat: 0, weapon: 'xm914', pos: [0, 2.62, -0.35], trunnion: [0, 0.22, 0.3], barrel: 2.1, turnRate: 1.8, pitchMin: -0.087, pitchMax: 1.484 },
       { seat: 1, fallbackSeat: 0, weapon: 'stinger', coax: 0, offset: [0.82, 0.12, -0.35], barrel: 0.9, muzzles: [[0.1, 0.12, 0], [-0.1, 0.12, 0], [0.1, -0.12, 0], [-0.1, -0.12, 0]] },
       { seat: 1, fallbackSeat: 0, weapon: 'hellfire', coax: 0, offset: [-0.9, 0.1, -0.45], barrel: 1.0, muzzles: [[0, 0.14, 0], [0, -0.14, 0]] },
       { seat: 1, fallbackSeat: 0, weapon: 'm240', coax: 0, offset: [-0.3, 0.02, 0], barrel: 0.5 },

@@ -175,27 +175,27 @@ export const WEAPONS = {
   },
   aam: {
     id: 'aam', name: 'R-73 AAM', type: 'projectile', slot: 'vehicle', damage: 900, rpm: 60, mag: 4, reserve: Infinity,
-    reload: 18, spread: 0, range: 900, auto: false, sound: 'missile', radius: 7, speed: 170, gravity: 0, life: 8,
-    homing: 'air', turn: 2.6, lockRange: 800, headMul: 1, vsVehicle: V(0, 0, 0, 1.3, 1.4), trail: true, size: 1.2,
+    reload: 18, spread: 0, range: 900, auto: false, sound: 'missile', radius: 7, speed: 170, gravity: 0, life: 12,
+    homing: 'air', seeker: 'ir', burn: 2.8, vmax: 560, maxG: 40, turn: 2.6, lockRange: 800, headMul: 1, vsVehicle: V(0, 0, 0, 1.3, 1.4), trail: true, size: 1.2,
   },
   sam: {
     id: 'sam', name: '57E6 SAM', type: 'projectile', slot: 'vehicle', damage: 1100, rpm: 40, mag: 12, reserve: Infinity,
-    reload: 30, spread: 0, range: 1000, auto: false, sound: 'missile', radius: 8, speed: 190, gravity: 0, life: 9,
-    homing: 'air', turn: 2.2, lockRange: 950, headMul: 1, vsVehicle: V(0, 0, 0, 1.2, 1.3), trail: true, size: 1.4,
+    reload: 30, spread: 0, range: 1000, auto: false, sound: 'missile', radius: 8, speed: 190, gravity: 0, life: 12,
+    homing: 'air', seeker: 'radar', burn: 3.6, vmax: 620, maxG: 30, turn: 2.2, lockRange: 950, headMul: 1, vsVehicle: V(0, 0, 0, 1.2, 1.3), trail: true, size: 1.4,
   },  // Fixed base air-defence missile: two hits to bring down a jet or a helicopter.
   basesam: {
     id: 'basesam', name: 'BASE SAM', type: 'projectile', slot: 'vehicle', damage: 520, rpm: 40, mag: 12, reserve: Infinity,
-    reload: 30, spread: 0, range: 1000, auto: false, sound: 'missile', radius: 8, speed: 190, gravity: 0, life: 9,
-    homing: 'air', turn: 2.2, lockRange: 950, headMul: 1, vsVehicle: V(0, 0, 0, 1.2, 1.3), trail: true, size: 1.4,
+    reload: 30, spread: 0, range: 1000, auto: false, sound: 'missile', radius: 8, speed: 190, gravity: 0, life: 12,
+    homing: 'air', seeker: 'radar', burn: 3.6, vmax: 620, maxG: 30, turn: 2.2, lockRange: 950, headMul: 1, vsVehicle: V(0, 0, 0, 1.2, 1.3), trail: true, size: 1.4,
   },
   aa23: {
     id: 'aa23', name: '4× 23MM AZP-23', type: 'hitscan', slot: 'vehicle', damage: 34, rpm: 1500, mag: 500, reserve: Infinity,
-    reload: 9, spread: 0.012, range: 600, auto: true, sound: 'autocannon', splash: 1.6, headMul: 1,
+    reload: 9, spread: 0.012, range: 600, airRange: 3500, mv: 970, auto: true, sound: 'autocannon', splash: 1.6, headMul: 1,
     vsVehicle: V(1.2, 0.3, 0.02, 1.5, 1.8),
   },
   aa30: {
     id: 'aa30', name: '2× 30MM 2A38', type: 'hitscan', slot: 'vehicle', damage: 42, rpm: 1200, mag: 350, reserve: Infinity,
-    reload: 9, spread: 0.01, range: 650, auto: true, sound: 'autocannon', splash: 2, headMul: 1,
+    reload: 9, spread: 0.01, range: 650, airRange: 3500, mv: 960, auto: true, sound: 'autocannon', splash: 2, headMul: 1,
     vsVehicle: V(1.3, 0.35, 0.03, 1.5, 1.8),
   },
   mlrs: {
@@ -248,7 +248,7 @@ derive('ac30', 'mk44', '30MM MK44 BUSHMASTER II', { damage: 62, rpm: 200, mag: 2
 derive('atgm', 'tow', 'TOW-2B ATGM', { damage: 1150, range: 750, speed: 90 });
 derive('vikhr', 'hellfire', 'AGM-114L HELLFIRE', { mag: 2, reload: 16, range: 850 });
 derive('aa30', 'xm914', '30MM XM914', { damage: 60, rpm: 600, mag: 200, spread: 0.008 });
-derive('sam', 'stinger', 'FIM-92 STINGER', { damage: 760, mag: 4, reload: 22, range: 800, lockRange: 780, speed: 180, radius: 6, size: 1.0 });
+derive('sam', 'stinger', 'FIM-92 STINGER', { damage: 760, mag: 4, reload: 22, range: 800, lockRange: 780, speed: 180, radius: 6, size: 1.0, seeker: 'ir', burn: 2.5, vmax: 540, maxG: 28 });
 derive('stinger', 'stinger8', 'FIM-92 STINGER (8)', { mag: 8, reload: 30 });
 derive('mlrs', 'm26', '227MM M26 ROCKETS', { damage: 600, mag: 12, rpm: 140, range: 1000, radius: 19 });
 derive('smerch', 'gmlrs', '227MM GMLRS', { damage: 720, mag: 12, rpm: 70, range: 1600, radius: 17, spread: 0.006 });
@@ -269,8 +269,8 @@ derive('rockets80', 'hydra7', 'HYDRA 70 (7-TUBE)', { damage: 250, mag: 14, reloa
 derive('rockets80', 'apkws', 'APKWS LASER ROCKETS', { damage: 300, mag: 14, spread: 0.004, reload: 10 });
 derive('bomb500', 'mk82', 'MK 82 BOMBS', { damage: 1250, radius: 12, mag: 4, reload: 22 });
 derive('bomb500', 'gbu32', 'GBU-32 JDAM', { damage: 1700, radius: 15, mag: 2, reload: 25 });
-derive('aam', 'aim120', 'AIM-120 AMRAAM', { damage: 950, range: 1000, lockRange: 950, speed: 190 });
-derive('aam', 'aim9', 'AIM-9X SIDEWINDER', { damage: 880, turn: 3.2, range: 850 });
+derive('aam', 'aim120', 'AIM-120 AMRAAM', { damage: 950, range: 1000, lockRange: 950, speed: 190, seeker: 'radar', burn: 4.2, vmax: 640, maxG: 32 });
+derive('aam', 'aim9', 'AIM-9X SIDEWINDER', { damage: 880, turn: 3.2, range: 850, burn: 2.6, maxG: 45 });
 
 
 /**

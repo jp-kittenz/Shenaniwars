@@ -637,7 +637,9 @@ export class Game {
   /** Soldiers ahead of a moving vehicle (in its corridor, a couple of seconds out) move off its line. */
   _dodge(v, ids, n) {
     const fx = Math.sin(v.yaw) * Math.sign(v.speed || 1), fz = Math.cos(v.yaw) * Math.sign(v.speed || 1);
-    const reach = v.def.half[2] + 3 + Math.abs(v.speed) * 2, half = v.def.half[0] + 1.3, dt = 1 / 60;
+    // An aircraft rolling on the ground sweeps its wingspan (people on the strip clear the whole wing line).
+    const wing = v.isAircraft ? Math.max(v.def.wingHalf || 0, v.def.half[0], v.def.half[2] * 0.75) : v.def.half[0];
+    const reach = v.def.half[2] + 3 + Math.abs(v.speed) * (v.isAircraft ? 4.5 : 2) + (v.isAircraft ? 20 : 0), half = wing + 1.3, dt = 1 / 60;
     for (let j = 0; j < n; j++) {
       const s = this.soldiers[ids[j]];
       if (!s.alive || s.vehicle || s.isPlayer || s.transT > 0) continue;
@@ -650,7 +652,18 @@ export class Game {
       const nx = s.pos.x + fz * side * sp, nz = s.pos.z - fx * side * sp;
       if (!this.nav.blocked(nx, nz)) { s.pos.x = nx; s.pos.z = nz; }
       else { const ox = s.pos.x - fz * side * sp, oz = s.pos.z + fx * side * sp; if (!this.nav.blocked(ox, oz)) { s.pos.x = ox; s.pos.z = oz; } }
-      if (s.ai) s.ai.dodgedAt = this.time;
+      if (s.ai) {
+        s.ai.dodgedAt = this.time;
+        // A rolling aircraft is seen well out: he walks clear of the whole wing line on his own feet (the shove above
+        // alone is too slow against a take-off roll).
+        if (v.isAircraft && !(s.ai.dodgeUntil > this.time)) {
+          const off = half + 2.5 - Math.abs(lat), x = s.pos.x + fz * side * off, z = s.pos.z - fx * side * off;
+          const ok = !this.nav.blocked(x, z), x2 = s.pos.x - fz * side * (half * 2 + 2.5 - off), z2 = s.pos.z + fx * side * (half * 2 + 2.5 - off);
+          // (time enough to walk out from under a transport's wing — 4 s flat left men walking back in halfway out,
+          // and the transport held for them indefinitely — plus the wait for it to pass)
+          if (ok || !this.nav.blocked(x2, z2)) { s.ai.dodgeX = ok ? x : x2; s.ai.dodgeZ = ok ? z : z2; s.ai.dodgeUntil = this.time + 4 + Math.hypot(s.ai.dodgeX - s.pos.x, s.ai.dodgeZ - s.pos.z) / 1.6; s.ai.dodgeHold = true; s.ai.dodges++; }
+        }
+      }
     }
   }
 
@@ -663,8 +676,11 @@ export class Game {
       const lethal = v.alive && v.driver !== null && v.def.kind === 'ground' && Math.abs(v.speed) > 5;
       // Soldiers near the hull, from the AI's spatial grid (rebuilt every frame) instead of all 600 (MM1: this loop
       // ran vehicles × soldiers three times a step). The 2 m margin covers a frame of movement.
-      const moving = v.alive && v.def.kind === 'ground' && Math.abs(v.speed) > 1.5;
-      const r = Math.max(8, moving ? v.def.half[2] + 3 + Math.abs(v.speed) * 2 : 0) + 2;
+      // (an aircraft held up on the ground by someone in its wing line counts as moving: it wants to roll, and a man
+      // idling in front of a stopped transport otherwise held it — and the tower's runway — indefinitely)
+      const held = v.isAircraft && v.driver && v.driver.ai && v.driver.ai.gBlockT > 1.5;
+      const moving = v.alive && (Math.abs(v.speed) > 1.5 || held) && (v.def.kind === 'ground' || (v.isAircraft && v.grounded > 0 && v.altitude < 1.5));
+      const r = Math.max(8, moving ? v.def.half[2] + 3 + Math.abs(v.speed) * (v.isAircraft ? 4.5 : 2) + (v.isAircraft ? 32 : 0) : 0) + 2;
       let n = 0;
       if (grid) n = grid.queryRadius(v.pos.x, v.pos.z, r, _rk, 0, S);
       else { for (let k = 0; k < S && n < _rk.length; k++) _rk[n++] = k; }

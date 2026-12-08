@@ -157,7 +157,9 @@ export function stepJet(v, dt) {
       // Taxiing slowly: differential braking and power pivot the aircraft on its gear (turning round on a strip).
       if (piloted && throttle > 0.04 && Math.abs(fs) < 4 && Math.abs(c.yaw) > 0.3) {
         const cur = body.angvel();
-        _av.x = cur.x; _av.y = cur.y + (c.yaw * 0.45 - cur.y) * blend; _av.z = cur.z;
+        // (held at the pivot rate, not blended toward it: the main gear's side friction took most of a blend back
+        // each step, leaving ~0.07 rad/s — half a minute to turn onto a runway)
+        _av.x = cur.x; _av.y = c.yaw * 0.45; _av.z = cur.z;
         body.setAngvel(_av, true);
       }
     } else {

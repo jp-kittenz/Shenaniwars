@@ -2,6 +2,8 @@ import { SUPPRESSION } from '../systems/ballistics.ts';
 import { Cap as CapClass, RHO_DECISIVE, RHO_INEFFECTIVE, rhoPen, classify, capabilityStats, FUTILE_UNTIL, MODULE_AIM } from './capability.ts';
 import { THERMAL_TYPES } from './smoke.ts';
 // @ts-ignore -- plain JS module
+import { airPicture, SPAAG_OWN_AIR, SPAAG_CUED_AIR } from './air-picture.js';
+// @ts-ignore -- plain JS module
 import { inCaptureVolume } from '../world/flag-volume.js';
 import { Deliberation, Domain, Q_NAMES, stagnationPenalty } from './deliberation.ts';
 import { AgentStateBuffers } from './agent-state.ts';
@@ -219,13 +221,18 @@ export class PerceptionAndUtilityEngine {
       const arch = ARCHETYPE_OF[v.def.type];
       if (v.def.kind !== 'ground') { range = 420; focal = 0.5; periph = -0.5; air = 900; thermal = 1; }
       else if (arch === Archetype.SAM) { range = 200; focal = 0.5; periph = -1; air = v.radarOn ? ((v.def as any).radarRange || 1000) : 300; thermal = 1; }
-      else if (arch === Archetype.SPAAG) { range = 230; focal = 0.6; periph = -1; air = 650; thermal = 1; }
+      else if (arch === Archetype.SPAAG) {
+        // Own fire-control radar to 2.6 km; handed tracks out to 3.5 km under a friendly search radar (MRT-53 /
+        // 96L6E). Radar silent (emission control): the optical sight only.
+        range = 230; focal = 0.6; periph = -1; thermal = 1;
+        air = (v as any).radarOn === false ? 900 : airPicture(this.game).cued(v.team, v.pos.x, v.pos.z) ? SPAAG_CUED_AIR : SPAAG_OWN_AIR;
+      }
       else { range = 240; focal = 0.64; periph = -0.17; air = 500; thermal = 1; }
       // Milestone 5: thermal night / smoke vision only on equipped types, and only while OPTICS_RADAR survives; a
       // blinded gunner sees nothing beyond 120 m.
       const vv = v as any;
       if (v.def.kind === 'ground' && !THERMAL_TYPES.has(v.def.type) && arch !== Archetype.SAM && arch !== Archetype.SPAAG) thermal = 0;
-      if (vv.opticsDead) { thermal = 0; range = Math.min(range, 120); if (arch === Archetype.SAM) air = 300; }
+      if (vv.opticsDead) { thermal = 0; range = Math.min(range, 120); if (arch === Archetype.SAM || arch === Archetype.SPAAG) air = 300; }
     }
     // Darkness, rain and fog shorten how far an observer sees (thermal sights ignore the dark).
     const atm = this.game.atmosphere;

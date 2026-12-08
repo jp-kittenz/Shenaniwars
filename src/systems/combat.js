@@ -1,3 +1,4 @@
+import { airMissileStep, airMissileLaunch, missileStats } from './missile-guidance.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../core/config.js';
@@ -77,6 +78,7 @@ const NEAR_D = new Float32Array(24);
  * @property {import('../entities/vehicle.js').Vehicle} [vehicle]  launching vehicle (inherits its velocity)
  * @property {number} [mount]   mount index (guided missiles follow its aim)
  * @property {any} [lock]       target for air-to-air / surface-to-air missiles
+ * @property {any} [air]        aircraft a gun round was laid on with lead (resolved against its motion, _airShot)
  */
 
 /**
@@ -100,10 +102,12 @@ export class CombatSystem {
     /** @type {Pool<Projectile>} */
     this.projectiles = new Pool(PROJECTILES, (i) => ({
       slot: i, pos: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0, age: 0, def: /** @type {any} */ (null),
-      shooter: null, excludeBody: null, target: null, guide: null, mount: 0, flareChecked: false, proxHit: null, vls: null, energy: 1, flown: 0,
+      shooter: null, excludeBody: null, target: null, guide: null, mount: 0, flareChecked: false, proxHit: null, vls: null, energy: 1, flown: 0, launcher: null,
     }));
     game.bus.on('vehicle:destroyed', (v, attacker) => this._onVehicleDestroyed(v, attacker));
     /** Milestone 5 ballistics counters: vehicle hit outcomes (index = Outcome), exit rays, walls punched. */
+    /** Air-target missile counters (missile-guidance.js: launches, stalls, gimbal breaks, decoys, notch, clutter, fuzes). */
+    this.missileStats = missileStats;
     this.stats = { hitsSoldier: 0, vehHits: [0, 0, 0, 0, 0], exitRays: 0, wallPunch: 0, shellExits: 0, shellRicochets: 0, ffHolds: 0 };
   }
 
@@ -120,6 +124,14 @@ export class CombatSystem {
     if (weapon.def.type === 'light' || !weapon.canFire()) return false;
     const def = weapon.def, g = this.game;
     if (def.homing === 'air' && !(opts && opts.lock && opts.lock.alive)) return false;
+    // Shoot-look-shoot: a launcher (AI or player) keeps at most two missiles in the air at one target; it fires again
+    // once those have hit or gone wide (a ripple of the whole 12-round magazine at one jet killed nearly every sortie).
+    if (def.homing === 'air') {
+      const lv = opts && opts.vehicle ? opts.vehicle : shooter.vehicle, P = this.projectiles.items;
+      let n = 0;
+      for (let i = 0; i < this.projectiles.active; i++) { const q = P[i]; if (q.target === opts.lock && q.def && q.def.homing === 'air' && (q.launcher === lv && lv ? true : q.shooter === shooter)) n++; }
+      if (n >= 2) { this.stats.salvoHeld = (this.stats.salvoHeld || 0) + 1; return false; }
+    }
     weapon.consume();
     const spread = def.spread * spreadMul;
     _d.set(dir.x + (Math.random() - 0.5) * 2 * spread, dir.y + (Math.random() - 0.5) * 2 * spread, dir.z + (Math.random() - 0.5) * 2 * spread).normalize();
@@ -143,8 +155,45 @@ export class CombatSystem {
     if (!def.drop && !(shooter.isPlayer && !shooter.vehicle)) {
       g.particles.muzzleFlash(origin.x + _d.x * 0.3, origin.y + _d.y * 0.3, origin.z + _d.z * 0.3, _d.x, _d.y, _d.z, big);
     }
-    if (def.type === 'hitscan') this._hitscan(shooter, def, origin, _d, exclude, weapon);
+    if (def.type === 'hitscan') { if (!(opts && opts.air && this._airShot(shooter, def, origin, _d, opts.air, weapon))) this._hitscan(shooter, def, origin, _d, exclude, weapon); }
     else this._launch(shooter, def, origin, _d, exclude, vehicle, opts);
+    return true;
+  }
+
+  /**
+   * A gun round laid on an aircraft with lead: the round flies at the weapon's muzzle velocity (def.mv, 900 m/s by
+   * default) and drops under gravity while the aircraft flies on, so it is resolved in the aircraft's frame — the
+   * closest approach of the round to the aircraft over the flight, against a hit radius of the presented
+   * cross-section (0.84 of the mean half extent, plus a quarter of the HE-I splash: no proximity fuze). Out to def.airRange (else def.range); energy falls to 55 % at the end.
+   * @returns {boolean} the round is accounted for (a hit, or a miss into open sky); false: resolve as a ground shot
+   */
+  _airShot(shooter, def, o, d, v, weapon) {
+    if (!v || !v.alive || !v.isAircraft || !v.vel) return false;
+    const g = this.game, mv = def.mv || 900, reach = def.airRange || def.range, st = this.stats;
+    const rx = v.pos.x - o.x, ry = v.pos.y - o.y, rz = v.pos.z - o.z;
+    const wx = v.vel.x - d.x * mv, wy = v.vel.y - d.y * mv, wz = v.vel.z - d.z * mv, ww = wx * wx + wy * wy + wz * wz;
+    const tMax = reach / mv;
+    let t = ww > 1e-6 ? -(rx * wx + ry * wy + rz * wz) / ww : 0;
+    t = t < 0 ? 0 : t > tMax ? tMax : t;
+    const mx = rx + wx * t, my = ry + wy * t + 4.905 * t * t, mz = rz + wz * t;
+    const h = v.def.half, R = (h[0] + h[1] + h[2]) * 0.28 + (def.splash || 0) * 0.25;
+    st.airShots = (st.airShots || 0) + 1;
+    if (def.airRange) st.aaGunShots = (st.aaGunShots || 0) + 1;
+    if (def.auto && weapon && ((weapon.shot | 0) % 5) === 0) g.particles.tracer(o.x + d.x * 1.2, o.y + d.y * 1.2, o.z + d.z * 1.2, d.x, d.y, d.z, Math.min(mv * t, 1500));
+    if (mx * mx + my * my + mz * mz > R * R) return d.y > 0.06;
+    // Where it meets the airframe; terrain in between stops it (the ground ray takes over).
+    const hx = v.pos.x + v.vel.x * t, hy = v.pos.y + v.vel.y * t, hz = v.pos.z + v.vel.z * t;
+    if (!g.physics.losClear(o.x, o.y, o.z, hx, hy, hz)) return false;
+    if (v.occupied && v.team === shooter.team) return true;
+    const mul = def.vsVehicle[v.def.armor] || 0, leth = 1 - 0.45 * (t / tMax), V = g.vdmg;
+    if (mul > 0) {
+      g.particles.sparks(v.pos.x, v.pos.y, v.pos.z, 3);
+      if (V) V.hit(v, def, def.damage * mul * leth, shooter, v.pos.x - d.x * R, v.pos.y - d.y * R, v.pos.z - d.z * R, d.x, d.y, d.z, -d.x, -d.y, -d.z, mv * t, 0, null);
+      else v.damage(def.damage * mul * leth, shooter);
+      if (shooter.isPlayer) g.bus.emit('hit', false, false);
+    }
+    st.airHits = (st.airHits || 0) + 1;
+    if (def.airRange) st.aaGunHits = (st.aaGunHits || 0) + 1;
     return true;
   }
 
@@ -340,6 +389,8 @@ export class CombatSystem {
     p.age = 0;
     p.def = def; p.shooter = shooter; p.excludeBody = exclude || null;
     p.target = def.homing === 'air' && opts ? opts.lock : null;
+    p.launcher = vehicle || null;
+    if (def.homing === 'air') airMissileLaunch(p);
     p.flareChecked = false;
     p.guide = def.homing === 'guided' ? vehicle || null : null;
     p.mount = opts && opts.mount !== undefined ? opts.mount : 0;
@@ -417,7 +468,8 @@ export class CombatSystem {
       const p = pool.items[i];
       p.age += dt;
       p.proxHit = null;
-      if (p.def.homing && p.age > 0.15) this._steer(p, dt);
+      if (p.def.homing === 'air') airMissileStep(p, dt, g);
+      else if (p.def.homing && p.age > 0.15) this._steer(p, dt);
       if (p.vls) this._vls(p, dt);
       p.vel.y -= /** @type {number} */ (p.def.gravity) * dt;
       const speed = p.vel.length() || 1e-3, step = speed * dt;

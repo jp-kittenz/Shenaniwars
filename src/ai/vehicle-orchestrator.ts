@@ -1,3 +1,5 @@
+// @ts-ignore -- plain JS module
+import { airfieldGraph, nearestNode, taxiInRoute, towRoute } from './airfield-graph.js';
 import { tntOf, targetValue, ordnanceProportionate } from './capability.ts';
 import { cepFor, DANGER_CLOSE_MUL } from '../systems/ballistics.ts';
 // @ts-ignore -- plain JS module
@@ -108,6 +110,8 @@ export class VehicleManifest {
   radarOn = false; radarUntil = 0; radarToggleAt = 0;
   /** Transport aircraft: current job ('' | 'para' | 'airland' | 'supply'), light vehicle in the hold, run-in passed. */
   planeJob = ''; cargoV = -1; runIn = false; runUX = 0; runUZ = 1;
+  /** Two-ship flight (strike aircraft / fighters): the lead's vehicle index (-1: none / it leads), has a wingman. */
+  wingLead = -1; hasWing = false;
   shotsAtMove = 0;
   missionErr = 25;
   /** Milestone 5: a forward observer has eyes on the current fire mission's target zone (re-checked every 6 s). */
@@ -278,7 +282,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   readonly stats = {
     /** Milestone 4 air operations. */
     /** Milestone 5: crews out on an ammunition cook-off or a flooding hull; 81 mm smoke on paint / mobility kill. */
-    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, digJobs: 0, digOnSite: 0, digSwitch: 0, talkOns: 0, talkOnContacts: 0, digEnd: {} as Record<string, number>, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, groundTows: 0, holdBailouts: 0, holdParaDrops: 0,
+    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, digJobs: 0, digOnSite: 0, digSwitch: 0, talkOns: 0, talkOnContacts: 0, digEnd: {} as Record<string, number>, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, groundTows: 0, pushbacks: 0, casChained: 0, graphTaxiIns: 0, rtbOrdnance: 0, flightsFormed: 0, flightsSplit: 0, wingStrikes: 0, wingEngages: 0, planeForwardDrops: 0, holdBailouts: 0, holdParaDrops: 0,
     cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayFixedWing: 0, ejections: 0, csarBeacons: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, truckHoverSupply: 0, truckHoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
     reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
@@ -543,6 +547,26 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     return -1;
   }
 
+  /**
+   * Standing resupply drop zone for an idle transport aircraft: the flag its side holds furthest from the aircraft
+   * (at least 1.2 km) with friendly troops within 250 m and no enemy within 300 m; the drop point is 60 m short of
+   * it on the home side. False when there is none.
+   */
+  private forwardDrop(v: VehicleLike, out: number[] | Float32Array): boolean {
+    const flags = this.game.capture.flags, team = v.occupied ? v.team : (v as any).spawn.team;
+    let best: any = null, bd = 1200 * 1200;
+    for (const f of flags) {
+      if (f.owner !== team || f.base) continue;
+      const d = (f.x - v.pos.x) ** 2 + (f.z - v.pos.z) ** 2;
+      if (d <= bd || this.friendliesNear(team, f.x, f.z, 250) < 2 || this.enemiesNear(team, f.x, f.z, 300) > 0) continue;
+      bd = d; best = f;
+    }
+    if (!best) return false;
+    const d = Math.sqrt(bd);
+    out[0] = best.x - ((best.x - v.pos.x) / d) * 60; out[1] = best.z - ((best.z - v.pos.z) / d) * 60;
+    return true;
+  }
+
   /** A transport aircraft parked, crewed and free for a job (-1 none). */
   idlePlane(team: number): number {
     const list = this.game.vehicles.list;
@@ -591,7 +615,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   private landingOn(rw: any, tx: number, tz: number): any {
     const end = (x0: number, z0: number, dx: number, dz: number) => (x0 + dx * 400 - tx) ** 2 + (z0 + dz * 400 - tz) ** 2;
     if (end(rw.x0, rw.z0, rw.dx, rw.dz) <= end(rw.x1, rw.z1, -rw.dx, -rw.dz)) return rw;
-    return { ...rw, x0: rw.x1, z0: rw.z1, x1: rw.x0, z1: rw.z0, dx: -rw.dx, dz: -rw.dz, yaw: rw.yaw + Math.PI };
+    return { ...rw, base: rw.base || rw, x0: rw.x1, z0: rw.z1, x1: rw.x0, z1: rw.z0, dx: -rw.dx, dz: -rw.dz, yaw: rw.yaw + Math.PI };
   }
 
   /** Commander request: board squad `q` on helicopter `heli` and insert it at (x, z) by `method` (Insert.*). */
@@ -3777,9 +3801,16 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
             if (tq && tq.length && (v as any).grounded > 0) {
               // The loading point is on the runway: the tower clears it onto the strip first (it then keeps the
               // runway until it rolls), so nothing backtracks into it or lands over it while the ramp is down.
-              const atc = (this.game as any).atc;
-              if (atc && !atc.mayDepart(v)) { man.waitUntil = Math.max(man.waitUntil, time + 60); return; }
+              // It taxis out to the hold-short point without the runway; the clearance is needed only to enter it.
+              const atc = (this.game as any).atc, rwH = this.homeRunway(v), wq = tq[0] as any;
+              const latOf = (x: number, z: number) => rwH ? Math.abs((x - rwH.x0) * -rwH.dz + (z - rwH.z0) * rwH.dx) : 99;
+              const onStrip = latOf(v.pos.x, v.pos.z) < 16;
+              // (it holds on the taxiway line itself: its 11–12 m wing must stay out of the runway corridor)
+              const ready = onStrip || (latOf(wq.x, wq.z) < 16 && latOf(v.pos.x, v.pos.z) < TAXIWAY_LAT + 4);
+              const cleared = !atc || atc.mayDepart(v, ready);
+              if (ready && !cleared) { a.jetHold = true; man.waitUntil = Math.max(man.waitUntil, time + 60); return; }
               a.jetHold = false; a.landRw = this.homeRunway(v); a.landPhase = 'taxi';
+              (a as any).depart = null; // (a departure route planned at the stand is stale: it loads first)
               const wp = tq[0] as any, rw0 = a.landRw;
               (a as any).taxiVia = tq; // the taxi line runs through every remaining point (vehicle-pilot.js)
               a.taxiX = wp.x; a.taxiZ = wp.z;
@@ -3796,7 +3827,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
               man.waitUntil = Math.max(man.waitUntil, time + 60);
               return;
             }
-            man.loadReady = true; a.landRw = null; a.landPhase = ''; a.landed = false; (a as any).lineUp = null;
+            man.loadReady = true; a.landRw = null; a.landPhase = ''; a.landed = false; (a as any).lineUp = null; (a as any).depart = null;
             this.crewCall(v, 'rampdown', man.cargoV >= 0 ? 'on the loading spot, ramp coming down. Vehicle first, then the stick.' : 'on the loading spot, ramp coming down. Stick, board up.', 60);
             man.waitUntil = Math.max(man.waitUntil, time + 75);
             // The stick is called to the ramp.
@@ -3852,6 +3883,10 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
           if (m) {
             if (time - m.time < 20 || Math.hypot(m.x - v.pos.x, m.z - v.pos.z) < 650) { this.radio.release(m, 'a truck is closer'); man.waitUntil = time + 15; }
             else { man.msg = m; man.msgId = m.id; man.planeJob = 'supply'; startRun(m.x, m.z); this.stats.planeSupplyRuns++; }
+          } else if (time - man.idleSince > 75 && this.forwardDrop(v, P2)) {
+            // Nothing asked for: a standing resupply run to the held flag furthest forward where our troops are
+            // (same rule for both sides), so the aircraft flies instead of sitting on its stand all match.
+            man.planeJob = 'supply'; startRun(P2[0], P2[1]); this.stats.planeSupplyRuns++; this.stats.planeForwardDrops++;
           } else man.waitUntil = time + 10;
         }
         return;
@@ -4104,28 +4139,34 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       const D = this.delib.begin(v.id, time, hash01(v.id, 13), hurt ? 0.8 : 0);
       const dist = (r: any) => Math.hypot((r.x0 + r.x1) / 2 - v.pos.x, (r.z0 + r.z1) / 2 - v.pos.z);
       const dHome = homeRw ? dist(homeRw) : 1e9;
+      // Diversion score: nearness × runway integrity (craters) × (1 − threat at the strip); home counts half again
+      // (rearm, refuel and repair only there) unless the aircraft is hurt and needs the nearest strip.
+      const integrity = (r: any) => Math.max(0, 1 - (r.craters ? r.craters.length : 0) / 3);
+      const threat = (r: any) => Math.min(1, this.enemiesNear(v.team, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2, 300) / 4);
+      const score = (r: any) => (1 / (1 + dist(r) / 1000)) * integrity(r) * (1 - threat(r)) * (r === homeRw && !hurt ? 1.5 : 1);
+      const homeShut = !homeRw || integrity(homeRw) < 1;
       for (let i = 0; i < runways.length; i++) {
         const r = runways[i];
-        if (r === homeRw) D.propose(i, 300 - dHome);
-        else if (this.usableRunway(v.team, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2, 5) === r) D.propose(i, -dist(r));
+        if (r === homeRw || this.usableRunway(v.team, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2, 5) === r) D.propose(i, score(r) * 1000);
       }
       let rw: any = null;
       for (let i = D.next(); i >= 0; i = D.next()) {
         const r = runways[i];
         // Milestone 5: a cratered runway fails Q4 (outcome) — divert to another strip if there is one.
-        const cratered = !!(r.craters && r.craters.length);
+        const cratered = integrity(r) < 1;
         if (cratered) this.stats.runwayDiverts++;
         const ok = r === homeRw ? D.check(true, true, true, !cratered, true)
-          : D.check(true, hurt || dHome - dist(r) > 500, this.enemiesNear(v.team, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2, 300) < 2,
-            r.len >= (man.archetype === A.TRANSPORT_PLANE ? 380 : 340), true);
+          : D.check(true, hurt || homeShut || dHome - dist(r) > 500, threat(r) < 0.5,
+            r.len >= (man.archetype === A.TRANSPORT_PLANE ? 380 : 340) && !cratered, true);
         if (ok === 0) { rw = r; D.choose(i); break; }
       }
       if (!rw) { D.none(); rw = homeRw; }
       const home = rw && rw.team === v.team;
       if (home || !rw) { a.taxiX = v.spawn.x; a.taxiZ = v.spawn.z; }
       else {
-        // Forward airstrip: park beside the strip near its first threshold (the next departure taxis out from there).
-        const P = { x: rw.x0 + rw.dx * 45 - rw.dz * 24, z: rw.z0 + rw.dz * 45 + rw.dx * 24 };
+        // Forward airstrip: park on its apron socket (airfield-graph.js; the next departure taxis out from there).
+        const G = airfieldGraph(rw), k = nearestNode(G, rw.x0, rw.z0, 'sa');
+        const P = k >= 0 ? G.nodes[k] : { x: rw.x0 + rw.dx * 45 - rw.dz * 24, z: rw.z0 + rw.dz * 45 + rw.dx * 24 };
         a.taxiX = P.x; a.taxiZ = P.z; this.stats.forwardLandings++;
       }
       const onGround = (v as any).grounded > 0 && v.altitude < 1.5;
@@ -4135,8 +4176,15 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       // Taxi in: along the centreline to abeam the stand, across to the taxiway, to the hangar door, into the
       // stand (home); elsewhere just off the runway.
       man.tx = a.taxiX; man.tz = a.taxiZ; man.runIn = false;
-      const q: { x: number; z: number }[] = [];
-      if (rw) {
+      let q: { x: number; z: number }[] = [];
+      const route = rw ? taxiInRoute(rw, v.pos.x, v.pos.z, a.taxiX, a.taxiZ) : null;
+      if (route && route.length) {
+        // Over the airfield's sockets: turn-off on the centreline, taxiway, door, stand.
+        q = route; this.stats.graphTaxiIns++;
+        (a as any).taxiVia = q.slice();
+        const first = q.shift()!;
+        a.taxiX = first.x; a.taxiZ = first.z; man.runIn = true;
+      } else if (rw) {
         const t = clamp((a.taxiX - rw.x0) * rw.dx + (a.taxiZ - rw.z0) * rw.dz, 30, rw.len - 30);
         const lat = (a.taxiX - rw.x0) * -rw.dz + (a.taxiZ - rw.z0) * rw.dx, sg = Math.sign(lat) || 1;
         const at = (al: number, la: number) => ({ x: rw.x0 + rw.dx * al - rw.dz * la, z: rw.z0 + rw.dz * al + rw.dx * la });
@@ -4159,7 +4207,11 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       if (a.landed && man.runIn) { man.runIn = false; a.taxiX = man.tx; a.taxiZ = man.tz; a.landed = false; return; }
       if (a.landed || (a.landPhase === 'taxi' && time - man.modeTime > 240)) {
         // On its stand in the hangar: the ground crew turns it round, nose to the door, for the next sortie.
-        if (a.landed && Math.hypot(v.pos.x - v.spawn.x, v.pos.z - v.spawn.z) < 12) (v as any).towTo?.(v.spawn.x, v.spawn.z, v.spawn.yaw);
+        // (a tug pushes it onto its mark and turns it there at walking pace: no snap)
+        if (a.landed && Math.hypot(v.pos.x - v.spawn.x, v.pos.z - v.spawn.z) < 12) {
+          (a as any).tug = { q: [{ x: v.spawn.x, z: v.spawn.z }, { x: v.spawn.x, z: v.spawn.z, yaw: v.spawn.yaw }], i: 0, speed: 1.2, rate: 0.3, back: false };
+          this.stats.pushbacks++;
+        }
         a.landRw = null; a.landPhase = ''; a.landed = false; this.stats.planeLandings++;
         man.planeJob = ''; man.setMode(VMode.PARKED, time); man.idleSince = time;
       }
@@ -4192,12 +4244,39 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     // Stuck on the ground (an aborted take-off run off the end of the strip, wedged at a taxiway corner) and not
     // parked: after 90 s without moving 5 m the ground crew tows it back to its stand for a turnaround (not while it waits for clearance on its own stand), so it
     // neither holds the tower's runway slot nor blocks the aircraft queued behind it.
+    // (Not while it waits its turn for the runway — at the hold-short point or queued on the taxiway behind one:
+    // that is the tower's queue, and a tow back to the stand only sent it to the back of it again.)
+    const atcQ = (this.game as any).atc, atcS = atcQ ? atcQ.side[atcQ._team(v)] : null;
+    // (but one wedged nose to nose with another aircraft on the taxiway — 30 s held by it — is towed clear; of such a
+    // pair only one: the other's tow frees the way)
+    const blockBy = (a as any).gBlockBy, wedged = (a as any).gBlockT > 30 && !!blockBy && blockBy.isAircraft;
+    const queued = !!atcS && atcS.depQ.has(v) && atcS.holder !== v && !wedged;
+    if (wedged && blockBy.driver && blockBy.driver.ai && blockBy.driver.ai.tug) sm.gStillT = time;
     if (vv.grounded > 0 && man.mode !== VMode.PARKED && !a.jetHold && Math.hypot(v.pos.x - vv.spawn.x, v.pos.z - vv.spawn.z) > 25) {
-      if (!(sm.gStillT > 0) || Math.hypot(v.pos.x - sm.gStillX, v.pos.z - sm.gStillZ) > 5) { sm.gStillT = time; sm.gStillX = v.pos.x; sm.gStillZ = v.pos.z; }
-      else if (time - sm.gStillT > 90) {
-        const sp = vv.spawn;
-        vv.towTo(sp.x, sp.z, sp.yaw);
-        const aa = a as any; aa.depart = null; aa.rotateT = 0; a.landRw = null; a.landPhase = ''; a.jetMode = 0; a.jetHold = true;
+      if (!(sm.gStillT > 0) || queued || Math.hypot(v.pos.x - sm.gStillX, v.pos.z - sm.gStillZ) > 5) { sm.gStillT = time; sm.gStillX = v.pos.x; sm.gStillZ = v.pos.z; }
+      else if (time - sm.gStillT > (wedged ? 35 : 90)) {
+        // A tug tows it (3 m/s, nose-first) back to its stand along the taxiway at home; at a forward strip onto
+        // the strip's centreline near its threshold, lined up for the next departure.
+        const sp = vv.spawn, aa = a as any, q: { x: number; z: number; yaw?: number }[] = [];
+        const rws = this.game.map.runways || [];
+        let rw: any = null, rd = 1e18;
+        for (const r of rws) { const d = ((r.x0 + r.x1) / 2 - v.pos.x) ** 2 + ((r.z0 + r.z1) / 2 - v.pos.z) ** 2; if (d < rd) { rd = d; rw = r; } }
+        if (rw && rw.team < 0 && rd < 600 * 600) {
+          const al = 30; q.push({ x: rw.x0 + rw.dx * al, z: rw.z0 + rw.dz * al }, { x: rw.x0 + rw.dx * al, z: rw.z0 + rw.dz * al, yaw: rw.yaw });
+        } else {
+          const hr = rws.find((r: any) => r.team === v.team);
+          const tr = hr ? towRoute(hr, v.pos.x, v.pos.z, sp.x, sp.z) : null;
+          if (tr) { for (const pt of tr) q.push(pt); q.pop(); }
+          else if (hr) {
+            const at = (al: number, la: number) => ({ x: hr.x0 + hr.dx * al - hr.dz * la, z: hr.z0 + hr.dz * al + hr.dx * la });
+            const t = clamp((sp.x - hr.x0) * hr.dx + (sp.z - hr.z0) * hr.dz, 30, hr.len - 30), lat = (sp.x - hr.x0) * -hr.dz + (sp.z - hr.z0) * hr.dx, sg = Math.sign(lat) || 1;
+            const mal = clamp((v.pos.x - hr.x0) * hr.dx + (v.pos.z - hr.z0) * hr.dz, 30, hr.len - 30);
+            q.push(at(mal, sg * TAXIWAY_LAT), at(t, sg * TAXIWAY_LAT), at(t, sg * (TAXIWAY_LAT + 13)));
+          }
+          q.push({ x: sp.x, z: sp.z }, { x: sp.x, z: sp.z, yaw: sp.yaw });
+        }
+        aa.tug = { q, i: 0, speed: 3, rate: 0.35, back: false };
+        aa.depart = null; aa.rotateT = 0; a.landRw = null; a.landPhase = ''; a.jetMode = 0; a.jetHold = true;
         if (man.msg) { this.radio.release(man.msg, 'aircraft towed back to its stand'); man.msg = null; }
         sm.gStillT = 0; sm.airSince = -1; sm.turnUntil = time + 30;
         man.setMode(VMode.PARKED, time);
@@ -4206,9 +4285,14 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       }
     } else sm.gStillT = 0;
     if (!airborne) { sm.airSince = -1; return false; }
-    if (!(sm.airSince >= 0)) sm.airSince = time;
+    if (!(sm.airSince >= 0)) { sm.airSince = time; sm.shot0 = this.pilotShots(vv); }
+    // Fuel: SORTIE_S airborne brings it to the 30 % reserve. Ordnance: a sortie carries two loads of each of the
+    // pilot's weapons; at 20 % left it goes home to rearm. Above both it keeps taking taskings (no idle holding).
     const fuel = time - sm.airSince > SORTIE_S, hurt = vv.health < vv.def.health * 0.4;
-    if ((fuel || hurt) && !(man.msg && man.mode === VMode.ATTACK && !hurt)) {
+    const load = this.sortieLoad(vv), ord = load > 0 ? 1 - (this.pilotShots(vv) - sm.shot0) / load : 1, dry = ord <= 0.2;
+    if (dry && !sm.dryLogged) { sm.dryLogged = true; this.stats.rtbOrdnance++; }
+    if ((fuel || hurt || dry) && !(man.msg && man.mode === VMode.ATTACK && !hurt && !dry)) {
+      sm.dryLogged = false;
       if (man.msg) { this.radio.release(man.msg, 'aircraft returning to base'); man.msg = null; }
       sm.airSince = -1;
       man.setMode(VMode.RETURN, time);
@@ -4219,20 +4303,99 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   }
 
   /**
+   * Two-ship flights: an airborne strike aircraft or fighter with no flight pairs with the nearest airborne one of
+   * its kind on its side within 1.5 km (the lower id leads); a flight breaks up when either is down, landing or
+   * going home. The same rule for both sides.
+   */
+  private jetFlights(list: VehicleLike[]): void {
+    const up = (v: any, m: VehicleManifest) => v.alive && v.occupied && !(v.grounded > 0) && v.altitude > 30 && m.mode !== VMode.RETURN && m.mode !== VMode.LAND && m.mode !== VMode.MAYDAY;
+    for (let i = 0; i < list.length; i++) {
+      const m = this.manifests[i];
+      if (m.wingLead < 0) continue;
+      const L = list[m.wingLead], lm = this.manifests[m.wingLead];
+      if (!up(list[i], m) || !L || !up(L, lm) || L.team !== list[i].team) { lm.hasWing = false; m.wingLead = -1; this.stats.flightsSplit++; }
+    }
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i], m = this.manifests[i];
+      if ((m.archetype !== A.STRIKE_JET && m.archetype !== A.FIGHTER) || m.wingLead >= 0 || m.hasWing || !up(v, m)) continue;
+      let best = -1, bd = 1500 * 1500;
+      for (let j = 0; j < list.length; j++) {
+        const o = list[j], om = this.manifests[j];
+        if (j === i || om.archetype !== m.archetype || om.wingLead >= 0 || om.hasWing || o.team !== v.team || !up(o, om)) continue;
+        const d = (o.pos.x - v.pos.x) ** 2 + (o.pos.z - v.pos.z) ** 2;
+        if (d < bd) { bd = d; best = j; }
+      }
+      if (best < 0) continue;
+      const lead = Math.min(i, best), wing = Math.max(i, best);
+      this.manifests[wing].wingLead = lead; this.manifests[lead].hasWing = true; this.stats.flightsFormed++;
+    }
+  }
+
+  /**
+   * Wingman: with no tasking of its own it joins its lead's — the lead's strike (its own passes on an axis swung
+   * 40°, cleared hot by the lead's ticket) or the lead's air target — and otherwise flies a loose trail on the
+   * lead's wing (jetMode 3). Returns true while it has control.
+   */
+  private flyWing(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): boolean {
+    if (man.wingLead < 0 || man.msg) return false;
+    const L = this.game.vehicles.list[man.wingLead], lm = this.manifests[man.wingLead], la = L.driver && (L.driver as any).ai;
+    if (!la) return false;
+    const t = a.target;
+    if (t && t.kind === 'vehicle' && t.isAircraft && a.targetVisible) return false; // its own fight
+    const aa = a as any;
+    if (lm.mode === VMode.ATTACK && lm.msg && man.archetype === A.STRIKE_JET) {
+      const c = Math.cos(0.7), s = Math.sin(0.7);
+      a.jetMode = 1; a.jetX = la.jetX; a.jetZ = la.jetZ;
+      a.jetVX = la.jetVX * c - la.jetVZ * s; a.jetVZ = la.jetVX * s + la.jetVZ * c;
+      a.artyX = la.artyX; a.artyY = la.artyY; a.artyZ = la.artyZ; a.artyUntil = time + 1;
+      if (L.seats[0] && v.seats[0] && lm.msg.targetIdx >= 0) this.engine.cue(v.seats[0].id, lm.msg.targetIdx, lm.msg.x, lm.msg.y, lm.msg.z);
+      if (man.mode !== VMode.ATTACK) { man.setMode(VMode.ATTACK, time); this.stats.wingStrikes++; }
+      return true;
+    }
+    const lt = la.target;
+    if (lt && lt.kind === 'vehicle' && lt.isAircraft && lt.alive && v.seats[0]) {
+      this.engine.cue(v.seats[0].id, this.engine.index(lt), lt.pos.x, lt.pos.y, lt.pos.z);
+      if (!aa.wingEngT || time - aa.wingEngT > 10) { aa.wingEngT = time; this.stats.wingEngages++; }
+    }
+    a.jetMode = 3; aa.formLead = L;
+    man.setMode(VMode.SUPPORT, time);
+    return true;
+  }
+
+  /** Rounds fired by the pilot's own weapons (seat 0, fixed mounts) since the aircraft was built. */
+  private pilotShots(v: any): number {
+    let n = 0;
+    const ms = v.def.mounts;
+    for (let i = 0; i < ms.length; i++) if (ms[i].seat === 0 && !(ms[i].turnRate > 0)) n += v.weapons[i].shot | 0;
+    return n;
+  }
+
+  /** A sortie's ordnance: two loads of each of the pilot's own weapons. */
+  private sortieLoad(v: any): number {
+    let n = 0;
+    const ms = v.def.mounts;
+    for (let i = 0; i < ms.length; i++) if (ms[i].seat === 0 && !(ms[i].turnRate > 0)) n += (v.weapons[i].def.mag || 0) * 2;
+    return n;
+  }
+
+  /**
    * STRIKE JET: loiter cap over the friendly side until a CAS ticket, then an
    * angled dive along the requester's marked vector, weapons release after a
    * danger-close check, pull-out with flares, back to the cap.
    */
   private ctlStrikeJet(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
     if (this.sortie(v, man, a, time)) return;
+    (a as any).formLead = null;
     const terrain = this.game.map.terrain;
     if (!man.msg || !this.radio.holds(man.msg, v.id, man.msgId)) {
       man.msg = null;
       if (time > man.evadeUntil) {
-        man.msg = this.take(v, man, RadioType.CAS_REQUEST, 1400, time);
-        if (man.msg) { man.msgId = man.msg.id; man.passes = 0; man.setMode(VMode.ATTACK, time); }
+        // (anywhere on the map: a strike aircraft with fuel and ordnance takes the next tasking instead of holding)
+        man.msg = this.take(v, man, RadioType.CAS_REQUEST, 2600, time);
+        if (man.msg) { man.msgId = man.msg.id; man.passes = 0; (man as any).passBase = (a as any).cas ? (a as any).cas.passes : 0; man.setMode(VMode.ATTACK, time); }
       }
     }
+    if (!man.msg && this.flyWing(v, man, a, time)) return;
     if (man.msg && man.mode === VMode.ATTACK) {
       const m = man.msg;
       if (m.targetIdx >= 0) {
@@ -4260,9 +4423,11 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       const d = Math.hypot(m.x - v.pos.x, m.z - v.pos.z);
       if (d < 500) this.radio.addDangerZone(v.team, m.x, m.z, 22, time + 6, time);
       if (time < a.jetPullUntil && d < 300) this.flares(v, time);
-      if (time > a.jetPullUntil && man.modeTime + 5 < time && d > 650) {
-        man.passes++;
-        if (man.passes >= 3) { this.radio.complete(m, 'strike delivered (3 runs)'); man.msg = null; man.setMode(VMode.LOITER, time); }
+      // Passes are counted by the pilot's attack (cas.js: a dive through the release window to the pull-out).
+      const C = (a as any).cas;
+      if (C && C.passes - (man as any).passBase > man.passes) {
+        man.passes = C.passes - (man as any).passBase;
+        if (man.passes >= 3) { this.radio.complete(m, 'strike delivered (3 runs)'); man.msg = null; man.setMode(VMode.LOITER, time); this.stats.casChained++; }
       }
       return;
     }
@@ -4283,8 +4448,17 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
    */
   private ctlFighter(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
     if (this.sortie(v, man, a, time)) return;
+    (a as any).formLead = null;
     const t = a.target;
-    if (t && t.kind === 'vehicle' && t.isAircraft) { a.jetMode = 2; man.setMode(VMode.ATTACK, time); return; }
+    if (t && t.kind === 'vehicle' && t.isAircraft) {
+      // In sight: the pilot's BFM (jetMode 0 → bfm.js). Not in sight (a radar / radio contact): intercept course to
+      // where it is, at its height (jetMode 2 is a point-to-point leg; it was also used for the fight itself, so
+      // fighters flew to the contact point instead of fighting).
+      if (a.targetVisible) a.jetMode = 0;
+      else { a.jetMode = 2; a.jetX = t.pos.x; a.jetZ = t.pos.z; a.jetVX = Math.sin(v.yaw); a.jetVZ = Math.cos(v.yaw); a.jetAlt = Math.max(150, t.altitude); }
+      man.setMode(VMode.ATTACK, time); return;
+    }
+    if (this.flyWing(v, man, a, time)) return;
     man.setMode(VMode.LOITER, time);
     const f = man.objective;
     a.jetMode = 0; a.jetAlt = 300;
@@ -4544,6 +4718,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
    */
   private airGroups(time: number): void {
     const list = this.game.vehicles.list;
+    this.jetFlights(list);
     for (let i = 0; i < list.length; i++) {
       const v = list[i], man = this.manifests[i];
       if (man.archetype !== A.TRANSPORT_HELI) continue;

@@ -43,3 +43,37 @@ export function slewTo(cur, want, rate, dt) {
   const m = rate * dt;
   return cur + (d > m ? m : d < -m ? -m : d);
 }
+
+/** Inside this range a radar-laid gun fires a lead-cone barrage (spec: under 2.6 km). */
+export const AA_BARRAGE_R = 2600;
+
+/**
+ * 3D ballistic intercept (CCIP for guns): from the line of sight (dx, dy, dz) and agent `a`'s lagged velocity
+ * estimate of the target (aaTrack), the aim offset that puts a round of muzzle velocity `mv` where the target will
+ * be, iterated three times on the time of flight, raised for the round's drop (`grav`, m/s²; 0 when the caller
+ * handles drop). Within `barrage` metres the point is spread across the target's manoeuvre envelope (the lead
+ * cone): ±½·a·t² about the predicted point, `a` from the observed turn (the gap between the true and the lagged
+ * velocity) plus 2 G, a fresh offset each round. Writes the aim vector to out[0..2]; returns the time of flight.
+ */
+export function aaIntercept(a, dx, dy, dz, mv, grav, barrage, t, out) {
+  let tof = Math.hypot(dx, dy, dz) / mv, px = dx, py = dy, pz = dz;
+  for (let k = 0; k < 3; k++) {
+    px = dx + a.aaVX * tof; py = dy + a.aaVY * tof; pz = dz + a.aaVZ * tof;
+    tof = Math.hypot(px, py, pz) / mv;
+  }
+  py += 0.5 * grav * tof * tof;
+  const d = Math.hypot(px, py, pz);
+  if (barrage > 0 && d < barrage && t && t.vel) {
+    const turn = Math.hypot(t.vel.x - a.aaVX, t.vel.y - a.aaVY, t.vel.z - a.aaVZ) / 0.6;
+    const env = Math.min(60, 0.5 * (turn + 19.6) * tof * tof * 0.5);
+    // Two axes across the line of sight: horizontal (u) and the one above it (w = u × los).
+    const fl = Math.hypot(px, pz) || 1, ux = pz / fl, uz = -px / fl;
+    const inv = 1 / (d || 1), lx = px * inv, ly = py * inv, lz = pz * inv;
+    const wx = -uz * ly, wy = uz * lx - ux * lz, wz = ux * ly;
+    const r1 = (Math.random() - 0.5) * 2 * env, r2 = (Math.random() - 0.5) * 2 * env;
+    px += ux * r1 + wx * r2; py += wy * r2; pz += uz * r1 + wz * r2;
+    a.aaBarrage = (a.aaBarrage || 0) + 1;
+  }
+  out[0] = px; out[1] = py; out[2] = pz;
+  return tof;
+}

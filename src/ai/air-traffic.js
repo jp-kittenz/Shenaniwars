@@ -25,7 +25,7 @@ export class AirTraffic {
   constructor(game) {
     this.game = game;
     /** Per side: runway holder, landing and departure requests, call signs. */
-    this.side = [0, 1].map(() => ({ holder: null, kind: '', since: 0, landQ: new Map(), depQ: new Map(), emergency: null, said: new Map() }));
+    this.side = [0, 1].map(() => ({ sub: null, subSince: 0, holder: null, kind: '', since: 0, landQ: new Map(), depQ: new Map(), emergency: null, said: new Map() }));
     /** Radio log: { t, team, from, text }. */
     this.log = [];
     this._t = 0;
@@ -124,8 +124,12 @@ export class AirTraffic {
     return S.holder === v && S.kind === 'land';
   }
 
-  /** Pilot asks to taxi out / roll. True once cleared. */
-  mayDepart(v) {
+  /**
+   * Pilot asks for departure. True once cleared. `ready` = at the hold-short point (or already on the strip): only a
+   * ready aircraft is given the runway. One still taxiing out (or loading) asks with ready false — it keeps its place
+   * in the queue, but the runway is not held for it meanwhile (that serialised every taxi-out behind one slot).
+   */
+  mayDepart(v, ready = true) {
     const team = this._team(v), S = this.side[team], t = this.game.time;
     // The tower works its own field: an aircraft on a forward airstrip far from it is on its own.
     const rw = (this.game.map.runways || []).find((r) => r.team === team);
@@ -134,13 +138,13 @@ export class AirTraffic {
       if (Math.abs(lat) > 250 || al < -250 || al > rw.len + 250) return true;
     }
     if (!S.depQ.has(v)) {
-      S.depQ.set(v, { t0: t, seen: t });
+      S.depQ.set(v, { t0: t, seen: t, readyT: ready ? t : -1 });
       const m = this.game.ai && this.game.ai.orchestrator.manifests[v.id];
       const job = m && m.planeJob ? (m.planeJob === 'para' ? 'paradrop' : m.planeJob === 'airland' ? 'air-landed lift' : 'supply drop')
         : m && m.insertSquad >= 0 ? 'troop lift' : m && m.msg ? 'strike' : 'patrol';
       this.say(team, this.callsign(v), `Tower, ${this.callsign(v)} ready, ${job}, request departure.`);
-    } else S.depQ.get(v).seen = t;
-    return S.holder === v && S.kind === 'dep';
+    } else { const e = S.depQ.get(v); e.seen = t; if (ready) e.readyT = t; }
+    return (S.holder === v && S.kind === 'dep') || S.sub === v;
   }
 
   /**
@@ -199,25 +203,60 @@ export class AirTraffic {
           if (landed && !onStrip) { free = true; this._once(team, h, 'vacate', 60, this.callsign(h), `${this.callsign(h)} clear of the runway, taxiing to parking.`); }
           if (!S.landQ.has(h) && !(h.grounded > 0)) free = true; // went round / diverted
         } else if (S.kind === 'dep') {
-          if (h.altitude > 30 && !(h.grounded > 0)) {
+          // (or rolling fast down the centreline: what enters behind it is checked against it by the pilot, so
+          // the next one lines up while this one is still on its roll — a minute of runway per departure otherwise)
+          const rolling = h.grounded > 0 && Math.abs(h.speed) > 20 && rw && Math.abs((h.pos.x - rw.x0) * -rw.dz + (h.pos.z - rw.z0) * rw.dx) < 8;
+          if ((h.altitude > 30 && !(h.grounded > 0)) || rolling) {
             free = true; this._once(team, h, 'airborne', 60, this.callsign(h), `${this.callsign(h)} airborne.`);
             // Batched sequential take-offs (Milestone 4): the next departure rolls 4–6 s behind this one.
             S.nextDep = t + 4 + ((h.id * 7) % 3); this.stats.batched = (this.stats.batched || 0) + 1;
           }
-          if (!S.depQ.has(h) && h.grounded > 0 && Math.abs(h.speed) < 2 && t - S.since > 20) free = true; // stood down
+          // (never while it still stands on the strip: the next one cleared on met it there nose to nose; a stood-down
+          // aircraft left there is towed off by the ground crew — vehicle-orchestrator stuck rule)
+          const onStrip = rw && Math.abs((h.pos.x - rw.x0) * -rw.dz + (h.pos.z - rw.z0) * rw.dx) < 14;
+          if (!S.depQ.has(h) && h.grounded > 0 && Math.abs(h.speed) < 2 && t - S.since > 20 && !onStrip) free = true; // stood down
           // Cleared but not moving (blocked on the way out): give the slot up and ask again later.
           if (loading) S.stillSince = 0;
-          else if (h.grounded > 0 && Math.abs(h.speed) < 1) { if (!S.stillSince) S.stillSince = t; else if (t - S.stillSince > 30) { free = true; const e = S.depQ.get(h); if (e) e.t0 = t; } }
+          else if (h.grounded > 0 && Math.abs(h.speed) < 1 && !onStrip) { if (!S.stillSince) S.stillSince = t; else if (t - S.stillSince > 30) { free = true; const e = S.depQ.get(h); if (e) e.t0 = t; } }
           else S.stillSince = 0;
         }
         if (free) { S.holder = null; S.kind = ''; S.stillSince = 0; S.loadV = null; }
+      }
+      // While a transport loads at the threshold, an intersection departure whose whole roll leads away from it
+      // (entry 80 m or more beyond it, rolling the other way) may go: the loading only closes its own end.
+      const sb = S.sub;
+      if (sb) {
+        const rolling = sb.grounded > 0 && Math.abs(sb.speed) > 20;
+        if (!sb.alive || (sb.altitude > 30 && !(sb.grounded > 0)) || rolling || !S.depQ.has(sb) || t - S.subSince > 90) S.sub = null;
+      }
+      const lh = S.holder;
+      // Likewise while the aircraft cleared to land is still far out (over 1.4 km from the field, a minute or more
+      // from touchdown): a departure ready at the hold-short point goes first instead of waiting out its circuit.
+      const farLander = !!(lh && rw && S.kind === 'land' && S.emergency !== lh && !(lh.grounded > 0) &&
+        Math.hypot(lh.pos.x - (rw.x0 + rw.x1) / 2, lh.pos.z - (rw.z0 + rw.z1) / 2) > 1400);
+      if (!S.sub && lh && rw && !(S.nextDep > t) && (farLander || (S.loadV === lh && t - S.loadSeen < 3))) {
+        const lAl = farLander ? (rw.len < 0 ? 0 : -1e6) : (lh.pos.x - rw.x0) * rw.dx + (lh.pos.z - rw.z0) * rw.dz;
+        let best = null, bp = -1;
+        for (const [v, e] of S.depQ) {
+          if (v === lh || !(t - e.readyT < 3)) continue;
+          const D = v.driver && v.driver.ai && v.driver.ai.depart;
+          if (!D || !D.q.length || !D.dir) continue;
+          const m = D.q[D.q.length - 1], mAl = (m.x - rw.x0) * rw.dx + (m.z - rw.z0) * rw.dz;
+          if (!farLander && (mAl - lAl) * D.dir < 80 + 40) continue;
+          const pr = this._depPriority(v, t - e.t0);
+          if (pr > bp) { bp = pr; best = v; }
+        }
+        if (best) {
+          S.sub = best; S.subSince = t; this.stats.depClear++; this.stats.subClear = (this.stats.subClear || 0) + 1;
+          this.say(team, 'Tower', farLander ? `${this.callsign(best)}, traffic on long final, cleared for immediate take-off.` : `${this.callsign(best)}, runway in use behind you by loading traffic, cleared for take-off from the intersection.`);
+        }
       }
       // Clearances: the most urgent request goes next. An emergency lands first and holds every departure.
       if (!S.holder) {
         let bestL = null, bl = -1, bestD = null, bd = -1;
         for (const [v, e] of S.landQ) { const p = this._landPriority(v) + (t - e.t0) * 0.3; if (p > bl) { bl = p; bestL = v; } }
         // (departures wait out the 4–6 s spacing behind the previous take-off)
-        if (!(S.nextDep > t)) for (const [v, e] of S.depQ) { const p = this._depPriority(v, t - e.t0) - (e.pen > t ? 80 : 0); if (p > bd) { bd = p; bestD = v; } }
+        if (!(S.nextDep > t)) for (const [v, e] of S.depQ) { if (!(t - e.readyT < 3)) continue; const p = this._depPriority(v, t - e.t0) - (e.pen > t ? 80 : 0); if (p > bd) { bd = p; bestD = v; } }
         if (S.emergency) { bestL = S.emergency; bl = 1e9; }
         if (bestL && (bl >= bd || !bestD)) {
           S.holder = bestL; S.kind = 'land'; S.since = t; this.stats.landClear++;

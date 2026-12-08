@@ -688,6 +688,19 @@ export class Vehicle {
     this.teleported();
   }
 
+  /**
+   * One step of a ground-crew tug (pushback / tow): sets the pose a short way on, with no velocity, and keeps the
+   * render interpolation (unlike towTo, which is a relocation). Called every frame while the tug has it.
+   */
+  tugTo(x, z, yaw) {
+    const t = this.body.translation();
+    this.body.setTranslation({ x, y: t.y, z }, true);
+    this.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
+    this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this._lastVel.set(0, 0, 0);
+  }
+
   /** Call after moving the body directly: re-syncs state without registering a crash. */
   teleported() {
     const lv = this.body.linvel();

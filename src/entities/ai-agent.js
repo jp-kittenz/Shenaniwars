@@ -3,6 +3,8 @@ import { MODULE_AIM, moduleAimPoint, canWallBang, capabilityStats } from '../ai/
 import { MASK_LOS } from '../systems/physics.js';
 const FF_IDS = new Int32Array(96);
 import { AA_SHOULDER_SLEW, aaTrack, isAircraft } from '../ai/aa-aim.js';
+/** Reused fire options for a round laid on an aircraft (combat._airShot). */
+const _airOpts = { air: null };
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { clamp, turnToward, angleDelta } from '../core/math.js';
@@ -98,7 +100,7 @@ export class AIAgent {
     /** Idle looking about: heading it was facing when it stopped, current glance pitch. */
     this.idleYaw = 0; this.glancePitch = 0;
     /** Getting out of a friendly vehicle's way: where to, until when, how often (stats). */
-    this.trafficAt = 0; this.dodgeX = 0; this.dodgeZ = 0; this.dodgeUntil = 0; this.dodges = 0;
+    this.trafficAt = 0; this.dodgeX = 0; this.dodgeZ = 0; this.dodgeUntil = 0; this.dodgeHold = false; this.dodges = 0;
     /** Asked to pull aside for a stuck friendly vehicle: where to, and until when. */
     this.yieldX = 0; this.yieldZ = 0; this.yieldUntil = 0;
     /** Line of fire: checked until, consecutive blocked bursts, last aimed shot found blocked, no line from here until. */
@@ -190,7 +192,7 @@ export class AIAgent {
       const side = lat >= 0 ? 1 : -1, off = v.def.half[0] + 3;
       const x = s.pos.x + fz * side * (off - Math.abs(lat)) + fx * 1.5, z = s.pos.z - fx * side * (off - Math.abs(lat)) + fz * 1.5;
       if (g.nav.blocked(x, z)) continue;
-      this.dodgeX = x; this.dodgeZ = z; this.dodgeUntil = g.time + 1.8; this.dodges++;
+      this.dodgeX = x; this.dodgeZ = z; this.dodgeUntil = g.time + 1.8; this.dodgeHold = false; this.dodges++;
       // Look at it, too.
       this.scanTarget = Math.atan2(-dx, -dz); this.scanAt = g.time + 2;
       return;
@@ -202,6 +204,8 @@ export class AIAgent {
     let mx = 0, mz = 0;
     const stance = s.stance | 0;
     if (!this.walkTo) this._watchTraffic();
+    // Clear of a rolling aircraft's wing line: wait there for it to pass (walking on would take him back across it).
+    if (!this.walkTo && this.dodgeHold && this.dodgeUntil > g.time && this._distTo(this.dodgeX, this.dodgeZ) <= 0.6) { s.moveX = 0; s.moveZ = 0; s.sprinting = false; return; }
     if (!this.walkTo && this.dodgeUntil > g.time && this._distTo(this.dodgeX, this.dodgeZ) > 0.6) {
       const dx = this.dodgeX - s.pos.x, dz = this.dodgeZ - s.pos.z, len = Math.hypot(dx, dz) || 1;
       const speed = CONFIG.soldier.walkSpeed * 1.3;
@@ -498,7 +502,7 @@ export class AIAgent {
               this.sidestep = 0.7; this.sideX = -_dir.z * side * sp; this.sideZ = _dir.x * side * sp;
             }
             if (g.combat.stats) g.combat.stats.ffHolds++;
-          } else if (g.combat.fire(s, s.weapon, _eye, _dir, (def.type === 'projectile' ? 2 : spread) * spreadMul) && --this.burstLeft <= 0) {
+          } else if (g.combat.fire(s, s.weapon, _eye, _dir, (def.type === 'projectile' ? 2 : spread) * spreadMul, air ? (_airOpts.air = t, _airOpts) : undefined) && --this.burstLeft <= 0) {
             const r = (s.id * 0.618 + g.time * 1.7) % 1;
             this.burstPause = 0.3 + r * 0.75;
             this.burstLeft = 3 + ((r * 5) | 0);

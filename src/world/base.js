@@ -248,7 +248,7 @@ export function buildBase(ctx, b, B) {
   // ===================================================================== PT2 — fixed-wing airfield
   const R = B.runway;
   const r0 = W(R.u, R.v0), r1 = W(R.u, R.v1);
-  ctx.runway(b.team, r0.x, r0.z, r1.x, r1.z, R.width);
+  const rwy = ctx.runway(b.team, r0.x, r0.z, r1.x, r1.z, R.width);
   const hangar = (types, v, w, d, fh = 10) => {
     // Aircraft hangar: doors open across nearly the whole front (wingspans), no floor slab (it taxis in and out).
     const h = bld('hangar', 36, v, SEA, { style: torsa ? 'metal' : 'pampalona', w, d, fh, doors: [{ side: 0, w: w - 3 }], drive: true });
@@ -269,6 +269,23 @@ export function buildBase(ctx, b, B) {
   markings(7, 128, PV, tx, 1, 240);
   for (const v of [20, 130, 245]) markings(-1, v, IN, [part(0, 0.03, 0, 0.1, 0.03, 8, COL.YEL)], 1, 16);
   for (const s of rec.stands) markings(14, s.v, IN, [part(0, 0.03, 0, 0.1, 0.03, 7, COL.YEL)], 1, 14);
+  // Airfield graph sockets (ai/airfield-graph.js routes taxiing on them): runway thresholds and the three entries on
+  // the centreline, taxiway junctions at the links and in front of each hangar, the hangar doors and stands.
+  if (rwy) {
+    const N = [], E = [], LINKS = [20, 130, 245];
+    const id = (u, v, kind, extra) => { const p = W(u, v); N.push({ x: p.x, z: p.z, kind, ...extra }); return N.length - 1; };
+    const onRw = [{ v: R.v0, i: id(R.u, R.v0, 'threshold') }, { v: R.v1, i: id(R.u, R.v1, 'threshold') }];
+    const twy = [];
+    for (const v of LINKS) { const e = id(R.u, v, 'entry'), j = id(7, v, 'junction'); onRw.push({ v, i: e }); twy.push({ v, i: j }); E.push([e, j]); }
+    for (const st of rec.stands) {
+      const j = id(7, st.v, 'junction'), d = id(st.u, st.v, 'door'), sd = id(36, st.v, 'stand', { types: st.types });
+      twy.push({ v: st.v, i: j }); E.push([j, d], [d, sd]);
+    }
+    onRw.sort((a, c) => a.v - c.v); twy.sort((a, c) => a.v - c.v);
+    for (let k = 1; k < onRw.length; k++) E.push([onRw[k - 1].i, onRw[k].i]);
+    for (let k = 1; k < twy.length; k++) E.push([twy[k - 1].i, twy[k].i]);
+    rwy.graph = { nodes: N, edges: E };
+  }
   structure('mast', 36, 262, SEA, mastParts(26), 8, 6);
   { const p = W(36, 262); ctx.lampAbs(p.x, ctx.groundAt(p.x, p.z) + 30.1, p.z, 'beacon', -1); }
   sam(16, 255); sam(16, 272);
