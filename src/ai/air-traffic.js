@@ -97,7 +97,7 @@ export class AirTraffic {
    * Pilot asks to turn final. Registers the request; true once cleared (the runway is its own until it vacates).
    * @param {any} v
    */
-  mayLand(v) {
+  mayLand(v, ready = true) {
     const team = this._team(v), S = this.side[team], t = this.game.time;
     // Milestone 5: a cratered home runway is closed — hold (or divert, chosen by the pilot) until it is graded.
     const own = (this.game.map.runways || []).find((r) => r.team === team);
@@ -110,7 +110,7 @@ export class AirTraffic {
       }
     }
     if (!S.landQ.has(v)) {
-      S.landQ.set(v, { t0: t, seen: t });
+      S.landQ.set(v, { t0: t, seen: t, readyT: ready ? t : -1 });
       const hp = v.health / v.def.health;
       const where = this._where(v);
       if (hp < 0.35) {
@@ -120,7 +120,7 @@ export class AirTraffic {
         const m = this.game.ai && this.game.ai.orchestrator.manifests[v.id], aloft = m && m.airSince >= 0 ? t - m.airSince : 0;
         this.say(team, this.callsign(v), `Tower, ${this.callsign(v)} ${where}, ${aloft > 240 ? 'low on fuel, ' : ''}inbound, request landing.`);
       }
-    } else S.landQ.get(v).seen = t;
+    } else { const e = S.landQ.get(v); e.seen = t; if (ready) e.readyT = t; }
     return S.holder === v && S.kind === 'land';
   }
 
@@ -145,6 +145,30 @@ export class AirTraffic {
       this.say(team, this.callsign(v), `Tower, ${this.callsign(v)} ready, ${job}, request departure.`);
     } else { const e = S.depQ.get(v); e.seen = t; if (ready) e.readyT = t; }
     return (S.holder === v && S.kind === 'dep') || S.sub === v;
+  }
+
+  /**
+   * Start-up and push-back from the stand (an aircraft at its hangar wanting to taxi out): at most two of a side's
+   * aircraft taxiing out at once, and 14 s between stand departures, so a scramble leaves the hangars one after
+   * another instead of all at the same moment. An aircraft keeps its slot until it is airborne, gone, or held on
+   * its stand again. Fighters scrambling to intercept skip the spacing (not the limit). Call every tick while
+   * waiting; true = start up and taxi.
+   */
+  mayStart(v, scramble = false) {
+    const team = this._team(v), S = this.side[team], t = this.game.time;
+    const U = S.startup || (S.startup = { last: -1e9, out: new Map() });
+    if (U.out.has(v)) return true;
+    for (const [o, t0] of U.out) {
+      const oa = o.driver && o.driver.ai;
+      if (!o.alive || !(o.grounded > 0) || o.altitude > 10 || (oa && oa.jetHold) || t - t0 > 150) U.out.delete(o);
+    }
+    if (U.out.size >= 2 || (!scramble && t - U.last < 14)) {
+      this._once(team, v, 'startup', 60, this.callsign(v), `Tower, ${this.callsign(v)} request start-up.`);
+      return false;
+    }
+    U.out.set(v, t); U.last = t;
+    this._once(team, v, 'startupOk', 60, 'Tower', `${this.callsign(v)}, start-up approved, taxi when ready.`);
+    return true;
   }
 
   /**
@@ -198,6 +222,8 @@ export class AirTraffic {
         // (timed out: it goes to the back of the queue, not straight back onto the runway ahead of everyone)
         if (free && h.alive) for (const Q of [S.landQ, S.depQ]) { const e = Q.get(h); if (e) { e.t0 = t; e.pen = t + 120; } }
         if (S.kind === 'land') {
+          const la = h.driver && h.driver.ai;
+          if (h.alive && !(h.grounded > 0) && la && la.landPhase !== 'final' && t - S.since > 40) { free = true; const e = S.landQ.get(h); if (e) { e.t0 = t; e.readyT = -1; } }
           const onStrip = rw && Math.abs((h.pos.x - rw.x0) * -rw.dz + (h.pos.z - rw.z0) * rw.dx) < 16;
           const landed = h.grounded > 0 && Math.abs(h.speed) < 12;
           if (landed && !onStrip) { free = true; this._once(team, h, 'vacate', 60, this.callsign(h), `${this.callsign(h)} clear of the runway, taxiing to parking.`); }
@@ -254,7 +280,9 @@ export class AirTraffic {
       // Clearances: the most urgent request goes next. An emergency lands first and holds every departure.
       if (!S.holder) {
         let bestL = null, bl = -1, bestD = null, bd = -1;
-        for (const [v, e] of S.landQ) { const p = this._landPriority(v) + (t - e.t0) * 0.3; if (p > bl) { bl = p; bestL = v; } }
+        // (only a lander in position to turn final now: one still flying its circuit does not hold the runway —
+        // a transport circling 1 km out held it for minutes per cycle with four fighters at the hold-short point)
+        for (const [v, e] of S.landQ) { if (!(t - e.readyT < 3) && S.emergency !== v) continue; const p = this._landPriority(v) + (t - e.t0) * 0.3; if (p > bl) { bl = p; bestL = v; } }
         // (departures wait out the 4–6 s spacing behind the previous take-off)
         if (!(S.nextDep > t)) for (const [v, e] of S.depQ) { if (!(t - e.readyT < 3)) continue; const p = this._depPriority(v, t - e.t0) - (e.pen > t ? 80 : 0); if (p > bd) { bd = p; bestD = v; } }
         if (S.emergency) { bestL = S.emergency; bl = 1e9; }

@@ -300,13 +300,14 @@ export function buildBase(ctx, b, B) {
 
   // ===================================================================== PT3 — helicopters and artillery
   const pad = (types, u, v, r, along = false) => { const p = W(u, v); ctx.helipad(-1, p.x, p.z); rec.pads.push({ types, x: p.x, z: p.z, r, along }); };
-  // Helicopter hangars behind their pads.
-  bld('hangar', 36, -98, SEA, { w: 32, d: 26, fh: 9, doors: [{ side: 0, w: 32 - 3 }] }); pad(['heavyheli'], 5, -98, 15, true); // parked along the coast: its 28 m fuselage and rotor clear the hangar
-  bld('hangar', 36, -66, SEA, { w: 28, d: 24, fh: 8, doors: [{ side: 0, w: 28 - 3 }] }); pad(['gunship'], 8, -66, 12);
-  bld('hangar', 36, -35, SEA, { w: 30, d: 22, fh: 8, doors: [{ side: 0, w: 30 - 3 }] }); pad(['attackheli', 'heli'], 4, -44, 7.5); pad(['attackheli', 'heli'], 4, -26, 7.5);
-  bld('hangar', 36, -4, SEA, { w: 28, d: 22, fh: 8, doors: [{ side: 0, w: 28 - 3 }] }); pad(['transportheli'], 8, -6, 9);
+  // Helicopter hangars behind their pads. (Pads ~33 m off the runway centreline, between the runway shoulder and
+  // the hangar fronts: at ~25 m, on the taxiway's line, a parked heavy helicopter's rotor overhung the strip.)
+  bld('hangar', 36, -98, SEA, { w: 32, d: 26, fh: 9, doors: [{ side: 0, w: 32 - 3 }] }); pad(['heavyheli'], 12, -98, 15, true); // parked along the coast: its 28 m fuselage and rotor clear the hangar
+  bld('hangar', 36, -66, SEA, { w: 28, d: 24, fh: 8, doors: [{ side: 0, w: 28 - 3 }] }); pad(['gunship'], 12, -66, 12);
+  bld('hangar', 36, -35, SEA, { w: 30, d: 22, fh: 8, doors: [{ side: 0, w: 30 - 3 }] }); pad(['attackheli', 'heli'], 13, -44, 7.5); pad(['attackheli', 'heli'], 13, -26, 7.5);
+  bld('hangar', 36, -4, SEA, { w: 28, d: 22, fh: 8, doors: [{ side: 0, w: 28 - 3 }] }); pad(['transportheli'], 13, -6, 9);
   // Recon hangar and pad, heliport ATC, barracks, radar building (+ radar vehicle stand), SAM.
-  bld('hangar', 36, -150, SEA, { w: 24, d: 20, fh: 7, doors: [{ side: 0, w: 24 - 3 }] }); pad(['reconheli'], 8, -150, 9);
+  bld('hangar', 36, -150, SEA, { w: 24, d: 20, fh: 7, doors: [{ side: 0, w: 24 - 3 }] }); pad(['reconheli'], 13, -150, 9);
   bld('control', 8, -185, SEA, { floors: 3 });
   bld('barracks', 8, -126, SEA, { w: 22, d: 10, floors: 2, doors: [{ side: 0 }, { side: 1 }] });
   const radar = bld('office', 38, -207, SEA, { w: 14, d: 11, floors: 1 });

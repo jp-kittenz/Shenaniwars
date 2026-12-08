@@ -156,7 +156,7 @@ export const WeaponRegistry: Record<string, string> = {
   mortar82: '82MM MORTAR', rpg7: 'RPG-7', mountedMG: 'MOUNTED MG', cannon: '105MM CANNON', rockets: 'ROCKET PODS',
   pkt: 'PKT 7.62', kord: 'KORD 12.7', cannon125: '125MM 2A46', cannon125hv: '125MM 2A46M-1', ac30: '30MM 2A42',
   atgm: 'KONKURS ATGM', rockets80: 'S-8 ROCKETS', vikhr: 'VIKHR ATGM', gsh30: '30MM CANNON', bomb500: 'FAB-500 BOMBS',
-  aam: 'R-73 AAM', sam: '57E6 SAM', basesam: 'BASE SAM', aa23: '4× 23MM AZP-23', aa30: '2× 30MM 2A38', mlrs: '300MM ROCKETS',
+  aam: 'R-73 AAM', arm: 'KH-31P ARM', agm88: 'AGM-88 HARM', sam: '57E6 SAM', basesam: 'BASE SAM', aa23: '4× 23MM AZP-23', aa30: '2× 30MM 2A38', mlrs: '300MM ROCKETS',
   grad: '122MM GRAD ROCKETS', smerch: '300MM SMERCH ROCKETS', tbm: 'THEATRE BALLISTIC MISSILE', lamp: 'SEARCHLIGHT',
   howitzer: '152MM 2A64', m256: '120MM M256', m256a4: '120MM M256 (M829A4)', m240: 'M240 7.62', m2hb: 'M2HB 12.7',
   m242: '25MM M242 BUSHMASTER', mk44: '30MM MK44 BUSHMASTER II', tow: 'TOW-2B ATGM', hellfire: 'AGM-114L HELLFIRE',

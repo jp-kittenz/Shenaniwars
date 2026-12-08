@@ -10,12 +10,24 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 const page = await browser.newPage({ viewport: { width: 640, height: 300 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.stack || e.message));
+await page.addInitScript((t) => { window.__trace = t; }, process.env.AIR_TRACE ? process.env.AIR_TRACE.split(',') : null);
 await page.goto(`http://localhost:${port}/?q=low&simseed=${seed}`);
 await page.waitForFunction(() => window.__game && window.__game.mode === 'menu', null, { timeout: 180000 });
 await page.evaluate(() => {
   const g = window.__game, O = g.ai.orchestrator, MODES = ['parked', 'boarding', 'transit', 'dismount', 'overwatch', 'return', 'hold', 'fire', 'scoot',
     'loiter', 'attack', 'egress', 'land', 'unload', 'hide', 'popup', 'resupply', 'support', 'flank', 'fast-rope', 'paradrop', 'repair', 'mayday', 'hover supply'];
-  g.stop(); g.render.render = () => {};
+  g.stop(); g.render.render = () => {}; g._stuckLog = []; g._bumps = [];
+  // Who moves ground vehicles directly (setTranslation outside the physics step), by call site.
+  window.__tp = {};
+  for (const v of g.vehicles.list) {
+    if (v.def.kind !== 'ground' || v.def.static || !v.body) continue;
+    const b = v.body, st0 = b.setTranslation.bind(b);
+    b.setTranslation = (p, w) => {
+      const t = b.translation(), d = Math.hypot(p.x - t.x, p.z - t.z);
+      if (d > 0.3 && v.driver) { const k = (new Error().stack || '').split('\n').slice(2, 5).map((l) => l.trim().replace(/https?:[^)]*\//, '')).join(' < '); window.__tp[k] = (window.__tp[k] || 0) + 1; }
+      return st0(p, w);
+    };
+  }
   const A = window.__A = { planes: {}, aaShots: {}, aaShotsAtAir: {}, aaMaxElev: {}, aam: { launched: 0, hits: 0, kills: 0, spoofed: 0 }, airKills: {}, jetDeaths: {}, tows: 0, towsNearStand: 0, pairs: 0, airSamples: 0, idleAir: 0, flightTogether: 0 };
   const isAir = (t) => t && t.kind === 'vehicle' && t.isAircraft;
   // Every vehicle shot: by type, and whether its gunner is on an aircraft.
@@ -79,6 +91,15 @@ await page.evaluate(() => {
       }
       (A.snaps || (A.snaps = [])).push(`t${g.time.toFixed(0)}\n` + snap.join('\n'));
     }
+    // Per-aircraft trace (env AIR_TRACE=type,type or ids): every 3 s.
+    if (window.__trace && A.snapT % 3 === 0) for (const v of g.vehicles.list) {
+      if (!v.isAircraft || !v.alive || !(window.__trace.includes(v.def.type) || window.__trace.includes(String(v.id)))) continue;
+      const a = v.driver && v.driver.ai; if (!a) continue;
+      const rw = a.landRw, al = rw ? ((v.pos.x - rw.x0) * rw.dx + (v.pos.z - rw.z0) * rw.dz) : 0, lat = rw ? ((v.pos.x - rw.x0) * -rw.dz + (v.pos.z - rw.z0) * rw.dx) : 0;
+      const hd = rw ? Math.atan2(Math.sin(v.yaw - Math.atan2(rw.dx, rw.dz)), Math.cos(v.yaw - Math.atan2(rw.dx, rw.dz))) : 0;
+      const S = g.atc.side[v.team];
+      (A.trace || (A.trace = [])).push(`t${g.time.toFixed(0)} ${v.def.type}#${v.id} T${v.team} alt${v.altitude.toFixed(0)} sp${v.airspeed !== undefined ? v.airspeed.toFixed(0) : v.speed.toFixed(0)} gr${v.grounded} m${O.manifests[v.id].mode} jm${a.jetMode} ${rw ? 'L' + a.landPhase + '/' + (a.patt || '') + ' al' + al.toFixed(0) + ' lat' + lat.toFixed(0) + ' hd' + hd.toFixed(2) : ''} ${a.depart ? 'D' : ''} atc=${S.holder === v ? S.kind : S.holder ? 'other' : '-'} gb${(a.gBlockT || 0).toFixed(0)}${a._dbg || ''} taxi${a.taxiX !== undefined ? Math.round(Math.hypot(a.taxiX - v.pos.x, a.taxiZ - v.pos.z)) : ''} ${a.lineUp ? 'LU' : ''}${a.jetHold ? 'H' : ''}${a.tug ? 'T' : ''} tgt=${a.target ? (a.target.def ? a.target.def.type : 'sold') : '-'} md=${a.mdef ? a.mdef.mode : ''}`);
+    }
     // Same-side jets flying within 400 m of each other.
     for (let i = 0; i < air.length; i++) for (let j = i + 1; j < air.length; j++) if (air[i].team === air[j].team && air[i].pos.distanceTo(air[j].pos) < 400) A.flightTogether++;
   };
@@ -92,9 +113,9 @@ const out = await page.evaluate(() => {
   const g = window.__game, A = window.__A, S = g.ai.orchestrator.stats;
   const pick = (o, ks) => Object.fromEntries(ks.map((k) => [k, o[k]]));
   const planes = Object.values(A.planes).map((p) => ({ type: p.type, team: p.team, takeoffs: p.takeoffs, landings: p.landings, airborneS: p.airborne, airNoTaskS: p.airNoTask, deaths: p.deaths || 0, maxAlt: Math.round(p.maxAlt), modes: p.modes }));
-  return { time: g.time, planes, orch: pick(S, ['planeLandings', 'forwardLandings', 'groundTows', 'runwayDiverts', 'planeAirdrops', 'planeSupplyRuns', 'planeLifts', 'planeVehicleDrops', 'planeAborts', 'planeTaxiHome', 'quickLandings', 'maydayLanded', 'selfCas', 'crateDrops', 'pushbacks', 'planeForwardDrops', 'casChained', 'rtbOrdnance', 'flightsFormed', 'flightsSplit', 'wingStrikes', 'wingEngages', 'graphTaxiIns', 'notches']),
-    tows: A.tows, aaShots: A.aaShots, aaShotsAtAir: A.aaShotsAtAir, aaMaxElevDeg: A.aaMaxElev, aamLaunched: A.aam.launched, airKillsBy: A.airKills, jetDeaths: A.jetDeaths, snaps: A.snaps, gunAir: { shots: g.combat.stats.airShots || 0, hits: g.combat.stats.airHits || 0, aaGunShots: g.combat.stats.aaGunShots || 0, aaGunHits: g.combat.stats.aaGunHits || 0, salvoHeld: g.combat.stats.salvoHeld || 0 }, missiles: g.combat.missileStats || null, bfm: g.ai.stats.bfm || null, dep: { inter: g.ai.stats.depIntersection || 0, full: g.ai.stats.depFullLength || 0, fallback: g.ai.stats.depFallback || 0, pivots: g.ai.stats.depPivots || 0 }, cas: g.ai.stats.cas || null, tugs: g.ai.stats.tugsDone || 0, airPicture: g._airPicture ? g._airPicture.stats : null, flightTogetherSamples: A.flightTogether,
-    atc: g.atc ? g.atc.recent(0, 8).concat(g.atc.recent(1, 8)) : [] };
+  return { time: g.time, ledger: g.airLedger ? g.airLedger.report() : null, planes, orch: pick(S, ['planeLandings', 'forwardLandings', 'groundTows', 'runwayDiverts', 'planeAirdrops', 'planeSupplyRuns', 'planeLifts', 'planeVehicleDrops', 'planeAborts', 'planeTaxiHome', 'quickLandings', 'maydayLanded', 'selfCas', 'crateDrops', 'pushbacks', 'planeForwardDrops', 'casChained', 'rtbOrdnance', 'flightsFormed', 'flightsSplit', 'wingStrikes', 'wingEngages', 'graphTaxiIns', 'notches']),
+    tows: A.tows, aaShots: A.aaShots, aaShotsAtAir: A.aaShotsAtAir, aaMaxElevDeg: A.aaMaxElev, aamLaunched: A.aam.launched, airKillsBy: A.airKills, jetDeaths: A.jetDeaths, snaps: A.snaps, trace: A.trace ? A.trace.slice(-400) : null, gunAir: { shots: g.combat.stats.airShots || 0, hits: g.combat.stats.airHits || 0, aaGunShots: g.combat.stats.aaGunShots || 0, aaGunHits: g.combat.stats.aaGunHits || 0, salvoHeld: g.combat.stats.salvoHeld || 0 }, missiles: g.combat.missileStats || null, bfm: g.ai.stats.bfm || null, dep: { inter: g.ai.stats.depIntersection || 0, full: g.ai.stats.depFullLength || 0, fallback: g.ai.stats.depFallback || 0, pivots: g.ai.stats.depPivots || 0 }, cas: g.ai.stats.cas || null, tugs: g.ai.stats.tugsDone || 0, airPicture: g._airPicture ? g._airPicture.stats : null, flightTogetherSamples: A.flightTogether,
+    atc: g.atc ? g.atc.recent(0, 8).concat(g.atc.recent(1, 8)) : [], stuckLog: g._stuckLog, bumps: g._bumps, teleports: window.__tp };
 });
 out.errors = errors.slice(0, 5);
 const json = JSON.stringify(out, null, 1);

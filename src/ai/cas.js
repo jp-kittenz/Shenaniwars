@@ -1,13 +1,14 @@
 /**
  * Four-stage close-air-support attack for a fixed-wing aircraft on a marked point (a.jetX / a.jetZ, attack vector
  * a.jetVX / a.jetVZ), per pass:
- *   0 IP       — to an initial point on the attack axis, 2.2–2.8 km slant range out, at 320–480 m above the ground;
+ *   0 IP       — to an initial point on the attack axis, 1.3–1.7 km slant range out, at 220–320 m above the ground;
  *                the map is only ~2.3 km across, so the axis is swung (±20° steps) until the IP is inside it, and
- *                the offset shortened to what fits (never under 1 km);
+ *                the offset shortened to what fits (never under 800 m);
  *   1 roll-in  — from the IP toward the target at IP height until the target sits at the pilot's dive angle;
  *   2 dive     — 18–28° on the ballistic aim point (CCIP: the fixed gun / rockets' time of flight and drop, plus
  *                the target's own motion; bombs release on their predicted impact in operateMount); weapons free
- *                only inside the release window, 0.45–1.35 km slant range (a.casRelease);
+ *                only inside the release window, sized to the weapon: 0.95× its range in to ~0.4× (a.casRelease);
+ *                pull-out below that or under 70 m above the ground;
  *   3 egress   — off the target 35° from the attack heading, climbing to above 260 m AGL with flares, then round
  *                to a new IP on an axis swung ±40° (no two passes down the same line).
  * Pilot variation (IP range / height, dive angle, release range) comes from the aircraft and the pass number,
@@ -35,7 +36,7 @@ function planIP(C, ux, uz, mx, mz, half) {
     if (room >= horiz) { bestD = horiz; bx = dx; bz = dz; break; }
     if (room > bestD) { bestD = room; bx = dx; bz = dz; }
   }
-  bestD = Math.max(1000, bestD);
+  bestD = Math.max(800, bestD);
   C.ux = bx; C.uz = bz;
   C.ix = mx - bx * bestD; C.iz = mz - bz * bestD;
   if (!inside(C.ix, C.iz, half)) { C.ix = Math.max(-half, Math.min(half, C.ix)); C.iz = Math.max(-half, Math.min(half, C.iz)); }
@@ -88,9 +89,13 @@ export function casRun(a, v, t, visible, agl, ground, time, half, terrain, gun, 
       const ang = Math.atan2(-out.y, flat);
       if (ang < 18 * D2R) out.y = -Math.tan(18 * D2R) * flat; else if (ang > 28 * D2R) out.y = -Math.tan(28 * D2R) * flat;
       throttle = 0.7;
-      a.casRelease = slant <= C.relMax && slant >= 450;
+      // Release window sized to the weapon: from its range (×0.95) in to ~40 % of it (gun 650 m, rockets 550 m,
+      // bombs 900 m). A fixed 450–1350 m window left a rocket pass ~1 s of shooting: CAS that never hit anything.
+      const rng = gun ? (gun.range || 600) : 900, relMax = Math.min(C.relMax, rng * 0.95), relMin = Math.max(200, Math.min(420, rng * 0.4));
+      a.casRelease = slant <= relMax && slant >= relMin;
       if (a.casRelease && !C.inWin) { C.inWin = true; count(stats, 'casReleaseWindows'); }
-      if (slant < 450 || agl < 120) { C.passes++; C.inWin = false; go(C, 3, time, stats); count(stats, 'casPasses'); }
+      if (a.casRelease) C.relT = (C.relT || 0) + 1;
+      if (slant < relMin - 20 || agl < 70) { C.passes++; C.inWin = false; go(C, 3, time, stats); count(stats, 'casPasses'); }
       break;
     }
     default: {
@@ -113,8 +118,10 @@ export function casRun(a, v, t, visible, agl, ground, time, half, terrain, gun, 
 }
 
 function reroll(C, seed) {
-  C.ipD = 2200 + h01(seed, 1) * 600;
-  C.ipAlt = 320 + h01(seed, 2) * 160;
+  // (IP 1.3–1.7 km out at 220–320 m: the map is ~2.3 km across and the old 2.2–2.8 km / 320–480 m pattern spent a
+  // minute per pass high in the enemy's SAM cover)
+  C.ipD = 1300 + h01(seed, 1) * 400;
+  C.ipAlt = 220 + h01(seed, 2) * 100;
   C.dive = (18 + h01(seed, 3) * 10) * D2R;
   C.relMax = 900 + h01(seed, 4) * 450;
 }

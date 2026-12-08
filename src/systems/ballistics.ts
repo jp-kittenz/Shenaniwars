@@ -95,7 +95,7 @@ export const AMMO: Record<string, AmmoProfile> = {
   hydra70: P(AmmoKind.HEAT, 380, 0), hydra7: P(AmmoKind.HEAT, 380, 0), apkws: P(AmmoKind.HEAT, 420, 0),
   mk82: P(AmmoKind.HE, 80, 0, 20, 89), gbu32: P(AmmoKind.HE, 90, 0, 20, 200),
   aim120: P(AmmoKind.PROX, 20, 0, 0, 10), aim9: P(AmmoKind.PROX, 20, 0, 0, 5),
-  aam: P(AmmoKind.PROX, 20, 0, 0, 7), sam: P(AmmoKind.PROX, 20, 0, 0, 20), basesam: P(AmmoKind.PROX, 20, 0, 0, 20),
+  aam: P(AmmoKind.PROX, 20, 0, 0, 7), arm: P(AmmoKind.HE, 40, 0, 0, 9), agm88: P(AmmoKind.HE, 40, 0, 0, 9), sam: P(AmmoKind.PROX, 20, 0, 0, 20), basesam: P(AmmoKind.PROX, 20, 0, 0, 20),
 };
 const FALLBACK = P(AmmoKind.BALL, 6, 0.0013);
 export function ammoOf(id: string): AmmoProfile { return AMMO[id] || FALLBACK; }

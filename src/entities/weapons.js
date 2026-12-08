@@ -188,6 +188,13 @@ export const WEAPONS = {
     reload: 30, spread: 0, range: 1000, auto: false, sound: 'missile', radius: 8, speed: 190, gravity: 0, life: 12,
     homing: 'air', seeker: 'radar', burn: 3.6, vmax: 620, maxG: 30, turn: 2.2, lockRange: 950, headMul: 1, vsVehicle: V(0, 0, 0, 1.2, 1.3), trail: true, size: 1.4,
   },
+  // Anti-radiation missile (SEAD): homes on an emitting SAM radar from outside its envelope; a radar that goes dark
+  // leaves it flying at the last emission point (a crew that shuts down and moves off is missed).
+  arm: {
+    id: 'arm', name: 'KH-31P ARM', type: 'projectile', slot: 'vehicle', damage: 1300, rpm: 30, mag: 2, reserve: Infinity,
+    reload: 75, spread: 0, range: 1550, auto: false, sound: 'missile', radius: 9, speed: 380, gravity: 0, life: 7,
+    homing: 'arm', turn: 1.1, lockRange: 1550, headMul: 1, vsVehicle: V(1.4, 0.9, 0.3, 0.6, 0), trail: true, size: 1.4,
+  },
   aa23: {
     id: 'aa23', name: '4× 23MM AZP-23', type: 'hitscan', slot: 'vehicle', damage: 34, rpm: 1500, mag: 500, reserve: Infinity,
     reload: 9, spread: 0.012, range: 600, airRange: 3500, mv: 970, auto: true, sound: 'autocannon', splash: 1.6, headMul: 1,
@@ -247,6 +254,7 @@ derive('ac30', 'm242', '25MM M242 BUSHMASTER', { damage: 52, rpm: 200, mag: 300,
 derive('ac30', 'mk44', '30MM MK44 BUSHMASTER II', { damage: 62, rpm: 200, mag: 200 });
 derive('atgm', 'tow', 'TOW-2B ATGM', { damage: 1150, range: 750, speed: 90 });
 derive('vikhr', 'hellfire', 'AGM-114L HELLFIRE', { mag: 2, reload: 16, range: 850 });
+derive('arm', 'agm88', 'AGM-88 HARM', {});
 derive('aa30', 'xm914', '30MM XM914', { damage: 60, rpm: 600, mag: 200, spread: 0.008 });
 derive('sam', 'stinger', 'FIM-92 STINGER', { damage: 760, mag: 4, reload: 22, range: 800, lockRange: 780, speed: 180, radius: 6, size: 1.0, seeker: 'ir', burn: 2.5, vmax: 540, maxG: 28 });
 derive('stinger', 'stinger8', 'FIM-92 STINGER (8)', { mag: 8, reload: 30 });

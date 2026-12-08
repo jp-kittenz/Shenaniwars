@@ -35,7 +35,32 @@ export class Terrain {
 
   /** Ground height including standing bridge decks. */
   height(x, z) {
-    const h = this.baseHeight(x, z);
+    return this._decked(x, z, this.baseHeight(x, z));
+  }
+
+  /**
+   * Ground under a wheel: the drawn surface (craters, trench cuts), held within ±0.3 m of the surface the vehicle
+   * physics collides with (the heightfield as built; craters and trenches are not pressed into it). A wheel that
+   * read the full 0.9 m crater bowl hung in the air while the hull sat on the original surface: no traction, a dead
+   * stop — the largest share of "stuck" vehicles. Bridge decks as height().
+   */
+  driveHeight(x, z) {
+    let h = this.baseHeight(x, z);
+    const P = this.physH;
+    if (P) {
+      const n = this.n, fx = clamp((x + this.half) / this.res, 0, n - 1.001), fz = clamp((z + this.half) / this.res, 0, n - 1.001);
+      const ix = fx | 0, iz = fz | 0, tx = fx - ix, tz = fz - iz, i = iz * n + ix;
+      const a = P[i], b = P[i + 1], c = P[i + n], d = P[i + n + 1];
+      const hp = a + (b - a) * tx + (c - a) * tz + (a - b - c + d) * tx * tz;
+      h = clamp(h, hp - 0.3, hp + 0.3);
+    }
+    return this._decked(x, z, h);
+  }
+
+  /** Snapshot of the heightfield the physics collider was built from (see driveHeight). */
+  freezePhysics() { this.physH = this.heights.slice(); }
+
+  _decked(x, z, h) {
     for (let i = 0; i < this.decks.length; i++) {
       const d = this.decks[i];
       if (!d.alive || x < d.minX || x > d.maxX || z < d.minZ || z > d.maxZ) continue;
@@ -81,10 +106,11 @@ export class Terrain {
    * @param {{x:number,y:number,z:number}} out
    * @param {boolean} [base] ignore bridge decks
    */
-  normal(x, z, out, base = false) {
+  normal(x, z, out, base = false, drive = false) {
     const e = this.res;
-    const dx = base ? this.baseHeight(x + e, z) - this.baseHeight(x - e, z) : this.height(x + e, z) - this.height(x - e, z);
-    const dz = base ? this.baseHeight(x, z + e) - this.baseHeight(x, z - e) : this.height(x, z + e) - this.height(x, z - e);
+    const H = base ? this.baseHeight : drive ? this.driveHeight : this.height;
+    const dx = H.call(this, x + e, z) - H.call(this, x - e, z);
+    const dz = H.call(this, x, z + e) - H.call(this, x, z - e);
     const inv = 1 / Math.hypot(dx, 2 * e, dz);
     out.x = -dx * inv; out.y = 2 * e * inv; out.z = -dz * inv;
     return out;

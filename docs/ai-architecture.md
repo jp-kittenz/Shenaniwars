@@ -2835,3 +2835,81 @@ Two 600 s runs (seeds 5 and 6):
 
 The limit is helpers. Few tow-capable vehicles are free at any moment (`recovNoHelper` is 76–87 per run), so some stuck hulls wait out the full 4 minutes.
 
+
+## Air war: airspace, missile defence, SEAD, measured outcomes
+
+Aircraft used to fly straight while a missile chased them, die to SAMs ~40 s after take-off, and never deliver CAS.
+This pass makes air power depend on the air picture, and it measures whether each sortie achieved anything, not just
+whether it flew.
+
+### Airspace and air superiority (`src/ai/airspace.js`)
+- A 12×12 grid per team, updated at 1 Hz: `control` (own fighters +1, helicopters +0.4, ground AD), `hostile`,
+  `work` (where strikes are flying) and `threats`. Known threats are enemy base SAM sites (always known), plus SAM (950 m)
+  and SPAAG (650 m) vehicles once they are seen: on the observation board within 120 s, or revealed by an RWR lock
+  (`reveal()` from the orchestrator's lock scan).
+- Queries: `threatAt(team,x,z,kinds?)`, `coverBy`, `controlAt`, `capPoint` (a CAP station over contested sky,
+  outside known SAM cover) and `steer` (a jet's path bends round known SAM rings).
+- Fighters do not chase a target deep into known SAM cover (`noChase`, `bugOuts`). CAP stations come from `capPoint`,
+  re-picked every 20 s. Strike jets hand back taskings under an enemy base SAM umbrella (`casHeld`).
+- `report()` gives held/denied/contested percentages per team, plus superiority now.
+
+### Missile defence (`src/ai/maws.js`)
+- Missile warning: the reaction delay falls with skill (1.2 s → 0.6 s). Missiles beyond 6 km or with no closure are
+  ignored.
+- Jets:
+  - **break** (time to impact < 2.6 s): perpendicular to the missile, away from its line, with flares.
+  - **beam** against radar seekers: into the Doppler notch, descending, with chaff.
+  - **drag** (tail-on dive) otherwise, or against a burnt-out missile.
+- Helicopters run an `h`-prefixed set. Defending raises the assisted-flight envelope (`v._agile`: 6 g bank, faster roll),
+  at an induced-drag cost.
+- Missile model: a 0.2 s autopilot lag, a seeker track-rate limit (IR 0.4 rad/s, radar 0.35), and countermeasures that
+  work better at short range (`cmRange`).
+- The offline sim (scratchpad) gave undefended Pk ≈ 0.87 against a 6 g break ≈ 0.60.
+- Radar ground launchers get no lock in the notch. A lock must be held before launch (radar 2.5 s, IR 1 s), so the
+  RWR has time to warn.
+
+### SAM emission control and SEAD (anti-radiation missiles)
+- Mobile SAMs are command-guided: their missiles need the launcher's radar lit (`missile-guidance.js`, `radarOff`).
+  The radar stays on while its missiles fly (`_guiding`). With the radar dark, the launcher cannot lock (`vehicle-pilot.js`).
+- Strike jets carry two anti-radiation missiles (`arm` / `agm88`: 1.55 km range against the SAM's 1 km). The SEAD
+  profile (`armSead` in the orchestrator):
+  1. Run in on the emitter.
+  2. Shoot from ~1.45 km while it radiates.
+  3. Crank 70° off the line while the missile flies, then take the strike in through the gap.
+  4. If the radar goes dark, hold at the edge of its envelope for up to 15 s.
+- The ARM steers on the emitter while it radiates, and on the last emission point once it goes dark.
+- About half of SAM crews hear the launch: they shut down and displace 90 m, dropping any missiles they are guiding
+  (`armDark`). The rest keep radiating and take the hit.
+- With no ARM left, the old dive-SEAD remains the fallback.
+
+### Airfield flow
+- Start-up gate (`atc.mayStart`): at most two aircraft per side taxiing out at once, 14 s apart (a scramble of an
+  armed fighter with a target skips the spacing). No more whole-flight-line pushbacks.
+- Climb-out: runway heading at ~12° and full power until 150 m AGL or 25 s, then the turn on course.
+- PT3 helipads moved off the taxiway's extended line. Heavy helicopter rotors used to overhang the runway strip.
+  `heliOnMovementArea` measures it.
+
+### Ground vehicles: stuck per 100 km
+- Stuck now means the wheels are turning but the hull is not moving: under 2.5 m displacement and under 1.5 m driven
+  (|speed|·dt) in 3 s. Driving circles round an unreachable point is an orbit, which triggers a re-plan, not a reverse.
+- Craters and trench cuts are pressed into the drawn heightfield, but not into the physics collider. Wheels read the
+  full 0.9 m bowl and hung in the air while the hull sat on the original surface, so the vehicle lost traction and
+  stopped dead: the biggest single cause of stuck vehicles. Wheels now use `terrain.driveHeight()`, the drawn surface
+  held within ±0.3 m of the collider's (`freezePhysics()` keeps a snapshot when the collider is built).
+- Mobility-killed hulls are not counted as stuck (recovery tows them).
+- Poles and streetlights are on the vehicle nav layer (1.9 m margin). Pulling away at full lock or nose-up on a grade
+  gets near-full throttle.
+- Measured (seeds 1 and 3, 600 s): ~60–70 stuck per 100 km down to 26–36. The rest is mostly hull corners swiping
+  trees, fences and walls on full-lock turns, and steep grades. Each stuck entry in the audit names what the hull was
+  touching (`hit`).
+
+### Measuring outcomes (`src/systems/air-ledger.js`, `tools/air-audit.mjs`)
+- Per sortie: productive (kills, ordnance on target, troops delivered more than 300 m from home), landed or lost, and
+  time aloft.
+- Per missile: class, range at launch, outcome (hit / flares / chaff / notch / track-rate / stall / gimbal /
+  radarOff), and whether the target defended it.
+- Losses: phase of flight, altitude, threat known at the time, nearest actual AD, and killer.
+- Also: circuits (started / landed / circling / abandoned; the flare below 6 m counts as the approach), taxi
+  stand-to-air times, real dogfights (more than 20 s, under 1.6 km, both manoeuvring), airspace and SEAD counters,
+  and ground stuck events per 100 km with cause and a driving history.
+- Run: `npx vite build && AIR_OUT=out.json node tools/air-audit.mjs 600 <seed>`.

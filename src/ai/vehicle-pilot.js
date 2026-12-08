@@ -2,6 +2,7 @@ import { aaTrack, aaIntercept, AA_BARRAGE_R } from './aa-aim.js';
 import { airPicture } from './air-picture.js';
 import { bfm } from './bfm.js';
 import { casRun } from './cas.js';
+import { jetDefence, heliDefence } from './maws.js';
 import { departurePlan } from './airfield-graph.js';
 import { rhoPen, rhoUtility, capabilityStats, MODULE_AIM } from './capability.ts';
 import { CrewState, crewBB, crewState, precisionWeapon, setCrewState } from './vehicle-crew.js';
@@ -28,7 +29,7 @@ const isAir = (t) => t && t.kind === 'vehicle' && t.def.kind !== 'ground' && t.a
 
 /** Damage a mount's weapon would do to a target (0 = useless). */
 function effectiveness(def, t) {
-  if (!t) return 0;
+  if (!t || def.homing === 'arm') return 0;
   if (t.kind === 'vehicle') {
     if (def.homing === 'air') return isAir(t) ? def.damage * def.vsVehicle[t.def.armor] * 1.5 : 0;
     return def.damage * def.vsVehicle[t.def.armor] * (def.artillery ? 0.3 : 1);
@@ -94,8 +95,31 @@ function pickSiegeMount(v, seat) {
  * @param {import('../entities/ai-agent.js').AIAgent} a
  * @param {import('../entities/vehicle.js').Vehicle} v
  */
+/**
+ * SEAD: the pilot's anti-radiation missile on the emitter the orchestrator named (a.armT), once it is radiating,
+ * inside the missile's range and within ~35° of the nose. Returns whether one was launched.
+ */
+function armShot(a, v) {
+  const T = a.armT;
+  if (!T || !T.alive || T.radarOn === false) return false;
+  const ms = v.def.mounts;
+  for (let i = 0; i < ms.length; i++) {
+    const w = v.weapons[i];
+    if (w.def.homing !== 'arm' || ms[i].seat !== a.s.seat || !w.canFire()) continue;
+    v.getMuzzle(i, _pos, _dir);
+    const dx = T.pos.x - _pos.x, dy = T.pos.y - _pos.y, dz = T.pos.z - _pos.z, d = Math.hypot(dx, dy, dz);
+    if (d > (w.def.lockRange || w.def.range) || d < 300 || (dx * _dir.x + dy * _dir.y + dz * _dir.z) / d < 0.82) return false;
+    _fo.vehicle = v; _fo.mount = i; _fo.lock = T; _fo.air = null;
+    const shot = a.game.combat.fire(a.s, w, _pos, _dir, 1, _fo);
+    _fo.vehicle = null; _fo.lock = null;
+    return shot;
+  }
+  return false;
+}
+
 export function operateMount(a, v, dt) {
   const seat = a.s.seat;
+  if (v.isAircraft && a.armT && armShot(a, v)) return;
   const t = a.target;
   const visible = t !== null && a.targetVisible && t.alive;
   const arty = !visible && a.artyUntil > a.game.time;
@@ -209,12 +233,26 @@ export function operateMount(a, v, dt) {
     // ground) behind a ridge or the treeline; a shot-out radar locks nothing.
     if (lock && (def.id === 'sam' || def.id === 'basesam')) {
       if (v.opticsDead) lock = null;
+      // Fire-control radar dark (emission control): no track, no shot.
+      else if (def.id === 'sam' && v.radarOn === false && !(a.s && a.s.isPlayer)) lock = null;
       else if (t.altitude < 22 && !a.game.physics.losClear(_pos.x, _pos.y + 1, _pos.z, t.pos.x, t.pos.y, t.pos.z)) {
         lock = null;
         const O = a.game.ai && a.game.ai.orchestrator; if (O) O.stats.radarMasked++;
       }
     }
-    ready = ready && lock !== null;
+    // Radar: no lock on a target crossing the beam (the Doppler notch) at speed.
+    if (lock && def.seeker === 'radar' && !v.isAircraft) {
+      const tv = t.vel, ts = tv ? Math.hypot(tv.x, tv.y, tv.z) : 0, d0 = Math.max(1, Math.hypot(dx, dy, dz));
+      if (ts > 30 && Math.abs((tv.x * dx + tv.y * dy + tv.z * dz) / d0) / ts < 0.25) lock = null;
+    }
+    // Track before launch: the lock must be held (radar 2.5 s, infrared 1 s) — the target's warning receiver hears
+    // it, and a pilot who turns, notches or drops behind the terrain in that time is not shot at.
+    if (!v._lockT) v._lockT = [];
+    const LT = v._lockT[idx] || (v._lockT[idx] = { t: null, since: 0, seen: 0 });
+    if (lock !== LT.t || a.game.time - LT.seen > 0.5) { LT.t = lock; LT.since = a.game.time; }
+    LT.seen = a.game.time;
+    const hold = def.seeker === 'radar' ? 2.5 : 1;
+    ready = ready && lock !== null && a.game.time - LT.since >= hold;
   }
   v.locks[idx] = lock;
   if (!ready) return;
@@ -667,6 +705,15 @@ export function driveGround(a, v, dt) {
   if (!skid) {
     const turnV = 4 + 13 * clamp(1 - Math.abs(err) / 0.9, 0, 1);
     if (v.speed > turnV) { c.throttle = 0; if (v.speed > turnV + 2.5) c.brake = true; }
+    // Pulling away on full lock: the eased-off 0.35 throttle could not get a heavy truck rolling with its wheels
+    // scrubbing sideways (it sat at 0.2 m/s until the stuck reflex reversed it); power through to walking pace.
+    if (Math.abs(v.speed) < 1 && c.throttle > 0.2 && c.throttle < 0.65) c.throttle = 0.65;
+  }
+  // Under 1.5 m/s with the drive in: full lock scrubs the tyres sideways and a grade takes the rest; 0.65 left heavy
+  // hulls crawling at 0.4 m/s (called stuck). Nose up a slope or on full lock, give it the power to get rolling.
+  if (Math.abs(v.speed) < 1.5 && c.throttle > 0.2 && !c.brake) {
+    const nosePitch = v.quat ? 2 * (v.quat.w * v.quat.x - v.quat.y * v.quat.z) : 0;
+    if (Math.abs(c.steer) > 0.7 || Math.abs(nosePitch) > 0.08) c.throttle = Math.max(c.throttle, 0.95);
   }
   // Slow for the next corner / the stop at the end of the path.
   if (!a.pursuit && a.detourUntil <= g.time && v.speed > a.cornerV) { c.throttle = 0; if (v.speed > a.cornerV + 3) c.brake = true; }
@@ -702,11 +749,39 @@ export function driveGround(a, v, dt) {
   // can creep at walking pace forever without getting anywhere.
   // On a tow rope, pulling: slow going is the job, not a jam (no reversing out, no detours).
   if (a.towHooked) { a.stuck = 0; a.progressX = v.pos.x; a.progressZ = v.pos.z; }
+  // (telemetry probe: the last ~3.5 s of driving, attached to a stuck event)
+  if (g._stuckLog && (a._lastSp || 0) > 0.8 && v.speed < -0.8 && g._bumps && g._bumps.length < 300) {
+    // (probe: what the hull just bounced off)
+    const W = g.physics.world, seen = [];
+    for (let ci = 0; ci < v.body.numColliders(); ci++) {
+      W.contactPairsWith(v.body.collider(ci), (o) => {
+        const ud = g.physics.userData.get(o.handle), r = ud && ud.ref;
+        const nm = ud ? `${ud.kind}:${r && (r.type || (r.def && r.def.type) || r.kind) || '?'}` : (o.parent() ? 'body?' : `static:${o.shape && o.shape.type}`);
+        if (!seen.includes(nm)) seen.push(nm);
+      });
+    }
+    g._bumps.push({ ty: v.def.type, x: +v.pos.x.toFixed(1), z: +v.pos.z.toFixed(1), yaw: +v.yaw.toFixed(2), sp0: +a._lastSp.toFixed(1), with: seen.join(' ') });
+  }
+  if (g._stuckLog) a._lastSp = v.speed;
+  if (g._stuckLog && g.time - (a._histT || 0) >= 0.25) {
+    a._histT = g.time; const H = a._hist || (a._hist = []);
+    H.push(`${v.pos.x.toFixed(1)},${v.pos.z.toFixed(1)} y${v.yaw.toFixed(2)} s${v.speed.toFixed(1)} t${c.throttle.toFixed(2)} st${c.steer.toFixed(2)}${c.brake ? ' B' : ''}${a.reverseTimer > 0 ? ' R' : ''}${a.turnRev > 0 ? ' TR' : ''}${a.detourUntil > g.time ? ' D' : ''} ca${(a.clearAhead || 0).toFixed(0)}`);
+    if (H.length > 14) H.shift();
+  }
+  // Distance actually driven in the window (|speed|·dt), next to the displacement: a hull pulling away slowly at
+  // full lock after backing out covers ~2.4 m in 3 s — under the displacement threshold, so it was called stuck,
+  // reversed again, and looped there for minutes (the largest share of "stuck" events). Stuck = the wheels are
+  // turning (throttle) but the hull is not moving; circling round a point it cannot reach is a re-plan, not a reverse.
+  if (a.stuck === 0) a.stuckPath = 0;
   a.stuck += dt;
+  a.stuckPath = (a.stuckPath || 0) + Math.abs(v.speed) * dt;
   if (a.stuck > 3) {
-    const moved = Math.hypot(v.pos.x - a.progressX, v.pos.z - a.progressZ);
-    if (moved < 2.5 && c.throttle > 0.2) {
-      a.reverseTimer = 1.7; a.reverseSteer = a.escapeSide; a.stuckTotal++; nav.len = 0; a.repath = 0;
+    const moved = Math.hypot(v.pos.x - a.progressX, v.pos.z - a.progressZ), crawled = a.stuckPath;
+    if (moved < 2.5 && crawled > 9) { nav.len = 0; a.repath = 0; a.orbits = (a.orbits || 0) + 1; }
+    // (a mobility kill is not a jam: no drive to reverse with; the orchestrator's recovery tows it)
+    else if (moved < 2.5 && c.throttle > 0.2 && crawled < 1.5 && !(v.mobility <= 0.05)) {
+      a.lastStuckCause = stuckCause(a, v, g);
+      a.reverseTimer = 1.7; a.reverseSteer = a.escapeSide; a.stuckTotal++; a.stuckEvents = (a.stuckEvents || 0) + 1; nav.len = 0; a.repath = 0;
       makeWay(a, v);
       // Same spot again? Count repeats.
       a.stuckRepeat = Math.hypot(v.pos.x - a.stuckX, v.pos.z - a.stuckZ) < 12 ? a.stuckRepeat + 1 : 1;
@@ -728,7 +803,7 @@ export function driveGround(a, v, dt) {
         }
       }
     } else if (moved > 15) { a.stuckTotal = Math.max(0, a.stuckTotal - 0.5); a.stuckRepeat = 0; }
-    a.stuck = 0; a.progressX = v.pos.x; a.progressZ = v.pos.z;
+    a.stuck = 0; a.progressX = v.pos.x; a.progressZ = v.pos.z; a.progressYaw = v.yaw;
   }
 }
 
@@ -764,6 +839,53 @@ function callTow(a, v, g) {
   if (!O || !O.requestRecovery || v.def.kind !== 'ground' || v.isAircraft) return;
   const inTrench = N.trench && N.trench[N.toCell(v.pos.z) * N.n + N.toCell(v.pos.x)];
   if (a.stuckRepeat >= 3 || (inTrench && a.stuckRepeat >= 2)) O.requestRecovery(v, 0);
+}
+
+/** What a stuck hull is stuck on (telemetry: air-ledger ground.byCause). */
+/** (telemetry probe) What a hull's colliders are touching: kind:type, with the contact normal's height for terrain. */
+function contactsOf(v, g) {
+  const W = g.physics.world, seen = [];
+  for (let ci = 0; ci < v.body.numColliders(); ci++) {
+    W.contactPairsWith(v.body.collider(ci), (o) => {
+      const ud = g.physics.userData.get(o.handle), r = ud && ud.ref;
+      const nm = ud ? `${ud.kind}:${r && (r.type || (r.def && r.def.type) || r.kind) || '?'}` : (o.parent() ? 'body?' : `static:${o.shape && o.shape.type}`);
+      if (!seen.includes(nm)) seen.push(nm);
+    });
+  }
+  return seen.join(' ');
+}
+
+/** (telemetry probe) Trench cells within r metres. */
+function trenchNear(N, x, z, r) {
+  if (!N.trench) return 0;
+  let n = 0;
+  for (let dz = -r; dz <= r; dz += N.cell) for (let dx = -r; dx <= r; dx += N.cell) { const i = N.toCell(z + dz) * N.n + N.toCell(x + dx); if (N.trench[i]) n++; }
+  return n;
+}
+
+function stuckCause(a, v, g) {
+  const N = g.nav, fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), h = v.def.half[2];
+  if (g._stuckLog && g._stuckLog.length < 4000) {
+    const d = Math.hypot(a.driveX - v.pos.x, a.driveZ - v.pos.z);
+    g._stuckLog.push({ id: v.id, ty: v.def.type, x: +v.pos.x.toFixed(1), z: +v.pos.z.toFixed(1), t: +g.time.toFixed(1), sp: +v.speed.toFixed(2), dYaw: a.progressYaw === undefined ? null : +angleDelta(a.progressYaw, v.yaw).toFixed(2),
+      drv: +d.toFixed(1), mob: +(v.mobility ?? 1).toFixed(2), hit: contactsOf(v, g), trN: trenchNear(g.nav, v.pos.x, v.pos.z, 8), thr: +v.controls.throttle.toFixed(2), st: +v.controls.steer.toFixed(2), rev: a.reverseTimer > 0, tr: a.turnRev > 0, ca: +(a.clearAhead || 0).toFixed(1), nav: a.nav ? a.nav.len : -1, rep: a.stuckRepeat, det: a.detourUntil > g.time, hist: g._stuckLog.length < 80 && a._hist ? a._hist.slice() : null, drvP: `${(a.driveX || 0).toFixed(0)},${(a.driveZ || 0).toFixed(0)}`, gr: v.grounded, slope: +(Math.abs(g.map.terrain.height(v.pos.x + fx * (h + 2), v.pos.z + fz * (h + 2)) - g.map.terrain.height(v.pos.x, v.pos.z))).toFixed(2), tilt: +(v.quat ? 1 - 2 * (v.quat.x * v.quat.x + v.quat.z * v.quat.z) : 1).toFixed(2) });
+  }
+  if (N.trench && N.trench[N.toCell(v.pos.z) * N.n + N.toCell(v.pos.x)]) return 'trench';
+  for (const o of g.vehicles.list) {
+    if (o === v || !o.alive || o.cargoOf) continue;
+    const dx = o.pos.x - v.pos.x, dz = o.pos.z - v.pos.z, d = Math.hypot(dx, dz);
+    if (d < h + o.def.half[2] + 4 && (dx * fx + dz * fz) > -1) return o.isAircraft ? 'aircraft' : 'vehicle';
+  }
+  const ax = v.pos.x + fx * (h + 2), az = v.pos.z + fz * (h + 2);
+  if (N.blocked(ax, az, true)) return 'static';
+  const T = g.map.terrain, grade = Math.abs(T.height(ax, az) - T.height(v.pos.x, v.pos.z)) / (h + 2);
+  if (grade > 0.3) return 'slope';
+  if (T.height(v.pos.x, v.pos.z) < 0.6) return 'water';
+  let inf = 0;
+  for (const s of g.soldiers) if (s.alive && !s.vehicle && (s.pos.x - ax) ** 2 + (s.pos.z - az) ** 2 < 16) inf++;
+  if (inf) return 'infantry';
+  if (a.reverseTimer > 0 || a.turnRev > 0) return 'manoeuvre';
+  return 'unknown';
 }
 
 function skidSteer(v) { return v.def.maxSteer === 0; }
@@ -881,10 +1003,18 @@ export function flyHeli(a, v, dt) {
     return;
   }
   a.landed = false;
-  const time = a.game.time, evading = a.evadeUntil > time;
+  const time = a.game.time;
+  // Missile inbound (maws.js): notch it at treetop height, flares at the right moment.
+  heliDefence(a, v, a.game);
+  const evading = a.evadeUntil > time;
   // Cruise height above terrain comes from the controller (nap-of-the-earth hides, pop-ups, transit);
   // a missile / radar warning drops it to treetop height for terrain masking.
-  const cruise = evading ? 8 : a.heliAlt > 0 ? a.heliAlt : v.def.role === 'airlift' ? 32 : 42;
+  let cruise = evading ? 8 : a.heliAlt > 0 ? a.heliAlt : v.def.role === 'airlift' ? 32 : 42;
+  // Inside known enemy SAM / SPAAG cover (airspace.js): nap of the earth, under the radar horizon (a radar cannot
+  // hold a target below ~22 m behind the terrain), unless the controller wants a pop-up.
+  const AS = a.game.airspace;
+  if (AS && !evading && !(a.heliAlt > 60) && (a._asT = (a._asT || 0) + 1) % 8 === 0) a._nap = AS.threatAt(v.team, p.x, p.z, ['sam', 'spaag', 'base']) > 0.3;
+  if (a._nap && !evading && cruise > 14 && dist > 120) cruise = 14;
   const ahead = Math.max(terrain.height(p.x + lv.x * 3, p.z + lv.z * 3), terrain.height(p.x + lv.x * 1.5, p.z + lv.z * 1.5));
   // Altitude hold on a smoothed target (terrain bumps no longer bob the airframe), damped by the climb rate.
   const altWant = Math.max(ground, ahead, 0) + cruise + v.def.ride;
@@ -1049,6 +1179,7 @@ export function flyJet(a, v, dt) {
     return;
   }
   if (v.grounded > 0 && v.altitude < 1.5) {
+    a._onGear = true;
     c.throttle = 1;
     c.roll = 0;
     c.brake = false; // (left on from the stand / the loading point)
@@ -1065,6 +1196,9 @@ export function flyJet(a, v, dt) {
     if (rw && a.landPhase === '' && !a.landRw) {
       const along = (p.x - rw.x0) * rw.dx + (p.z - rw.z0) * rw.dz, lat = (p.x - rw.x0) * -rw.dz + (p.z - rw.z0) * rw.dx;
       const at = (al, la) => ({ x: rw.x0 + rw.dx * clamp(al, 15, rw.len - 15) - rw.dz * la, z: rw.z0 + rw.dz * clamp(al, 15, rw.len - 15) + rw.dx * la });
+      // At the stand: the tower sequences start-ups (two taxiing out per side at a time, spaced).
+      if (!a.depart && Math.abs(v.speed) < 1.5 && g.atc && rw.team === v.team && Math.hypot(p.x - v.spawn.x, p.z - v.spawn.z) < 25
+        && !g.atc.mayStart(v, v.weapons.some((w) => w.def.homing === 'air') && !!a.target)) { c.throttle = 0; c.brake = true; c.yaw = 0; c.pitch = 0; return; }
       if (!a.depart && Math.abs(v.speed) < 1.5 && Math.abs(lat) > 4 && along > -30 && along < rw.len + 30) {
         // Departures are sequenced by the tower (air-traffic.js): the request goes in now; the aircraft taxis out to
         // the hold-short point on its own and needs the clearance only to enter the runway (below). Taxiing under
@@ -1224,6 +1358,9 @@ export function flyJet(a, v, dt) {
     return;
   }
   a.rotateT = 0; a.depart = null;
+  // Lift-off: climb out straight ahead on the runway heading, wings level, before turning on course.
+  if (a._onGear && !a.landRw && v.altitude > 3) a.climbOut = { hdg: Math.atan2(v.vel.x, v.vel.z), t0: time };
+  if (v.altitude > 3) a._onGear = false;
   if (g._depart && g._depart[v.team] && g._depart[v.team].v === v && v.altitude > 15) g._depart[v.team] = null;
   const ground = Math.max(terrain.height(p.x, p.z), 0);
   const agl = p.y - ground;
@@ -1235,7 +1372,20 @@ export function flyJet(a, v, dt) {
   const visible = t !== null && a.targetVisible && t.alive;
   const fighter = v.weapons.some((w) => w.def.homing === 'air');
   let landing = false;
-  if (a.landRw && a.landPhase !== 'roll' && a.landPhase !== 'taxi') {
+  // Missile inbound (maws.js): drag / beam / break with countermeasures, ahead of every other task (not on short
+  // final, where a break would put it into the ground).
+  const shortFinal = a.landRw && a.landPhase === 'final' && agl < 60;
+  const defThr = shortFinal ? -1 : jetDefence(a, v, g, agl, _D);
+  if (defThr >= 0) {
+    throttle = defThr;
+    // (a break is not smoothed: the stick goes over at once)
+    if (a.mdef.mode === 'break') { const l = Math.hypot(_D.x, _D.y, _D.z) || 1; a.jDx = _D.x / l; a.jDy = _D.y / l; a.jDz = _D.z / l; }
+  } else if (a.climbOut && !a.landRw && agl < 150 && time - a.climbOut.t0 < 25) {
+    // Initial climb: runway heading, ~12° climb, full power (gear up, then the turn on course).
+    _D.set(Math.sin(a.climbOut.hdg), 0.21, Math.cos(a.climbOut.hdg));
+    throttle = 1;
+  } else if (a.landRw && a.landPhase !== 'roll' && a.landPhase !== 'taxi') {
+    if (a.climbOut) a.climbOut = null;
     // Runway approach: gate 1.3 km out on the extended centreline, then a ~3.5° glide path to the threshold,
     // flare at 6 m, power off. Landing direction: along the runway from its x0 end.
     const rw = a.landRw, ux = rw.dx, uz = rw.dz;
@@ -1287,8 +1437,9 @@ export function flyJet(a, v, dt) {
       // (Slow, gentle-banking transports get a wider window: they cannot tighten a turn onto the centreline.)
       const wide = fl.assisted ? 1.6 : 1;
       // Only the aircraft the tower has cleared turns final; the rest keep to the circuit.
-      const cleared = a.landRw.team !== v.team || !g.atc || g.atc.mayLand(v);
-      if (cleared && along < -150 && along > -gd - 600 && Math.abs(angleDelta(v.yaw, a.landYaw)) < 0.42 * wide && Math.abs(lat) < 55 * wide && time > (a.goAround || 0)) {
+      const inPos = along < -150 && along > -gd - 600 && Math.abs(angleDelta(v.yaw, a.landYaw)) < 0.42 * wide && Math.abs(lat) < 55 * wide && time > (a.goAround || 0);
+      const cleared = a.landRw.team !== v.team || !g.atc || g.atc.mayLand(v, inPos);
+      if (cleared && inPos) {
         a.landPhase = 'final';
         // Glide path from here to the touchdown zone: 3.5° normally, steeper (to ~9°) after a short base turn.
         a.glideK = clamp((p.y - v.def.ride - thy) / Math.max(60, 70 - along), 0.062, 0.16);
@@ -1309,13 +1460,13 @@ export function flyJet(a, v, dt) {
       const vt = fl.stall * 1.28;
       throttle = agl2 < 4 ? 0 : speed < vt ? 0.75 : speed > vt + 6 ? 0.05 : 0.35;
       // Badly off the centreline or too high close in: go around via the gate.
-      if ((Math.abs(lat) > 130 && along > -700) || (along > -150 && p.y - v.def.ride - glide > 25)) { a.landPhase = 'gate'; a.goAround = time + 10; }
+      if ((Math.abs(lat) > 130 && along > -700) || (along > -150 && p.y - v.def.ride - glide > 25)) { a.landPhase = 'gate'; a.goAround = time + 10; if (g.airLedger) g.airLedger.goAround(); }
       // Runway occupied (an aircraft on the strip ahead) on short final: go around.
       if (along > -400 && along < 60 && (a._rwChk = (a._rwChk || 0) + 1) % 10 === 0) {
         for (const o of g.vehicles.list) {
           if (o === v || !o.alive || !o.isAircraft || !(o.grounded > 0)) continue;
           const oal = (o.pos.x - thx) * ux + (o.pos.z - thz) * uz, olat = (o.pos.x - thx) * -uz + (o.pos.z - thz) * ux;
-          if (Math.abs(olat) < 16 && oal > -30 && oal < rw.len) { a.landPhase = 'gate'; a.goAround = time + 12; break; }
+          if (Math.abs(olat) < 16 && oal > -30 && oal < rw.len) { a.landPhase = 'gate'; a.goAround = time + 12; if (g.airLedger) g.airLedger.goAround(); break; }
         }
       }
     }
@@ -1335,9 +1486,10 @@ export function flyJet(a, v, dt) {
     if (d > 120) _D.set(dx / d, 0, dz / d); else _D.set(a.jetVX, 0, a.jetVZ);
     _D.y = clamp((ground + a.jetAlt - p.y) * 0.012, -0.3, 0.4);
     throttle = 0.8;
-  } else if (visible && isAir(t)) {
+  } else if (visible && isAir(t) && !(a.noChase > time)) {
     // Air-to-air: basic fighter manoeuvres (bfm.js) — pursuit geometry, yo-yos, defensive break, scissors.
     throttle = bfm(a, v, t, time, _D, g.ai && g.ai.stats);
+    v._agile = time + 0.5; // (a turning fight: maximum-performance turns, and the energy they cost)
   } else if (a.jetMode === 3 && a.formLead && a.formLead.alive) {
     // Wingman: loose trail on the lead's wing — 90 m out to the side, 110 m back, 12 m up; power for the station.
     const L = a.formLead, lv = L.vel, ls = Math.hypot(lv.x, lv.z) || 1, fx = lv.x / ls, fz = lv.z / ls;
@@ -1346,7 +1498,7 @@ export function flyJet(a, v, dt) {
     _D.set(sx + lv.x * 2 - p.x, sy - p.y, sz + lv.z * 2 - p.z);
     const lagM = (sx - p.x) * fx + (sz - p.z) * fz;
     throttle = clamp(0.72 + lagM * 0.006, 0.3, 1);
-  } else if (visible && (!fighter || t.kind === 'vehicle' || t.kind === 'soldier')) {
+  } else if (visible && !isAir(t) && (!fighter || t.kind === 'vehicle' || t.kind === 'soldier')) {
     _D.set(t.pos.x - p.x, 0, t.pos.z - p.z);
     const flat = _D.length();
     if (flat > 700) { _D.normalize(); _D.y = clamp((ground + 140 - p.y) * 0.01, -0.3, 0.4); }
@@ -1366,6 +1518,11 @@ export function flyJet(a, v, dt) {
     const k = (d - 260) * 0.004;
     _D.set(-dz / d + (dx / d) * k, 0, dx / d + (dz / d) * k).normalize();
     _D.y = clamp((ground + Math.min(a.jetAlt, 300) - p.y) * 0.012, -0.35, 0.45);
+  }
+  // Known enemy SAM / SPAAG cover (airspace.js): routed round unless the job is inside it (then in low).
+  if (g.airspace && !landing && defThr < 0 && !a.climbOut && !(visible && isAir(t) && !(a.noChase > time)) && a.jetPullUntil <= time && !(a.jetMode === 3 && a.formLead)) {
+    const dest = a.jetMode === 1 && a.cas && Math.hypot(a.jetX - p.x, a.jetZ - p.z) < 1400 ? null : a.jetX;
+    if (dest !== null) g.airspace.steer(v, _D, a.jetX, a.jetZ, agl);
   }
   // Smooth the wanted direction (mode switches no longer jerk the stick); emergencies below bypass this.
   _D.normalize();
@@ -1436,6 +1593,8 @@ export function flyJet(a, v, dt) {
     c.roll = clamp(hdgErr * 1.6, -1, 1);
     // Close to the ground on final: wings nearly level (no wingtip strike, no S-turns into the parked aircraft).
     if (landing) { const lowA = v.altitude; c.roll = clamp(c.roll, -1, 1) * (lowA < 6 ? 0.15 : lowA < 20 ? 0.35 : 1); }
+    // Climbing out low after lift-off: shallow banks only (no wingtip-low turn off the runway end).
+    if (a.climbOut && defThr < 0) { if (agl < 150 && time - a.climbOut.t0 < 25) c.roll = clamp(c.roll, -0.3, 0.3); else a.climbOut = null; }
     // Turning round (wanted heading well behind): keep the side once the turn has started; near the map edge
     // (outside a landing pattern), turn toward the island rather than the short way out over the edge.
     if (Math.abs(hdgErr) > 1.6) {
@@ -1449,7 +1608,7 @@ export function flyJet(a, v, dt) {
     c.yaw = 0;
     // Cruise near 1.6× stall (transport speeds: tight enough turns for a drop run), more power when climbing.
     // Landing pattern (combat jets): slow to ~1.55× stall so the circuit's turns are tight enough to line up.
-    if (!fl.assisted && a.landRw && !landing) {
+    if (!fl.assisted && a.landRw && !landing && defThr < 0) {
       const vt = fl.stall * 1.5;
       c.throttle = speed < vt - 4 ? 0.9 : speed > vt + 6 ? 0 : 0.35;
       c.brake = speed > vt + 12;

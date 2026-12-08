@@ -1,3 +1,5 @@
+import { AirLedger } from './air-ledger.js';
+import { Airspace } from '../ai/airspace.js';
 import { VehicleDamageSystem, armourOfDef, ERA_KE, ERA_CE } from '../entities/vehicle-damage.ts';
 import { setArmourSource, capabilityStats } from '../ai/capability.ts';
 import { applyNamingRegistry } from '../data/naming-registry.ts';
@@ -182,6 +184,9 @@ export class Game {
     this.combat = new CombatSystem(this);
     /** Milestone 5: module damage, crew seats, cook-offs, fires, flooding, smoke launchers, tows (vehicle-damage.ts). */
     this.vdmg = new VehicleDamageSystem(this);
+    /** Air operations ledger: whether air activity worked (air-ledger.js). */
+    this.airLedger = new AirLedger(this);
+    this.airspace = new Airspace(this);
     setArmourSource(armourOfDef, ERA_KE, ERA_CE); // MM1 destructive capability assessment (ai/capability.ts)
     this.capability = capabilityStats;
     /** Milestone 5 indirect fire: CEP, forward-observer correction, 96L6E counter-battery (ballistics.ts). */
@@ -557,6 +562,8 @@ export class Game {
     // 4) Combat resolution and match rules.
     this.combat.update(dt);
     this.vdmg.update(dt);
+    this.airspace.update(dt);
+    this.airLedger.update(dt);
     this.voxels.update(dt);
     this.baseDefence.update(dt);
     this.capture.update(dt);

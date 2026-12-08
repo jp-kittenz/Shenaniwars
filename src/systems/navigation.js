@@ -13,7 +13,13 @@ const LONG = 48;
 /** Props that infantry cannot walk through (others are stepped around by push-out alone). */
 const INFANTRY_BLOCK = new Set(['wall', 'container', 'silo', 'fueltank', 'tankwreck', 'truckwreck', 'crane', 'samsite', 'tractor', 'harvester', 'well', 'carwreck', 'car', 'radar']);
 /** Props that block neither layer. */
-const NO_NAV = new Set(['bush', 'streetlight', 'pole']);
+const NO_NAV = new Set(['bush']);
+/**
+ * Lamp posts and flood-light poles: solid (an indestructible pole stopped a hull dead, over and over: the largest
+ * single cause of stuck vehicles in the bases), so the vehicle layer routes round them with a kerbside margin;
+ * infantry walk past them.
+ */
+const POLES = new Set(['streetlight', 'pole']);
 /** Kerbside clutter (parked cars, wrecks, benches): a tighter vehicle margin so streets stay drivable. */
 const KERBSIDE = new Set(['car', 'carwreck', 'bench', 'debris']);
 /** Props vehicles simply drive through (they are crushed). */
@@ -450,7 +456,7 @@ export class NavigationSystem {
         }
         const i = cz * this.n + cx;
         if (infantry && d < 1.3) this.propI[i] += sign;
-        if (d < (KERBSIDE.has(p.type) ? 1.9 : 2.6) && !CRUSHABLE.has(p.type)) this.propV[i] += sign;
+        if (d < (KERBSIDE.has(p.type) || POLES.has(p.type) ? 1.9 : 2.6) && !CRUSHABLE.has(p.type)) this.propV[i] += sign;
       }
     }
     this._dirty(p.x, p.z, reach);

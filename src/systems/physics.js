@@ -73,6 +73,7 @@ export class PhysicsSystem {
         heights[ix * (nr + 1) + iz] = t.baseHeight(-t.half + ix * step, -t.half + iz * step);
       }
     }
+    if (t.freezePhysics) t.freezePhysics();
     const desc = RAPIER.ColliderDesc.heightfield(nr, nr, heights, { x: t.size, y: 1, z: t.size })
       .setCollisionGroups(groups(GROUP.TERRAIN, 0xffff)).setFriction(0.9);
     const col = this.world.createCollider(desc);

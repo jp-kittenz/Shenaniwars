@@ -102,7 +102,7 @@ export class CombatSystem {
     /** @type {Pool<Projectile>} */
     this.projectiles = new Pool(PROJECTILES, (i) => ({
       slot: i, pos: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0, age: 0, def: /** @type {any} */ (null),
-      shooter: null, excludeBody: null, target: null, guide: null, mount: 0, flareChecked: false, proxHit: null, vls: null, energy: 1, flown: 0, launcher: null,
+      shooter: null, excludeBody: null, target: null, guide: null, mount: 0, flareChecked: false, proxHit: null, vls: null, energy: 1, flown: 0, launcher: null, lostWhy: null, _eng: null, _engT: null, _defLog: null, _r0: 0, _fl0: 0, gax: 0, gay: 0, gaz: 0, ax: 0, ay: 0, az: 0, armDark: false,
     }));
     game.bus.on('vehicle:destroyed', (v, attacker) => this._onVehicleDestroyed(v, attacker));
     /** Milestone 5 ballistics counters: vehicle hit outcomes (index = Outcome), exit rays, walls punched. */
@@ -123,7 +123,7 @@ export class CombatSystem {
   fire(shooter, weapon, origin, dir, spreadMul = 1, opts) {
     if (weapon.def.type === 'light' || !weapon.canFire()) return false;
     const def = weapon.def, g = this.game;
-    if (def.homing === 'air' && !(opts && opts.lock && opts.lock.alive)) return false;
+    if ((def.homing === 'air' || def.homing === 'arm') && !(opts && opts.lock && opts.lock.alive)) return false;
     // Shoot-look-shoot: a launcher (AI or player) keeps at most two missiles in the air at one target; it fires again
     // once those have hit or gone wide (a ripple of the whole 12-round magazine at one jet killed nearly every sortie).
     if (def.homing === 'air') {
@@ -131,6 +131,11 @@ export class CombatSystem {
       let n = 0;
       for (let i = 0; i < this.projectiles.active; i++) { const q = P[i]; if (q.target === opts.lock && q.def && q.def.homing === 'air' && (q.launcher === lv && lv ? true : q.shooter === shooter)) n++; }
       if (n >= 2) { this.stats.salvoHeld = (this.stats.salvoHeld || 0) + 1; return false; }
+    }
+    // An anti-radiation shot is one round per emitter until it has landed.
+    if (def.homing === 'arm') {
+      const P = this.projectiles.items;
+      for (let i = 0; i < this.projectiles.active; i++) if (P[i].target === opts.lock && P[i].def && P[i].def.homing === 'arm') return false;
     }
     weapon.consume();
     const spread = def.spread * spreadMul;
@@ -157,6 +162,7 @@ export class CombatSystem {
     }
     if (def.type === 'hitscan') { if (!(opts && opts.air && this._airShot(shooter, def, origin, _d, opts.air, weapon))) this._hitscan(shooter, def, origin, _d, exclude, weapon); }
     else this._launch(shooter, def, origin, _d, exclude, vehicle, opts);
+    if (g.airLedger && def.homing !== 'air') { const fv = vehicle || (shooter && shooter.vehicle); if (fv && fv.isAircraft) g.airLedger.shot(fv, def); }
     return true;
   }
 
@@ -388,7 +394,15 @@ export class CombatSystem {
     p.life = def.life || 6;
     p.age = 0;
     p.def = def; p.shooter = shooter; p.excludeBody = exclude || null;
-    p.target = def.homing === 'air' && opts ? opts.lock : null;
+    p.target = (def.homing === 'air' || def.homing === 'arm') && opts ? opts.lock : null;
+    if (def.homing === 'arm' && p.target) {
+      // Last emission point (an ARM flies there when the radar goes dark); the target crew may hear it coming.
+      const t = p.target; p.armDark = false; p.ax = t.pos.x; p.ay = t.pos.y + 1; p.az = t.pos.z;
+      t._armInbound = this.game.time + o.distanceTo(t.pos) / /** @type {number} */ (def.speed); t._armBy = shooter;
+      this.stats.armShots = (this.stats.armShots || 0) + 1;
+    }
+    // Command-guided SAMs: the launcher's radar must stay lit while its missiles fly.
+    if ((def.id === 'sam') && vehicle) vehicle._guiding = this.game.time + 5;
     p.launcher = vehicle || null;
     if (def.homing === 'air') airMissileLaunch(p);
     p.flareChecked = false;
@@ -404,7 +418,8 @@ export class CombatSystem {
       if (def.artillery) fx.launch(p.pos, d, (def.size || 1) * 0.8, gy);
       else if (!vehicle || !vehicle.isAircraft) fx.launch(p.pos, d, 0.3, gy);
     }
-    if (p.target) this.game.bus.emit('missile:launch', p.target, shooter);
+    if (p.target && def.homing === 'air') this.game.bus.emit('missile:launch', p.target, shooter);
+    if (def.homing === 'air' && this.game.airLedger) this.game.airLedger.missileLaunch(p, shooter, p.target);
     // Milestone 5: a command-guided ATGM rides the gunner's laser / sight line: the armour it is laid on knows.
     if (def.homing === 'guided') {
       const list = this.game.vehicles.list, team = shooter ? shooter.team : -1;
@@ -430,6 +445,15 @@ export class CombatSystem {
       if (!t.alive) { p.target = null; return; }
       // Countermeasures: each missile rolls once against a live salvo. Radar-guided SAMs are spoofed by chaff,
       // infrared missiles by flares (one dispenser throws both).
+      if (def.homing === 'arm') {
+        // Anti-radiation: steer on the emitter while it radiates, else on where it last did.
+        if (t.radarOn !== false) { p.ax = t.pos.x; p.ay = t.pos.y + 1; p.az = t.pos.z; }
+        else if (!p.armDark) { p.armDark = true; this.stats.armDark = (this.stats.armDark || 0) + 1; }
+        goal = _t.set(p.ax, p.ay, p.az);
+        const dt2 = p.pos.distanceTo(t.pos);
+        if (dt2 < 7) { p.life = 0; p.proxHit = t; this.stats.armHits = (this.stats.armHits || 0) + 1; }
+        else if (p.pos.distanceTo(goal) < 6) p.life = 0;
+      } else {
       const radarGuided = def.id === 'sam' || def.id === 'basesam';
       const cm = radarGuided ? t.chaffUntil || 0 : t.flareUntil;
       if (cm > this.game.time && !p.flareChecked) {
@@ -440,6 +464,7 @@ export class CombatSystem {
       const tof = dist / Math.max(40, p.vel.length());
       goal = _t.copy(t.pos).addScaledVector(t.vel || _s.set(0, 0, 0), Math.min(tof, 3));
       if (dist < 7) { p.life = 0; p.proxHit = t; }
+      }
     } else if (p.guide) {
       const v = p.guide;
       if (!v.alive || !v.operator(p.mount)) { p.guide = null; return; }
@@ -497,6 +522,7 @@ export class CombatSystem {
         this._hasN = !!(direct && res.hit && res.target && res.target.ref === direct);
         if (this._hasN) { this._nx = res.nx; this._ny = res.ny; this._nz = res.nz; }
         this._flown = p.flown + Math.max(0, t);
+        if (p._eng && g.airLedger) g.airLedger.missileEnd(p);
         this.explode(p.pos.x, p.pos.y, p.pos.z, p.def, p.shooter, direct, p.energy);
         this.projMesh.setMatrixAt(p.slot, _zero);
         pool.releaseAt(i);

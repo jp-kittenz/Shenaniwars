@@ -29,19 +29,37 @@ function stepAssisted(v, dt) {
   let A = v._assist;
   if (!A || !A.on) {
     const sp = Math.hypot(lv.x, lv.y, lv.z) || 1;
-    A = v._assist = { on: true, heading: v.yaw, path: Math.asin(clamp(lv.y / sp, -0.9, 0.9)), bank: 0, speed: sp };
+    const path = Math.asin(clamp(lv.y / sp, -0.9, 0.9));
+    // (the nose attitude at hand-over, e.g. rotated ~13° on the take-off roll, eases into the trim angle of attack
+    // instead of snapping to the flight path)
+    _f.set(0, 0, 1).applyQuaternion(v.quat);
+    A = v._assist = { on: true, heading: v.yaw, path, bank: 0, speed: sp, aoa: clamp(Math.asin(clamp(_f.y, -1, 1)) - path, -0.1, 0.35) };
   }
   const throttle = clamp(c.throttle, 0, 1) * (v.thrustMul ?? 1);
-  const bankT = clamp(c.roll, -1, 1) * (fl.maxBank || P.bank), pathT = clamp(-c.pitch, -1, 1) * P.path;
-  A.bank += clamp(bankT - A.bank, -P.bankRate * dt, P.bankRate * dt);
-  A.path += clamp(pathT - A.path, -P.pathRate * dt, P.pathRate * dt);
+  // Maximum-performance turn (missile defence, a turning fight: v._agile set by the AI each step): up to ~80° of
+  // bank (≈ 6 g) and a faster roll, for combat airframes only, and only with the airspeed to carry it.
+  const agile = !fl.assisted && v._agile > v.ctx.time;
+  const maxB = agile ? clamp(1.22 + (A.speed - fl.stall * 1.6) / (fl.stall * 2), 1.22, 1.4) : (fl.maxBank || P.bank);
+  const bankT = clamp(c.roll, -1, 1) * maxB, pathT = clamp(-c.pitch, -1, 1) * P.path;
+  const bRate = agile ? 3 : P.bankRate, pRate = agile ? 0.9 : P.pathRate;
+  A.bank += clamp(bankT - A.bank, -bRate * dt, bRate * dt);
+  A.path += clamp(pathT - A.path, -pRate * dt, pRate * dt);
   if (A.speed < fl.stall) A.path = Math.min(A.path, -0.15 * (1 - A.speed / fl.stall) - 0.02); // too slow: the nose drops
   A.heading += (9.81 * Math.tan(A.bank) / Math.max(A.speed, 15)) * dt;
   const k = fl.thrust / (v.def.maxSpeed * v.def.maxSpeed);
   // Speed brakes (approach): an extra ~4 m/s² of drag while the brake is held.
   const airbrake = c.brake ? 4 : 0;
-  A.speed = Math.max(0, A.speed + (fl.thrust * throttle - k * A.speed * A.speed - 9.81 * Math.sin(A.path) - airbrake) * dt);
-  _e.set(-A.path, A.heading, -A.bank);
+  // Induced drag of the turn: grows with the load factor n² - 1 (n = 1 / cos bank): a sustained 6 g turn bleeds
+  // ~12 m/s², a 2.75 g one ~2.6 m/s² (energy fights: the aircraft that turns hardest slows down).
+  const cb = Math.cos(A.bank), n2 = 1 / Math.max(cb * cb, 0.02);
+  const induced = fl.assisted ? 0 : 0.35 * (n2 - 1);
+  A.speed = Math.max(0, A.speed + (fl.thrust * throttle - k * A.speed * A.speed - 9.81 * Math.sin(A.path) - airbrake - induced) * dt);
+  // Angle of attack (display attitude: the nose above the flight path): high and slow nose-up, ~1° at speed, more
+  // under g; eases toward its trim value.
+  const cbA = Math.max(Math.cos(A.bank), 0.15);
+  const aoaT = clamp(0.2 * (fl.stall / Math.max(A.speed, fl.stall * 0.8)) ** 2 / cbA, 0.01, 0.3);
+  A.aoa += (aoaT - (A.aoa ?? aoaT)) * Math.min(1, dt * 0.9);
+  _e.set(-(A.path + A.aoa), A.heading, -A.bank);
   _qa.setFromEuler(_e);
   body.setRotation({ x: _qa.x, y: _qa.y, z: _qa.z, w: _qa.w }, true);
   body.setAngvel({ x: 0, y: 0, z: 0 }, true);

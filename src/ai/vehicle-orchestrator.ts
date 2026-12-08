@@ -288,7 +288,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   readonly stats = {
     /** Milestone 4 air operations. */
     /** Milestone 5: crews out on an ammunition cook-off or a flooding hull; 81 mm smoke on paint / mobility kill. */
-    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, recovReq: 0, recovStuck: 0, recovMkill: 0, recovHelpers: 0, recovUnder: 0, recovCancelled: 0, recovFreed: 0, recovFailed: 0, recovRehook: 0, recovNoHelper: 0, recovSpare: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, digJobs: 0, digOnSite: 0, digSwitch: 0, talkOns: 0, talkOnContacts: 0, digEnd: {} as Record<string, number>, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, groundTows: 0, pushbacks: 0, casChained: 0, graphTaxiIns: 0, rtbOrdnance: 0, flightsFormed: 0, flightsSplit: 0, wingStrikes: 0, wingEngages: 0, planeForwardDrops: 0, holdBailouts: 0, holdParaDrops: 0,
+    bailCookoff: 0, armDark: 0, armRuns: 0, armShots: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, recovReq: 0, recovStuck: 0, recovMkill: 0, recovHelpers: 0, recovUnder: 0, recovCancelled: 0, recovFreed: 0, recovFailed: 0, recovRehook: 0, recovNoHelper: 0, recovSpare: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, digJobs: 0, digOnSite: 0, digSwitch: 0, talkOns: 0, talkOnContacts: 0, digEnd: {} as Record<string, number>, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, groundTows: 0, pushbacks: 0, casChained: 0, graphTaxiIns: 0, rtbOrdnance: 0, flightsFormed: 0, flightsSplit: 0, wingStrikes: 0, wingEngages: 0, planeForwardDrops: 0, holdBailouts: 0, holdParaDrops: 0,
     cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayFixedWing: 0, ejections: 0, csarBeacons: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, truckHoverSupply: 0, truckHoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
     reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
@@ -2418,7 +2418,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   private rwrWarn(v: VehicleLike, x: number, z: number, missile: boolean): void {
     const time = this.game.time, a = v.driver && v.driver.ai;
     if (!a) return;
-    if (missile) this.flares(v, time);
+    // (countermeasures are timed by the pilot's missile defence, maws.js: a salvo at launch is wasted)
+    void missile;
     if (time < (a as any).evadeUntil) return;
     (a as any).evadeUntil = time + (missile ? 5 : 3.5);
     (a as any).evadeYaw = Math.atan2(x - v.pos.x, z - v.pos.z);
@@ -2511,6 +2512,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       for (let k = 0; k < locks.length; k++) {
         const t = locks[k];
         if (t && t.alive && t.isAircraft && t.team !== s.team && t.driver && !t.driver.isPlayer) this.rwrWarn(t, s.pos.x, s.pos.z, false);
+        // A radar lock gives the emitter away: the locked side now knows where that launcher is (airspace.js).
+        const AS = (this.game as any).airspace;
+        if (t && t.isAircraft && t.team !== s.team && AS) AS.reveal(t.team, s, time);
       }
     }
     void time;
@@ -3577,6 +3581,22 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         man.radarToggleAt = time + (man.radarOn ? 6 : 10) + rand(this.st.rng, id) * 4;
       }
       if (time < man.radarUntil) man.radarOn = true;
+      // Command guidance: the radar stays lit while its missiles fly.
+      if ((v as any)._guiding > time) man.radarOn = true;
+      // Anti-radiation missile inbound: a crew that hears the launch call (about half do) shuts the radar down and
+      // displaces — dropping its own missiles in flight; one that does not keeps radiating and takes the hit.
+      const ai = (v as any)._armInbound || 0, sm = man as any;
+      if (ai > time && sm.armSeen !== ai) {
+        sm.armSeen = ai;
+        if (rand(this.st.rng, id) < 0.5 + 0.15 * (man.radarOn ? 0 : 1)) {
+          man.radarOn = false; man.radarUntil = 0; man.radarToggleAt = time + 14; (v as any)._guiding = 0;
+          const ang = rand(this.st.rng, id) * Math.PI * 2;
+          man.tx = v.pos.x + Math.cos(ang) * 90; man.tz = v.pos.z + Math.sin(ang) * 90;
+          if (!this.game.map.terrain.inBounds(man.tx, man.tz, 40)) { man.tx = v.pos.x - Math.cos(ang) * 90; man.tz = v.pos.z - Math.sin(ang) * 90; }
+          man.setMode(VMode.SCOOT, time); this.stats.armDark++;
+          v.radarOn = false; return;
+        }
+      }
       const f = man.objective;
       if (f) { this.standoffPoint(v, f, STANDOFF[A.SAM], P2); this.drive(a, P2[0], P2[1]); a.holdVehicle = Math.hypot(P2[0] - v.pos.x, P2[1] - v.pos.z) < 12; }
       else a.holdVehicle = true;
@@ -4581,7 +4601,49 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
    * angled dive along the requester's marked vector, weapons release after a
    * danger-close check, pull-out with flares, back to the cap.
    */
+  /**
+   * Standoff SEAD with an anti-radiation missile: run in on the emitter, shoot from ~1.45 km (outside its 1 km
+   * envelope) while its radar is lit, crank away while the missile flies. A radar that goes dark is held off at the
+   * edge (the crew is displacing); after the shot or 15 s of silence the strike goes in through the gap.
+   * Returns false once the ARM part is done (out of missiles, or finished): the caller falls back to its tasking.
+   */
+  private armSead(v: VehicleLike, man: VehicleManifest, a: AgentLike, e: any, time: number): boolean {
+    const sm = man as any, ws = (v as any).weapons as any[];
+    let w: any = null;
+    for (let i = 0; i < ws.length; i++) if (ws[i].def.homing === 'arm') { w = ws[i]; break; }
+    if (!w) return false;
+    if (sm.armE !== e) { sm.armE = e; sm.armShot0 = w.shot | 0; sm.armAt = 0; sm.armDarkT = 0; this.stats.armRuns++; }
+    if ((w.shot | 0) > sm.armShot0) { sm.armShot0 = w.shot | 0; sm.armAt = time; this.stats.armShots++; }
+    const dx = e.pos.x - v.pos.x, dz = e.pos.z - v.pos.z, d = Math.max(1, Math.hypot(dx, dz)), ux = dx / d, uz = dz / d;
+    const side = (v.id & 1) ? 1 : -1;
+    (a as any).armT = null;
+    a.jetMode = 2; a.jetAlt = 230; a.artyUntil = 0;
+    if (sm.armAt && time - sm.armAt < 9) {
+      // Crank: 70° off the line, keeping the emitter in view, while the missile flies.
+      const cx = -uz * side, cz = ux * side;
+      a.jetX = v.pos.x + (cx * 0.94 - ux * 0.34) * 900; a.jetZ = v.pos.z + (cz * 0.94 - uz * 0.34) * 900;
+      a.jetVX = Math.sin(v.yaw); a.jetVZ = Math.cos(v.yaw);
+      return true;
+    }
+    if (sm.armAt) { sm.seadDone = e; sm.sead = null; sm.seadPasses = 0; sm.armE = null; return false; }   // shot taken: go in now
+    if (w.ammo <= 0) return false;
+    if (e.radarOn === false && d < 1650) {
+      // Dark: orbit at the edge of its envelope, waiting for it to light up; after 15 s, take the gap.
+      if (!sm.armDarkT) sm.armDarkT = time;
+      if (time - sm.armDarkT > 15) { sm.seadDone = e; sm.sead = null; sm.armE = null; return false; }
+      const R = 1500, cx = -uz * side, cz = ux * side;
+      a.jetX = e.pos.x - ux * R + cx * 500; a.jetZ = e.pos.z - uz * R + cz * 500;
+    } else {
+      sm.armDarkT = 0;
+      a.jetX = e.pos.x; a.jetZ = e.pos.z;
+      if (d < 1600) (a as any).armT = e;
+    }
+    a.jetVX = Math.sin(v.yaw); a.jetVZ = Math.cos(v.yaw);
+    return true;
+  }
+
   private ctlStrikeJet(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
+    (a as any).armT = null;
     if (this.sortie(v, man, a, time)) return;
     (a as any).formLead = null;
     const terrain = this.game.map.terrain;
@@ -4590,6 +4652,11 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       if (time > man.evadeUntil) {
         // (anywhere on the map: a strike aircraft with fuel and ordnance takes the next tasking instead of holding)
         man.msg = this.take(v, man, RadioType.CAS_REQUEST, 2600, time);
+        // Under an enemy base's SAM umbrella: not a job for a strike aircraft (hand it back for artillery).
+        const AS0 = (this.game as any).airspace;
+        if (man.msg && AS0 && AS0.threatAt(v.team, man.msg.x, man.msg.z, ['base']) > 0.5) {
+          this.radio.release(man.msg, 'target under enemy base air defence'); man.msg = null; man.evadeUntil = time + 12; AS0.stats.casHeld++;
+        }
         if (man.msg) { man.msgId = man.msg.id; man.passes = 0; (man as any).passBase = (a as any).cas ? (a as any).cas.passes : 0; man.setMode(VMode.ATTACK, time); }
       }
     }
@@ -4615,6 +4682,29 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       }
       const vlen = Math.hypot(m.vx, m.vz);
       a.jetMode = 1; a.jetX = m.x; a.jetZ = m.z;
+      // SEAD: a known enemy SAM / SPAAG covering the target is attacked first (it would shoot the strike down on
+      // its run). Its passes do not count toward the tasking's three.
+      const AS = (this.game as any).airspace, sm = man as any, Cs = (a as any).cas;
+      if (AS) {
+        AS.noteWork(v.team, m.x, m.z);
+        if (!sm.sead || !sm.sead.alive || time > sm.seadUntil) {
+          const sv = AS.coverBy(v.team, m.x, m.z);
+          if (sv && sv !== sm.seadDone) { sm.sead = sv; sm.seadUntil = time + 60; AS.stats.sead++; } else sm.sead = null;
+        }
+        if (sm.sead && sm.sead.alive && this.armSead(v, man, a, sm.sead, time)) {
+          this.radio.extend(m, time, 120, 'SEAD: anti-radiation shot on the enemy SAM radar');
+          return;
+        }
+        if (sm.sead && sm.sead.alive) {
+          const e = sm.sead;
+          a.jetX = e.pos.x; a.jetZ = e.pos.z; a.artyX = e.pos.x; a.artyY = e.pos.y; a.artyZ = e.pos.z; a.artyUntil = time + 1;
+          a.jetVX = Math.sin(v.yaw); a.jetVZ = Math.cos(v.yaw); a.jetAlt = 220;
+          if (Cs && Cs.passes - sm.passBase > man.passes) { sm.passBase = Cs.passes - man.passes; sm.seadPasses = (sm.seadPasses || 0) + 1; }
+          if (sm.seadPasses >= 2) { sm.seadDone = e; sm.sead = null; sm.seadPasses = 0; }
+          this.radio.extend(m, time, 120, 'suppressing enemy air defence first');
+          return;
+        } else if (sm.sead) { sm.seadDone = sm.sead; sm.sead = null; sm.seadPasses = 0; }
+      }
       a.jetVX = vlen > 1 ? m.vx / vlen : Math.sin(v.yaw); a.jetVZ = vlen > 1 ? m.vz / vlen : Math.cos(v.yaw);
       a.jetAlt = 220;
       a.artyX = m.x; a.artyY = m.y; a.artyZ = m.z; a.artyUntil = time + 1;
@@ -4648,7 +4738,13 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (this.sortie(v, man, a, time)) return;
     (a as any).formLead = null;
     const t = a.target;
-    if (t && t.kind === 'vehicle' && t.isAircraft) {
+    // No chasing over the enemy's SAMs: a target deep in known enemy SAM cover (more than one launcher's worth,
+    // and further in than we are) is left to it; the fighter goes back to its CAP station.
+    const AS0 = (this.game as any).airspace;
+    const deep = !!(t && AS0 && t.kind === 'vehicle' && t.isAircraft && AS0.threatAt(v.team, t.pos.x, t.pos.z, ['sam', 'base']) > 1.1
+      && AS0.threatAt(v.team, t.pos.x, t.pos.z, ['sam', 'base']) > AS0.threatAt(v.team, v.pos.x, v.pos.z, ['sam', 'base']) - 0.2);
+    if (deep) { (a as any).noChase = time + 4; (man as any).bugOuts = ((man as any).bugOuts || 0) + 1; AS0.stats.bugOuts = (AS0.stats.bugOuts || 0) + 1; }
+    if (t && !deep && t.kind === 'vehicle' && t.isAircraft) {
       // In sight: the pilot's BFM (jetMode 0 → bfm.js). Not in sight (a radar / radio contact): intercept course to
       // where it is, at its height (jetMode 2 is a point-to-point leg; it was also used for the fight itself, so
       // fighters flew to the contact point instead of fighting).
@@ -4660,7 +4756,15 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     man.setMode(VMode.LOITER, time);
     const f = man.objective;
     a.jetMode = 0; a.jetAlt = 300;
-    a.jetX = f ? f.x : 0; a.jetZ = f ? f.z : 0;
+    // Combat air patrol (airspace.js): the contested sky that matters most — where hostile aircraft have been,
+    // over friendly strike work, near the front — outside known enemy SAM cover. Re-picked every 20 s.
+    const AS = (this.game as any).airspace, sm = man as any;
+    if (AS && (!(sm.capT > time) || !sm.capP)) {
+      const P = sm.capP || (sm.capP = [0, 0]);
+      if (AS.capPoint(v.team, P, v.pos.x, v.pos.z)) { sm.capT = time + 20; AS.stats.capMoves++; } else sm.capP = null;
+    }
+    if (sm.capP) { a.jetX = sm.capP[0]; a.jetZ = sm.capP[1]; }
+    else { a.jetX = f ? f.x : 0; a.jetZ = f ? f.z : 0; }
   }
 
   // ================================================================= Milestone 4: air operations

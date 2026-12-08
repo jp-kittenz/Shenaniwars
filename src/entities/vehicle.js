@@ -764,8 +764,8 @@ export class Vehicle {
         _r.copy(_wp);
         _wp.x += t.x; _wp.y += t.y; _wp.z += t.z;
         // Ray along -up against the heightfield (two fixed-point refinements).
-        let dist = (_wp.y - this.terrain.height(_wp.x, _wp.z)) / _up.y;
-        dist = (_wp.y - this.terrain.height(_wp.x - _up.x * dist, _wp.z - _up.z * dist)) / _up.y;
+        let dist = (_wp.y - this.terrain.driveHeight(_wp.x, _wp.z)) / _up.y;
+        dist = (_wp.y - this.terrain.driveHeight(_wp.x - _up.x * dist, _wp.z - _up.z * dist)) / _up.y;
         if (dist >= maxLen) { this.wheelDist[i] = maxLen; continue; }
         grounded++;
         this.wheelDist[i] = Math.max(dist, def.wheelRadius * 0.6);
@@ -780,7 +780,7 @@ export class Vehicle {
         body.applyImpulseAtPoint(_imp, _pt, true);
 
         // Tyre frame on the ground plane.
-        this.terrain.normal(_cp.x, _cp.z, _n);
+        this.terrain.normal(_cp.x, _cp.z, _n, false, true);
         _wf.copy(_fwd);
         // A steered wheel behind the centre (a taildragger's tail wheel) turns the other way for the same turn.
         if (w.steer && steerAngle !== 0) _wf.applyAxisAngle(_up, w.pos[2] < 0 ? -steerAngle : steerAngle);
