@@ -747,6 +747,13 @@ function fakeVehicle(id, type, seats, team = 0) {
   const NN = await import('../src/ai/micro-mlp.ts');
   const { MicroMLP, OFF, BUFFER_BYTES, MA, CmdCat, OpResult } = NN;
   const m = new MicroMLP();
+  // Every soldier profile maps to a doctrine row inside the table (the SF team sniper, profile 24, used to crash).
+  {
+    const { PROFILE_COUNT } = await import('../src/ai/roles.ts');
+    let bad = -1;
+    for (let p = 0; p < PROFILE_COUNT; p++) { const r = NN.roleRow(p); if (!(r >= 0 && r < NN.ROLE_ROWS) || !NN.ROLE_AXES[r]) bad = p; }
+    check('every profile maps to a doctrine row', bad < 0, bad >= 0 ? `profile ${bad}` : '');
+  }
   // Layout: one ArrayBuffer of the contract size; every view inside it, none overlapping.
   const views = Object.entries(m).filter(([, v]) => ArrayBuffer.isView(v) && v.buffer === m.buffer).map(([k, v]) => [k, v.byteOffset, v.byteOffset + v.byteLength]).sort((a, b) => a[1] - b[1]);
   let disjoint = true;

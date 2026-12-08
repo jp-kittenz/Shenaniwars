@@ -98,8 +98,11 @@ export function scaleUtility(u: number, m: number): number { return u >= 0 ? u *
 
 // ---------------------------------------------------------------- roles (23 doctrine rows)
 
-/** Profile (roles.ts, 24) → doctrine row (23): the naval-mechanic stub folds into the ground mechanic. */
-export function roleRow(profile: number): number { return profile < 14 ? profile : profile === 14 ? 12 : profile - 1; }
+/**
+ * Profile (roles.ts, 25) → doctrine row (23): the naval-mechanic stub folds into the ground mechanic and the SF team
+ * sniper into the sniper row. Clamped, so a profile added later never indexes past the table.
+ */
+export function roleRow(profile: number): number { return profile < 14 ? profile : profile === 14 ? 12 : profile >= 24 ? 22 : profile - 1; }
 /** Engagement and sustain / stealth axes per doctrine row. */
 export const ROLE_AXES: readonly (readonly number[])[] = [
   [0, 0], [-0.2, -0.6], [0.2, -0.3], [-0.6, -0.2], [-0.6, 0.5], [-1, 0], [-1, -0.5], [-0.3, 0.7], [-1, 0],
