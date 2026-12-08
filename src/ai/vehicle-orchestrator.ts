@@ -154,6 +154,8 @@ export class VehicleManifest {
   supports = -1; supportState = 'none'; supportWhy = ''; supportT = 0; waitX = 0; waitZ = 0; extracting = false;
   /** Riders on a tank's deck: their squad, how long the tank waits for them, time spent stopped while carrying them. */
   riderSquad = -1; riderWaitUntil = 0; riderStill = 0; riderT = 0;
+  /** Next crew ↔ infantry contact talk-on. */
+  talkAt = 0;
   /** Tank desant mechanic (soldier id, -1 none) and until when the tank waits while he repairs it. */
   mech = -1; mechHoldUntil = 0;
   /** Maintenance: heading for a repair point (supply truck or service station) until patched up. */
@@ -276,7 +278,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   readonly stats = {
     /** Milestone 4 air operations. */
     /** Milestone 5: crews out on an ammunition cook-off or a flooding hull; 81 mm smoke on paint / mobility kill. */
-    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, digJobs: 0, digOnSite: 0, digSwitch: 0, digEnd: {} as Record<string, number>, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, groundTows: 0, holdBailouts: 0, holdParaDrops: 0,
+    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, digJobs: 0, digOnSite: 0, digSwitch: 0, talkOns: 0, talkOnContacts: 0, digEnd: {} as Record<string, number>, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, groundTows: 0, holdBailouts: 0, holdParaDrops: 0,
     cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayFixedWing: 0, ejections: 0, csarBeacons: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, truckHoverSupply: 0, truckHoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
     reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
@@ -1172,6 +1174,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     // Its desant mechanic is off the deck working on it: the tank waits (unless it is being shot at).
     if (man.mechHoldUntil > time && this.crewThreat(v, P3) === 0) { a.holdVehicle = true; a.speedCap = 0; }
     if (v.def.kind === 'ground' && !(v.def as any).static) this.crewCoordination(v, man, a, time, bigHit);
+    this.talkOn(v, man, time);
     if (v.def.kind === 'ground') this.squads.applySlot(v, a);
     this.trackTask(v, man, time);
   }
@@ -1211,6 +1214,36 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       a.faceYaw = Math.atan2(P2[0] - v.pos.x, P2[1] - v.pos.z);
       if (crewState(v, time) === CrewState.NONE) { setCrewState(bb, CrewState.ANGLE_FRONT, time, 3); this.stats.angleFront++; }
     }
+  }
+
+  /**
+   * Crew ↔ infantry talk-on (every 2 s): the crew and the squad it is working with (supporting, carrying, or with
+   * riders on the deck) pass each other their fresh contacts (seen within 4 s) as last-known positions. Each side
+   * only learns what the other actually saw; nothing is shared with a squad the vehicle has no relationship with.
+   */
+  private talkOn(v: VehicleLike, man: VehicleManifest, time: number): void {
+    if (time < man.talkAt || !v.driver) return;
+    man.talkAt = time + 2;
+    const crew: any = (v.driver as any).squad;
+    const qi = man.supports >= 0 ? man.supports : man.squadId >= 0 ? man.squadId : man.riderSquad;
+    if (!crew || qi < 0) return;
+    const q: any = this.squads.squads[qi];
+    if (!q || q === crew || q.alive === 0) return;
+    // Within shouting / intercom-phone / short-range radio distance of the squad.
+    if (Math.hypot(q.cx - v.pos.x, q.cz - v.pos.z) > 400) return;
+    let n = 0;
+    const pass = (from: any, to: any) => {
+      for (let i = 0; i < from.cTarget.length; i++) {
+        const t = from.cTarget[i];
+        if (t < 0 || time - from.cT[i] > 4) continue;
+        let k = -1;
+        for (let j = 0; j < to.cTarget.length; j++) if (to.cTarget[j] === t) { k = j; break; }
+        if (k >= 0 && to.cT[k] >= from.cT[i]) continue;
+        to.addContact(t, from.cX[i], from.cY[i], from.cZ[i], from.cT[i], from.cThreat[i]); n++;
+      }
+    };
+    pass(q, crew); pass(crew, q);
+    if (n) { this.stats.talkOns++; this.stats.talkOnContacts += n; }
   }
 
   /**
