@@ -151,6 +151,8 @@ export class Vehicle {
     this.coldWreck = false;
     /** Towing caps speed at 0.45×; wading / fording slows to `wadeMul`. */
     this.towSpeedMul = 1; this.wadeMul = 1;
+    /** On a tow rope this step (set by the rope solver, vehicle-damage.ts stepRopes). */
+    this._towed = false;
     /** Search radar emitting (air-defence vehicles): extends air detection range, reveals the emitter. */
     this.radarOn = false;
     /** Transport aircraft carrying this vehicle in its hold (null when free), and whether it is under a parachute. */
@@ -668,7 +670,7 @@ export class Vehicle {
     // Milestone 5 module damage: whole again.
     if (this.dmgState) this.dmgState.reset(this.def);
     this.mobility = 1; this.thrustMul = 1; this.flightCritical = false; this.turretJam = false; this.gunDisabled = false; this.opticsDead = false;
-    this.coldWreck = false; this.towSpeedMul = 1;
+    this.coldWreck = false; this.towSpeedMul = 1; this._towed = false;
     if (this.cargoOf || this.chute) { this.cargoOf = null; this.chute = false; this.visual.root.visible = true; if (this._chuteMesh) { this.visual.root.remove(this._chuteMesh); this._chuteMesh = null; } }
     for (const w of this.weapons) w.refill();
     this.fuel = 1; this.kits = this.kitsMax;
@@ -727,7 +729,8 @@ export class Vehicle {
       if (driving && !this.def.static && k === 'ground') this.fuel = Math.max(0, this.fuel - fuelBurn(c.throttle !== 0 ? this.speed + 2 : 0, this.def.maxSpeed, dt));
       // Out of fuel: the engine stalls (steering and brakes still work).
       const thr = driving && this.fuel > 0 ? c.throttle : 0;
-      this.stepWheels(dt, thr, driving ? c.steer : 0, !driving || c.brake);
+      // On a tow rope the hull rolls free (brakes off, gearbox in neutral unless its own driver helps pull).
+      this.stepWheels(dt, thr, driving ? c.steer : 0, this._towed ? false : !driving || c.brake);
     }
     this._updateMounts(dt);
   }
@@ -739,7 +742,7 @@ export class Vehicle {
   stepWheels(dt, throttle, steer, brake) {
     const body = this.body, def = this.def;
     if (body.isSleeping()) {
-      if (!this.driver) return;
+      if (!this.driver && !this._towed) return;
       body.wakeUp();
     }
     const t = body.translation(), q = body.rotation(), lv = body.linvel(), av = body.angvel();
@@ -846,7 +849,7 @@ export class Vehicle {
     // Parked and settled: put the body to sleep (no suspension rays, no solver work) until a driver boards or
     // something hits it. The suspension impulses above wake it every step otherwise, and most of the fleet stands
     // empty in its garages for most of the match.
-    if (!this.driver && grounded === nW && Math.abs(lv.x) + Math.abs(lv.y) + Math.abs(lv.z) < 0.1 && Math.abs(av.x) + Math.abs(av.y) + Math.abs(av.z) < 0.06) {
+    if (!this.driver && !this._towed && grounded === nW && Math.abs(lv.x) + Math.abs(lv.y) + Math.abs(lv.z) < 0.1 && Math.abs(av.x) + Math.abs(av.y) + Math.abs(av.z) < 0.06) {
       if ((this._settle = (this._settle || 0) + dt) > 1) { this._settle = 0; body.sleep(); }
     } else this._settle = 0;
   }

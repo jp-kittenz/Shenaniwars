@@ -444,6 +444,7 @@ function bayExit(a, v) {
 export function driveGround(a, v, dt) {
   const c = v.controls, nav = a.nav, g = a.game;
   c.brake = false;
+  if (a.towDrive) { towDrive(a, v); return; }
   // Crew blackboard: steady platform for the gunner's shot, or a short reverse behind cover while reloading.
   const cs = crewState(v, g.time);
   if (cs === CrewState.HOLD_STABLE) { c.throttle = 0; c.steer = 0; c.brake = Math.abs(v.speed) > 0.3; return; }
@@ -617,7 +618,8 @@ export function driveGround(a, v, dt) {
     if (a.revT > 5) {
       a.revT = 0; a.reverseTimer = 0; a.noRevUntil = g.time + 4; a.boxedIn = false;
       a.escapeSide = -(a.escapeSide || 1); a.stuckRepeat = (a.stuckRepeat || 0) + 1; a.revGiveUps = (a.revGiveUps || 0) + 1;
-      a.stuckX = v.pos.x; a.stuckZ = v.pos.z; a.stuckGoalX = a.driveX; a.stuckGoalZ = a.driveZ;
+      a.stuckX = v.pos.x; a.stuckZ = v.pos.z; a.stuckGoalX = a.driveX; a.stuckGoalZ = a.driveZ; a.stuckAt = g.time;
+      callTow(a, v, g);
     }
   }
   if (a.reverseTimer > 0) {
@@ -698,6 +700,8 @@ export function driveGround(a, v, dt) {
   } else a.whiskerT = 0;
   // Stuck detection by progress, not speed: a hull grinding against an obstacle
   // can creep at walking pace forever without getting anywhere.
+  // On a tow rope, pulling: slow going is the job, not a jam (no reversing out, no detours).
+  if (a.towHooked) { a.stuck = 0; a.progressX = v.pos.x; a.progressZ = v.pos.z; }
   a.stuck += dt;
   if (a.stuck > 3) {
     const moved = Math.hypot(v.pos.x - a.progressX, v.pos.z - a.progressZ);
@@ -706,7 +710,8 @@ export function driveGround(a, v, dt) {
       makeWay(a, v);
       // Same spot again? Count repeats.
       a.stuckRepeat = Math.hypot(v.pos.x - a.stuckX, v.pos.z - a.stuckZ) < 12 ? a.stuckRepeat + 1 : 1;
-      a.stuckX = v.pos.x; a.stuckZ = v.pos.z; a.stuckGoalX = a.driveX; a.stuckGoalZ = a.driveZ;
+      a.stuckX = v.pos.x; a.stuckZ = v.pos.z; a.stuckGoalX = a.driveX; a.stuckGoalZ = a.driveZ; a.stuckAt = g.time;
+      callTow(a, v, g);
       // Never retry the same move blindly: mark the spot just ahead as an obstacle for route planning for a
       // while, so the re-plan goes round whatever is there (it is in nobody's map: debris, a hull, a crowd).
       if (a.stuckRepeat >= 2) {
@@ -725,6 +730,40 @@ export function driveGround(a, v, dt) {
     } else if (moved > 15) { a.stuckTotal = Math.max(0, a.stuckTotal - 0.5); a.stuckRepeat = 0; }
     a.stuck = 0; a.progressX = v.pos.x; a.progressZ = v.pos.z;
   }
+}
+
+/**
+ * Recovery driving (orchestrator ctlTow / ctlRecovered): straight and slow, no stuck reflexes. `back`: reversing
+ * toward (x, z) with the nose pointing away (backing up to a hull, or pulling on the front hooks); `hold`: standing
+ * on the brakes with the rope on (waiting for the other towers).
+ */
+function towDrive(a, v) {
+  const T = a.towDrive, c = v.controls;
+  a.stuck = 0; a.progressX = v.pos.x; a.progressZ = v.pos.z; a.reverseTimer = 0; a.turnRev = 0;
+  if (T.hold) { c.throttle = 0; c.steer = 0; c.brake = true; return; }
+  const skid = v.def.maxSteer === 0, dx = T.x - v.pos.x, dz = T.z - v.pos.z;
+  c.brake = false;
+  if (T.back) {
+    // Reversing flips the turn: negative input swings the nose toward +side.
+    const err = angleDelta(v.yaw, Math.atan2(-dx, -dz));
+    c.steer = -clamp(err * 1.6, -1, 1);
+    c.throttle = -v.speed < T.cap ? -(Math.abs(err) > 1 ? 0.5 : T.thr) : 0;
+  } else {
+    const err = angleDelta(v.yaw, Math.atan2(dx, dz));
+    c.steer = clamp(err * 1.7, -1, 1);
+    c.throttle = v.speed < T.cap ? (skid && Math.abs(err) > 0.7 ? 0.25 : Math.abs(err) > 1.2 ? 0.5 : T.thr) : 0;
+  }
+}
+
+/**
+ * Bellied in a trench, or stuck at the same spot a third time: call for a tow. The orchestrator sends tow-capable
+ * friendlies heavy enough for this hull, and calls them off if it gets itself out first (idempotent per hull).
+ */
+function callTow(a, v, g) {
+  const N = g.nav, O = g.ai && g.ai.orchestrator;
+  if (!O || !O.requestRecovery || v.def.kind !== 'ground' || v.isAircraft) return;
+  const inTrench = N.trench && N.trench[N.toCell(v.pos.z) * N.n + N.toCell(v.pos.x)];
+  if (a.stuckRepeat >= 3 || (inTrench && a.stuckRepeat >= 2)) O.requestRecovery(v, 0);
 }
 
 function skidSteer(v) { return v.def.maxSteer === 0; }

@@ -1937,8 +1937,8 @@ Scale: 100 v 100 (bots and reserves as before). Every new per-soldier buffer is 
 - **Radar horizon:** radar SAMs cannot lock a target under 22 m AGL that is masked by terrain or trees.
 - **Water:** non-amphibious engines flood past their fording depth (trucks 1.2 m, tanks with snorkels 2.5 m), and a
   flooding crew gets out. BMP-2, BTR-90 and BRDM-2 swim at 12–16 km/h.
-- **Tow and winch:** an immobilised vehicle gets the nearest free IMR-2, Kamaz, OST or BMP-2. It hooks a 6 m tether
-  and drags the vehicle at 0.45× to a repair point.
+- **Tow and winch:** an immobilised or stuck vehicle calls for recovery. IMR-2, Kamaz, OST or BMP-2 crews hook a
+  real tow rope and drag it out (see "Recovery: tow ropes, help calls, trenches" at the end).
 
 ### Explosions, fires and smoke (`explosions.js`, `fires.js`, `src/ai/smoke.ts`)
 
@@ -2758,3 +2758,80 @@ Telemetry: three 600 s runs (seeds 1, 3 and 7).
 Attrition is high. SAMs kill most jets, and most sorties end in a loss rather than a landing. As a result `casChained`, `rtbOrdnance`, the forward-strip diversions and forward landings rarely or never fire. Runs of the same seed differ considerably.
 
 `tools/air-audit.mjs <seconds> <seed>` prints the aviation telemetry: air kills by weapon, the cause and phase of each jet loss (`jetDeaths`), gun and missile counters, BFM modes, departures, CAS stages, tows, the air picture, sorties and losses per aircraft, and the ground-deadlock snapshots.
+
+## Recovery: tow ropes, help calls, trenches
+
+The old tow was a tether. Every frame it teleported the towed hull 6 m behind the tower, flat, with zero velocity (`towTo`). That snapped hulls into slopes, clipped them into the ground, and left them stuck where they were dropped. The teleport is gone.
+
+**Rope physics** (`vehicle-damage.ts`: `attachTow` and `stepRopes`; `vehicles.js` fixed step)
+- **The rope.** A rope joins two hitches: the tower's rear hitch (its front hooks when it stands nose-on) and the nearer end of the hull.
+  - Each fixed step, a taut rope applies equal and opposite impulses at both hitches along the rope.
+  - The impulse is a damped spring on the stretch, critically damped on the pair's reduced mass.
+  - Tension is capped at the rope's rated load: 1.6× what the tower can pull on its own.
+  - A slack rope does nothing.
+  - A rope stretched 6 m past its length parts (`ropeSnaps`) and is re-hooked.
+- **No teleports.** Both bodies stay fully simulated, so a hull dragged out of a trench climbs the lip on its own wheels.
+- **The towed hull.** Its brakes come off and its body cannot fall asleep (`vehicle._towed`).
+- **Several ropes on one hull.** Their pulls add up.
+- **Drawing.** Each rope is drawn as a four-segment cable hitch to hitch. It sags with its slack and is straight when taut.
+- **Allocation.** Ropes come from a pool of 24; the solver allocates nothing.
+
+**Help calls** (`VehicleOrchestrator.requestRecovery`)
+- **Who calls.**
+  - The pilot calls when its hull is stuck at the same spot for the third time, or for the second time in a trench cell (`callTow`).
+  - A mobility kill calls at once.
+- **Way out.**
+  - A stuck hull is pulled out the way it came if the ground there is open. Otherwise forward, then to either side.
+  - An immobilised hull is pulled toward the nearest repair point.
+- **Pull needed (`towNeed`).** The hull's dead-brake rolling cap (0.35 × brake force). A bellied hull adds a third of its weight.
+- **Pull available (`towPull`).** A tower pulls 0.8 × its engine force or its traction, whichever is lower.
+- **Choosing helpers.**
+  - Free friendly tow vehicles are sent nearest first until their combined pull covers the need, up to three.
+  - A tower lighter than 35 % of the hull is never sent.
+  - A squad's empty vehicle within 200 m may help.
+  - A stuck hull gets 8 s to rock itself free before anyone leaves their duties.
+  - If nobody is free, the request asks again every 10 s.
+- **Cancellation.** Before any rope is on, the request is called off if the hull:
+  - drives 8 m clear;
+  - is rolling with its stuck count reset;
+  - has had no stuck event for 25 s (it stopped trying);
+  - or, if immobilised, is repaired where it stands.
+- **Success and failure.**
+  - A stuck hull dragged 12 m clear is freed (`recovFreed`).
+  - An immobilised hull is delivered within 25 m of the repair point.
+  - Requests give up after 4 minutes (stuck) or 7 minutes (tow).
+- **The helper's routine** (`ctlTow`):
+  1. Drive to a staging point out on the pull side. Helpers stand abreast, 4.5 m apart.
+  2. Turn round so the tail faces the hull.
+  3. Back up until the rear hitch is within 5 m of the hull, and hook on.
+  4. Hold with the brakes on until the partners are hooked, or for 45 s.
+  5. Pull together. A stuck hull goes straight out along the free way at up to 3.5 m/s. An immobilised one goes along the route to the repair point at up to 5 m/s.
+  - A late helper whose hull is already moving with enough pull stands down (`recovSpare`).
+- **Recovery driving** (`towDrive` in the pilot). Straight-line forward or reverse steering with no stuck reflexes. Towers on a rope also skip stuck reversing and detours (`towHooked`). A stuck hull with a live engine drives with the pull, forward or backing out. An immobilised hull sits in neutral.
+
+**Trenches** (`navigation.js` `markTrench`)
+- Each trench cell adds +14 to the vehicle route cost, so vehicle routes cross a trench belt only where there is no reasonable way round.
+- `lineClear` (vehicles) fails across a trench cell, so string-pulled shortcuts and direct drives never cut across one.
+- Infantry still prefer trench cells, as before.
+
+**Telemetry.** `tools/tow-audit.mjs <seconds> <seed>` (`TOW_TRACE=1` adds a 5 s trace) reports:
+- request, helper and outcome counters;
+- rope counters;
+- clipping samples, comparing each hull's centre with the terrain under it;
+- the open requests.
+
+At 60 s it also immobilises one crewed AI heavy tank per side.
+
+Two 600 s runs (seeds 5 and 6):
+
+| Measure | Result |
+|---|---|
+| Help requests | 170 and 148. About 85 % are stuck calls, and most are called off when the hull frees itself first. |
+| Ropes hooked | 14 and 13 |
+| Ropes in use at once | up to 5. Multi-rope samples: 251 and 473. |
+| Forced heavy-tank recoveries (13.5 t) | dragged 500 m and 609 m by a Kamaz and an OST together, at about 2.3 m/s and about 30 kN each |
+| Clipping samples (towed and untowed hulls) | 0 |
+| Rope breaks | 8 and 2, all re-hooked |
+
+The limit is helpers. Few tow-capable vehicles are free at any moment (`recovNoHelper` is 76–87 per run), so some stuck hulls wait out the full 4 minutes.
+

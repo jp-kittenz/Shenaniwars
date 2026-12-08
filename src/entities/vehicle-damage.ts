@@ -233,8 +233,8 @@ export class VehicleDamageState {
   cookAt = 0; cookTnt = 0;
   fireUntil = 0; fireCharges = 2; fireNext = 0;
   flood = 0;
-  /** Tow: vehicle id towing this one (-1 none) and the one this tows. */
-  towedBy = -1; towing = -1;
+  /** Tow: a vehicle id towing this one (-1 none; the latest of `towN` ropes on it) and the one this tows. */
+  towedBy = -1; towing = -1; towN = 0;
   smokeAt = -1e9;
   hits = 0; pens = 0; ricochets = 0;
   /** Cached overall condition (see VehicleDamageSystem.condition); it had a crew when last hit. */
@@ -251,7 +251,7 @@ export class VehicleDamageState {
     const p = armourOfDef(def);
     this.era.fill(0); this.era[0] = p.era[0]; this.era[1] = p.era[1]; this.era[4] = p.era[2]; this.era[5] = p.era[3];
     this.cookAt = 0; this.cookTnt = 0; this.fireUntil = 0; this.fireCharges = 2; this.fireNext = 0; this.flood = 0;
-    this.towedBy = -1; this.towing = -1; this.smokeAt = -1e9; this.cage = 0;
+    this.towedBy = -1; this.towing = -1; this.towN = 0; this.smokeAt = -1e9; this.cage = 0;
     this.cond = 1; this.condDirty = false; this.hadCrew = false;
   }
   /** Lowest integrity of modules of type `m` (1 if it has none). */
@@ -337,6 +337,20 @@ export const EXIT = { ok: false, x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, frac: 0,
 const _seat = { x: 0, y: 0, z: 0 } as any;
 const PICK: number[] = new Array(16).fill(0);
 
+// Tow ropes: pool size, cable length (hitch to hitch at hook-up), slack past which it parts, spring rate (rad/s).
+const MAX_ROPES = 24, ROPE_MAX = 18, ROPE_SNAP = 6, ROPE_W = 2 * Math.PI * 0.9;
+const RA = new Float32Array(3), RB = new Float32Array(3);
+const IMP = { x: 0, y: 0, z: 0 }, PT = { x: 0, y: 0, z: 0 };
+/** One tow rope between two hulls (pooled). */
+export interface TowRope { tower: any; car: any; end: number; tEnd: number; len: number; rated: number; tension: number; taut: number; }
+/** What a tow-capable vehicle can pull on its own, N: its engine or its traction, whichever runs out first. */
+export function towPull(v: any): number { const d = v.def; return Math.min(d.engineForce || 0, (d.grip || 1) * d.mass * 9.81 * 0.75) * 0.8; }
+/**
+ * Pull needed to recover `car`, N: an immobilised hull drags its brakes / dead tracks (its rolling cap); a hull
+ * bellied in a trench or ditch also has to be lifted over the lip (a third of its weight).
+ */
+export function towNeed(car: any, bellied: boolean): number { const d = car.def; return (d.brakeForce || 0) * 0.35 + (bellied ? d.mass * 9.81 * 0.33 : 0); }
+
 // ------------------------------------------------------------------ the system
 
 /**
@@ -348,13 +362,17 @@ export class VehicleDamageSystem {
   readonly stats = {
     hits: 0, pens: 0, overpens: 0, nonPens: 0, ricochets: 0, eraUsed: 0, cageSaves: 0, spallRays: 0, crewHits: 0, crewKills: 0,
     moduleRed: 0, mKills: 0, knockedOut: 0, wrecked: 0, burntOut: 0, cookoffs: 0, cookoffInert: 0, fires: 0, fireOut: 0, exits: 0, cargoHits: 0, smoke: 0, floods: 0,
-    tows: 0, towDone: 0, maydays: 0, fuzeDud: 0, bursts: 0, modRepairs: 0,
+    tows: 0, towDone: 0, ropeSnaps: 0, ropePeak: 0, maydays: 0, fuzeDud: 0, bursts: 0, modRepairs: 0,
   };
   readonly byModuleRed = new Uint16Array(12);
   private tick = 0;
+  /** Tow ropes in use (first `nRopes` of the pool). */
+  readonly ropes: TowRope[] = [];
+  nRopes = 0;
 
   constructor(game: any) {
     this.game = game;
+    for (let i = 0; i < MAX_ROPES; i++) this.ropes.push({ tower: null, car: null, end: 1, tEnd: -1, len: 6, rated: 0, tension: 0, taut: 0 });
   }
 
   state(v: any): VehicleDamageState {
@@ -743,7 +761,7 @@ export class VehicleDamageSystem {
     const eng = S.worst(Mod.ENGINE), tr = S.worst(Mod.TRANSMISSION), tk = S.worst(Mod.TRACKS_OR_WHEELS);
     const f = (x: number) => x <= 0 ? 0 : x < 0.4 ? 0.6 : x <= 0.75 ? 0.85 : 1;
     const wasMob = v.mobility ?? 1;
-    v.mobility = (prof.layout === 'heli' || prof.layout === 'jet') ? 1 : f(eng) * f(tr) * f(tk) * (S.towedBy >= 0 ? 0 : 1);
+    v.mobility = (prof.layout === 'heli' || prof.layout === 'jet') ? 1 : f(eng) * f(tr) * f(tk);
     if (wasMob > 0 && v.mobility === 0 && prof.layout !== 'static') { this.stats.mKills++; this.game.bus.emit('vehicle:mkill', v); }
     // Air: thrust and flight-critical failures.
     if (prof.layout === 'jet') {
@@ -889,40 +907,128 @@ export class VehicleDamageSystem {
   // ---------------------------------------------------------------- tow & winch
 
   /** IMR-2, Kamaz, OST and BMP-2 carry a tow cable / winch. */
-  canTow(v: any): boolean { return !!armourOfDef(v.def).tow && v.alive && (v.mobility ?? 1) > 0; }
+  canTow(v: any): boolean { return !!armourOfDef(v.def).tow && v.alive && (v.mobility ?? 1) > 0 && !(v.dmgState && v.dmgState.towN > 0); }
 
-  /** Attaches a rigid 6 m tow tether from `tower` to the immobilised friendly `car`. */
+  /**
+   * Hooks a tow rope from `tower`'s hitch (rear, or the front hooks when nose-on) to the end of `car` facing it. The rope is a real constraint between
+   * the two rigid bodies (stepRopes): slack it does nothing, taut it pulls both bodies along the line with a damped
+   * spring capped at the cable's rated load. Several towers can hook one car (a heavy hull needs two or three).
+   * Fails when the hitches are more than 18 m apart (the cable length).
+   */
   attachTow(tower: any, car: any): boolean {
-    if (!armourOfDef(tower.def).tow || !tower.alive || !car.alive || tower === car) return false;
+    if (!armourOfDef(tower.def).tow || !tower.alive || !car.alive || tower === car || this.nRopes >= MAX_ROPES) return false;
     const A = this.state(tower), B = this.state(car);
-    if (A.towing >= 0 || B.towedBy >= 0) return false;
-    A.towing = car.id; B.towedBy = tower.id;
+    if (A.towing >= 0 || A.towN > 0 || B.towing >= 0) return false;
+    const R = this.ropes[this.nRopes];
+    R.tower = tower; R.car = car;
+    R.end = (tower.pos.x - car.pos.x) * Math.sin(car.yaw) + (tower.pos.z - car.pos.z) * Math.cos(car.yaw) >= 0 ? 1 : -1;
+    // The tower's rear hitch, or its front tow hooks when it stands nose-on (it then pulls in reverse).
+    R.tEnd = (car.pos.x - tower.pos.x) * Math.sin(tower.yaw) + (car.pos.z - tower.pos.z) * Math.cos(tower.yaw) > 0 ? 1 : -1;
+    this.hitch(tower, R.tEnd, RA); this.hitch(car, R.end, RB);
+    const d = Math.hypot(RA[0] - RB[0], RA[1] - RB[1], RA[2] - RB[2]);
+    if (d > ROPE_MAX) return false;
+    R.len = Math.max(3, d + 0.4); R.taut = 0; R.tension = 0;
+    // Rated load: what the tower can pull on its own (engine or traction, whichever runs out first).
+    R.rated = towPull(tower) * 1.6;
+    this.nRopes++;
+    A.towing = car.id; B.towedBy = tower.id; B.towN++;
     this.stats.tows++;
-    this.refresh(car);
     return true;
   }
+  /** Unhooks `tower`'s rope (if any). */
   detachTow(tower: any): void {
+    for (let i = 0; i < this.nRopes; i++) if (this.ropes[i].tower === tower) { this.dropRope(i); this.stats.towDone++; return; }
     const A = tower.dmgState as VehicleDamageState | undefined;
-    if (!A || A.towing < 0) return;
-    const car = this.game.vehicles.list.find((x: any) => x.id === A.towing);
-    A.towing = -1;
-    if (car && car.dmgState) { car.dmgState.towedBy = -1; this.refresh(car); }
-    this.stats.towDone++;
+    if (A) A.towing = -1;
+    tower.towSpeedMul = 1;
+  }
+  /** Unhooks every rope on `car`. */
+  detachCar(car: any): void {
+    for (let i = this.nRopes - 1; i >= 0; i--) if (this.ropes[i].car === car) { this.dropRope(i); this.stats.towDone++; }
+  }
+  /** Number of ropes on `car`, and whether `tower` has one hooked. */
+  ropesOn(car: any): number { return car.dmgState ? car.dmgState.towN : 0; }
+  hooked(tower: any): boolean { return !!tower.dmgState && tower.dmgState.towing >= 0; }
+  /** The rope `tower` has hooked (null none). */
+  ropeOf(tower: any): TowRope | null { for (let i = 0; i < this.nRopes; i++) if (this.ropes[i].tower === tower) return this.ropes[i]; return null; }
+  /** Distance from `tower`'s rear hitch to the nearer end of `car` (for backing up to it). */
+  hitchGap(tower: any, car: any): number {
+    this.hitch(tower, -1, RA);
+    const end = (tower.pos.x - car.pos.x) * Math.sin(car.yaw) + (tower.pos.z - car.pos.z) * Math.cos(car.yaw) >= 0 ? 1 : -1;
+    this.hitch(car, end, RB);
+    return Math.hypot(RA[0] - RB[0], RA[2] - RB[2]);
+  }
+  private dropRope(i: number): void {
+    const R = this.ropes[i], A = R.tower.dmgState, B = R.car.dmgState;
+    if (A) A.towing = -1;
+    R.tower.towSpeedMul = 1;
+    if (B) { B.towN = Math.max(0, B.towN - 1); if (B.towN === 0) B.towedBy = -1; else if (B.towedBy === R.tower.id) B.towedBy = this.ropes[i === 0 && this.nRopes > 1 ? 1 : 0].tower.id; }
+    R.car._towed = B ? B.towN > 0 : false;
+    // Swap-remove (the slot objects are reused, never reallocated).
+    const last = this.nRopes - 1;
+    if (i !== last) { this.ropes[i] = this.ropes[last]; this.ropes[last] = R; }
+    R.tower = null; R.car = null;
+    this.nRopes--;
   }
 
-  /** Tether: the towed vehicle is kept 6 m behind the tower, its towing speed capped at 0.45×. */
+  /** World position of a vehicle's tow hitch: centreline, at `end` (+1 front, -1 rear), a little below the CoM. */
+  hitch(v: any, end: number, out: Float32Array | number[]): void {
+    const q = v.body.rotation(), t = v.body.translation();
+    const lz = end * (v.def.half[2] + 0.15), ly = -v.def.half[1] * 0.25;
+    // Rotate (0, ly, lz) by q: v' = v + 2w(q×v) + 2q×(q×v).
+    const cx = q.y * lz - q.z * ly, cy = -q.x * lz, cz = q.x * ly;
+    out[0] = t.x + 2 * (q.w * cx + q.y * cz - q.z * cy);
+    out[1] = t.y + ly + 2 * (q.w * cy + q.z * cx - q.x * cz);
+    out[2] = t.z + lz + 2 * (q.w * cz + q.x * cy - q.y * cx);
+  }
+
+  /**
+   * Fixed-step rope solver (called by VehicleSystem.fixedUpdate before the vehicles step): each taut rope applies
+   * equal and opposite impulses at the two hitches along the rope, a damped spring on the stretch past its length
+   * (critically damped on the pair's reduced mass), capped at the rope's rated load. No teleports: both hulls stay
+   * fully simulated (suspension, terrain, collisions), so a hull dragged out of a trench climbs its edge on its wheels.
+   * A rope stretched 6 m past its length (a tower bolting off, a snag) parts.
+   */
+  stepRopes(dt: number): void {
+    for (let i = this.nRopes - 1; i >= 0; i--) {
+      const R = this.ropes[i], a = R.tower, b = R.car;
+      if (!a.alive || !b.alive || !a.body.isEnabled() || !b.body.isEnabled() || a.cargoOf || b.cargoOf) { this.dropRope(i); this.stats.towDone++; continue; }
+      b._towed = true;
+      this.hitch(a, R.tEnd, RA); this.hitch(b, R.end, RB);
+      let nx = RA[0] - RB[0], ny = RA[1] - RB[1], nz = RA[2] - RB[2];
+      const d = Math.hypot(nx, ny, nz);
+      R.tension = 0;
+      if (d > R.len + ROPE_SNAP) { this.dropRope(i); this.stats.ropeSnaps++; continue; }
+      if (d <= R.len || d < 1e-3) { a.towSpeedMul = 0.7; continue; }
+      nx /= d; ny /= d; nz /= d;
+      const ba = a.body, bb = b.body;
+      if (bb.isSleeping()) bb.wakeUp();
+      // Separation speed of the hitches along the rope (point velocities: v + w × r).
+      const ta = ba.translation(), la = ba.linvel(), wa = ba.angvel(), tb = bb.translation(), lb = bb.linvel(), wb = bb.angvel();
+      const rax = RA[0] - ta.x, ray = RA[1] - ta.y, raz = RA[2] - ta.z, rbx = RB[0] - tb.x, rby = RB[1] - tb.y, rbz = RB[2] - tb.z;
+      const vax = la.x + wa.y * raz - wa.z * ray, vay = la.y + wa.z * rax - wa.x * raz, vaz = la.z + wa.x * ray - wa.y * rax;
+      const vbx = lb.x + wb.y * rbz - wb.z * rby, vby = lb.y + wb.z * rbx - wb.x * rbz, vbz = lb.z + wb.x * rby - wb.y * rbx;
+      const vr = (vax - vbx) * nx + (vay - vby) * ny + (vaz - vbz) * nz;
+      const mu = a.mass * b.mass / (a.mass + b.mass);
+      const k = mu * ROPE_W * ROPE_W, c = 2 * mu * ROPE_W;
+      const T = Math.min(R.rated, Math.max(0, k * (d - R.len) + c * vr));
+      R.tension = T; R.taut += dt;
+      a.towSpeedMul = 0.45;
+      const J = T * dt;
+      IMP.x = nx * J; IMP.y = ny * J; IMP.z = nz * J; PT.x = RB[0]; PT.y = RB[1]; PT.z = RB[2];
+      bb.applyImpulseAtPoint(IMP, PT, true);
+      IMP.x = -IMP.x; IMP.y = -IMP.y; IMP.z = -IMP.z; PT.x = RA[0]; PT.y = RA[1]; PT.z = RA[2];
+      ba.applyImpulseAtPoint(IMP, PT, true);
+      if (T > this.stats.ropePeak) this.stats.ropePeak = Math.round(T);
+    }
+  }
+
+  /** Tower bookkeeping per frame: a dead car drops the rope (stepRopes does the physics). */
   private tow(v: any, S: VehicleDamageState, _dt: number): void {
     if (S.towing < 0) return;
-    const car = this.game.vehicles.list.find((x: any) => x.id === S.towing);
-    if (!car || !car.alive) { S.towing = -1; v.towSpeedMul = 1; return; }
-    v.towSpeedMul = 0.45;
-    const yaw = v.yaw, back = v.def.half[2] + car.def.half[2] + 6;
-    const bx = v.pos.x - Math.sin(yaw) * back, bz = v.pos.z - Math.cos(yaw) * back;
-    const d = Math.hypot(car.pos.x - bx, car.pos.z - bz);
-    if (d > 0.6 && car.towTo) {
-      const y = Math.atan2(v.pos.x - car.pos.x, v.pos.z - car.pos.z);
-      car.towTo(car.pos.x + (bx - car.pos.x) * 0.25, car.pos.z + (bz - car.pos.z) * 0.25, y);
-    }
+    let hooked = false;
+    for (let i = 0; i < this.nRopes; i++) if (this.ropes[i].tower === v) { hooked = true; break; }
+    if (!hooked) { S.towing = -1; v.towSpeedMul = 1; }
   }
 
   /** Armour of `v` facing a shot from (fx, fz) as RHA mm vs this weapon (for AI aspect choice). */

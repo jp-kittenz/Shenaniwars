@@ -37,9 +37,11 @@ export class VehicleSystem {
     }
     this._smoke = 0;
     game.bus.on('flares', (v) => game.particles.flares(v.pos.x, v.pos.y - 0.5, v.pos.z, v.vel.x, v.vel.y, v.vel.z));
-    // Fast-ropes: one dynamic line batch (two ropes per helicopter, up to four helicopters).
+    // Fast-ropes and tow ropes: one dynamic line batch (two fast-ropes per helicopter, up to four helicopters; then
+    // up to 24 tow ropes drawn as four-segment sagging cables).
     const ropeGeo = new THREE.BufferGeometry();
-    this._ropePos = new Float32Array(16 * 3);
+    this._ropePos = new Float32Array((16 + 24 * 8) * 3);
+    this._ha = new Float32Array(3); this._hb = new Float32Array(3);
     ropeGeo.setAttribute('position', new THREE.BufferAttribute(this._ropePos, 3).setUsage(THREE.DynamicDrawUsage));
     ropeGeo.setDrawRange(0, 0);
     this._ropes = new THREE.LineSegments(ropeGeo, new THREE.LineBasicMaterial({ color: 0x2b2a24 }));
@@ -63,6 +65,20 @@ export class VehicleSystem {
         n += 2;
       }
     }
+    // Tow ropes: hitch to hitch, sagging with the slack (a taut rope is straight).
+    const V = this.game.vdmg;
+    if (V) for (let r = 0; r < V.nRopes; r++) {
+      const R = V.ropes[r], A = this._ha, B = this._hb;
+      V.hitch(R.tower, R.tEnd, A); V.hitch(R.car, R.end, B);
+      const d = Math.hypot(A[0] - B[0], A[1] - B[1], A[2] - B[2]);
+      const sag = R.tension > 0 ? 0 : Math.sqrt(Math.max(0, R.len * R.len - d * d)) * 0.5;
+      for (let s = 0; s < 4; s++) for (let e = 0; e < 2; e++) {
+        const t = (s + e) / 4, k = n * 3;
+        pos[k] = A[0] + (B[0] - A[0]) * t; pos[k + 2] = A[2] + (B[2] - A[2]) * t;
+        pos[k + 1] = Math.max(A[1] + (B[1] - A[1]) * t - sag * 4 * t * (1 - t), terrain.height(pos[k], pos[k + 2]) + 0.05);
+        n++;
+      }
+    }
     const geo = this._ropes.geometry;
     geo.setDrawRange(0, n);
     if (n) geo.attributes.position.needsUpdate = true;
@@ -70,6 +86,8 @@ export class VehicleSystem {
 
   fixedUpdate(dt) {
     this.ctx.time = this.game.time;
+    // Tow ropes pull before the hulls step (their wheels then react to the rope like to any other force).
+    if (this.game.vdmg) this.game.vdmg.stepRopes(dt);
     for (let i = 0; i < this.list.length; i++) {
       const v = this.list[i];
       if (v.cargoOf) { this._ride(v); continue; }

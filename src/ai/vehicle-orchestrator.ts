@@ -165,7 +165,7 @@ export class VehicleManifest {
   /** Maintenance: heading for a repair point (supply truck or service station) until patched up. */
   servicing = false; svcX = 0; svcZ = 0; svcAt = -100;
   /** Milestone 5 tow & winch: the immobilised friendly vehicle being recovered (-1 none), phase, start time. */
-  towJob = -1; towPhase = 0; towAt = 0;
+  towJob = -1; towPhase = 0; towAt = 0; towRehooks = 0; towStep = 0;
   /** Self-tasking: next look for a squad to lift (trucks), next self-called fire mission (batteries). */
   liftLookAt = 0; selfFireAt = 0;
   /** Idle probe: a new firing position round the objective after a long, empty hold. */
@@ -259,6 +259,12 @@ const IDS = new Int32Array(128);
 const T2 = new Float32Array(2);
 const P3V = { x: 0, y: 0, z: 0, set(x: number, y: number, z: number) { this.x = x; this.y = y; this.z = z; return this; } } as any;
 const P2 = new Float32Array(2);
+/** Recovery: a stuck (0) or immobilised (1) hull's call for a tow, and the helpers sent (vehicle ids). */
+interface Recovery { car: any; reason: number; at: number; x: number; z: number; dx: number; dz: number; tx: number; tz: number; need: number; pull: number; helpers: number[]; retryAt: number; hookedAt: number; noHelp?: boolean; under?: boolean; }
+/** Same as vehicle-damage.ts towPull / towNeed (that module is outside the AI type-check). */
+function towPull(v: any): number { const d = v.def; return Math.min(d.engineForce || 0, (d.grip || 1) * d.mass * 9.81 * 0.75) * 0.8; }
+function towNeed(car: any, bellied: boolean): number { const d = car.def; return (d.brakeForce || 0) * 0.35 + (bellied ? d.mass * 9.81 * 0.33 : 0); }
+const REC_DIRS = [Math.PI, 0, Math.PI / 2, -Math.PI / 2, Math.PI * 0.75, -Math.PI * 0.75];
 const P3 = new Float32Array(3);
 const LURE = new Float32Array(2);
 const CAND_X = new Float32Array(12);
@@ -282,7 +288,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   readonly stats = {
     /** Milestone 4 air operations. */
     /** Milestone 5: crews out on an ammunition cook-off or a flooding hull; 81 mm smoke on paint / mobility kill. */
-    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, digJobs: 0, digOnSite: 0, digSwitch: 0, talkOns: 0, talkOnContacts: 0, digEnd: {} as Record<string, number>, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, groundTows: 0, pushbacks: 0, casChained: 0, graphTaxiIns: 0, rtbOrdnance: 0, flightsFormed: 0, flightsSplit: 0, wingStrikes: 0, wingEngages: 0, planeForwardDrops: 0, holdBailouts: 0, holdParaDrops: 0,
+    bailCookoff: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, recovReq: 0, recovStuck: 0, recovMkill: 0, recovHelpers: 0, recovUnder: 0, recovCancelled: 0, recovFreed: 0, recovFailed: 0, recovRehook: 0, recovNoHelper: 0, recovSpare: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, digJobs: 0, digOnSite: 0, digSwitch: 0, talkOns: 0, talkOnContacts: 0, digEnd: {} as Record<string, number>, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, groundTows: 0, pushbacks: 0, casChained: 0, graphTaxiIns: 0, rtbOrdnance: 0, flightsFormed: 0, flightsSplit: 0, wingStrikes: 0, wingEngages: 0, planeForwardDrops: 0, holdBailouts: 0, holdParaDrops: 0,
     cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayFixedWing: 0, ejections: 0, csarBeacons: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, truckHoverSupply: 0, truckHoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
     reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
@@ -311,6 +317,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   /** Vehicle indices in crew-assignment priority order. */
   private readonly crewOrder: Int32Array;
   private airGroupT = 2;
+  private recovT = 0.5;
   private readonly freeTickets: Int32Array;
   private freeCount = 0;
   private nextTicketId = 1;
@@ -1025,6 +1032,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (this.airTimer <= 0) { this.airTimer = 0.25; this.scanLocks(time); this.flybyShock(); }
     this.emitLzMarks(time);
     if ((this.airGroupT -= dt) <= 0) { this.airGroupT = 2; this.airGroups(time); this.cargoLinks(time); }
+    if ((this.recovT -= dt) <= 0) { this.recovT = 0.5; this.tickRecovery(time); }
     // Controllers: 4 Hz per vehicle, staggered by id.
     const n = list.length;
     // (fractional accumulator: exactly vehicleHz per vehicle, not rounded up every frame)
@@ -1154,6 +1162,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (man.archetype === A.TURRET) { this.ctlTurret(v, a, time); return; }
     if (man.loadInto >= 0) { this.ctlDriveAboard(v, man, a, time); return; }
     a.speedCap = v.def.maxSpeed; a.faceYaw = NaN; a.holdVehicle = false; a.pursuit = false; a.arriveR = 6;
+    (a as any).towDrive = null; (a as any).towHooked = false;
     a.heliTransit = false; a.heliAlt = 42;
     man.hasFire = false; man.opPhase = -1;
     // Crews watch toward their objective (turret sector scans centre there when no target).
@@ -1167,6 +1176,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (man.escortOf >= 0 && this.ctlEscort(v, man, a, time)) { this.squads.applySlot(v, a); this.trackTask(v, man, time); return; }
     // Maintenance before duties: a badly damaged ground vehicle with nobody to deliver goes to be repaired.
     if (v.def.kind === 'ground' && man.towJob >= 0) { this.ctlTow(v, man, a, time); return; }
+    if (v.def.kind === 'ground' && this.recov.size) { const R = this.recov.get(v.id); if (R && this.ctlRecovered(v, a, R)) return; }
     if (v.def.kind === 'ground' && man.fillRw) { this.ctlFill(v, man, a, time); return; }
     if (v.def.kind === 'ground' && man.digSquad >= 0) { this.ctlDig(v, man, a, time); return; }
     if (v.def.kind === 'ground' && this.needsService(v, man, time)) { this.ctlService(v, man, a, time); this.squads.applySlot(v, a); this.trackTask(v, man, time); return; }
@@ -2008,28 +2018,15 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     this.stats.idleProbes++;
   }
 
-  /** A friendly vehicle has been immobilised: its crew fires 81 mm smoke, and the nearest free tow-capable vehicle is sent. */
+  /** A friendly vehicle has been immobilised: its crew fires 81 mm smoke and calls for recovery (requestRecovery). */
   onMobilityKill(v: VehicleLike): void {
-    const g: any = this.game, V = g.vdmg, time = g.time;
+    const g: any = this.game, V = g.vdmg;
     if (!V || !v.alive || v.isAircraft || (v.def as any).static) return;
     if (v.occupied && v.driver && v.driver.ai) {
       const t = this.crewThreat(v, P2) > 0;
       if (V.smoke(v, t ? P2[0] : v.pos.x + Math.sin(v.yaw) * 60, t ? P2[1] : v.pos.z + Math.cos(v.yaw) * 60)) this.stats.smokeMkill++;
     }
-    let best = -1, bd = 450 * 450;
-    const list = g.vehicles.list;
-    for (let i = 0; i < list.length; i++) {
-      const o = list[i], m = this.manifests[i];
-      if (o === v || !o.alive || o.team !== v.team || !o.driver || !o.driver.ai || !V.canTow(o)) continue;
-      if (m.towJob >= 0 || m.squadId >= 0 || m.insertSquad >= 0 || this.passengersAboard(o, m) > 0 || m.servicing) continue;
-      const d = (o.pos.x - v.pos.x) ** 2 + (o.pos.z - v.pos.z) ** 2;
-      if (d < bd) { bd = d; best = i; }
-    }
-    if (best < 0) return;
-    const m = this.manifests[best];
-    if (m.msg && this.radio.holds(m.msg, list[best].id, m.msgId)) this.radio.release(m.msg, 'tasked to tow');
-    m.msg = null; m.towJob = v.id; m.towPhase = 0; m.towAt = time; m.objective = null;
-    this.stats.towJobs++;
+    this.requestRecovery(v, 1);
   }
 
   /** A runway was cratered: the side that uses it sends its nearest free IMR-2 to grade it. */
@@ -2161,29 +2158,230 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     } else if (!v.isAircraft || v.altitude < 2) { this.dismountPassengers(v); this.stats.holdBailouts++; }
   }
 
-  /** Tow & winch: drive up to the immobilised vehicle, hook a 6 m tether, drag it (0.45×) to the nearest repair point. */
+  // ---------------------------------------------------------------- recovery (tow ropes)
+
+  /** Open recovery requests by car id. */
+  private recov = new Map<number, Recovery>();
+
+  /**
+   * A hull calls for help: `reason` 0 = stuck (bellied in a trench, wedged on a ditch / wreck; from the pilot's stuck
+   * detection), 1 = immobilised (mobility kill). Picks the way out (stuck: the way it came if that is open, else the
+   * first open side; immobilised: toward the nearest repair point), the pull it needs (towNeed: its weight and dead
+   * brakes / running gear) and sends tow-capable friendlies nearest first until their combined pull (towPull)
+   * covers it, up to three. Nobody free: it asks again every 10 s. Idempotent per car.
+   */
+  requestRecovery(v: VehicleLike, reason: number): boolean {
+    const g: any = this.game, V = g.vdmg, time = g.time, car: any = v;
+    if (!V || !car.alive || car.isAircraft || car.def.kind !== 'ground' || car.def.static || car.cargoOf || this.recov.has(car.id)) return false;
+    const nav: any = g.nav;
+    const ci = nav.toCell(car.pos.z) * nav.n + nav.toCell(car.pos.x);
+    const bellied = reason === 0 || !!(nav.trench && nav.trench[ci]);
+    const R: Recovery = { car, reason, at: time, x: car.pos.x, z: car.pos.z, dx: 0, dz: 1, tx: 0, tz: 0, need: towNeed(car, bellied), pull: 0, helpers: [], retryAt: 0, hookedAt: -1 };
+    if (reason === 1 && this.repairPoint(car, P2) && Math.hypot(P2[0] - car.pos.x, P2[1] - car.pos.z) > 25) {
+      R.tx = P2[0]; R.tz = P2[1];
+      const l = Math.hypot(R.tx - car.pos.x, R.tz - car.pos.z);
+      R.dx = (R.tx - car.pos.x) / l; R.dz = (R.tz - car.pos.z) / l;
+    } else {
+      // Out the way it came first (the ground behind it carried it there), then forward, then the sides.
+      let ok = false;
+      for (let k = 0; k < REC_DIRS.length && !ok; k++) {
+        const yaw = car.yaw + REC_DIRS[k], dx = Math.sin(yaw), dz = Math.cos(yaw);
+        ok = true;
+        for (let r = 8; r <= 32 && ok; r += 8) {
+          const x = car.pos.x + dx * r, z = car.pos.z + dz * r;
+          if (nav.blocked(x, z, true) || (r >= 16 && nav.trench[nav.toCell(z) * nav.n + nav.toCell(x)])) ok = false;
+        }
+        if (ok) { R.dx = dx; R.dz = dz; }
+      }
+      if (!ok) { R.dx = -Math.sin(car.yaw); R.dz = -Math.cos(car.yaw); }
+      R.tx = car.pos.x + R.dx * 40; R.tz = car.pos.z + R.dz * 40;
+    }
+    this.recov.set(car.id, R);
+    this.stats.recovReq++;
+    // A stuck hull gets 8 s to rock itself free before anyone is pulled off their duties; immobilised: at once.
+    if (reason === 0) { this.stats.recovStuck++; R.retryAt = time + 8; } else { this.stats.recovMkill++; this.assignRecovery(R, time); }
+    return true;
+  }
+
+  /** Sends free tow-capable friendlies (nearest first, heavy enough to matter) until their pull covers the need. */
+  private assignRecovery(R: Recovery, time: number): void {
+    const g: any = this.game, V = g.vdmg, list = g.vehicles.list, car = R.car;
+    R.retryAt = time + 10;
+    while (R.pull < R.need && R.helpers.length < 3) {
+      let best = -1, bd = 500 * 500;
+      for (let i = 0; i < list.length; i++) {
+        const o = list[i], m = this.manifests[i];
+        if (o === car || !o.alive || o.team !== car.team || !o.driver || !o.driver.ai || !V.canTow(o) || this.recov.has(o.id)) continue;
+        // Weight class: a light truck does not go for a heavy tank on its own (it would only dig itself in).
+        if (o.def.mass < car.def.mass * 0.35) continue;
+        if (m.towJob >= 0 || m.insertSquad >= 0 || this.passengersAboard(o, m) > 0 || m.servicing || m.fillRw || m.digSquad >= 0) continue;
+        const d = (o.pos.x - car.pos.x) ** 2 + (o.pos.z - car.pos.z) ** 2;
+        // A squad's empty vehicle close by lends a hand (its squad is on foot nearby anyway).
+        if (m.squadId >= 0 && d > 200 * 200) continue;
+        if (d < bd) { bd = d; best = i; }
+      }
+      if (best < 0) break;
+      const o = list[best], m = this.manifests[best];
+      if (m.msg && this.radio.holds(m.msg, o.id, m.msgId)) this.radio.release(m.msg, 'tasked to tow');
+      m.msg = null; m.towJob = car.id; m.towPhase = 0; m.towAt = time; m.objective = null;
+      R.helpers.push(o.id); R.pull += towPull(o);
+      this.stats.towJobs++; this.stats.recovHelpers++;
+    }
+    if (!R.helpers.length) { if (!R.noHelp) { R.noHelp = true; this.stats.recovNoHelper++; } }
+    else if (R.pull < R.need && !R.under) { R.under = true; this.stats.recovUnder++; }
+  }
+
+  /** Ends a request: every helper unhooks and stands down. */
+  private endRecovery(R: Recovery, outcome: 'cancel' | 'freed' | 'delivered' | 'failed'): void {
+    const g: any = this.game, V = g.vdmg, time = g.time;
+    for (const id of R.helpers) {
+      const o = g.vehicles.list[id], m = this.manifests[id];
+      if (V && o) V.detachTow(o);
+      if (m && m.towJob === R.car.id) { m.towJob = -1; m.towPhase = 0; m.setMode(VMode.PARKED, time); m.idleSince = time; }
+    }
+    if (V) V.detachCar(R.car);
+    this.recov.delete(R.car.id);
+    if (outcome === 'cancel') this.stats.recovCancelled++;
+    else if (outcome === 'freed') { this.stats.recovFreed++; this.stats.towDelivered++; }
+    else if (outcome === 'delivered') this.stats.towDelivered++;
+    else { this.stats.recovFailed++; this.stats.towAborted++; }
+  }
+
+  /**
+   * Twice a second: requests whose car got itself out before anyone hooked on are called off (it drove 8 m clear,
+   * or is rolling again); a stuck car dragged 12 m clear is free; an immobilised one is delivered at the repair
+   * point (or repaired where it stands before the rope goes on); hopeless ones give up (stuck 4 min, tow 7 min).
+   */
+  private tickRecovery(time: number): void {
+    if (!this.recov.size) return;
+    const g: any = this.game, V = g.vdmg;
+    for (const R of this.recov.values()) {
+      const car = R.car;
+      if (!car.alive || car.cargoOf) { this.endRecovery(R, 'failed'); continue; }
+      for (let k = R.helpers.length - 1; k >= 0; k--) {
+        const o = g.vehicles.list[R.helpers[k]], m = this.manifests[R.helpers[k]];
+        if (!o || !o.alive || !o.driver || m.towJob !== car.id) {
+          if (o && V) V.detachTow(o);
+          if (m && m.towJob === car.id) m.towJob = -1;
+          R.pull -= o ? towPull(o) : 0; R.helpers.splice(k, 1);
+        }
+      }
+      const ropes = V ? V.ropesOn(car) : 0;
+      if (ropes > 0 && R.hookedAt < 0) R.hookedAt = time;
+      const moved = Math.hypot(car.pos.x - R.x, car.pos.z - R.z);
+      if (R.reason === 0) {
+        const a: any = car.driver && car.driver.ai;
+        // Got itself out (drove 8 m clear, or rolling with the stuck count reset), or stopped trying (no stuck
+        // event for 25 s: holding, parked, crew gone) before anyone hooked on: the call is off.
+        if (R.hookedAt < 0 && (moved > 8 || (Math.abs(car.speed) > 2.5 && a && a.stuckRepeat === 0 && time - R.at > 4) || !a || time - (a.stuckAt || R.at) > 25)) { this.endRecovery(R, 'cancel'); continue; }
+        if (R.hookedAt >= 0 && moved > 12) { this.endRecovery(R, 'freed'); continue; }
+        if (time - R.at > 240) { this.endRecovery(R, 'failed'); continue; }
+      } else {
+        if (R.hookedAt < 0 && (car.mobility ?? 1) > 0) { this.endRecovery(R, 'cancel'); continue; }
+        if (Math.hypot(car.pos.x - R.tx, car.pos.z - R.tz) < 25) { this.endRecovery(R, 'delivered'); continue; }
+        if (time - R.at > 420) { this.endRecovery(R, 'failed'); continue; }
+      }
+      if (R.pull < R.need && time >= R.retryAt && R.helpers.length < 3) this.assignRecovery(R, time);
+    }
+  }
+
+  /**
+   * The hull being recovered, once a rope is on: a stuck hull with a live engine drives with the pull (forward, or
+   * backing out when the pull is behind it); an immobilised one sits in neutral and is dragged (the rope solver
+   * releases its brakes). Straight and slow (towDrive in the pilot): no stuck reflexes fighting the rope.
+   */
+  private ctlRecovered(v: VehicleLike, a: AgentLike, R: Recovery): boolean {
+    const g: any = this.game, V = g.vdmg, aa: any = a;
+    if (!V || V.ropesOn(v) === 0) return false;
+    const ahead = Math.sin(v.yaw) * R.dx + Math.cos(v.yaw) * R.dz;
+    const tx = v.pos.x + R.dx * 30, tz = v.pos.z + R.dz * 30;
+    const mm: any = this.manifests[v.id], T = mm.towT || (mm.towT = { x: 0, z: 0, back: false, hold: false, cap: 3, thr: 0.6 });
+    aa.towDrive = T;
+    T.x = tx; T.z = tz; T.cap = 3; T.thr = 0.6;
+    T.hold = !(R.reason === 0 && ((v as any).mobility ?? 1) > 0 && Math.abs(ahead) > 0.3);
+    T.back = ahead < 0;
+    return true;
+  }
+
+  /**
+   * Tow & winch helper, the way a crew does it: drive to a staging point out on the pull side of the car (helpers
+   * abreast, 4.5 m apart), turn round so the tail faces it, back up until the rear hitch is a few metres from the
+   * car's nearer end and hook the rope; wait (brakes on, rope on) until the partners sent with it are hooked or
+   * 45 s have passed, then pull together: straight out along the free way (stuck) or to the repair point
+   * (immobilised). The rope physics does the rest: no tether, no teleport. A rope that parts is re-hooked (three
+   * times at most).
+   */
   private ctlTow(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
-    const g: any = this.game, V = g.vdmg, car: any = g.vehicles.list[man.towJob];
-    const end = (ok: boolean) => {
-      if (V) V.detachTow(v);
-      man.towJob = -1; man.towPhase = 0; man.setMode(VMode.PARKED, time); man.idleSince = time;
-      if (ok) this.stats.towDelivered++; else this.stats.towAborted++;
-    };
-    if (!car || !car.alive || car.team !== v.team && car.occupied) { end(false); return; }
+    const g: any = this.game, V = g.vdmg, R = this.recov.get(man.towJob), aa: any = a;
+    if (!R || !V) { man.towJob = -1; man.towPhase = 0; man.setMode(VMode.PARKED, time); return; }
+    const car = R.car;
     man.setMode(VMode.SERVICE, time);
-    if (man.towPhase === 0) {
-      // Already moving again (repaired where it stood): stand down.
-      if ((car.mobility ?? 1) > 0) { end(false); return; }
-      const fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), lead = car.def.half[2] + v.def.half[2] + 4;
-      const px = car.pos.x + fx * lead, pz = car.pos.z + fz * lead;
-      this.drive(a, px, pz);
-      if (Math.hypot(car.pos.x - v.pos.x, car.pos.z - v.pos.z) < lead + 6 && Math.abs(v.speed) < 2.5) {
-        if (V && V.attachTow(v, car)) { man.towPhase = 1; man.towAt = time; this.stats.towAttached++; if (!this.repairPoint(v, P2)) { P2[0] = v.spawn.x; P2[1] = v.spawn.z; } man.svcX = P2[0]; man.svcZ = P2[1]; }
-      } else if (time - man.towAt > 150) end(false);
+    const k = R.helpers.indexOf(v.id), n = R.helpers.length, off = (k - (n - 1) / 2) * 4.5;
+    const px = -R.dz, pz = R.dx;
+    const yawDot = Math.sin(v.yaw) * R.dx + Math.cos(v.yaw) * R.dz;
+    const mm: any = man, T = mm.towT || (mm.towT = { x: 0, z: 0, back: false, hold: false, cap: 3, thr: 1 });
+    T.hold = false; T.back = false; T.cap = 3; T.thr = 1;
+    if (!V.hooked(v)) {
+      if (man.towPhase === 1) { man.towPhase = 0; man.towAt = time; this.stats.recovRehook++; if ((man.towRehooks = (man.towRehooks || 0) + 1) > 3) { this.dropHelper(R, v, man); return; } }
+      const lead = car.def.half[2] + v.def.half[2] + 2;
+      // Already on the move behind the others: stand down if they have it, else re-stage ahead of it.
+      if (man.towPhase >= 2 && Math.abs(car.speed) > 1 && V.ropesOn(car) > 0) {
+        let hp = 0;
+        for (const id of R.helpers) { const o = g.vehicles.list[id]; if (o !== v && V.hooked(o)) hp += towPull(o); }
+        if (hp >= R.need * 0.7) { this.stats.recovSpare++; this.dropHelper(R, v, man, false); return; }
+        if (V.hitchGap(v, car) > 14) { man.towPhase = 0; man.towAt = time; }
+      }
+      if (man.towPhase === 0) {
+        // Staging point out on the pull side.
+        const sx = car.pos.x + R.dx * (lead + 16) + px * off, sz = car.pos.z + R.dz * (lead + 16) + pz * off;
+        this.drive(a, sx, sz); a.arriveR = 4;
+        if (Math.hypot(sx - v.pos.x, sz - v.pos.z) < 9 && Math.abs(v.speed) < 4) { man.towPhase = yawDot > 0.4 ? 3 : 2; man.towStep = time; }
+        else if (time - man.towAt > 150) this.dropHelper(R, v, man);
+        return;
+      }
+      if (man.towPhase === 2) {
+        // Turn round (the pilot's three-point turn / pivot) until the tail faces the car.
+        this.drive(a, car.pos.x + R.dx * (lead + 46) + px * off, car.pos.z + R.dz * (lead + 46) + pz * off);
+        if (yawDot > 0.7 || time - man.towStep > 35) { man.towPhase = 3; man.towStep = time; }
+        return;
+      }
+      // Back up to the car and hook on.
+      T.back = true; T.cap = 2.2; T.thr = 0.55;
+      T.x = car.pos.x + R.dx * lead + px * off; T.z = car.pos.z + R.dz * lead + pz * off;
+      aa.towDrive = T;
+      const gap = V.hitchGap(v, car);
+      if ((gap < 5 || time - man.towStep > 40) && V.attachTow(v, car)) { man.towPhase = 1; man.towAt = time; this.stats.towAttached++; }
+      else if (time - man.towStep > 45) this.dropHelper(R, v, man);
       return;
     }
-    this.drive(a, man.svcX, man.svcZ);
-    if (Math.hypot(man.svcX - v.pos.x, man.svcZ - v.pos.z) < 22 || time - man.towAt > 300) end(true);
+    man.towPhase = 1;
+    // Wait for the partners (hooked pull short of the need, someone still on the way).
+    let hookedPull = 0, waiting = 0;
+    for (const id of R.helpers) { const o = g.vehicles.list[id]; if (V.hooked(o)) hookedPull += towPull(o); else waiting++; }
+    if (hookedPull < R.need && waiting > 0 && time - man.towAt < 45) { T.hold = true; aa.towDrive = T; return; }
+    const rope = V.ropeOf(v), front = rope && rope.tEnd > 0;
+    aa.towHooked = true;
+    if (R.reason === 0 || front) {
+      // Straight out along the free way (or reversing on the front hooks).
+      T.x = car.pos.x + R.dx * 45 + px * off; T.z = car.pos.z + R.dz * 45 + pz * off;
+      if (R.reason === 1) { T.x = R.tx + px * off; T.z = R.tz + pz * off; }
+      T.back = !!front; T.cap = front ? 2.5 : 3.5; T.thr = 1;
+      aa.towDrive = T;
+    } else {
+      this.drive(a, R.tx + px * off, R.tz + pz * off);
+      a.speedCap = 5;
+    }
+    if (time - man.towAt > (R.reason === 0 ? 90 : 360)) this.dropHelper(R, v, man);
+  }
+  private dropHelper(R: Recovery, v: VehicleLike, man: VehicleManifest, aborted = true): void {
+    const V: any = (this.game as any).vdmg, time = this.game.time;
+    if (V) V.detachTow(v);
+    man.towJob = -1; man.towPhase = 0; man.towRehooks = 0; man.setMode(VMode.PARKED, time); man.idleSince = time;
+    const k = R.helpers.indexOf(v.id);
+    if (k >= 0) { R.helpers.splice(k, 1); R.pull -= towPull(v); }
+    if (!aborted) { R.need = Math.min(R.need, R.pull); return; }
+    this.stats.towAborted++;
+    R.retryAt = Math.min(R.retryAt, time + 5);
   }
 
   popSmoke(v: VehicleLike): void {

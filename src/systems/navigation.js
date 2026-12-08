@@ -4,6 +4,8 @@ import { K, buildingParts, buildingPortals } from '../world/buildings.js';
 
 const MAX_PATH_POINTS = 48;
 const SQRT2 = Math.SQRT2;
+/** Vehicle route cost added per trench cell (see markTrench). */
+const TRENCH_COST_V = 14;
 /** Navigation regions: REG×REG cells (32 m) with connectivity between neighbours, for corridor-restricted search. */
 const REG = 16;
 /** Searches longer than this (cells, Chebyshev) are routed through the region graph first. */
@@ -563,12 +565,18 @@ export class NavigationSystem {
     for (const [k, o] of this.dyn) if (o.until < time) this.clearDyn(k);
   }
 
-  /** A trench passes through (x, z): infantry route cost there drops (they move inside the trench). */
+  /**
+   * A trench passes through (x, z): infantry route cost there drops (they move inside the trench). Vehicles pay a
+   * steep crossing cost (a 1.1 m-wide, 1.4 m-deep cut bellies wheels and drops tracks), so routes cross a belt only
+   * where there is no reasonable way round, and string-pulled vehicle shortcuts never cut across one (lineClear).
+   */
   markTrench(x, z) {
     const i = this.toCell(z) * this.n + this.toCell(x);
     if (i < 0 || i >= this.trench.length || this.trench[i]) return;
     this.trench[i] = 1;
     this.cost[i] = Math.max(0.55, this.cost[i] - 0.45);
+    this.costV[i] += TRENCH_COST_V;
+    this.stats.trenchCellsV = (this.stats.trenchCellsV || 0) + 1;
   }
 
   blockedCell(i, vehicle) {
@@ -602,6 +610,7 @@ export class NavigationSystem {
       } else if (tmx < tmz) { cx += sx; tmx += tdx; } else { cz += sz; tmz += tdz; }
       if (cx < 0 || cz < 0 || cx >= n || cz >= n) return false;
       if (this.blockedCell(cz * n + cx, vehicle)) return false;
+      if (vehicle && this.trench[cz * n + cx]) return false;
       if (minClr && this.clrV[cz * n + cx] < minClr) return false;
     }
     return true;
