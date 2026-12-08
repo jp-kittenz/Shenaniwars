@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CONFIG } from '../core/config.js';
+import { CONFIG, GROUP } from '../core/config.js';
+import { groups } from './physics.js';
 import { Deliberation, Domain } from '../ai/deliberation.ts';
 import {
   Role, Cap, can, Build, BUILD_NAMES, BUILD_WORK, BUILD_STAGES, BUILD_CREW, TRENCH_STAGE_NAMES, SF_TEAMS,
@@ -11,7 +12,7 @@ import {
   surrenderAnswers, dragAnswers, feintAnswers, flagBaitAnswers, etaTo, rearguardScores, REARGUARD_NAMES, Rearguard,
   cqbFactor, scorchedAnswers, deceptionChance, revoltAnswers,
 } from '../ai/emergent.ts';
-import { Comp, RPosture, RFlag } from '../ai/intel.ts';
+import { Comp, RPosture, RFlag, ObsCat } from '../ai/intel.ts';
 import { Order, Posture } from '../ai/types.ts';
 
 const SquadKindInfantry = 0;
@@ -1024,9 +1025,9 @@ export class FieldOps {
     const D = this.D.begin(q.id + 2300, time, 0.5, q.suppressionAvg);
     const opts = [];
     if (eng >= 2) { opts.push(Build.TRENCH); if (eng >= 3) { opts.push(Build.CHECKPOINT); opts.push(Build.BARRACKS); } }
-    if (sap) { opts.push(Build.MINEFIELD); opts.push(Build.MG_NEST); }
+    if (sap) { opts.push(Build.MINEFIELD); opts.push(Build.MG_NEST); opts.push(Build.HEDGEHOGS); }
     opts.push(Build.SANDBAGS);
-    for (const k of opts) D.propose(k, k === Build.TRENCH ? 0.6 : k === Build.MINEFIELD ? 0.55 : k === Build.SANDBAGS ? 0.52 : k === Build.MG_NEST ? 0.5 : k === Build.CHECKPOINT ? 0.45 : 0.4);
+    for (const k of opts) D.propose(k, k === Build.TRENCH ? 0.6 : k === Build.MINEFIELD ? 0.55 : k === Build.SANDBAGS ? 0.52 : k === Build.HEDGEHOGS ? 0.51 : k === Build.MG_NEST ? 0.5 : k === Build.CHECKPOINT ? 0.45 : 0.4);
     const near = (kind, r) => this.sites.some((s) => s.team === team && !s.dead && s.kind === kind && Math.hypot(s.x - q.cx, s.z - q.cz) < r);
     for (let k = D.next(); k >= 0; k = D.next()) {
       let why = false, need = 0, benefit = 0, outcome = false, res = false, x = q.cx, z = q.cz;
@@ -1048,11 +1049,22 @@ export class FieldOps {
         // Hasty cover where the squad holds ground (a flag it owns, a garrison) and nothing better is dug in yet.
         why = holding && frontD < 450; need = near(Build.SANDBAGS, 30) || near(Build.TRENCH, 35) ? 0 : 1; benefit = q.suppressionAvg < 0.6 ? 1 : 0.3;
         x = q.cx + Math.sin(yaw) * 6; z = q.cz + Math.cos(yaw) * 6; outcome = !g.nav.blocked(x, z, true); res = sap + eng > 0;
+      } else if (k === Build.HEDGEHOGS) {
+        // Anti-tank obstacles across the armour approach: only where enemy armour or vehicles have actually been
+        // observed toward us (the board, with its uncertainty — no peeking), on open, vehicle-passable ground.
+        const ap = this._armourApproach(team, q.cx, q.cz, time);
+        why = holding && frontD < 500 && ap >= 0; need = near(Build.HEDGEHOGS, 120) ? 0 : 1; benefit = 1;
+        if (ap >= 0) {
+          const B = g.ai.board, ay = Math.atan2(B.x[ap] - q.cx, B.z[ap] - q.cz);
+          const p = this._corridor(q.cx, q.cz, ay, 30, 80); outcome = !!p && !g.nav.blocked(p.x, p.z, true); if (p) { x = p.x; z = p.z; }
+          this._hhYaw = ay;
+        }
+        res = sap > 0;
       } else if (k === Build.MG_NEST) {
         why = holding && frontD < 350; need = near(Build.MG_NEST, 80) ? 0 : 1; benefit = 1;
         x = q.cx + Math.sin(yaw) * 8; z = q.cz + Math.cos(yaw) * 8; outcome = !g.nav.blocked(x, z, true); res = this._pooledMg(team) !== null;
       }
-      if (D.check(why, need, benefit, outcome, res) === 0) { D.choose(k); this._startSite(k, q, x, z, yaw, time); return; }
+      if (D.check(why, need, benefit, outcome, res) === 0) { D.choose(k); this._startSite(k, q, x, z, k === Build.HEDGEHOGS ? this._hhYaw : yaw, time); return; }
     }
     D.none();
   }
@@ -1094,7 +1106,7 @@ export class FieldOps {
     const fo = q.objective ? ` near ${q.objective.name}` : '';
     let hasSapper = false;
     for (let i = 0; i < q.count; i++) { const s = this.game.soldiers[q.members[i]]; if (s && s.alive && s.role === Role.SAPPER) hasSapper = true; }
-    const cap = kind === Build.MINEFIELD || kind === Build.MG_NEST || (kind === Build.SANDBAGS && hasSapper) ? Role.SAPPER : Role.ENGINEER;
+    const cap = kind === Build.MINEFIELD || kind === Build.MG_NEST || kind === Build.HEDGEHOGS || (kind === Build.SANDBAGS && hasSapper) ? Role.SAPPER : Role.ENGINEER;
     this.note(`squad ${q.id} (${cap === Role.SAPPER ? 'sappers' : 'combat engineers'}) starts a ${site.name}${fo} facing the threat vector`);
     // Assign the builders.
     for (let i = 0; i < q.count; i++) { const s = this.game.soldiers[q.members[i]]; if (s && s.alive && s.role === cap) this.job[s.id] = site.id; }
@@ -1145,6 +1157,7 @@ export class FieldOps {
     const q = this.squads[s.squad];
     if (q && q.held && q.held.startsWith('building')) q.held = '';
     for (let i = 0; i < this.job.length; i++) if (this.job[i] === s.id) this.job[i] = -1;
+    if (s.kind === Build.HEDGEHOGS) this._placeHedgehogs(s);
     if (s.kind === Build.MINEFIELD) {
       const sx = Math.cos(s.yaw), sz = -Math.sin(s.yaw);
       const n = 4, at = g.map.terrain.roadAt && g.map.terrain.roadAt(s.x, s.z) > 0.3;
@@ -1178,8 +1191,57 @@ export class FieldOps {
     }
   }
 
+  /**
+   * Board index of the freshest observed enemy vehicle / armour contact within 700 m of (x, z), or -1. The sappers
+   * only know what the side has observed (with its positional uncertainty).
+   */
+  _armourApproach(team, x, z, time) {
+    const B = this.game.ai.board;
+    let best = -1, bt = -1e9;
+    B.each(team, time, 90, (i) => {
+      if (B.cat[i] !== ObsCat.ARMOUR && B.cat[i] !== ObsCat.LIGHT_VEHICLE) return;
+      const d = Math.hypot(B.x[i] - x, B.z[i] - z);
+      if (d < 60 || d > 700) return;
+      if (B.last[i] > bt) { bt = B.last[i]; best = i; }
+    });
+    return best;
+  }
+
+  /**
+   * The finished line: five steel hedgehogs 4 m apart across the approach. Each is a solid collider (vehicles hit it,
+   * shots and men pass the gaps) and a vehicle-only planning obstacle, so tracked and wheeled routes of BOTH sides
+   * bend round the line where a way round exists. Infantry walk through.
+   */
+  _placeHedgehogs(s) {
+    const g = this.game, ph = g.physics, nav = g.nav, T = g.map.terrain;
+    const sx = Math.cos(s.yaw), sz = -Math.sin(s.yaw);
+    s.hh = [];
+    for (let k = -2; k <= 2; k++) {
+      const x = s.x + sx * k * 4, z = s.z + sz * k * 4, y = T.height(x, z);
+      if (ph && ph.world) {
+        const R = ph.R, desc = R.ColliderDesc.cuboid(0.75, 0.55, 0.75).setTranslation(x, y + 0.55, z)
+          .setRotation({ x: 0, y: Math.sin(s.yaw / 2), z: 0, w: Math.cos(s.yaw / 2) }).setCollisionGroups(groups(GROUP.WORLD, 0xffff));
+        const col = ph.world.createCollider(desc);
+        ph.userData.set(col.handle, { kind: 'prop', ref: { type: 'hedgehog', destructible: false, x, z } });
+        s.hh.push(col);
+      }
+    }
+    // One planning obstacle over the whole line (the 2.5 m gaps are too narrow for any hull).
+    if (nav && nav.setDyn) nav.setDyn(300000 + s.id, s.x, s.z, s.yaw, 9.5, 1.5);
+    this.stats.hedgehogs = (this.stats.hedgehogs || 0) + 1;
+    this.note(`${CONFIG.teams[s.team].name} sappers set a hedgehog line across the armour approach at (${s.x.toFixed(0)}, ${s.z.toFixed(0)})`);
+  }
+
+  _clearHedgehogs(s) {
+    const g = this.game, ph = g.physics;
+    for (const col of s.hh) { if (ph) { ph.userData.delete(col.handle); ph.world.removeCollider(col, false); } }
+    s.hh = null;
+    if (g.nav && g.nav.clearDyn) g.nav.clearDyn(300000 + s.id);
+  }
+
   _demolish(s) {
     s.dead = true;
+    if (s.hh) this._clearHedgehogs(s);
     if (s.mesh && this.scene) { this.scene.remove(s.mesh); s.mesh.geometry.dispose(); }
     if (s.vehicle !== undefined) { const v = this.game.vehicles.list[s.vehicle]; if (v && v.alive) v.damage(v.def.health * 2, null); }
   }
@@ -1205,6 +1267,13 @@ export class FieldOps {
       const tent = new THREE.CylinderGeometry(0.01, 3.2, 2.8, 3, 1).rotateZ(Math.PI / 2).scale(2.2, 1, 1).translate(0, 1.4, 0);
       parts.push(colored(tent.toNonIndexed(), 0x56603d));
       for (let k = -3; k <= 3; k++) parts.push(box(0.7, 0.5, 0.42, k * 0.75, 0.25, 4, bag));
+    } else if (s.kind === Build.HEDGEHOGS) {
+      // Five steel hedgehogs (three crossed girders each) across the approach, 4 m apart.
+      const steel = 0x3a3b37;
+      for (let k = -2; k <= 2; k++) for (let a = 0; a < 3; a++) {
+        const gdr = new THREE.BoxGeometry(0.16, 0.16, 1.9).rotateX(a === 2 ? Math.PI / 2 : 0.62).rotateY(a * 2.1).translate(k * 4, 0.55, 0);
+        parts.push(colored(gdr.toNonIndexed(), steel));
+      }
     } else if (s.kind === Build.MG_NEST || s.kind === Build.SANDBAGS) {
       for (let a = -2; a <= 2; a++) parts.push(box(0.75, 0.45, 0.42, Math.sin(a * 0.45) * 2.2, 0.22, Math.cos(a * 0.45) * 2.2, bag, a * 0.45));
     } else return;

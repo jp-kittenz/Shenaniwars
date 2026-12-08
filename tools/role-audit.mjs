@@ -76,8 +76,14 @@ await page.evaluate(() => {
     }
     return pub(type, team, sender, squad, ...rest);
   };
+  A.hh = { byTeam: [0, 0], slowNear: [0, 0] };
   window.__sample = () => {
     const T = g.map.terrain, D = FO.duty, flags = g.capture.flags, bases = g.map.bases || [];
+    // Hedgehog lines: ground vehicles crawling (< 1 m/s while driven) within 15 m of one, by vehicle side.
+    for (const site of FO.sites) {
+      if (!site.hh) continue;
+      for (const v of g.vehicles.list) if (v.alive && !v.isAircraft && v.driver && Math.hypot(v.pos.x - site.x, v.pos.z - site.z) < 15 && Math.hypot(v.vel ? v.vel.x : 0, v.vel ? v.vel.z : 0) < 1) { A.hh.slowNear[v.team === site.team ? 0 : 1]++; const ag = v.driver && v.driver.ai; if ((A.hh.why || (A.hh.why = [])).length < 30) A.hh.why.push(`t${g.time.toFixed(0)} ${v.def.type}#${v.id} ${v.team === site.team ? 'own' : 'enemy'} d${Math.hypot(v.pos.x - site.x, v.pos.z - site.z).toFixed(0)} stuck${ag ? ag.moveStuck + '/' + ag.jamReroutes + '/' + ag.stuckRepeat : '?'} park${v.parked ? 1 : 0}`); }
+    }
     const aircraft = g.vehicles.list.filter((v) => v.alive && v.isAircraft);
     const damaged = g.vehicles.list.filter((v) => v.alive && v.health < v.def.health * 0.9);
     for (const s of g.soldiers) {
@@ -173,7 +179,7 @@ const out = await page.evaluate(() => {
   const mortar = { gunners: 0, bearers: 0, bearerSkins: {}, rounds: FO.stats.mortarRounds || 0, masked: FO.stats.mortarMasked || 0, noTarget: FO.stats.mortarNoTarget || 0, notSet: FO.stats.mortarNotSet || 0, dry: FO.stats.mortarDry || 0 };
   for (const s of g.soldiers) if (s.role === 11) { if (s.skin === 11) mortar.gunners++; else { mortar.bearers++; mortar.bearerSkins[s.skin] = (mortar.bearerSkins[s.skin] || 0) + 1; } }
   return { time: +g.time.toFixed(0), roles, events: A.events, mortar, fieldOps: { drags: FO.stats.drags, revives: FO.stats.revives, mgNests: FO.stats.mgNests, copeCages: FO.stats.copeCages, ...FO.stats },
-    desant: (({ desantAssigned, desantRepairs, desantBoardings }) => ({ desantAssigned, desantRepairs, desantBoardings }))(g.ai.orchestrator.stats), sfStats: { compromised: FO.special.stats.compromised || 0, completed: FO.special.stats.completed, blown: FO.special.stats.blown || 0 }, overwatch: FO.overwatch && FO.overwatch.stats, special: sp, medical: m4 && m4.medical, checkpoints: m4 && m4.checkpoints, intel: g.ai.recon.stats, trenches: g.trenches && g.trenches.stats, log: FO.log.slice(-40) };
+    hedgehogs: { built: FO.sites.filter((x) => x.hh).map((x) => x.team).reduce((a, t) => (a[t]++, a), [0, 0]), slowNearVehicleSeconds_ownLine_enemyLine: A.hh.slowNear, why: A.hh.why }, desant: (({ desantAssigned, desantRepairs, desantBoardings }) => ({ desantAssigned, desantRepairs, desantBoardings }))(g.ai.orchestrator.stats), sfStats: { compromised: FO.special.stats.compromised || 0, completed: FO.special.stats.completed, blown: FO.special.stats.blown || 0 }, overwatch: FO.overwatch && FO.overwatch.stats, special: sp, medical: m4 && m4.medical, checkpoints: m4 && m4.checkpoints, intel: g.ai.recon.stats, trenches: g.trenches && g.trenches.stats, log: FO.log.slice(-40) };
 });
 out.wall = ((Date.now() - t0) / 1000).toFixed(0);
 out.errors = errors.slice(0, 5);

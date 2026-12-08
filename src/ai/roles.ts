@@ -254,6 +254,8 @@ export const Cap = {
   HEAL: 256, MORTAR: 512, BREACH: 1024,
   /** Milestone 4: sappers weld cope cages / armour skirts onto vehicles and bunkers; Tier-2 surgery. */
   COPE_CAGE: 2048, SURGERY: 4096,
+  /** Sappers: anti-tank obstacles (Czech hedgehogs) across an armour approach. */
+  OBSTACLES: 8192,
 } as const;
 
 /** What each role can do (bit set of Cap). */
@@ -261,7 +263,7 @@ export const ROLE_CAPS: readonly number[] = [
   /* Soldier   */ 0,
   /* Operator  */ 0,
   /* Medic     */ Cap.HEAL | Cap.SURGERY,
-  /* Sapper    */ Cap.MINES | Cap.SMALL_TURRET | Cap.HASTY_COVER | Cap.WHEEL_REPAIR | Cap.COPE_CAGE,
+  /* Sapper    */ Cap.MINES | Cap.SMALL_TURRET | Cap.HASTY_COVER | Cap.WHEEL_REPAIR | Cap.COPE_CAGE | Cap.OBSTACLES,
   /* Engineer  */ Cap.TRENCH | Cap.BARRACKS | Cap.CHECKPOINT | Cap.HASTY_COVER,
   /* Mechanic  */ Cap.FULL_REPAIR,
   /* Scout     */ 0,
@@ -290,16 +292,16 @@ export function repairCeiling(role: number, tracked: boolean): number {
 export function repairRate(role: number): number { return can(role, Cap.FULL_REPAIR) ? 0.035 : can(role, Cap.WHEEL_REPAIR) ? 0.015 : 0; }
 
 /** Builds a combat-engineer group (3–6) can raise, with their work-seconds per stage. */
-export const Build = { TRENCH: 0, BARRACKS: 1, CHECKPOINT: 2, MG_NEST: 3, MINEFIELD: 4, SANDBAGS: 5 } as const;
-export const BUILD_NAMES = ['modular trench', 'forward barracks', 'checkpoint', 'MG emplacement', 'minefield', 'sandbag cover'];
+export const Build = { TRENCH: 0, BARRACKS: 1, CHECKPOINT: 2, MG_NEST: 3, MINEFIELD: 4, SANDBAGS: 5, HEDGEHOGS: 6 } as const;
+export const BUILD_NAMES = ['modular trench', 'forward barracks', 'checkpoint', 'MG emplacement', 'minefield', 'sandbag cover', 'hedgehog line'];
 /** Engineer-seconds per stage, and stages, per build. */
-export const BUILD_WORK = [24, 60, 90, 20, 8, 10];
-export const BUILD_STAGES = [3, 1, 1, 1, 1, 1];
+export const BUILD_WORK = [24, 60, 90, 20, 8, 10, 18];
+export const BUILD_STAGES = [3, 1, 1, 1, 1, 1, 1];
 export const TRENCH_STAGE_NAMES = ['earth parapet', 'sandbagged trench', 'overhead-covered firing bay'];
 /** Engineers a build needs at once (a lone engineer cannot raise a checkpoint). */
-export const BUILD_CREW = [2, 3, 3, 1, 1, 1];
+export const BUILD_CREW = [2, 3, 3, 1, 1, 1, 1];
 /** Which role capability each build needs. */
-export const BUILD_CAP = [Cap.TRENCH, Cap.BARRACKS, Cap.CHECKPOINT, Cap.SMALL_TURRET, Cap.MINES, Cap.HASTY_COVER];
+export const BUILD_CAP = [Cap.TRENCH, Cap.BARRACKS, Cap.CHECKPOINT, Cap.SMALL_TURRET, Cap.MINES, Cap.HASTY_COVER, Cap.OBSTACLES];
 
 // ---------------------------------------------------------------- squad classification
 
