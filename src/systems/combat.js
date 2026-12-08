@@ -90,6 +90,8 @@ export class CombatSystem {
   /** @param {import('./game.js').Game} game */
   constructor(game) {
     this.game = game;
+    /** Gun rounds in flight at aircraft (see _airShot) and the spare records. */
+    this._airLive = []; this._airRounds = [];
     // Rocket / missile body: olive tube, ogive nose, four tail fins (bullets are hitscan tracers, not projectiles).
     const mat = new THREE.MeshLambertMaterial({ color: 0x59604a });
     const parts = [new THREE.CylinderGeometry(0.075, 0.075, 0.8, 8).rotateX(Math.PI / 2), new THREE.ConeGeometry(0.075, 0.28, 8).rotateX(Math.PI / 2).translate(0, 0, 0.54)];
@@ -168,10 +170,14 @@ export class CombatSystem {
 
   /**
    * A gun round laid on an aircraft with lead: the round flies at the weapon's muzzle velocity (def.mv, 900 m/s by
-   * default) and drops under gravity while the aircraft flies on, so it is resolved in the aircraft's frame — the
-   * closest approach of the round to the aircraft over the flight, against a hit radius of the presented
-   * cross-section (0.84 of the mean half extent, plus a quarter of the HE-I splash: no proximity fuze). Out to def.airRange (else def.range); energy falls to 55 % at the end.
-   * @returns {boolean} the round is accounted for (a hit, or a miss into open sky); false: resolve as a ground shot
+   * default) and drops under gravity while the aircraft flies on. Its fate is settled when it gets there, not when
+   * it is fired: a round whose path passes anywhere near the aircraft's predicted track is kept in flight (pending)
+   * and checked at its arrival time against where the aircraft really is then — so a turn, pull or bunt after the
+   * burst left the gun throws it off (resolving at the trigger pull against a straight-line extrapolation made
+   * every round a gunner laid true a hit, whatever the pilot did). Hit radius: the presented cross-section (0.84 of
+   * the mean half extent, plus a quarter of the HE-I splash: no proximity fuze). Out to def.airRange (else
+   * def.range); energy falls to 55 % at the end.
+   * @returns {boolean} the round is accounted for (in flight, or a miss into open sky); false: resolve as a ground shot
    */
   _airShot(shooter, def, o, d, v, weapon) {
     if (!v || !v.alive || !v.isAircraft || !v.vel) return false;
@@ -186,21 +192,56 @@ export class CombatSystem {
     st.airShots = (st.airShots || 0) + 1;
     if (def.airRange) st.aaGunShots = (st.aaGunShots || 0) + 1;
     if (def.auto && weapon && ((weapon.shot | 0) % 5) === 0) g.particles.tracer(o.x + d.x * 1.2, o.y + d.y * 1.2, o.z + d.z * 1.2, d.x, d.y, d.z, Math.min(mv * t, 1500));
-    if (mx * mx + my * my + mz * mz > R * R) return d.y > 0.06;
-    // Where it meets the airframe; terrain in between stops it (the ground ray takes over).
+    // Nowhere near even if the aircraft held its course (beyond what it could manoeuvre into in the time): a miss.
+    const slack = R + 0.5 * 60 * t * t;
+    if (mx * mx + my * my + mz * mz > slack * slack) return d.y > 0.06;
+    // Terrain between the gun and the meeting point stops it (the ground ray takes over).
     const hx = v.pos.x + v.vel.x * t, hy = v.pos.y + v.vel.y * t, hz = v.pos.z + v.vel.z * t;
     if (!g.physics.losClear(o.x, o.y, o.z, hx, hy, hz)) return false;
     if (v.occupied && v.team === shooter.team) return true;
+    const q = this._airRounds.pop() || {};
+    q.shooter = shooter; q.def = def; q.v = v; q.ox = o.x; q.oy = o.y; q.oz = o.z; q.dx = d.x; q.dy = d.y; q.dz = d.z;
+    q.mv = mv; q.t = t; q.at = g.time + t; q.R = R; q.tMax = tMax;
+    this._airLive.push(q);
+    return true;
+  }
+
+  /** Pending gun rounds at aircraft: each is checked at its arrival time against where the aircraft is then. */
+  _airRoundsUpdate() {
+    const g = this.game, L = this._airLive, now = g.time;
+    for (let i = L.length - 1; i >= 0; i--) {
+      const q = L[i];
+      if (now < q.at) continue;
+      L[i] = L[L.length - 1]; L.pop(); this._airRounds.push(q);
+      const v = q.v;
+      if (!v.alive || !v.vel) continue;
+      // The round at its arrival time, and the aircraft then (backed off by the part of the step past it); the
+      // closest approach within a step either side (a round covers ~30 m a step).
+      const t = q.t, late = now - q.at, mv = q.mv;
+      const px = q.ox + q.dx * mv * t, py = q.oy + q.dy * mv * t - 4.905 * t * t, pz = q.oz + q.dz * mv * t;
+      const ax = v.pos.x - v.vel.x * late, ay = v.pos.y - v.vel.y * late, az = v.pos.z - v.vel.z * late;
+      const rx = ax - px, ry = ay - py, rz = az - pz;
+      const wx = v.vel.x - q.dx * mv, wy = v.vel.y - q.dy * mv, wz = v.vel.z - q.dz * mv, ww = wx * wx + wy * wy + wz * wz;
+      let s = ww > 1e-6 ? -(rx * wx + ry * wy + rz * wz) / ww : 0;
+      s = s < -0.05 ? -0.05 : s > 0.05 ? 0.05 : s;
+      const mx = rx + wx * s, my = ry + wy * s, mz = rz + wz * s;
+      if (mx * mx + my * my + mz * mz > q.R * q.R) continue;
+      this._airHit(q.shooter, q.def, v, q.dx, q.dy, q.dz, q.R, t, q.tMax, mv);
+    }
+  }
+
+  _airHit(shooter, def, v, dx, dy, dz, R, t, tMax, mv) {
+    const g = this.game, st = this.stats, d = { x: dx, y: dy, z: dz };
+    if (v.occupied && shooter && v.team === shooter.team) return;
     const mul = def.vsVehicle[v.def.armor] || 0, leth = 1 - 0.45 * (t / tMax), V = g.vdmg;
     if (mul > 0) {
       g.particles.sparks(v.pos.x, v.pos.y, v.pos.z, 3);
       if (V) V.hit(v, def, def.damage * mul * leth, shooter, v.pos.x - d.x * R, v.pos.y - d.y * R, v.pos.z - d.z * R, d.x, d.y, d.z, -d.x, -d.y, -d.z, mv * t, 0, null);
       else v.damage(def.damage * mul * leth, shooter);
-      if (shooter.isPlayer) g.bus.emit('hit', false, false);
+      if (shooter && shooter.isPlayer) g.bus.emit('hit', false, false);
     }
     st.airHits = (st.airHits || 0) + 1;
     if (def.airRange) st.aaGunHits = (st.aaGunHits || 0) + 1;
-    return true;
   }
 
   /**
@@ -487,6 +528,7 @@ export class CombatSystem {
 
   /** @param {number} dt */
   update(dt) {
+    this._airRoundsUpdate();
     const g = this.game, pool = this.projectiles, cam = g.render.camera;
     const pxScale = g.render.renderer.domElement.height * 0.5 / Math.tan((cam.fov * Math.PI) / 360);
     for (let i = pool.active - 1; i >= 0; i--) {

@@ -127,7 +127,7 @@ export class InputSystem {
     }
     this.bankL = this.bankR = false;
     const v = on ? '' : 'none';
-    this.jetEls.thr.style.display = v; this.jetEls.l.style.display = v; this.jetEls.r.style.display = v;
+    this.jetEls.thr.style.display = v; this.jetEls.l.style.display = v; this.jetEls.r.style.display = v; this.jetEls.fl.style.display = v;
     this._drawThrottle();
   }
 
@@ -176,8 +176,15 @@ export class InputSystem {
       return el;
     };
     const l = mk('tbtn-bankl', '◀', 'bankL'), r = mk('tbtn-bankr', '▶', 'bankR');
-    this.jetEls = { thr, fill: /** @type {HTMLElement} */ (thr.querySelector('.jthr-fill')), knob: /** @type {HTMLElement} */ (thr.querySelector('.jthr-knob')), label: /** @type {HTMLElement} */ (thr.querySelector('.jthr-label')), l, r };
-    thr.style.display = 'none'; l.style.display = 'none'; r.style.display = 'none';
+    // Flares / chaff (one dispenser): a tap throws a salvo.
+    const fl = document.createElement('button');
+    fl.className = 'tbtn tbtn-flare'; fl.type = 'button'; fl.textContent = 'FLARE';
+    layer.appendChild(fl);
+    fl.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this._edges.flares = true; fl.classList.add('on'); });
+    const fup = () => fl.classList.remove('on');
+    fl.addEventListener('pointerup', fup); fl.addEventListener('pointercancel', fup);
+    this.jetEls = { thr, fill: /** @type {HTMLElement} */ (thr.querySelector('.jthr-fill')), knob: /** @type {HTMLElement} */ (thr.querySelector('.jthr-knob')), label: /** @type {HTMLElement} */ (thr.querySelector('.jthr-label')), l, r, fl };
+    thr.style.display = 'none'; l.style.display = 'none'; r.style.display = 'none'; fl.style.display = 'none';
   }
 
   // --- Touch -------------------------------------------------------------------
@@ -282,7 +289,7 @@ export class InputSystem {
   // --- Keyboard / mouse ---------------------------------------------------------
 
   _bindKeyboardMouse() {
-    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', Escape: 'pause', KeyP: 'pause', Space: 'jump' };
+    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', KeyX: 'flares', Escape: 'pause', KeyP: 'pause', Space: 'jump' };
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this._keys[e.code] = true;

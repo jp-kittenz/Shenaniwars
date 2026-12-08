@@ -63,8 +63,8 @@ The game also comes as an Android app (section 2.5).
 | Radio log / orders wheel | Tap the radio ticker, then ORDERS | |
 | Pause | | Esc or P |
 | Drive | Left thumb = throttle and steer, right thumb aims the turret, JUMP = brake, SWAP = next weapon | WASD, mouse, Space, Q |
-| Helicopter | Left thumb = cyclic (pitch / roll), right thumb = yaw and climb | WASD, ← / →, Space / C |
-| Jet | Cursor flight: drag anywhere to move the aim circle and the jet flies its nose onto it (in the air only; turns are level and banked, dives go where you point, including into the ground). Throttle slider on the left holds where you set it; ◀ ▶ bank in the air and steer the nose wheel on the ground. The nose comes up by itself at take-off speed | Mouse = cursor, W / S throttle, A / D bank / steer |
+| Helicopter | Left thumb = cyclic (pitch / roll), right thumb = yaw and climb | WASD, ← / →, Space / C, X flares |
+| Jet | Cursor flight: drag anywhere to move the aim circle and the jet flies its nose onto it (in the air only; turns are level and banked, dives go where you point, including into the ground). Throttle slider on the left holds where you set it; ◀ ▶ bank in the air and steer the nose wheel on the ground. The nose comes up by itself at take-off speed. FLARE throws a flare / chaff salvo | Mouse = cursor, W / S throttle, A / D bank / steer, X flares |
 
 Weapon handling notes:
 
@@ -437,8 +437,11 @@ modules chosen by vehicle class; soft-skinned vehicles also wound their crew. Pe
 wound its passengers and any carried vehicle; a badly holed aircraft drops its troops by parachute.
 
 **Defences**: 81 mm smoke launchers fire when an ATGM is laid on the vehicle or when it is immobilised (the smoke
-also blocks thermal sights). Aircraft dispense flares and chaff together: chaff spoofs radar SAMs, flares infrared
-missiles. Radar SAMs cannot lock a target below 22 m that terrain or trees mask.
+also blocks thermal sights). Aircraft dispense flares and chaff together (jets 12 salvos, helicopters 6, one every 3 s):
+chaff spoofs radar SAMs (45 %, more while beaming), flares infrared missiles. Decoys work best thrown close: the
+pilot's missile warning (seeker type, clock bearing, time to impact) calls "NOW" under ~1.4 s. Radar SAMs cannot
+lock a target below 22 m that terrain or trees mask. Gun rounds at aircraft are settled when they arrive, against
+where the aircraft really is then: a turn or jink after the burst throws it off; gunners lead a steady turn.
 
 **Repair and recovery**: mechanics fix the worst module first. A module at ORANGE or worse calls for a mechanic. An
 immobilised vehicle is towed (6 m tether, 0.45 × speed) by the nearest free engineer vehicle, transport truck,

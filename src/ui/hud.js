@@ -4,6 +4,9 @@ import { emblem } from '../core/entitlements.ts';
 import { CAP_PHASE_NAMES } from '../systems/capture-rate.js';
 import { CONFIG } from '../core/config.js';
 import { clamp } from '../core/math.js';
+import { mawsThreat } from '../ai/maws.js';
+/** The player's missile warning: no AI reaction delay beyond the system's own (0.6 s). */
+const MAWS_PILOT = { skill: 1.25 };
 import { SIEGE_DELAY, SIEGE_MARGIN } from '../systems/capture.js';
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
@@ -31,7 +34,7 @@ export class Hud {
       vehicle: $('vehicle'), vehicleName: $('vehicle-name'), vehicleMods: $('vehicle-mods'),
       health: $('health'), healthBar: $('health-bar'), healthNum: $('health-num'),
       weapon: $('weapon-name'), ammo: $('ammo-num'), respawn: $('respawn'), respawnNum: $('respawn-num'),
-      crosshair: $('crosshair'), aimcur: $('aimcur'), debug: $('debug'), flight: $('flight'), warn: $('warn'),
+      crosshair: $('crosshair'), aimcur: $('aimcur'), debug: $('debug'), flight: $('flight'), warn: $('warn'), mlw: $('mlw'),
       phase: $('phase'), hq: [$('hq0'), $('hq1')],
     };
     /** HQ pips per side. */
@@ -220,11 +223,30 @@ export class Hud {
     if (v && v.isAircraft && s.seat === 0) {
       flight = `SPD ${Math.round(v.airspeed * 3.6)}  ALT ${Math.round(v.altitude)}`;
       if (v.def.kind === 'jet') flight += `  THR ${Math.round(v.controls.throttle * 100)}%`;
+      flight += `  FLR ${v.flares}`;
     } else if (ctl.artyRange > 0) flight = `RANGE ${ctl.artyRange} m`;
     this._set('fl', e.flight, 'text', flight);
     this._set('flh', e.flight, 'hidden', flight === '');
     const out = v && v.isAircraft && Math.max(Math.abs(v.pos.x), Math.abs(v.pos.z)) > g.map.terrain.half + 140;
     this._set('warn', e.warn, 'hidden', !out);
+    // Missile approach warning (the pilot's seat): time to impact and where it is coming from, on the clock.
+    let mlw = '';
+    if (v && v.isAircraft && s.seat === 0 && v.alive) {
+      const T = mawsThreat(MAWS_PILOT, v, g);
+      if (T) {
+        const p = T.p, hdg = Math.atan2(v.vel.x, v.vel.z), brg = Math.atan2(p.pos.x - v.pos.x, p.pos.z - v.pos.z);
+        // (yaw grows to the left: a bearing left of the nose is a clock hour below twelve)
+        const rel = Math.atan2(Math.sin(hdg - brg), Math.cos(hdg - brg));
+        const hr = ((Math.round(rel / (Math.PI / 6)) + 12) % 12) || 12;
+        const radar = p.def.seeker === 'radar';
+        // (radar: chaff, or turn it to 3 / 9 o'clock — beaming it, the Doppler notch; infrared: flares)
+        // (decoys work best thrown close: under ~1.4 s to go the call is NOW)
+        const now = T.tti < 1.4, cmName = radar ? 'CHAFF' : 'FLARES';
+        mlw = `⚠ ${radar ? 'RADAR' : 'IR'} MISSILE  ${hr} O'CLOCK  ${T.tti.toFixed(1)}s  — ${v.flares > 0 ? (now ? `${cmName} NOW` : radar ? 'BEAM IT' : 'BREAK') : radar ? 'BEAM IT' : 'BREAK'}`;
+      }
+    }
+    this._set('mlwt', e.mlw, 'text', mlw);
+    this._set('mlwh', e.mlw, 'hidden', mlw === '');
     // Fixed aircraft weapons: the crosshair shows where the nose points.
     const bs = ctl.boresight;
     const ox = bs ? Math.round(bs.x * this.root.clientWidth * 0.5) : 0, oy = bs ? Math.round(-bs.y * this.root.clientHeight * 0.5) : 0;

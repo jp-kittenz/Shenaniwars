@@ -142,7 +142,7 @@ export class Vehicle {
     /** Countermeasures: flares spoof 'air' missiles until this time; smoke launcher cooldown. */
     this.flareUntil = 0;
     this.flareReadyAt = 0;
-    this.flares = def.kind === 'ground' ? 0 : 6;
+    this.flares = def.kind === 'ground' ? 0 : def.kind === 'jet' ? 12 : 6;
     this.smokeCooldown = 0;
     this.chaffUntil = 0;
     /** Milestone 5 module damage (vehicle-damage.ts): drive left (0 = mobility kill), thrust left, failures. */
@@ -566,7 +566,7 @@ export class Vehicle {
     this.flareUntil = time + 2.2;
     // The same dispenser throws chaff: radar-guided missiles are spoofed by it, infrared ones by the flares.
     this.chaffUntil = time + 2.2;
-    this.flareReadyAt = time + 4;
+    this.flareReadyAt = time + 3;
     this.ctx.bus.emit('flares', this);
     return true;
   }
@@ -664,7 +664,7 @@ export class Vehicle {
     this.idleTime = 0;
     this.controls.throttle = 0;
     this.mountYaw.fill(0); this.mountPitch.fill(0); this.seatWeapon.fill(0);
-    this.flareUntil = 0; this.flareReadyAt = 0; this.flares = this.def.kind === 'ground' ? 0 : 6; this.smokeCooldown = 0; this.radarOn = false; this.ropes = false;
+    this.flareUntil = 0; this.flareReadyAt = 0; this.flares = this.def.kind === 'ground' ? 0 : this.def.kind === 'jet' ? 12 : 6; this.smokeCooldown = 0; this.radarOn = false; this.ropes = false;
     this.chaffUntil = 0;
     this.airdropped = false;
     // Milestone 5 module damage: whole again.

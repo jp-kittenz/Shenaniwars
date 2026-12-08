@@ -3,8 +3,9 @@
  * a gunner (a soldier's shoulder or a turret) gets onto a fast-moving aircraft:
  *   1. slew inertia     — the aim turns toward the aircraft at a limited angular rate (turrets: their traverse
  *                         rate; shoulders: AA_SHOULDER_SLEW), so shots trail fast, low fly-bys
- *   2. lead lag         — the aircraft's velocity is estimated with a lag (exponential average, ~0.6 s), so a
- *                         sudden break / pitch / roll throws the lead off for a moment
+ *   2. lead lag         — the aircraft's velocity is estimated with a lag (exponential average, ~0.6 s), and its
+ *                         turn (acceleration) with a longer one (~0.9 s): a steady turn is led round the curve, a
+ *                         sudden break / reversal / jink throws the lead off until the estimate catches up
  *   3. walk-on          — a burst opens wide and tightens onto the flight path over ~1.25 s of continuous tracking
  *   4. acquisition      — a new aircraft takes 0.8–2.0 s to pick up, longer under fire, at night and in fog
  * State lives on the agent (no allocation).
@@ -22,6 +23,7 @@ export function aaTrack(a, t, dt, time, suppression = 0) {
   if (a.aaTarget !== t) {
     a.aaTarget = t; a.aaStart = time;
     a.aaVX = t.vel ? t.vel.x * 0.5 : 0; a.aaVY = t.vel ? t.vel.y * 0.5 : 0; a.aaVZ = t.vel ? t.vel.z * 0.5 : 0;
+    a.aaAX = 0; a.aaAY = 0; a.aaAZ = 0; a.aaPX = NaN;
     // Picking the aircraft up: darkness / fog (EnvironmentState) and incoming fire slow it.
     const env = a.game.environment, acq = env ? env.acquisitionFactor : 1;
     const delay = Math.min(2.0, 0.8 + (1 - acq) * 1.1 + Math.min(1, suppression) * 0.6);
@@ -31,6 +33,14 @@ export function aaTrack(a, t, dt, time, suppression = 0) {
   if (t.vel) {
     const k = 1 - Math.exp(-dt / 0.6);
     a.aaVX += (t.vel.x - a.aaVX) * k; a.aaVY += (t.vel.y - a.aaVY) * k; a.aaVZ += (t.vel.z - a.aaVZ) * k;
+    // Turn estimate: the change of the seen velocity, averaged over ~0.9 s (capped at 9 g).
+    if (dt > 0 && a.aaPX === a.aaPX) {
+      const ka = 1 - Math.exp(-dt / 0.9), inv = 1 / dt;
+      let ax = (t.vel.x - a.aaPX) * inv, ay = (t.vel.y - a.aaPY) * inv, az = (t.vel.z - a.aaPZ) * inv;
+      const am = Math.hypot(ax, ay, az); if (am > 88) { const f = 88 / am; ax *= f; ay *= f; az *= f; }
+      a.aaAX += (ax - a.aaAX) * ka; a.aaAY += (ay - a.aaAY) * ka; a.aaAZ += (az - a.aaAZ) * ka;
+    }
+    a.aaPX = t.vel.x; a.aaPY = t.vel.y; a.aaPZ = t.vel.z;
   }
   const tracked = time - a.aaStart;
   return 1 + 1.8 * Math.max(0, 1 - tracked / 1.25);
@@ -57,8 +67,10 @@ export const AA_BARRAGE_R = 2600;
  */
 export function aaIntercept(a, dx, dy, dz, mv, grav, barrage, t, out) {
   let tof = Math.hypot(dx, dy, dz) / mv, px = dx, py = dy, pz = dz;
+  const AX = a.aaAX || 0, AY = a.aaAY || 0, AZ = a.aaAZ || 0;
   for (let k = 0; k < 3; k++) {
-    px = dx + a.aaVX * tof; py = dy + a.aaVY * tof; pz = dz + a.aaVZ * tof;
+    const h = 0.5 * tof * tof;
+    px = dx + a.aaVX * tof + AX * h; py = dy + a.aaVY * tof + AY * h; pz = dz + a.aaVZ * tof + AZ * h;
     tof = Math.hypot(px, py, pz) / mv;
   }
   py += 0.5 * grav * tof * tof;

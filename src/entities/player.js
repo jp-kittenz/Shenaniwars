@@ -330,6 +330,8 @@ export class PlayerController {
     const canAim = mount >= 0 && def.mounts[mount].turnRate > 0;
     this.adsT = damp(this.adsT, canAim && input.ads ? 1 : 0, 10, dt);
 
+    // Flares / chaff (X, or the FLARE button in a jet).
+    if (input.take('flares') && pilot && v.deployFlares(g.time)) g.bus.emit('notice', `FLARES · ${v.flares} LEFT`);
     if (pilot && def.kind === 'heli') {
       // Left thumb: cyclic (pitch/roll). Right thumb: yaw + collective.
       c.pitch = input.moveY; c.roll = input.moveX;

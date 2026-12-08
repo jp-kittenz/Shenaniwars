@@ -17,7 +17,7 @@
  *                    third of the shots that would otherwise hit (tools: an offline sweep over launch range, aspect
  *                    and reaction time gave Pk 0.87 → 0.60 for a 6 g break).
  *                    Infrared: each new flare salvo is a 35–65 % chance of decoying it (highest from the rear,
- *                    where the flares fall into the seeker's view), halved for a salvo thrown 1.8 km+ out. Radar: chaff 25 %; a target beaming (flying
+ *                    where the flares fall into the seeker's view), halved for a salvo thrown 1.8 km+ out. Radar: chaff 45 %; a target beaming (flying
  *                    across the line of sight, |v_T·r̂| < 0.3·|v_T|) sits in the Doppler notch — up to +45 % per
  *                    salvo, and a 35 %/s chance of losing it while it holds the notch; below 22 m above the ground
  *                    terrain clutter breaks the track (40 %/s).
@@ -119,7 +119,7 @@ function seekerLost(p, t, ux, uy, uz, lx, ly, lz, tvx, tvy, tvz, dt, game) {
     const cm = t.chaffUntil || 0;
     if (cm > time && p.cmT !== cm) {
       p.cmT = cm;
-      if (Math.random() < (0.25 + (notch ? 0.45 * (1 - radial / 0.3) : 0)) * cmRange(p, t)) { STATS.chaff++; if (notch) STATS.notch++; p.lostWhy = notch ? 'notch' : 'chaff'; return true; }
+      if (Math.random() < (0.45 + (notch ? 0.45 * (1 - radial / 0.3) : 0)) * cmRange(p, t)) { STATS.chaff++; if (notch) STATS.notch++; p.lostWhy = notch ? 'notch' : 'chaff'; return true; }
     }
     if (notch && Math.random() < 0.35 * dt) { STATS.notch++; p.lostWhy = 'notch'; return true; }
     const ground = Math.max(0, game.map.terrain.height(t.pos.x, t.pos.z));
