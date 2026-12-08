@@ -66,6 +66,9 @@ function colored(g, hex) {
 const box = (w, h, d, x, y, z, hex, ry = 0) => colored(new THREE.BoxGeometry(w, h, d).rotateY(ry).translate(x, y, z), hex);
 const cylY = (r, h, x, y, z, hex) => colored(new THREE.CylinderGeometry(r, r, h, 8).translate(x, y, z), hex);
 
+/** Mortar target candidates (floor(score·100)·1024 + board index), reused every tick. */
+const MORTAR_CAND = [];
+
 export class FieldOps {
   constructor(game) {
     this.game = game;
@@ -112,7 +115,7 @@ export class FieldOps {
       moraleBands: [0, 0, 0], panics: 0, panicRecovered: 0, downed: 0, revived: 0, bledOut: 0, drags: 0, dragsDone: 0, dragDeclined: 0,
       surrenders: 0, surrenderDeclined: 0, powDelivered: 0, intelHarvests: 0, intelRevealed: 0, powMorale: 0,
       builds: {}, buildsDone: {}, minesLaid: 0, mineHits: 0, mgNests: 0, checkpoints: 0, barracks: 0, trenchStages: 0, barracksSpawns: 0,
-      mortarRounds: 0, mortarMasked: 0, sfStandby: 0, sfOps: 0, sfStrikes: 0,
+      mortarRounds: 0, mortarMasked: 0, mortarNoTarget: 0, mortarNotSet: 0, mortarDry: 0, sfStandby: 0, sfOps: 0, sfStrikes: 0,
       classes: new Array(9).fill(0), reclass: 0, feints: 0, feintDeclined: 0, baits: 0, baitSprung: 0, baitDeclined: 0,
       rearguards: {}, cqbSquads: 0, cqbEntries: 0, fragPrep: 0, scorched: 0, masked: 0, wheelPatches: 0,
     };
@@ -1334,21 +1337,29 @@ export class FieldOps {
       if (s.role !== Role.MORTAR || s.skin !== Role.MORTAR || !s.alive || s.vehicle || s.pow || s.downed) continue;
       let m = this.mortars.get(s.id);
       if (!m) { m = { ws: new WeaponState('mortar82'), set: 0, t: 0, tx: 0, tz: 0 }; this.mortars.set(s.id, m); }
-      // Target: the biggest fresh enemy cluster 120–600 m out, outside friendly danger-close and masks.
-      let best = -1, bs = 0;
+      // Target: the biggest fresh enemy cluster 120–600 m out that is clear of friendly danger-close and masks.
+      // Rank every candidate and walk down the list: a masked top cluster no longer silences the tube while a
+      // smaller, clear one sits next to it (that single-candidate pick was most of the seed-to-seed spread).
+      const cand = MORTAR_CAND; cand.length = 0;
       B.each(s.team, time, 20, (i) => {
         const d = Math.hypot(B.x[i] - s.pos.x, B.z[i] - s.pos.z);
         if (d < 120 || d > 600) return;
         const sc = B.estimatedCount(i) * B.confidence(i, time);
-        if (sc > bs) { bs = sc; best = i; }
+        if (sc >= 1.2) cand.push(Math.floor(sc * 100) * 1024 + i); // board cap per side is far below 1024
       });
-      s.mortarTarget = best >= 0 && bs >= 1.2 ? best : -1;
-      if (best < 0 || bs < 1.2) { m.set = 0; continue; }
+      cand.sort((a, b) => b - a);
+      let best = -1, maskedAny = false;
+      for (let k = 0; k < cand.length && k < 6; k++) {
+        const i = cand[k] % 1024, tx = B.x[i], tz = B.z[i];
+        let close = false;
+        for (const o of g.soldiers) if (o.alive && o.team === s.team && (o.pos.x - tx) ** 2 + (o.pos.z - tz) ** 2 < 45 * 45) { close = true; break; }
+        if (close || this.masked(s.team, tx, tz, 9)) { maskedAny = true; continue; }
+        best = i; break;
+      }
+      s.mortarTarget = best;
+      if (best < 0) { m.set = 0; if (maskedAny) this.stats.mortarMasked++; else this.stats.mortarNoTarget++; continue; }
       const tx = B.x[best], tz = B.z[best];
-      let close = false;
-      for (const o of g.soldiers) if (o.alive && o.team === s.team && (o.pos.x - tx) ** 2 + (o.pos.z - tz) ** 2 < 45 * 45) { close = true; break; }
-      if (close || this.masked(s.team, tx, tz, 9)) { this.stats.mortarMasked++; continue; }
-      if (this.st.action[s.id] !== 21) continue;
+      if (this.st.action[s.id] !== 21) { this.stats.mortarNotSet++; continue; }
       m.set += 1;
       if (m.set < 3) continue; // emplacing the tube
       // Rounds: the bearer close by carries the rack.
@@ -1359,7 +1370,7 @@ export class FieldOps {
       if (ws.reserve <= 0 && bearer) ws.reserve = 6;
       if (time - m.t < (bearer ? 4.5 : 7)) continue;
       ws.cooldown = 0; ws.reloadTimer = 0; if (ws.ammo <= 0 && ws.reserve > 0) { ws.ammo = 1; ws.reserve--; }
-      if (ws.ammo <= 0) continue;
+      if (ws.ammo <= 0) { this.stats.mortarDry++; continue; }
       const T = g.map.terrain, ox = s.pos.x, oz = s.pos.z, oy = T.height(ox, oz) + 0.9;
       const dx = Math.hypot(tx - ox, tz - oz), dy = T.height(tx, tz) - oy;
       const pitch = ballisticPitch(dx, dy, ws.def.speed, ws.def.gravity, true);

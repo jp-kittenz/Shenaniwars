@@ -170,10 +170,10 @@ const out = await page.evaluate(() => {
   const sp = FO.special.report ? FO.special.report() : null;
   const m4 = FO.m4Report ? FO.m4Report() : null;
   // Mortar crews: does the gunner find his bearer (field-ops checks skin 13)?
-  const mortar = { gunners: 0, bearers: 0, bearerSkins: {}, rounds: FO.stats.mortarRounds || 0, masked: FO.stats.mortarMasked || 0 };
+  const mortar = { gunners: 0, bearers: 0, bearerSkins: {}, rounds: FO.stats.mortarRounds || 0, masked: FO.stats.mortarMasked || 0, noTarget: FO.stats.mortarNoTarget || 0, notSet: FO.stats.mortarNotSet || 0, dry: FO.stats.mortarDry || 0 };
   for (const s of g.soldiers) if (s.role === 11) { if (s.skin === 11) mortar.gunners++; else { mortar.bearers++; mortar.bearerSkins[s.skin] = (mortar.bearerSkins[s.skin] || 0) + 1; } }
   return { time: +g.time.toFixed(0), roles, events: A.events, mortar, fieldOps: { drags: FO.stats.drags, revives: FO.stats.revives, mgNests: FO.stats.mgNests, copeCages: FO.stats.copeCages, ...FO.stats },
-    desant: (({ desantAssigned, desantRepairs, desantBoardings }) => ({ desantAssigned, desantRepairs, desantBoardings }))(g.ai.orchestrator.stats), sfStats: { compromised: FO.special.stats.compromised || 0, completed: FO.special.stats.completed }, overwatch: FO.overwatch && FO.overwatch.stats, special: sp, medical: m4 && m4.medical, checkpoints: m4 && m4.checkpoints, intel: g.ai.recon.stats, trenches: g.trenches && g.trenches.stats, log: FO.log.slice(-40) };
+    desant: (({ desantAssigned, desantRepairs, desantBoardings }) => ({ desantAssigned, desantRepairs, desantBoardings }))(g.ai.orchestrator.stats), sfStats: { compromised: FO.special.stats.compromised || 0, completed: FO.special.stats.completed, blown: FO.special.stats.blown || 0 }, overwatch: FO.overwatch && FO.overwatch.stats, special: sp, medical: m4 && m4.medical, checkpoints: m4 && m4.checkpoints, intel: g.ai.recon.stats, trenches: g.trenches && g.trenches.stats, log: FO.log.slice(-40) };
 });
 out.wall = ((Date.now() - t0) / 1000).toFixed(0);
 out.errors = errors.slice(0, 5);

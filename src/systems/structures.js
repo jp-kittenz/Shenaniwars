@@ -14,6 +14,8 @@ const _l = { x: 0, z: 0 };
  * navigation updates and save / restore. Damage persists until repaired
  * (bridge) or the match ends.
  */
+const NONE = Object.freeze([]);
+
 export class StructureSystem {
   /**
    * @param {any} game  (map, physics, nav, chunks, bus)
@@ -82,7 +84,8 @@ export class StructureSystem {
     return best;
   }
 
-  near(x, z) { return this.hash[this._c(z) * this.n + this._c(x)]; }
+  /** Building ids in the hash cell holding (x, z); empty off the map. */
+  near(x, z) { return this.hash[this._c(z) * this.n + this._c(x)] || NONE; }
 
   // ---------------------------------------------------------------- physics
 

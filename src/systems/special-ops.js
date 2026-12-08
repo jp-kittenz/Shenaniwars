@@ -18,6 +18,8 @@ const SF_BAR = 0.75, SF_GAP = 150;
  * without getting closer to its goal.
  */
 const SF_MAX_TIME = 900, SF_WAIT_MAX = 120, SF_NO_PROGRESS = 75, SF_REACH = 1100;
+/** After leaving cover: seconds before a sighting can send the team back to ground; and how often it may go to ground. */
+const SF_REHOLD_COOLDOWN = 40, SF_MAX_HOLDS = 3;
 const SF_STAGE_BUDGET = [15, 40, 15, 300, 120, 15, 15, 180, 180, 40, 300, 90, 300, 300, 150];
 const STEAL = { mbt: 0.8, ht: 0.78, sam: 0.72, ost: 0.7, transportheli: 0.7, spaag: 0.68, ifv: 0.66 };
 /** Why each operating type is worth doing (the record's REASON, with the target and its importance). */
@@ -284,12 +286,21 @@ export class SpecialOps {
       atObservation: atObs, watchedBlind: op.blindT !== undefined ? time - op.blindT : 0, entryReady: !!op.entryX, atTarget: dist < strikeR,
       // Spotted far out (still 300 m+ from the target) the team breaks contact and carries on: it only goes to ground
       // when outnumbered, and only goes loud once it is close enough to finish the job.
-      targetValid: valid, done, detected: detected && op.stage >= SfStage.LOCATING && op.stage <= SfStage.IDENTIFYING_PARAMETERS && (dist < 300 || odds > 3), odds, casualties: lost, clear: odds < 0.5,
+      // Just back out of hiding (40 s): a glimpse of the team does not send it straight back to ground unless the
+      // odds are plainly bad — otherwise odds hovering near 3:1 flip it between hiding and moving every few seconds.
+      targetValid: valid, done, detected: detected && op.stage >= SfStage.LOCATING && op.stage <= SfStage.IDENTIFYING_PARAMETERS && (dist < 300 || odds > 3)
+        && !(op.holdEndT !== undefined && time - op.holdEndT < SF_REHOLD_COOLDOWN && odds < 5), odds, casualties: lost, clear: odds < 0.5,
       home: this.home(q, q.cx, q.cz),
     });
     const prev = op.stage;
     op.stage = sfNextStage(op.stage, sit);
     if (prev === SfStage.REQUEST_INTEL && op.stage === SfStage.REPLANNING) op.lost = true; // the target was not where we thought
+    if (prev === SfStage.HOLDING && op.stage !== SfStage.HOLDING) op.holdEndT = time;
+    // Driven to ground a third time on the way in: the approach is blown, break off and come home.
+    if (op.stage === SfStage.HOLDING && prev !== SfStage.HOLDING) {
+      op.holds = (op.holds || 0) + 1;
+      if (op.holds > SF_MAX_HOLDS) { op.stage = SfStage.FINISHING; op.stalled = 'compromised on every approach'; this.stats.blown = (this.stats.blown || 0) + 1; }
+    }
     // Whole operation out of time: break off and come home (a team that is already on its way home is released).
     if (time - op.since > SF_MAX_TIME && !op.overtime) {
       op.overtime = true; this.stats.watchdog = (this.stats.watchdog || 0) + 1;

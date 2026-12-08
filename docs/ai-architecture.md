@@ -2669,3 +2669,9 @@ seeking of high ground for marksmen, no siege / POW role for shock troopers beyo
   within 300 m of the target (or when outnumbered 3:1, which still goes to ground), and going loud is a straight
   move onto the target. 20-minute match (seed 3): 2 of 7 operations completed (before: 0 of 8 in two 10-minute
   matches).
+
+### Third pass: SF hiding loop, mortar spread
+
+- **SF hiding ↔ moving loop.** When the odds hovered near 3:1, a team spotted on the approach flipped between HOLDING and LOCATING every few seconds. Now, for 40 s after leaving cover, a sighting only sends the team back to ground when the odds are 5:1 or worse. A team driven to ground a fourth time breaks off ("compromised on every approach", stat `blown`). Seed 1, 600 s: holds went from 4 to 0. Completions are now limited by infiltration stalls in LOCATING (the watchdog sends the team in direct), not by hiding.
+- **Mortar spread.** The gunner looked only at the single biggest cluster on the board. If friendlies were within 45 m of it, or it was masked, the tube stayed silent all tick. Now the gunner ranks the top six clusters and fires on the first one that is clear. Rounds per 600 s: seed 1 went from 12 to 136, and seed 7 from about 80 to 100. New probe counters: `mortarNoTarget`, `mortarNotSet` (not in the MORTAR action), `mortarDry`.
+- **`StructureSystem.near`** returns an empty list instead of `undefined` for an empty or invalid cell. Before, a NaN coordinate crashed `masked()`.
