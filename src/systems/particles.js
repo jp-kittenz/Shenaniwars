@@ -7,21 +7,39 @@ attribute vec3 color;
 uniform float uScale;
 varying vec3 vColor;
 varying vec2 vData;
+varying float vViewZ;
 void main() {
   vColor = color;
   vData = aData.yz;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vViewZ = -mv.z;
   gl_Position = projectionMatrix * mv;
+  // (capped at 256 screen pixels: 128 render-target pixels on the half-resolution layer)
+  #ifdef SOFT
+  gl_PointSize = min(aData.x * uScale / max(-mv.z, 0.1), 128.0);
+  #else
   gl_PointSize = min(aData.x * uScale / max(-mv.z, 0.1), 256.0);
+  #endif
 }`;
 
 const FRAG = /* glsl */ `
 precision highp float;
 varying vec3 vColor;
 varying vec2 vData;
+varying float vViewZ;
+#ifdef SOFT
+// Half-resolution smoke layer (renderer.js): no depth buffer there, so each sprite tests the scene depth itself.
+#include <packing>
+uniform sampler2D uDepth;
+uniform vec2 uInvRes;
+uniform float uNear, uFar;
+#endif
 void main() {
   float d = length(gl_PointCoord - 0.5);
   float a = smoothstep(0.5, 0.18, d) * vData.x;
+  #ifdef SOFT
+  a *= clamp((-perspectiveDepthToViewZ(texture2D(uDepth, gl_FragCoord.xy * uInvRes).r, uNear, uFar) - vViewZ) / 0.4, 0.0, 1.0);
+  #endif
   if (a < 0.004) discard;
   // Premultiplied output lets additive (fire) and alpha (smoke) particles share one draw call.
   gl_FragColor = vec4(vColor * a, a * (1.0 - vData.y));
@@ -76,8 +94,20 @@ export class ParticleSystem {
     });
     this.points = new THREE.Points(geo, this.material);
     this.points.frustumCulled = false;
-    this.points.renderOrder = 5;
+    this.points.renderOrder = 6;
     render.scene.add(this.points);
+    // With post-processing the sprites (fire, sparks, dust, smoke wisps) join the half-resolution smoke layer, drawn
+    // after its puffs (renderOrder 6), so flames and fireballs stay on top of the smoke as before.
+    this.half = !!render.post;
+    if (render.post) {
+      const post = render.post, m = this.material, u = m.uniforms;
+      render.scene.remove(this.points); render.fxScene.add(this.points);
+      m.defines = { SOFT: '' };
+      m.depthTest = false;
+      u.uDepth = { value: post.sceneRT.depthTexture };
+      u.uInvRes = { value: new THREE.Vector2(1 / post.fxRT.width, 1 / post.fxRT.height) };
+      u.uNear = { value: render.camera.near }; u.uFar = { value: render.camera.far };
+    }
 
     const tracerMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 3.4, 1.4), toneMapped: false, fog: false });
     this.tracerMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), tracerMat, TRACERS);
@@ -283,8 +313,14 @@ export class ParticleSystem {
   /** @param {number} dt */
   update(dt) {
     const cam = this.render.camera;
-    this.material.uniforms.uScale.value =
-      (this.render.renderer.domElement.height * 0.5) / Math.tan((cam.fov * Math.PI) / 360);
+    const full = (this.render.renderer.domElement.height * 0.5) / Math.tan((cam.fov * Math.PI) / 360);
+    // (point sizes are in render-target pixels: half on the half-resolution layer)
+    this.material.uniforms.uScale.value = full * (this.half ? 0.5 : 1);
+    this._fullScale = full;
+    if (this.half) {
+      const u = this.material.uniforms, fx = this.render.post.fxRT;
+      u.uInvRes.value.set(1 / fx.width, 1 / fx.height); u.uNear.value = cam.near; u.uFar.value = cam.far;
+    }
     const { pos, vel, life, maxLife, data } = this;
     for (let i = 0; i < this.capacity; i++) {
       if (life[i] <= 0) continue;
@@ -302,7 +338,7 @@ export class ParticleSystem {
     this._aData.needsUpdate = true;
     this._aCol.needsUpdate = true;
 
-    const pool = this.tracers, scale = this.material.uniforms.uScale.value;
+    const pool = this.tracers, scale = this._fullScale;
     for (let i = pool.active - 1; i >= 0; i--) {
       const t = pool.items[i];
       t.t += 480 * dt;

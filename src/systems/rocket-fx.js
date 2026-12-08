@@ -19,6 +19,7 @@ varying vec2 vUv;
 varying vec4 vData;
 varying vec4 vCol;
 varying float vFog;
+varying float vViewZ;
 uniform float uFogDensity;
 uniform float uMinPx;
 void main() {
@@ -35,7 +36,11 @@ void main() {
   mv.xy += q * sz;
   float d = -mv.z * uFogDensity;
   vFog = 1.0 - exp(-d * d);
-  gl_Position = projectionMatrix * mv;
+  vViewZ = -mv.z;
+  // A puff the camera is inside (nearer than its own radius) fades out: it would otherwise fill the screen as a flat
+  // card, many layers deep (the worst overdraw there is). Fully faded, the quad is dropped before rasterising.
+  vData.y *= smoothstep(0.25, 0.85, -mv.z / max(sz, 1e-3));
+  gl_Position = vData.y < 0.002 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;
 }`;
 
 const FRAG = /* glsl */ `
@@ -44,30 +49,42 @@ varying vec2 vUv;
 varying vec4 vData;
 varying vec4 vCol;
 varying float vFog;
+varying float vViewZ;
 uniform float uTime;
+#ifdef SOFT
+// Half-resolution pass (renderer.js): no depth buffer here, so the puff tests itself against the scene depth — and
+// fades out over the last metre in front of a wall or the ground (soft particles: no hard seam where smoke meets them).
+#include <packing>
+uniform sampler2D uDepth;
+uniform vec2 uInvRes;
+uniform float uNear, uFar;
+float softDepth() {
+  float sz = -perspectiveDepthToViewZ(texture2D(uDepth, gl_FragCoord.xy * uInvRes).r, uNear, uFar);
+  return clamp((sz - vViewZ) / 1.2, 0.0, 1.0);
+}
+#endif
 uniform float uLight;
 uniform vec3 uFogColor;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-float fbm(vec2 p) {
-  float v = 0.0, a = 0.5;
-  for (int i = 0; i < 4; i++) { v += a * noise(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; }
-  return v;
-}
+// Four-octave fractal noise, baked once into a tileable texture (fbmTexture): one fetch instead of four value-noise
+// evaluations (sixteen sin() hashes) per call. R holds the fbm; G a single octave for the flame flicker.
+uniform sampler2D uNoise;
+float fbm(vec2 p) { return texture2D(uNoise, p * (1.0 / 8.0)).r; }
+float noise(vec2 p) { return texture2D(uNoise, p * (1.0 / 8.0)).g; }
 void main() {
   vec2 p = vUv * 2.0;
   float r = length(p);
   if (r > 1.0) discard;
   float age = vCol.w, seed = vData.z;
+  float soft = 1.0;
+  #ifdef SOFT
+  soft = softDepth();
+  if (soft <= 0.0) discard;
+  #endif
   if (vData.w > 0.5) {
     // flame: hot white core, orange rim, flickering
     float core = pow(max(0.0, 1.0 - r), 1.6);
     float fl = 0.75 + 0.25 * noise(p * 3.0 + vec2(seed * 40.0, uTime * 18.0));
-    float a = core * vData.y * fl;
+    float a = core * vData.y * fl * soft;
     vec3 col = mix(vCol.rgb, vec3(1.0, 0.95, 0.8) * 3.0, smoothstep(0.35, 0.95, core));
     gl_FragColor = vec4(col * a, 0.0);
   } else {
@@ -78,7 +95,7 @@ void main() {
     float edge = r + (n - 0.5) * (0.75 + age * 0.55) + (n2 - 0.5) * 0.25;
     float dens = smoothstep(1.0, 0.25 + age * 0.15, edge);
     dens *= 0.72 + 0.56 * n;
-    float a = dens * vData.y;
+    float a = dens * vData.y * soft;
     if (a < 0.003) discard;
     // lit top, shaded underside, self-shadowed folds
     float lit = clamp(0.5 + p.y * 0.42 + (n2 - 0.5) * 0.5, 0.0, 1.0);
@@ -93,6 +110,33 @@ void main() {
 const BURN = { grad: 2.4, mlrs: 3.0, smerch: 3.4, tbm: 6.0 };
 const _bp = new THREE.Vector3(), _bq = new THREE.Quaternion(), _bs = new THREE.Vector3(), _bm = new THREE.Matrix4(), _bc = new THREE.Color();
 const _Z = new THREE.Vector3(0, 0, 1), _bt = new THREE.Vector3(), _bx = new THREE.Vector3(), _by = new THREE.Vector3(), _bn = new THREE.Vector3();
+
+/**
+ * Tileable fractal-noise texture for the smoke shader (8 × 8 noise units over 256 px, wrapping): R = four octaves
+ * of smooth value noise (the fbm the shader used to compute per pixel), G = one octave (flame flicker).
+ */
+function fbmTexture() {
+  const S = 256, P = 8, data = new Uint8Array(S * S * 4);
+  const hash = (x, y, o) => { let h = Math.imul((x & 1023) * 374761393 + (y & 1023) * 668265263 + o * 2147483647, 1274126177); h = Math.imul(h ^ (h >>> 13), 1103515245); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  const vnoise = (x, y, per, o) => {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const w = (a) => ((a % per) + per) % per;
+    const a = hash(w(xi), w(yi), o), b = hash(w(xi + 1), w(yi), o), c = hash(w(xi), w(yi + 1), o), d = hash(w(xi + 1), w(yi + 1), o);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  };
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+    const x = (i / S) * P, y = (j / S) * P;
+    let f = 0, amp = 0.5, fr = 1;
+    for (let k = 0; k < 4; k++) { f += amp * vnoise(x * fr, y * fr, P * fr, k); amp *= 0.5; fr *= 2; }
+    const o = (j * S + i) * 4;
+    data[o] = Math.round(Math.min(1, f / 0.9375) * 0.9375 * 255); data[o + 1] = Math.round(vnoise(x, y, P, 7) * 255); data[o + 2] = 0; data[o + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
 
 /** Round glow: hot white centre, soft orange falloff. */
 function dotTexture() {
@@ -176,9 +220,10 @@ export class RocketFX {
     /** Milestone 5 smoke columns: 1 = a sky-reaching plume puff (stays dense until near the top, shears with height). */
     this.column = new Uint8Array(n);
     this._next = 0;
+    /** Live puffs are packed at the front of the arrays (0 .. _alive − 1): only they are simulated, uploaded and drawn. */
     this._alive = 0;
 
-    const geo = new THREE.InstancedBufferGeometry();
+    const geo = (this.geo = new THREE.InstancedBufferGeometry());
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]), 3));
     geo.setIndex([0, 1, 2, 0, 2, 3]);
     this._aPos = new THREE.InstancedBufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
@@ -187,10 +232,10 @@ export class RocketFX {
     geo.setAttribute('iPos', this._aPos);
     geo.setAttribute('iData', this._aData);
     geo.setAttribute('iCol', this._aCol);
-    geo.instanceCount = n;
+    geo.instanceCount = 0;
     this.material = new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: FRAG,
-      uniforms: { uMinPx: { value: 0.008 }, uTime: { value: 0 }, uLight: { value: 1 }, uFogColor: { value: new THREE.Color(0.7, 0.75, 0.8) }, uFogDensity: { value: 0 } },
+      uniforms: { uMinPx: { value: 0.008 }, uTime: { value: 0 }, uLight: { value: 1 }, uFogColor: { value: new THREE.Color(0.7, 0.75, 0.8) }, uFogDensity: { value: 0 }, uNoise: { value: fbmTexture() } },
       transparent: true, depthWrite: false, blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     });
@@ -198,6 +243,18 @@ export class RocketFX {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 5;
     render.scene.add(this.mesh);
+    // With post-processing (MEDIUM / HIGH) the puffs go to the half-resolution pass with a soft depth test.
+    const post = render.post;
+    if (post) {
+      render.scene.remove(this.mesh); render.fxScene.add(this.mesh);
+      const m = this.material, u = m.uniforms;
+      m.defines = { SOFT: '' };
+      m.depthTest = false;
+      u.uDepth = { value: post.sceneRT.depthTexture };
+      u.uInvRes = { value: new THREE.Vector2(1 / post.fxRT.width, 1 / post.fxRT.height) };
+      u.uNear = { value: render.camera.near }; u.uFar = { value: render.camera.far };
+      render.onFxResize = (w, h) => u.uInvRes.value.set(1 / w, 1 / h);
+    }
 
     // Rocket glow: one light shared by the nearest burning motor (or a launch flash).
     this.light = q.cascades ? new THREE.PointLight(0xffa050, 0, 60, 1.6) : null;
@@ -228,7 +285,7 @@ export class RocketFX {
     this._dots = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), dotMat, N);
     this._nDots = 0;
     for (const m of [this._rods, this._flares, this._glows, this._dots]) {
-      m.frustumCulled = false; m.count = 0; m.renderOrder = 6;
+      m.frustumCulled = false; m.count = 0; m.visible = false; m.renderOrder = 6;
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.setColorAt(0, new THREE.Color(1, 1, 1));
       render.scene.add(m);
@@ -342,20 +399,35 @@ export class RocketFX {
     this._flares.setColorAt(i, _bc);
   }
 
-  /** One particle (ring buffer: the oldest is reused when full). */
+  /** One particle: appended after the live ones; when every slot is live, one is overwritten (cycling). */
   _emit(x, y, z, vx, vy, vz, life, s0, s1, grow, a0, r, g, b, fire, drag, buoy, warm = 1, column = 0) {
-    this.warm[this._next] = warm;
-    this.column[this._next] = column;
-    const i = this._next;
-    this._next = (i + 1) % this.capacity;
+    let i;
+    if (this._alive < this.capacity) i = this._alive++;
+    else { i = this._next; this._next = (i + 1) % this.capacity; }
+    this.warm[i] = warm;
+    this.column[i] = column;
     const i3 = i * 3;
     this.pos[i3] = x; this.pos[i3 + 1] = y; this.pos[i3 + 2] = z;
     this.vel[i3] = vx; this.vel[i3 + 1] = vy; this.vel[i3 + 2] = vz;
     this.base[i3] = r; this.base[i3 + 1] = g; this.base[i3 + 2] = b;
     this.t[i] = 0; this.life[i] = life; this.s0[i] = s0; this.s1[i] = s1; this.grow[i] = grow; this.a0[i] = a0;
     this.fire[i] = fire; this.drag[i] = drag; this.buoy[i] = buoy;
+    this.data[i * 4] = 0; this.data[i * 4 + 1] = 0;
     this.data[i * 4 + 2] = Math.random();
     this.data[i * 4 + 3] = fire;
+  }
+
+  /** Moves particle j into slot i (packing the live ones after a death). */
+  _move(j, i) {
+    const i3 = i * 3, j3 = j * 3, i4 = i * 4, j4 = j * 4, { pos, vel, base, data, col } = this;
+    pos[i3] = pos[j3]; pos[i3 + 1] = pos[j3 + 1]; pos[i3 + 2] = pos[j3 + 2];
+    vel[i3] = vel[j3]; vel[i3 + 1] = vel[j3 + 1]; vel[i3 + 2] = vel[j3 + 2];
+    base[i3] = base[j3]; base[i3 + 1] = base[j3 + 1]; base[i3 + 2] = base[j3 + 2];
+    data[i4] = data[j4]; data[i4 + 1] = data[j4 + 1]; data[i4 + 2] = data[j4 + 2]; data[i4 + 3] = data[j4 + 3];
+    col[i4] = col[j4]; col[i4 + 1] = col[j4 + 1]; col[i4 + 2] = col[j4 + 2]; col[i4 + 3] = col[j4 + 3];
+    this.t[i] = this.t[j]; this.life[i] = this.life[j]; this.s0[i] = this.s0[j]; this.s1[i] = this.s1[j]; this.a0[i] = this.a0[j];
+    this.grow[i] = this.grow[j]; this.drag[i] = this.drag[j]; this.buoy[i] = this.buoy[j]; this.fire[i] = this.fire[j];
+    this.warm[i] = this.warm[j]; this.column[i] = this.column[j];
   }
 
   /**
@@ -445,7 +517,7 @@ export class RocketFX {
   update(dt, env) {
     this.time += dt;
     for (const m of [this._rods, this._flares, this._glows, this._dots]) {
-      m.count = m === this._dots ? this._nDots : this._nBodies;
+      m.count = m === this._dots ? this._nDots : this._nBodies; m.visible = m.count > 0;
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
@@ -461,13 +533,12 @@ export class RocketFX {
     const wk = env && env.windK !== undefined ? env.windK : 1;
     const wx = this.wind.x * wk, wz = this.wind.z * wk;
     const { pos, vel, data, col, base, t, life } = this;
-    let alive = 0;
-    for (let i = 0; i < this.capacity; i++) {
+    let n = this._alive;
+    for (let i = 0; i < n;) {
       const i4 = i * 4;
-      if (life[i] <= 0) continue;
       const age = (t[i] += dt);
-      if (age >= life[i]) { life[i] = 0; data[i4] = 0; data[i4 + 1] = 0; continue; }
-      alive++;
+      // A dead puff takes the last live one's place (the live puffs stay packed at the front).
+      if (age >= life[i]) { n--; if (i < n) this._move(n, i); life[n] = 0; continue; }
       const i3 = i * 3, k = age / life[i];
       const f = Math.max(0, 1 - this.drag[i] * dt);
       if (this.column[i]) {
@@ -509,10 +580,19 @@ export class RocketFX {
         col[i4] = base[i3] + warm * 0.9; col[i4 + 1] = base[i3 + 1] + warm * 0.35; col[i4 + 2] = base[i3 + 2] * (1 - warm * 0.3);
       }
       col[i4 + 3] = k;
+      i++;
     }
-    this._alive = alive;
-    this.mesh.visible = alive > 0;
-    this._aPos.needsUpdate = true; this._aData.needsUpdate = true; this._aCol.needsUpdate = true;
+    this._alive = n;
+    if (this._next >= n) this._next = 0;
+    this.mesh.visible = n > 0;
+    // (the half-resolution layer also holds the sprites of particles.js, so it is drawn while either has any)
+    this.render.fxVisible = !!this.render.post;
+    if (this.render.post) { const u = this.material.uniforms; u.uNear.value = cam.near; u.uFar.value = cam.far; }
+    // Only the live range is drawn and uploaded.
+    this.geo.instanceCount = n;
+    for (const [a, w] of [[this._aPos, 3], [this._aData, 4], [this._aCol, 4]]) {
+      a.clearUpdateRanges(); if (n > 0) a.addUpdateRange(0, n * w); a.needsUpdate = true;
+    }
 
     if (this.light) {
       const gl = this._glow;

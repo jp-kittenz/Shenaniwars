@@ -365,7 +365,12 @@ export function buildVehicleVisual(def, team, setupMaterial) {
 
   if (spec.wheel && def.wheels.length) {
     const geo = finish(spec.wheel, scheme);
-    const wm = new THREE.InstancedMesh(geo, material, def.wheels.length);
+    // (wheels get their own material, set up the same way: a material shared by a plain mesh and an instanced one
+    // makes three.js re-check its shader program at every switch between them, twice a frame per vehicle)
+    const wheelMat = setupMaterial(spec.imported
+      ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.12 })
+      : new THREE.MeshLambertMaterial({ vertexColors: true }));
+    const wm = new THREE.InstancedMesh(geo, wheelMat, def.wheels.length);
     wm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     wm.frustumCulled = false;
     wm.receiveShadow = true;

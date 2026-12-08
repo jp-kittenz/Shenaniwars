@@ -188,8 +188,10 @@ export class LogisticsSystem {
     const b2 = colored(new THREE.BoxGeometry(0.05, 0.52, 0.62).translate(0.3, 0, 0), 0x6b6d66);
     const plate = colored(new THREE.BoxGeometry(0.34, 0.16, 0.01).translate(0, 0.02, 0.305), 0xd9cf9c);
     const crateGeo = mergeGeometries([body, lid, b1, b2, plate]).translate(0, 0.25, 0);
-    const crateMat = this.game.render.setupMaterial ? this.game.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })) : new THREE.MeshLambertMaterial({ vertexColors: true });
-    this.crateMesh = new THREE.InstancedMesh(crateGeo, crateMat, MAX_CRATES);
+    // Instanced and plain meshes get separate materials: sharing one makes three.js re-derive program params on every switch.
+    const lambert = () => { const m = new THREE.MeshLambertMaterial({ vertexColors: true }); return this.game.render.setupMaterial ? this.game.render.setupMaterial(m) : m; };
+    const crateMat = lambert();
+    this.crateMesh = new THREE.InstancedMesh(crateGeo, lambert(), MAX_CRATES);
     this.crateMesh.count = 0; this.crateMesh.castShadow = true; this.crateMesh.receiveShadow = true;
     this.crateMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.crateMesh.frustumCulled = false;

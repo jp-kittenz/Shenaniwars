@@ -1007,6 +1007,15 @@ name, separately from the simulation ids, armour and ballistics.
 - No floating parts: an automatic pass adds a small steel bracket wherever a model piece would hang free (helicopter
   tail wheels, side tanks, smoke dischargers, missile pods, door-gun posts). `tools/floating-parts.mjs` checks all
   75 models and is part of `npm test`.
+- Smoke and flame (MED / HIGH): puffs, sparks and dust are drawn into a half-resolution layer and blended in during
+  post-processing, with soft depth edges where smoke meets the ground or a wall. Puff noise comes from a small
+  pre-baked texture instead of per-pixel maths, puffs fade out right in front of the camera (no full-screen
+  overdraw), live puffs are packed so only those draw, and fire columns emit fewer, larger puffs. In the smoke
+  stress scene (`tools/fps-bench.mjs`, 9 burning sites, 35 m away) the GPU raster time fell by about half on
+  MEDIUM (605 → ~300 ms per software-rendered frame) and HIGH (775 → ~375 ms). LOW gets the same savings except the
+  half-resolution layer.
+- No shader re-checks during play: instanced and plain meshes never share a material, and empty effect batches are
+  hidden, so three.js re-validates 0 programs per frame (was 52).
 - Caps: at most 6 dynamic lights (3 lamps, 2 headlight spots, 1 shared blast / rocket flash on HIGH), 32 burning
   sites, 3,000 settled debris pieces, 0.35 ms per frame of voxel rebakes, pixel ratio 2×.
 - Losing the graphics context (an Android app switch, a GPU reset) no longer reloads the page: the match pauses,
@@ -1039,7 +1048,8 @@ cd android && ./gradlew assembleRelease      # unsigned APK in app/build/outputs
 
 Then `zipalign` and sign it with `apksigner` using your own keystore. Keys and APKs are kept out of the repository.
 
-Probes (after a build): `tools/mm1-report.mjs` (250 v 250: AI step median / p95 per 60 Hz frame and per system,
+Probes (after a build): `tools/fps-bench.mjs` (smoke stress scene: simulate and GPU raster time per frame, draw
+calls, live puffs; `DIST=35`, `SHOT=file.png`), `tools/mm1-report.mjs` (250 v 250: AI step median / p95 per 60 Hz frame and per system,
 scheduler, battalions, ObservationBoard, MLP, destructive capability, geometry sync; `MM1_SPLIT=1` splits the AI
 step), `tools/balance-report.mjs` (kills, deaths, tickets, flags per side),
 `tools/m5-report.mjs` (ballistics, module damage, voxels, tactics, AI step time), `tools/m4-report.mjs`,

@@ -66,7 +66,7 @@ export class FireSystem {
       }
       const plane = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
       this.glowMesh = new THREE.InstancedMesh(plane, new THREE.MeshBasicMaterial({ map: tex, color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: true }), MAX);
-      this.glowMesh.count = 0; this.glowMesh.frustumCulled = false;
+      this.glowMesh.count = 0; this.glowMesh.visible = false; this.glowMesh.frustumCulled = false;
       scene.add(this.glowMesh);
       this._m = new THREE.Matrix4(); this._p = new THREE.Vector3(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3();
     }
@@ -136,13 +136,15 @@ export class FireSystem {
       // Sky-reaching column: dark puffs rising at a steady 6 m/s to the tier's ceiling, sheared by the wind.
       if (f.plume && fx && k > 0.1) {
         f.pAcc += dt * tier.plumeQuads;
-        const period = 0.75;
+        // (one puff every 1.2 s, each a little denser — the same column with ~40 % fewer overlapping layers to fill:
+        // 1 − (1 − 0.78)^(1.2 / 0.75) ≈ 0.91)
+        const period = 1.2;
         while (f.pAcc > period) {
           f.pAcc -= period;
           // Column mode (rocket-fx.js): stays dense until the top of the column, leans over with height.
           const vy = 5 + Math.random() * 2, lifeP = tier.plumeHeight / vy, d = 0.045 + Math.random() * 0.04, sz = 2.5 + f.size * 2.2;
           fx._emit(f.x + (Math.random() - 0.5) * f.size, f.y + 2.5, f.z + (Math.random() - 0.5) * f.size, (Math.random() - 0.5) * 0.6, vy, (Math.random() - 0.5) * 0.6, lifeP,
-            sz, sz + tier.plumeHeight * 0.14, 0.3, 0.78 * k, d * 1.1, d, d * 0.92, 0, 0, 0, 0.5, 1);
+            sz, sz + tier.plumeHeight * 0.14, 0.3, (1 - Math.pow(1 - 0.78 * k, 1.6)), d * 1.1, d, d * 0.92, 0, 0, 0, 0.5, 1);
           this.stats.plumePuffs++;
         }
       }
@@ -181,7 +183,7 @@ export class FireSystem {
       this._m.compose(this._p.set(f.x, f.y - 0.3, f.z), this._q, this._s.set(w, h, 1));
       m.setMatrixAt(n++, this._m);
     }
-    m.count = n;
+    m.count = n; m.visible = n > 0;
     m.instanceMatrix.needsUpdate = true;
   }
 

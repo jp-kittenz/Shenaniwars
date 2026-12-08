@@ -166,7 +166,9 @@ export class FieldOps {
     this.mat = this.game.render.setupMaterial ? this.game.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })) : new THREE.MeshLambertMaterial({ vertexColors: true });
     // Mines: small instanced discs (visible to the side that laid them; the enemy sees them once revealed).
     const mineGeo = mergeGeometries([cylY(0.16, 0.06, 0, 0.03, 0, 0x3c4229), cylY(0.05, 0.04, 0, 0.08, 0, 0x6b6d55)]);
-    this.mineMesh = new THREE.InstancedMesh(mineGeo, this.mat, MAX_MINES);
+    // (own material: shared with the plain site meshes it would make three.js re-check the shader at every switch)
+    const mineMat = this.game.render.setupMaterial ? this.game.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })) : new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.mineMesh = new THREE.InstancedMesh(mineGeo, mineMat, MAX_MINES);
     this.mineMesh.count = 0; this.mineMesh.frustumCulled = false; this.mineMesh.receiveShadow = true;
     scene.add(this.mineMesh);
   }

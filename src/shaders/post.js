@@ -11,14 +11,20 @@ void main() {
 export const BRIGHT_FRAG = /* glsl */ `
 precision highp float;
 uniform sampler2D tScene;
+uniform sampler2D tFx;
 uniform vec2 texel;
 uniform float threshold;
 varying vec2 vUv;
+// The scene with the half-resolution smoke layer over it (premultiplied): smoke dims what glows behind it.
+vec3 sc(vec2 uv) {
+  vec4 f = texture2D(tFx, uv);
+  return texture2D(tScene, uv).rgb * (1.0 - f.a) + f.rgb;
+}
 void main() {
-  vec3 c = texture2D(tScene, vUv + texel * vec2(-1.0, -1.0)).rgb
-         + texture2D(tScene, vUv + texel * vec2( 1.0, -1.0)).rgb
-         + texture2D(tScene, vUv + texel * vec2(-1.0,  1.0)).rgb
-         + texture2D(tScene, vUv + texel * vec2( 1.0,  1.0)).rgb;
+  vec3 c = sc(vUv + texel * vec2(-1.0, -1.0))
+         + sc(vUv + texel * vec2( 1.0, -1.0))
+         + sc(vUv + texel * vec2(-1.0,  1.0))
+         + sc(vUv + texel * vec2( 1.0,  1.0));
   c *= 0.25;
   float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
   float w = smoothstep(threshold, threshold * 2.0, luma);
@@ -41,7 +47,7 @@ void main() {
 }`;
 
 /**
- * Composite: crease-style SSAO from the depth buffer, bloom add, ACES tone
+ * Composite: crease-style SSAO from the depth buffer, the half-resolution smoke layer, bloom add, ACES tone
  * map, stylised split-tone colour grade, vignette, damage flash, sRGB encode.
  * SSAO is compiled out entirely unless USE_SSAO is defined.
  */
@@ -50,6 +56,7 @@ precision highp float;
 uniform sampler2D tScene;
 uniform sampler2D tBloom;
 uniform sampler2D tDepth;
+uniform sampler2D tFx;
 uniform vec2 texel;
 uniform float near;
 uniform float far;
@@ -93,6 +100,10 @@ void main() {
     col *= 1.0 - aoStrength * occ * 0.25 * (1.0 - smoothstep(60.0, 90.0, d0));
   }
 #endif
+
+  // Half-resolution smoke over the scene (premultiplied), after ambient occlusion so smoke is never darkened by it.
+  vec4 fx = texture2D(tFx, vUv);
+  col = col * (1.0 - fx.a) + fx.rgb;
 
   col += texture2D(tBloom, vUv).rgb * bloomStrength;
   col = aces(col * exposure);

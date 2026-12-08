@@ -5,6 +5,8 @@ import { clamp } from '../core/math.js';
 import { FULLSCREEN_VERT, BRIGHT_FRAG, BLUR_FRAG, COMPOSITE_FRAG } from '../shaders/post.js';
 import { SKY_VERT, SKY_FRAG } from '../shaders/sky.js';
 
+const _cc = new THREE.Color();
+
 const SUN_DIR = new THREE.Vector3(0.45, 0.72, 0.53).normalize(); // direction *toward* the sun
 const HORIZON = new THREE.Color(0.62, 0.76, 0.88);
 const ZENITH = new THREE.Color(0.16, 0.36, 0.72);
@@ -135,10 +137,9 @@ export class RenderSystem {
     const hdr = gl.extensions.has('EXT_color_buffer_float') || gl.extensions.has('EXT_color_buffer_half_float');
     const type = hdr ? THREE.HalfFloatType : THREE.UnsignedByteType;
     const sceneRT = new THREE.WebGLRenderTarget(4, 4, { type, samples: q.msaa, depthBuffer: true });
-    if (q.ssao) {
-      sceneRT.depthTexture = new THREE.DepthTexture(4, 4);
-      sceneRT.depthTexture.type = THREE.UnsignedIntType;
-    }
+    // Scene depth as a texture: SSAO (HIGH), and the half-resolution smoke pass's soft depth test (MEDIUM and HIGH).
+    sceneRT.depthTexture = new THREE.DepthTexture(4, 4);
+    sceneRT.depthTexture.type = THREE.UnsignedIntType;
     const small = () => new THREE.WebGLRenderTarget(4, 4, { type, depthBuffer: false });
     const mat = (frag, uniforms, defines = {}) => new THREE.ShaderMaterial({
       vertexShader: FULLSCREEN_VERT, fragmentShader: frag, uniforms, defines, depthTest: false, depthWrite: false, toneMapped: false,
@@ -148,13 +149,21 @@ export class RenderSystem {
     tri.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2));
     const quad = new THREE.Mesh(tri, undefined);
     quad.frustumCulled = false;
+    // Smoke at half resolution (rocket-fx.js puffs: trails, columns, explosion clouds): drawn into fxRT with a soft
+    // depth test against the scene depth; the bright pass and the composite lay it over the scene (premultiplied).
+    // A quarter of the pixels to fill — smoke is most of the fill cost when columns or screens are near the camera,
+    // and soft enough not to show the change. (Not drawn back into sceneRT: it is multisampled, and its sample
+    // buffer is discarded once resolved.)
+    const fxRT = new THREE.WebGLRenderTarget(4, 4, { type, depthBuffer: false });
+    /** Scene of the half-resolution layer: its own, so the main scene's light state is never touched by the pass. */
+    this.fxScene = new THREE.Scene();
     this.post = {
-      sceneRT, bright: small(), blurA: small(), blurB: small(), quad,
+      sceneRT, bright: small(), blurA: small(), blurB: small(), quad, fxRT, fxDirty: true,
       camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
-      brightMat: mat(BRIGHT_FRAG, { tScene: { value: null }, texel: { value: new THREE.Vector2() }, threshold: { value: 1.05 } }),
+      brightMat: mat(BRIGHT_FRAG, { tScene: { value: null }, tFx: { value: fxRT.texture }, texel: { value: new THREE.Vector2() }, threshold: { value: 1.05 } }),
       blurMat: mat(BLUR_FRAG, { tInput: { value: null }, dir: { value: new THREE.Vector2() } }),
       compositeMat: mat(COMPOSITE_FRAG, {
-        tScene: { value: sceneRT.texture }, tBloom: { value: null }, tDepth: { value: sceneRT.depthTexture || null },
+        tScene: { value: sceneRT.texture }, tBloom: { value: null }, tDepth: { value: sceneRT.depthTexture || null }, tFx: { value: fxRT.texture },
         texel: { value: new THREE.Vector2() }, near: { value: 0.1 }, far: { value: 100 },
         bloomStrength: { value: 0.55 }, aoStrength: { value: 0.85 }, damage: { value: 0 }, exposure: { value: 0.92 },
       }, q.ssao ? { USE_SSAO: '' } : {}),
@@ -204,6 +213,8 @@ export class RenderSystem {
       const pw = Math.max(2, Math.round(w * pr)), ph = Math.max(2, Math.round(h * pr));
       const p = this.post;
       p.sceneRT.setSize(pw, ph);
+      p.fxRT.setSize(Math.max(1, pw >> 1), Math.max(1, ph >> 1));
+      if (this.onFxResize) this.onFxResize(p.fxRT.width, p.fxRT.height);
       p.bright.setSize(pw >> 1, ph >> 1);
       p.blurA.setSize(pw >> 2, ph >> 2);
       p.blurB.setSize(pw >> 2, ph >> 2);
@@ -262,6 +273,14 @@ export class RenderSystem {
     const p = this.post;
     r.setRenderTarget(p.sceneRT);
     r.render(this.scene, cam);
+    // Half-resolution smoke (fxScene); with none alive the layer is cleared once and left empty.
+    if (this.fxVisible || p.fxDirty) {
+      r.getClearColor(_cc); const ca = r.getClearAlpha();
+      r.setRenderTarget(p.fxRT); r.setClearColor(0x000000, 0); r.clear(true, false, false);
+      if (this.fxVisible) r.render(this.fxScene, cam);
+      r.setClearColor(_cc, ca);
+      p.fxDirty = !!this.fxVisible;
+    }
 
     const pass = (material, target) => {
       p.quad.material = material;
@@ -284,7 +303,7 @@ export class RenderSystem {
 
   dispose() {
     if (this.csm) { this.csm.remove(); this.csm.dispose(); }
-    if (this.post) for (const k of ['sceneRT', 'bright', 'blurA', 'blurB']) this.post[k].dispose();
+    if (this.post) for (const k of ['sceneRT', 'bright', 'blurA', 'blurB', 'fxRT']) this.post[k].dispose();
     this.renderer.dispose();
   }
 }
