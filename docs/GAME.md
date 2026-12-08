@@ -64,7 +64,7 @@ The game also comes as an Android app (section 2.5).
 | Pause | | Esc or P |
 | Drive | Left thumb = throttle and steer, right thumb aims the turret, JUMP = brake, SWAP = next weapon | WASD, mouse, Space, Q |
 | Helicopter | Left thumb = cyclic (pitch / roll), right thumb = yaw and climb | WASD, ← / →, Space / C |
-| Jet | Cursor flight: drag anywhere to move the aim circle and the jet flies its nose onto it (in the air only; it will not fly you into the ground). Throttle slider on the left holds where you set it; ◀ ▶ bank in the air and steer the nose wheel on the ground. The nose comes up by itself at take-off speed | Mouse = cursor, W / S throttle, A / D bank / steer |
+| Jet | Cursor flight: drag anywhere to move the aim circle and the jet flies its nose onto it (in the air only; turns are level and banked, dives go where you point, including into the ground). Throttle slider on the left holds where you set it; ◀ ▶ bank in the air and steer the nose wheel on the ground. The nose comes up by itself at take-off speed | Mouse = cursor, W / S throttle, A / D bank / steer |
 
 Weapon handling notes:
 

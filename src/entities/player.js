@@ -29,75 +29,73 @@ const _jf = new THREE.Vector3(), _ju = new THREE.Vector3(), _jl = new THREE.Vect
 
 /**
  * Cursor flight instructor (War Thunder Mobile style): flies the jet so its nose comes onto the aim direction
- * (aimYaw / aimPitch, world). Rolls to put the cursor overhead and pulls toward it; near the nose it levels the wings
- * and trims with the rudder. Held bank buttons override the roll. Right down on the deck it will not dive steeply.
- * Writes the stick (c.pitch / c.roll / c.yaw) of the raw rate-commanded flight model.
+ * (aimYaw / aimPitch, world). It works out how the nose should move (straight toward the cursor, at a rate that eases
+ * off as it arrives), banks toward that direction (capped at ~70° for turns) and splits the motion between the
+ * elevator and the rudder by the bank it has, so it turns level and tracks without waiting for the roll.
+ * Held bank buttons override the roll. Writes the stick (c.pitch / c.roll / c.yaw) of the raw rate-commanded model.
  */
 function instructor(v, c, aimYaw, aimPitch, lr, dt) {
-  // Height over the highest ground of the next ~2.5 s of track (a dive toward a hillside counts the hill).
-  const T = v.terrain, lv = v.vel;
-  let gnd = Math.max(T.height(v.pos.x, v.pos.z), CONFIG.world.waterLevel);
-  for (let s = 0.8; s <= 2.5; s += 0.85) gnd = Math.max(gnd, T.height(v.pos.x + lv.x * s, v.pos.z + lv.z * s));
-  const alt = v.pos.y - v.def.ride - gnd, sink = Math.max(0, -v.vel.y), sp0 = Math.max(30, v.airspeed);
-  // Ground-collision guard. Height a full-stick pull-out from this sink rate needs (measured: ~1.3-2 s of the sink,
-  // longer the slower the jet) plus a margin: below it, pull out whatever the cursor says; held until clear (no
-  // chatter). It only steps in at a real pull-out height, not whenever the jet points down.
-  // (the sink the path is heading for: the nose leads it, so a nose already pointed steeply down counts at once)
   const fl = v.def.flight, q = v.quat;
   _jf.set(0, 0, 1).applyQuaternion(q); _ju.set(0, 1, 0).applyQuaternion(q); _jl.set(1, 0, 0).applyQuaternion(q);
-  const sinkTo = Math.max(sink, -_jf.y * sp0);
-  const need = sinkTo * (0.8 + 80 / sp0) + 20;
-  const recover = v._gcas = alt < need || (!!v._gcas && alt < need + 30);
-  // Steepest dive the cursor may command: the one the guard could still pull out of from here (a 50° dive from
-  // 150 m at 90 m/s, anything from 200 m; only right down on the deck is it held shallow).
-  const floor = recover ? 0.25 : Math.min(-0.08, -Math.asin(clamp((alt - 30) / (0.8 * sp0 + 80), 0, 1)));
-  // (a pull-out goes straight up the current heading, wings level: not a roll toward a cursor off to the side)
-  if (recover) aimYaw = Math.atan2(lv.x, lv.z);
-  const ap = Math.max(aimPitch, floor), cp = Math.cos(ap);
-  const Tx = Math.sin(aimYaw) * cp, Ty = Math.sin(ap), Tz = Math.cos(aimYaw) * cp;
-  const tx = -(Tx * _jl.x + Ty * _jl.y + Tz * _jl.z), ty = Tx * _ju.x + Ty * _ju.y + Tz * _ju.z, tz = Tx * _jf.x + Ty * _jf.y + Tz * _jf.z;
-  const off = Math.acos(clamp(tz, -1, 1));
-  const av = v.body.angvel();
-  const rollRate = av.x * _jf.x + av.y * _jf.y + av.z * _jf.z, pitchRate = -(av.x * _jl.x + av.y * _jl.y + av.z * _jl.z);
-  // Roll: toward the cursor (overhead) when it is well off the nose, wings level as it comes onto the nose.
-  const w = clamp((off - 0.08) / 0.4, 0, 1);
-  // (a cursor below the nose is reached by banking toward its side and pushing, not by rolling inverted; only a
-  // cursor far behind and below gets the roll-over-and-pull)
-  // A cursor well round to the side at about the same height: a level banked turn (bank grows with the heading change,
-  // up to ~70°), the direction chosen from the world heading and held through it (a cursor nearly behind otherwise
-  // flipped sides as the aircraft rolled, and the wings rocked instead of turning).
+  const cp = Math.cos(aimPitch);
+  const Tx = Math.sin(aimYaw) * cp, Ty = Math.sin(aimPitch), Tz = Math.cos(aimYaw) * cp;
+  const tz = Tx * _jf.x + Ty * _jf.y + Tz * _jf.z, off = Math.acos(clamp(tz, -1, 1));
+  const tx = -(Tx * _jl.x + Ty * _jl.y + Tz * _jl.z), ty = Tx * _ju.x + Ty * _ju.y + Tz * _ju.z;
+  const av = v.body.angvel(), rollRate = av.x * _jf.x + av.y * _jf.y + av.z * _jf.z;
   // (bank right positive, full range: past 90° and inverted are told apart by the up vector)
-  const bankNow = Math.atan2(_jl.y, _ju.y), dh = Math.atan2(Math.sin(aimYaw - Math.atan2(_jf.x, _jf.z)), Math.cos(aimYaw - Math.atan2(_jf.x, _jf.z)));
-  const flatTurn = Math.abs(dh) > 0.45 && Math.abs(Ty) < 0.6 && Math.abs(_jf.y) < 0.8 && !recover;
-  let rollToT;
+  const bankNow = Math.atan2(_jl.y, _ju.y);
+  const hdg = Math.atan2(_jf.x, _jf.z), dh = Math.atan2(Math.sin(aimYaw - hdg), Math.cos(aimYaw - hdg));
+  const np = Math.asin(clamp(_jf.y, -1, 1));
+  // Which way the nose should move (world, perpendicular to it): straight at the cursor; for a cursor well round
+  // at about the same height, round the horizon (side picked from the heading and held: a cursor nearly behind
+  // otherwise flips sides as the aircraft rolls) plus a height correction, so a turn neither climbs nor sinks.
+  const flatTurn = Math.abs(dh) > 0.4 && Math.abs(aimPitch) < 0.6 && Math.abs(np) < 0.8;
+  let ex, ey, ez, mag, vm = 0;
   if (flatTurn) {
-    const side = Math.abs(dh) > 2.7 && v._tside ? v._tside : dh > 0 ? -1 : 1;
+    const side = Math.abs(dh) > 2.7 && v._tside ? v._tside : dh > 0 ? 1 : -1; // (+1 = left)
     v._tside = side;
-    // Bank to split the pull between "round" and "up/down": a nose above the cursor's height steepens the bank,
-    // one below it shallows it, so the turn holds its height instead of climbing away.
-    const h = clamp(Math.abs(dh) * 1.2, 0.3, 1), vErr = clamp((Math.asin(Ty) - Math.asin(clamp(_jf.y, -1, 1))) * 2, -1, 1);
-    v._tturn = [h, vErr];
-    rollToT = side * clamp(Math.atan2(h, vErr), 0.5, 1.45) - bankNow;
+    // (slow, it lets the nose sit a little low in the turn: trades some height for speed instead of bleeding into
+    // a stall)
+    const aimV = Math.min(aimPitch, -clamp((fl.stall * 1.5 - v.airspeed) / fl.stall, 0, 0.5) * 0.5);
+    const hm = Math.min(Math.abs(dh), 1.2);
+    vm = clamp((aimV - np) * 2.5, -0.8, 0.8);
+    // left of the heading, horizontal; up, square to the nose
+    ex = side * Math.cos(hdg) * hm - _jf.x * _jf.y * vm; ey = (1 - _jf.y * _jf.y) * vm; ez = -side * Math.sin(hdg) * hm - _jf.z * _jf.y * vm;
+    mag = Math.hypot(hm, vm);
   } else {
     v._tside = 0;
-    rollToT = ty < 0 && off < 1.3 ? Math.atan2(tx, -ty) * 0.6 : Math.atan2(tx, ty);
+    ex = Tx - _jf.x * tz; ey = Ty - _jf.y * tz; ez = Tz - _jf.z * tz;
+    mag = off;
   }
-  const level = -_jl.y; // (right wing up → roll right)
-  const rollErr = w * rollToT + (1 - w) * level;
-  const rollT = lr !== 0 && !recover ? lr : clamp(rollErr * 1.8 - rollRate * 0.85, -0.9, 0.9);
-  // Pitch: pull toward the cursor once the lift vector points at it; push down for a cursor below the nose.
-  // (in a level turn: pull by what the bank can turn into "round" plus "up", never a push)
-  const ab = Math.min(Math.abs(bankNow), Math.PI / 2);
-  const pe = flatTurn ? Math.max(0.05, (v._tturn[0] * Math.sin(ab) + v._tturn[1] * Math.cos(ab)) * 0.55) : Math.atan2(ty, Math.max(tz, 0.05));
-  // (roll first, then pull: pulling before the bank is set turns a turn into a loop)
-  const aligned = lr !== 0 ? 1 : clamp(1.15 - Math.abs(rollToT) * w * 1.3, 0.08, 1);
-  // (the pull is limited by airspeed: no snapping round at the stall)
-  const sp = v.airspeed, pullMax = recover ? 1 : clamp((sp - fl.stall * 0.9) / (fl.stall * 1.2), 0.25, 0.9);
-  const pitchT = -clamp((pe * 2.3 - pitchRate * 0.6) * (recover ? 1 : aligned), -0.85, pullMax);
-  // Rudder: fine aiming near the nose.
-  const yawT = off < 0.35 ? -clamp(Math.atan2(tx, tz) * 1.6, -0.45, 0.45) : 0;
-  // The stick moves at a hand's pace (no snapping from one stop to the other); a pull-out gets it at once.
-  const k = recover ? 1 : 1 - Math.exp(-10 * dt);
+  const el = Math.hypot(ex, ey, ez) || 1;
+  ex /= el; ey /= el; ez /= el;
+  const eu = ex * _ju.x + ey * _ju.y + ez * _ju.z, eL = ex * _jl.x + ey * _jl.y + ez * _jl.z;
+  // Roll: lift toward that direction (for a cursor below and ahead: bank toward its side and push, never roll
+  // inverted), the bank capped for turns; wings level as the nose arrives.
+  let bankDes;
+  // (a turn steepens its bank when the nose rides above the cursor's height and shallows it below)
+  if (flatTurn) bankDes = -v._tside * clamp(0.45 + Math.abs(dh) * 0.9 - vm * 0.5, 0.3, 1.35);
+  else {
+    const toward = ty < 0 && off < 1.4 ? Math.atan2(tx, -ty) * 0.5 : Math.atan2(tx, ty);
+    bankDes = bankNow + toward;
+    if (off < 1.4) bankDes = clamp(bankDes, -1.2, 1.2);
+  }
+  const w = clamp((off - 0.05) / 0.3, 0, 1);
+  const rollErr = w * Math.atan2(Math.sin(bankDes - bankNow), Math.cos(bankDes - bankNow)) + (1 - w) * -_jl.y;
+  const rollT = lr !== 0 ? lr : clamp(rollErr * 2 - rollRate * 0.6, -1, 1);
+  // Nose rate: closes on the cursor with a ~0.45 s time constant, up to what the wing can pull at this speed
+  // (no snapping round at the stall). Elevator and rudder each take their share by the current bank.
+  const fs = v.vel.x * _jf.x + v.vel.y * _jf.y + v.vel.z * _jf.z, ratio = clamp(fs / fl.stall, 0, 1.7);
+  const auth = clamp(0.3 + ratio * 0.7, 0.3, 1);
+  const pullMax = clamp((v.airspeed - fl.stall * 0.9) / (fl.stall * 1.2), 0.25, 1);
+  const rate = Math.min(mag * 2.2, fl.pitchRate * auth * pullMax);
+  // (both scaled back together when either runs out of travel: the nose keeps moving the right way, it does not
+  // balloon up while the rudder is still swinging it round before the bank is in)
+  const p0 = -rate * eu / (fl.pitchRate * auth), y0 = rate * eL / (fl.yawRate * auth);
+  const sc = Math.min(1, 1 / Math.max(1e-3, Math.abs(y0)), p0 < 0 ? pullMax / -p0 : 0.85 / Math.max(1e-3, p0));
+  const pitchT = p0 * sc, yawT = y0 * sc;
+  // The stick moves at a hand's pace (no snapping from one stop to the other).
+  const k = 1 - Math.exp(-12 * dt);
   c.roll += (rollT - c.roll) * k; c.pitch += (pitchT - c.pitch) * k; c.yaw += (yawT - c.yaw) * k;
 }
 
