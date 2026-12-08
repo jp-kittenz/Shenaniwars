@@ -220,7 +220,7 @@ const CLOTH = 1 << SKIN_COUNT;
 const GEAR_SHIFT = 1 << 18, KIT_SHIFT = 1 << 21;
 const GEAR = { MONO: 1, BINO: 2, QUAD: 3, COTI: 4, HEADGEAR: 5, VEST: 6, MOUNT: 7 };
 /** PMC kit piece ids: bit (id-1) of PMCKit (PLATE_CARRIER, BALL_CAP, BOONIE, HIGH_CUT, ROLLED_SLEEVES, CHEST_RIG). */
-const PK = { PLATE_CARRIER: 1, BALL_CAP: 2, BOONIE: 3, HIGH_CUT: 4, ROLLED_SLEEVES: 5, CHEST_RIG: 6 };
+const PK = { PLATE_CARRIER: 1, BALL_CAP: 2, BOONIE: 3, HIGH_CUT: 4, ROLLED_SLEEVES: 5, CHEST_RIG: 6, LEADER: 7 };
 
 /**
  * Goggle tiers (MONO_1 / BINO_2 / QUAD_4 / FUSION_COTI, worn flipped up on the helmet mount) and the PMC contractor
@@ -237,6 +237,19 @@ function gogglesAndKit(add, hi, R, hy, c) {
     for (const x of [-0.075, 0.075]) tube(x, GEAR.QUAD, x > 0 ? -0.25 : 0.25);
     add(BONE.HEAD, part(bx(0.045, 0.035, 0.06), 0x3a3d33, -0.035, hy + 0.255, 0.2, -0.6, 0, 0), A, GEAR.COTI);
   }
+  // M2-1 HELMET_CAM_MOUNT: a side-rail camera on the right of the helmet (Socket.HELMET_CAM_MOUNT, x -0.17), with
+  // the IR aiming laser emitter below it; drawn with the goggle mount (anyone issued a tier).
+  add(BONE.HEAD, part(bx(0.035, 0.03, 0.09), 0x16181a, -0.19, hy + 0.12, 0.03), A, GEAR.MOUNT);
+  if (hi) {
+    add(BONE.HEAD, part(cyl(0.016, 0.016, 0.03, 7), 0x0a0b0c, -0.19, hy + 0.12, 0.085, Math.PI / 2, 0, 0), A, GEAR.MOUNT);
+    add(BONE.HEAD, part(bx(0.02, 0.06, 0.02), 0x222426, -0.185, hy + 0.085, 0.01), A, GEAR.MOUNT);
+  }
+  // M2-1 leader / officer kit (instance bit 14 = kit piece 7): radio pack with a whip antenna, a map case on the
+  // hip and a cloth rank tab on the helmet.
+  add(BONE.TORSO, part(rbox(0.2, 0.26, 0.12, 0.03, 1), 0x2e3428, 0.08, 0.3, -0.25), A, 0, PK.LEADER);
+  add(BONE.TORSO, part(cyl(0.006, 0.004, hi ? 0.9 : 0.6, 3), 0x111111, 0.15, hi ? 0.88 : 0.73, -0.27), A, 0, PK.LEADER);
+  if (hi) add(BONE.PELVIS, part(rbox(0.04, 0.18, 0.2, 0.02, 1), 0x4a3f2c, -0.21, -0.02, 0.02), A, 0, PK.LEADER);
+  add(BONE.HEAD, part(bx(0.06, 0.035, 0.012), 0xd8c35a, 0, hy + 0.06, -0.2), A, 0, PK.LEADER);
   // PMC kit.
   const TAN = 0xa08a63, BLK = 0x1b1c1e;
   add(BONE.TORSO, part(rbox(0.52, 0.34, 0.385, 0.07, 1), TAN, 0, 0.27, 0), A, 0, PK.PLATE_CARRIER);
@@ -311,6 +324,9 @@ function roleKit(add0, only, hi, R, hy, c) {
   add(BONE.TORSO, part(cyl(0.06, 0.06, 0.52, 7), 0x7b5b37, 0, 0.72, -0.3, 0, 0, Math.PI / 2), M(RO.ENGINEER));
   if (hi) add(BONE.TORSO, part(cyl(0.055, 0.055, 0.46, 7), 0x6e5030, 0, 0.62, -0.38, 0, 0, Math.PI / 2), M(RO.ENGINEER));
   add(BONE.TORSO, part(rbox(0.3, 0.12, 0.18, 0.05, 1), 0xa8946a, 0, 0.12, -0.36), M(RO.ENGINEER));
+  // M2-1 demolition pack: shaped charges strapped down the rucksack sides (engineers and sappers).
+  for (const x of [-0.2, 0.2]) add(BONE.TORSO, part(cyl(0.05, 0.05, 0.22, 7), 0x6c6a45, x, 0.34, -0.3), M(RO.ENGINEER, RO.SAPPER));
+  if (hi) for (const x of [-0.2, 0.2]) add(BONE.TORSO, part(cyl(0.052, 0.052, 0.02, 7), 0x1d1e1f, x, 0.42, -0.3), M(RO.ENGINEER, RO.SAPPER));
 
   // --- 5 Combat mechanic: backwards cap and a flipped-up welding visor; tool belt; blowtorch tank and wrench frame.
   add(BONE.HEAD, part(dome(0.172, R + 2, 2, 1, 0.62, 1.05), 0x2d3033, 0, hy + 0.05, -0.005), M(RO.MECHANIC));
@@ -347,6 +363,12 @@ function roleKit(add0, only, hi, R, hy, c) {
   for (const sb of [BONE.SHIN_L, BONE.SHIN_R]) add(sb, part(rbox(0.11, 0.24, 0.06, 0.02, 1), 0x2a2d30, 0, -0.16, 0.07), M(RO.BREACHER));
   if (hi) for (const x of [-0.13, -0.05]) add(BONE.TORSO, part(cyl(0.03, 0.03, 0.1, 7), 0x3b3f2c, x, 0.2, 0.22), M(RO.BREACHER));
   add(BONE.TORSO, part(cyl(0.055, 0.055, 0.78, 8), 0x3a3d40, 0, 0.3, -0.26, 0, 0, 0.8), M(RO.BREACHER));
+  // M2-1: heavy carrier with a framed breaching charge on the chest and a shotgun scabbard down the left of the pack.
+  add(BONE.TORSO, part(rbox(0.54, 0.38, 0.41, 0.06, 1), 0x2f3336, 0, 0.27, 0), M(RO.BREACHER));
+  add(BONE.TORSO, part(rbox(0.24, 0.12, 0.05, 0.015, 1), 0x6b5a3a, 0, 0.36, 0.23), M(RO.BREACHER));
+  if (hi) add(BONE.TORSO, part(bx(0.26, 0.012, 0.012), 0xb3242b, 0, 0.36, 0.26), M(RO.BREACHER));
+  add(BONE.TORSO, part(rbox(0.09, 0.62, 0.08, 0.03, 1), 0x3d3328, -0.2, 0.24, -0.25, 0, 0, -0.12), M(RO.BREACHER));
+  if (hi) add(BONE.TORSO, part(cyl(0.025, 0.025, 0.14, 6), 0x5a4630, -0.17, 0.6, -0.25, 0, 0, -0.12), M(RO.BREACHER));
   if (hi) add(BONE.TORSO, part(cyl(0.07, 0.07, 0.12, 8), 0x1e2022, 0.27, 0.53, -0.26, 0, 0, 0.8), M(RO.BREACHER));
 
   // --- 9 Marksman: low-profile cap; sniper veil over one shoulder; scoped long barrel with bipod (rifle bones).

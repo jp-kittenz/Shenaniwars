@@ -19,7 +19,7 @@ export class VehicleSystem {
     // (time: the game clock, kept current every frame; vehicles' door queues and timers read it)
     const ctx = {
       physics: game.physics, terrain: game.map.terrain, bus: game.bus,
-      scene: game.render.scene, setupMaterial: game.render.stylize ? (m) => game.render.stylize(game.render.setupMaterial(m), 0.26) : game.render.setupMaterial, time: 0,
+      scene: game.render.scene, setupMaterial: game.render.stylize ? (m) => game.render.stylize(game.render.setupMaterial(m), 0.26, 0.55) : game.render.setupMaterial, time: 0,
     };
     this.ctx = ctx;
     /** @type {Vehicle[]} */

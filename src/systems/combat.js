@@ -111,6 +111,8 @@ export class CombatSystem {
     /** Air-target missile counters (missile-guidance.js: launches, stalls, gimbal breaks, decoys, notch, clutter, fuzes). */
     this.missileStats = missileStats;
     this.stats = { hitsSoldier: 0, vehHits: [0, 0, 0, 0, 0], exitRays: 0, wallPunch: 0, shellExits: 0, shellRicochets: 0, ffHolds: 0 };
+    /** M2-3: the hit point of the round being resolved (hitscan), for the anatomy zone. */
+    this._hpx = 0; this._hpy = 0; this._hpz = 0; this._hpSet = false;
   }
 
   /**
@@ -140,8 +142,13 @@ export class CombatSystem {
       for (let i = 0; i < this.projectiles.active; i++) if (P[i].target === opts.lock && P[i].def && P[i].def.homing === 'arm') return false;
     }
     weapon.consume();
-    if (g.pose && !shooter.vehicle && shooter.id !== undefined) g.pose.recoil(shooter.id, def.recoil || 0, (Math.random() - 0.5) * (def.recoil || 0), g.soldierRenderer ? g.soldierRenderer._time : 0);
-    const spread = def.spread * spreadMul;
+    let bloom = 1;
+    if (!shooter.vehicle && shooter.id !== undefined) {
+      if (g.pose) g.pose.recoil(shooter.id, def.recoil || 0, (Math.random() - 0.5) * (def.recoil || 0), g.soldierRenderer ? g.soldierRenderer._time : 0);
+      // M2-2 70-30 recoil: this shot's cone carries the bloom of the ones before it; then the new kick lands.
+      if (g.recoil) { bloom = g.recoil.spreadMul(shooter.id); g.recoil.fire(shooter.id, def, shooter.stance === 2 ? 0.55 : shooter.stance === 1 ? 0.8 : 1); }
+    }
+    const spread = def.spread * spreadMul * bloom;
     _d.set(dir.x + (Math.random() - 0.5) * 2 * spread, dir.y + (Math.random() - 0.5) * 2 * spread, dir.z + (Math.random() - 0.5) * 2 * spread).normalize();
     const vehicle = opts && opts.vehicle ? opts.vehicle : shooter.vehicle;
     if (def.vls && vehicle && telState(vehicle)) {
@@ -310,7 +317,9 @@ export class CombatSystem {
       const leth = energy * waterLethality(A, water);
       if (victim) {
         g.particles.impact(hx, hy, hz, -dx, 0.4, -dz, 0.45, 0.06, 0.05);
+        this._hpx = hx; this._hpy = hy; this._hpz = hz; this._hpSet = true;
         this.damageSoldier(victim, def.damage * (head ? def.headMul : 1) * leth, shooter, dx, dy, dz, head, def.name);
+        this._hpSet = false;
         this.stats.hitsSoldier++;
         // High-powered rounds pass through a body (a low-penetration bullet stops).
         const pLeft = penetrationAt(A, flown, water) * energy - 8;
@@ -859,6 +868,25 @@ export class CombatSystem {
     if (victim.stripped) amount *= 1.25;
     // A casualty already down dies from any further wound.
     if (victim.downed) amount = Math.max(amount, victim.health + 1);
+    // M2-3 anatomy: the zone the round struck, against the soldier's helmet / plate; M2-2: the impulse into the
+    // active ragdoll's struck body.
+    const A = g.anatomy, blast = /MINE|BLAST|DEMOLITION|CANNON|ROCKET|MISSILE|BOMB|MM|GRENADE|SHELL/.test(cause || '');
+    let ragZone = head ? 1 : blast ? 6 : 0;
+    if (A && !victim.vehicle && victim.id < A.bloodVolume.length) {
+      if (this._hpSet) {
+        const z = A.zoneOf(victim, this._hpx, this._hpy, this._hpz, head);
+        amount *= A.hit(victim, z, amount, A.armHit);
+        if (z >= 3) { const left = z === 3 || z === 5; ragZone = A.armHit ? (left ? 4 : 5) : (left ? 2 : 3); }
+      } else if (blast) {
+        // Fragments: a random limb or the abdomen, no plate (the blast finds the gaps).
+        const k = (victim.id * 3 + Math.floor(g.time * 10)) % 5;
+        A.hit(victim, k === 0 ? 2 : 3 + (k & 3), Math.max(20, amount * 0.5), k >= 3);
+      } else if (cause === 'FALL' && amount > 35) A.hit(victim, (victim.id & 1) ? 5 : 6, 30, false);
+    }
+    if (g.ragdoll && !victim.vehicle) {
+      const J = Math.min(60, amount) * (blast ? 0.25 : 0.12);
+      g.ragdoll.hit(victim.id, victim.yaw, dx * J, (blast ? 0.6 : dy) * J, dz * J, ragZone);
+    }
     victim.health -= amount;
     victim.lastDamageTime = g.time;
     // Milestone 5: the impulse and hit zone for the future active ragdoll (semantic arrays, agent-state.ts).

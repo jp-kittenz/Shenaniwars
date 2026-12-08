@@ -88,6 +88,10 @@ export class RenderSystem {
     this._resTimer = 0;
     this.width = 1; this.height = 1;
     this.damage = 0;
+    /** M2-4: the diegetic sensor veil (renderMask hook) and the infantry optic state (composite uOptic), or null. */
+    this.veil = null;
+    /** @type {THREE.Vector4|null} */
+    this.optic = null;
 
     this._initPost();
     this.resize();
@@ -111,9 +115,10 @@ export class RenderSystem {
    * colour follows the time of day (setLighting). `k` goes in as a define so materials with different strengths do
    * not share a program.
    */
-  stylize = (material, k = 0.3) => {
+  stylize = (material, k = 0.3, heat = 0.92) => {
     const prev = material.onBeforeCompile, rim = this.rimColor;
-    material.defines = { ...(material.defines || {}), RIM_K: k.toFixed(2) };
+    // (M2-4: `heat` goes out in the scene target's alpha — the thermal sights' source: 1 cold … 0 hot.)
+    material.defines = { ...(material.defines || {}), RIM_K: k.toFixed(2), HEAT_A: heat.toFixed(2) };
     material.onBeforeCompile = (shader, renderer) => {
       prev.call(material, shader, renderer);
       shader.uniforms.uRim = rim;
@@ -124,7 +129,8 @@ export class RenderSystem {
   float rimF = pow(1.0 - clamp(dot(rimN, rimV), 0.0, 1.0), 3.0);
   outgoingLight += uRim * rimF * RIM_K;
 }
-#include <opaque_fragment>`);
+#include <opaque_fragment>
+gl_FragColor.a = HEAT_A;`);
     };
     return material;
   };
@@ -166,7 +172,10 @@ export class RenderSystem {
         tScene: { value: sceneRT.texture }, tBloom: { value: null }, tDepth: { value: sceneRT.depthTexture || null }, tFx: { value: fxRT.texture },
         texel: { value: new THREE.Vector2() }, near: { value: 0.1 }, far: { value: 100 },
         bloomStrength: { value: 0.55 }, aoStrength: { value: 0.85 }, damage: { value: 0 }, exposure: { value: 0.92 },
+        tMask: { value: null }, uVeil: { value: 0 }, uOptic: { value: new THREE.Vector4() }, uAspect: { value: 1 }, uTime: { value: 0 },
       }, q.ssao ? { USE_SSAO: '' } : {}),
+      /** M2-4 sensor-veil mask (same size as the scene, no depth: the veil tests the scene depth itself). */
+      maskRT: new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false }),
     };
   }
 
@@ -213,6 +222,7 @@ export class RenderSystem {
       const pw = Math.max(2, Math.round(w * pr)), ph = Math.max(2, Math.round(h * pr));
       const p = this.post;
       p.sceneRT.setSize(pw, ph);
+      p.maskRT.setSize(pw, ph);
       p.fxRT.setSize(Math.max(1, pw >> 1), Math.max(1, ph >> 1));
       if (this.onFxResize) this.onFxResize(p.fxRT.width, p.fxRT.height);
       p.bright.setSize(pw >> 1, ph >> 1);
@@ -273,6 +283,13 @@ export class RenderSystem {
     const p = this.post;
     r.setRenderTarget(p.sceneRT);
     r.render(this.scene, cam);
+    // M2-4: the diegetic sensor veil writes its pane mask (one draw call) against the scene's depth.
+    const cu0 = p.compositeMat.uniforms;
+    cu0.uVeil.value = this.veil && this.veil.renderMask(r, p, cam) ? 1 : 0;
+    cu0.tMask.value = p.maskRT.texture;
+    cu0.uAspect.value = p.sceneRT.width / Math.max(1, p.sceneRT.height);
+    cu0.uTime.value = (cu0.uTime.value + dt) % 1000;
+    if (this.optic) cu0.uOptic.value.copy(this.optic); else cu0.uOptic.value.set(0, 0, 0, 0);
     // Half-resolution smoke (fxScene); with none alive the layer is cleared once and left empty.
     if (this.fxVisible || p.fxDirty) {
       r.getClearColor(_cc); const ca = r.getClearAlpha();
@@ -303,7 +320,7 @@ export class RenderSystem {
 
   dispose() {
     if (this.csm) { this.csm.remove(); this.csm.dispose(); }
-    if (this.post) for (const k of ['sceneRT', 'bright', 'blurA', 'blurB', 'fxRT']) this.post[k].dispose();
+    if (this.post) for (const k of ['sceneRT', 'bright', 'blurA', 'blurB', 'fxRT', 'maskRT']) this.post[k].dispose();
     this.renderer.dispose();
   }
 }

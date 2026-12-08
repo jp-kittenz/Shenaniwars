@@ -64,7 +64,36 @@ uniform float bloomStrength;
 uniform float aoStrength;
 uniform float damage;
 uniform float exposure;
+// M2-4 diegetic sensors: the veil mask (r mode/3, g outer border, b damage, a inside), on/off; M2-4 infantry optics:
+// uOptic = (kind 0 none / 1 goggles / 2 helmet cam, tube circles 1|2|4, thermal 0 NVG / 1 WHOT / 2 BHOT, COTI edge),
+// uAspect = width / height, uTime seconds. Scene alpha carries heat (soldiers 0.3, vehicles 0.55, props 0.92).
+uniform sampler2D tMask;
+uniform float uVeil;
+uniform vec4 uOptic;
+uniform float uAspect;
+uniform float uTime;
 varying vec2 vUv;
+
+float h21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// Image-intensifier look: phosphor green, gain, scintillation noise.
+vec3 nvgGrade(vec3 c, vec2 uv) {
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  l = pow(clamp(l * 2.6 + 0.04, 0.0, 1.0), 0.75);
+  l += (h21(uv * vec2(1733.0, 947.0) + fract(uTime * 7.3)) - 0.5) * 0.14;
+  return vec3(0.16, 1.0, 0.34) * clamp(l, 0.0, 1.0) + vec3(0.01, 0.05, 0.02);
+}
+// Thermal from the heat in the scene alpha; the sky (far depth) is cold, the ground a little warm.
+float heatAt(vec2 uv) {
+  float a = texture2D(tScene, uv).a, sky = texture2D(tDepth, uv).x >= 0.99999 ? 1.0 : 0.0;
+  return clamp((1.0 - a) * 1.35 + (1.0 - sky) * 0.16, 0.0, 1.0);
+}
+vec3 thermalGrade(vec3 c, vec2 uv, float bhot) {
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  float t = clamp(heatAt(uv) + l * 0.22, 0.0, 1.0);
+  t += (h21(uv * vec2(911.0, 577.0) + fract(uTime * 3.1)) - 0.5) * 0.05;
+  if (bhot > 0.5) t = 1.0 - t;
+  return vec3(clamp(t, 0.0, 1.0));
+}
 
 float linDepth(vec2 uv) {
   float ndc = texture2D(tDepth, uv).x * 2.0 - 1.0;
@@ -113,6 +142,47 @@ void main() {
   col = mix(vec3(luma), col, 1.14);
   col *= mix(vec3(0.94, 1.0, 1.07), vec3(1.06, 1.01, 0.93), smoothstep(0.0, 0.8, luma));
   col = mix(col, col * col * (3.0 - 2.0 * col), 0.35);
+
+  // --- M2-4 diegetic sensor veil: NVG / thermal inside the panes, one clean outer border, damage flicker.
+  if (uVeil > 0.5) {
+    vec4 m = texture2D(tMask, vUv);
+    if (m.a > 0.5) {
+      float mode = floor(m.r * 3.0 + 0.5);
+      vec3 g = mode >= 2.0 ? thermalGrade(col, vUv, mode >= 3.0 ? 1.0 : 0.0) : nvgGrade(col, vUv);
+      // Damaged optics (OPTICS_RADAR / power): rolling tear bands and blackouts.
+      float dmg = m.b;
+      if (dmg > 0.01) {
+        float band = h21(vec2(floor(vUv.y * 40.0), floor(uTime * 14.0)));
+        if (band < dmg * 0.35) g *= 0.15;
+        if (h21(vec2(floor(uTime * 9.0), 3.0)) < dmg * 0.25) g *= 0.05;
+      }
+      col = mix(g, vec3(0.92, 0.95, 0.9), m.g);
+    }
+  }
+  // --- M2-4 infantry optics: 1 / 2 / 4-tube goggle masks (black outside the tubes), COTI thermal edge outlines;
+  // the helmet camera is full-frame.
+  if (uOptic.x > 0.5) {
+    vec3 g = uOptic.z > 0.5 ? thermalGrade(col, vUv, uOptic.z > 1.5 ? 1.0 : 0.0) : nvgGrade(col, vUv);
+    if (uOptic.w > 0.5) {
+      // COTI: clip-on thermal imager — hot edges outlined over the intensified image.
+      float e = abs(heatAt(vUv + texel * vec2(1.5, 0.0)) - heatAt(vUv - texel * vec2(1.5, 0.0))) + abs(heatAt(vUv + texel * vec2(0.0, 1.5)) - heatAt(vUv - texel * vec2(0.0, 1.5)));
+      g = mix(g, vec3(1.0, 0.98, 0.85), smoothstep(0.12, 0.3, e));
+    }
+    float inside = 1.0;
+    if (uOptic.x < 1.5) {
+      vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
+      float n = uOptic.y, d;
+      if (n < 1.5) d = length(p) - 0.42;
+      else if (n < 2.5) d = min(length(p - vec2(-0.2, 0.0)), length(p - vec2(0.2, 0.0))) - 0.38;
+      else d = min(min(length(p - vec2(-0.17, 0.0)), length(p - vec2(0.17, 0.0))), min(length(p - vec2(-0.55, 0.02)), length(p - vec2(0.55, 0.02)))) - 0.34;
+      inside = 1.0 - smoothstep(-0.01, 0.01, d);
+    } else {
+      // Helmet camera: a canted, slightly fish-eyed full frame with a recording tally.
+      vec2 p = vUv - vec2(0.94, 0.92);
+      g = mix(g, vec3(1.0, 0.1, 0.1), (1.0 - smoothstep(0.008, 0.012, length(p * vec2(uAspect, 1.0)))) * step(0.5, fract(uTime)));
+    }
+    col = mix(vec3(0.0), g, inside);
+  }
 
   vec2 q = vUv - 0.5;
   float vig = dot(q, q);

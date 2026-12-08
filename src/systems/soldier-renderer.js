@@ -5,6 +5,7 @@ import { FACTIONS } from '../entities/factions.js';
 import { BONE, BONE_COUNT, RIG, poseSoldier, limbMatrix } from '../entities/soldier-rig.js';
 import { buildSoldierParts, mergeSkinned } from '../entities/models/soldier-model.js';
 import { SKIN_COUNT } from '../ai/roles.ts';
+import { factionById } from '../core/manifests.ts';
 
 const RAGDOLLS = 28;
 const RAGDOLL_LIFE = 10;
@@ -28,6 +29,7 @@ attribute float aRoles;
 attribute float aSkin;
 uniform highp sampler2D uBones;
 uniform vec3 uTint[${SKIN_COUNT}];
+uniform vec3 uPalette;
 mat4 soldierBone() {
   int x = int(aBone + 0.5) * 4;
   int y = int(aSlot + 0.5);
@@ -42,14 +44,23 @@ mat4 soldierBone() {
 bool soldierHidden() {
   int m = int(aRoles + 0.25); int a = int(aSkin + 0.5); int k = a & 31;
   if (((m >> k) & 1) == 0) return true;
-  int gc = (m >> 18) & 7; int pk = (m >> 21) & 7; int gt = (a >> 5) & 7; int kit = (a >> 8) & 63;
+  int gc = (m >> 18) & 7; int pk = (m >> 21) & 7; int gt = (a >> 5) & 7; int kit = (a >> 8) & 127;
   if (gc >= 1 && gc <= 4 && gc != gt) return true;
   if (gc == 7 && gt == 0) return true;
   if (gc == 5 && (kit & 14) != 0) return true;
   if (gc == 6 && (kit & 33) != 0) return true;
   return pk > 0 && ((kit >> (pk - 1)) & 1) == 0;
 }
-vec3 soldierTint() { int m = int(aRoles + 0.25); int k = int(aSkin + 0.5) & 31; return ((m >> ${SKIN_COUNT}) & 1) == 1 ? uTint[k] : vec3(1.0); }`;
+vec3 soldierTint() { int m = int(aRoles + 0.25); int k = int(aSkin + 0.5) & 31; return ((m >> ${SKIN_COUNT}) & 1) == 1 ? uTint[k] * uPalette : vec3(1.0); }
+// M2-1: goggles flipped down (instance bit 15). The tubes swing ~124 degrees about the helmet mount from their stowed
+// up-and-back angle to level in front of the eyes (tube centre (0, 0.35, 0.17) in head space, see soldier-model).
+const vec3 NVG_C = vec3(0.0, 0.35, 0.17);
+const vec3 NVG_D = vec3(0.0, -0.17, 0.05);
+const float NVG_CA = -0.5653, NVG_SA = 0.8249; // cos / sin of 2.17 rad
+bool nvgDown() { int m = int(aRoles + 0.25); int gc = (m >> 18) & 7; return gc >= 1 && gc <= 4 && ((int(aSkin + 0.5) >> 15) & 1) == 1; }
+vec3 nvgRot(vec3 q) { return vec3(q.x, NVG_CA * q.y - NVG_SA * q.z, NVG_SA * q.y + NVG_CA * q.z); }
+vec3 gearPos(vec3 p) { return nvgDown() ? nvgRot(p - NVG_C) + NVG_C + NVG_D : p; }
+vec3 gearNormal(vec3 n) { return nvgDown() ? nvgRot(n) : n; }`;
 /** Uniform-cloth tint per skin: operators slate coveralls, mechanics grease-dark, scouts earth, SF charcoal / midnight. */
 const SKIN_TINT = [
   [1, 1, 1], [0.62, 0.66, 0.68], [1.04, 1.04, 1.02], [0.92, 0.9, 0.84], [0.86, 0.86, 0.82], [0.55, 0.54, 0.5], [0.95, 0.88, 0.72],
@@ -58,17 +69,24 @@ const SKIN_TINT = [
   [0.82, 0.86, 0.62], [0.26, 0.28, 0.4], [1, 1, 1], [0.62, 0.66, 0.56], [0.9, 0.92, 0.86],
 ].map((c) => new THREE.Vector3(c[0], c[1], c[2]));
 
+/**
+ * M2-1 faction uniform palette (FactionManifest.uniformPaletteBits, bits 0..3): a cloth grade over the faction's own
+ * uniform colours — 0 woodland neutral, 1 eastern flora (cooler, greyer), 2 Maiandros slate-violet, 3 desert tan.
+ */
+const PALETTE = [[1, 1, 1], [0.95, 0.98, 0.94], [0.88, 0.86, 1.0], [1.08, 1.0, 0.82]].map((c) => new THREE.Vector3(c[0], c[1], c[2]));
+
 /** Injects GPU bone skinning into a built-in material's vertex shader (chained after CSM's hook). */
-function skin(material, texture, key) {
+function skin(material, texture, key, palette = PALETTE[0]) {
   const prev = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     prev.call(material, shader, renderer);
     shader.uniforms.uBones = { value: texture };
     shader.uniforms.uTint = { value: SKIN_TINT };
+    shader.uniforms.uPalette = { value: palette };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${SKIN_VERT_HEAD}`)
-      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = soldierHidden() ? vec3(0.0, 1.0, 0.0) : mat3(soldierBone()) * normal;')
-      .replace('#include <begin_vertex>', '// (kit of other skins: one degenerate point, no bone fetch)\nvec3 transformed = soldierHidden() ? vec3(0.0) : (soldierBone() * vec4(position, 1.0)).xyz;')
+      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = soldierHidden() ? vec3(0.0, 1.0, 0.0) : mat3(soldierBone()) * gearNormal(normal);')
+      .replace('#include <begin_vertex>', '// (kit of other skins: one degenerate point, no bone fetch)\nvec3 transformed = soldierHidden() ? vec3(0.0) : (soldierBone() * vec4(gearPos(position), 1.0)).xyz;')
       .replace('#include <color_vertex>', '#include <color_vertex>\n#ifdef USE_COLOR\n  vColor.rgb *= soldierTint();\n#endif');
   };
   material.customProgramCacheKey = () => `soldier-skin-${key}`;
@@ -123,14 +141,15 @@ export class SoldierRenderer {
       const members = soldiers.filter((s) => s.team === t);
       members.forEach((s, i) => { s.row = i; });
       const faction = FACTIONS[cfg.faction];
+      const palette = PALETTE[(factionById(cfg.faction).uniformPaletteBits & 15) % PALETTE.length];
       const capacity = members.length + RAGDOLLS;
       const data = new Float32Array(capacity * MAT_FLOATS);
       const tex = new THREE.DataTexture(data, BONE_COUNT * 4, capacity, THREE.RGBAFormat, THREE.FloatType);
       tex.minFilter = tex.magFilter = THREE.NearestFilter;
       tex.generateMipmaps = false;
       tex.needsUpdate = true;
-      const material = skin(render.stylize ? render.stylize(render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), 0.38) : render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), tex, `c${t}`);
-      const depth = skin(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), tex, `d${t}`);
+      const material = skin(render.stylize ? render.stylize(render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), 0.38, 0.3) : render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), tex, `c${t}`, palette);
+      const depth = skin(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), tex, `d${t}`, palette);
       const lods = [0, 1].map((lod) => {
         const base = mergeSkinned(buildSoldierParts(cfg.faction, t, /** @type {0|1} */ (lod)));
         const geo = new THREE.InstancedBufferGeometry();
@@ -356,7 +375,7 @@ export class SoldierRenderer {
       // Skeleton refresh: every frame within 60 m, 25 Hz to 200 m, 10 Hz beyond.
       const due = s.camDist2 < POSE_NEAR2 ? 0 : s.camDist2 < POSE_MID2 ? POSE_MID_DT : POSE_FAR_DT;
       if (due === 0 || this._time - (s.poseT || -1) >= due || s.poseRow !== s.row) { poseSoldier(s, team.faction, this._time, team.data, s.row * MAT_FLOATS); s.poseT = this._time; s.poseRow = s.row; this.posed++; }
-      l.skins.array[l.count] = (s.skin || 0) | s.gear;
+      l.skins.array[l.count] = (s.skin || 0) | s.gear | s.opticBits;
       l.slots.array[l.count++] = s.row;
     }
     const pool = this.ragdolls;

@@ -63,6 +63,9 @@ export class Medical {
 
   healCap(patient, medic) {
     let cap = this.capFor(patient, medic);
+    // M2-3: the anatomy behind the wound — tourniquets, haemostatic dressings, airway; Tier 2 adds a transfusion.
+    const A = this.fo.game.anatomy;
+    if (A && patient.id < A.wounds.length) A.treat(patient, cap === TIER2_CAP);
     if (cap === TIER2_CAP) { this.stats.tier2++; patient.woundCap = Math.max(patient.woundCap ?? 0, TIER2_CAP); } else this.stats.tier1++;
     // A downed casualty under Tier-1 care with an ambulance of ours able to reach him within the tourniquet's time
     // stays on the ground, stabilised, for the litter (surgery, back at 90 %); with none, the medic patches him up
@@ -186,6 +189,7 @@ export class Medical {
     this.cprWork[c] += dt;
     if (this.cprWork[c] >= CPR_WORK) {
       this.arrestT[c] = -1; s.health = 12; FO.downT[c] = g.time; this.stableUntil[c] = g.time + 30;
+      if (g.anatomy) g.anatomy.revived(c);
       this.stats.cprSaved++; FO.social.event(c, o, 4, 1); // CPR_ME
       if (g.learning) g.learning.tactical(g.soldiers[o], 'cpr', 0.8);
       FO.duty.clear(o);
@@ -391,6 +395,7 @@ export class Medical {
       if (!s || v.def.seats[i].role !== 'passenger' || this.litter[s.id] !== v.id) continue;
       v.exit(s);
       s.downed = false; s.health = Math.max(s.health, TIER2_CAP); s.woundCap = TIER2_CAP; this.litter[s.id] = -1; this.arrestT[s.id] = -1;
+      if (g.anatomy) g.anatomy.hospital(s);
       if (s.ai) s.ai.reset();
       n++; this.stats.delivered++;
     }

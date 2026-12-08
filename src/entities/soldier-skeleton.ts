@@ -114,7 +114,12 @@ export function goggleTierFor(profile: number, leader: boolean, pmc: boolean): n
 }
 
 /** Instance attribute packing: skin (bits 0..4), goggle tier (5..7), PMC kit (8..13). */
-export function packInstance(skin: number, goggle: number, pmcKit: number): number { return (skin & 31) | ((goggle & 7) << 5) | ((pmcKit & 63) << 8); }
+export function packInstance(skin: number, goggle: number, pmcKit: number, bits = 0): number { return (skin & 31) | ((goggle & 7) << 5) | ((pmcKit & 63) << 8) | bits; }
+/**
+ * M2 instance bits above the PMC kit (all below 2^24, exact in the float attribute): the leader / officer kit
+ * (bit 14, drawn as kit piece 7), goggles flipped down to eye level (15) and the helmet camera running (16).
+ */
+export const InstanceBit = { LEADER: 1 << 14, NVG_DOWN: 1 << 15, HELMET_CAM: 1 << 16 } as const;
 
 /** Semantic pose flags (one byte per soldier; M2 picks its controller targets from them). */
 export const PoseFlag = { STAND: 1, CROUCH: 2, PRONE: 4, SEATED: 8, DOWNED: 16, AIRBORNE: 32, AIMING: 64, DEAD: 128 } as const;

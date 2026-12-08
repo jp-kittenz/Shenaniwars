@@ -1474,10 +1474,14 @@ export class FieldOps {
    * A soldier who would die from small-arms / fragment wounds may instead go down (incapacitated, bleeding out over
    * 40 s): squadmates can drag him to cover, a medic can bring him back. @returns true when downed instead of killed
    */
-  down(s, cause) {
+  down(s, cause, force = false) {
     if (s.isPlayer || s.vehicle || s.downed || s.pow || !s.ai) return false;
-    if (/MINE|BLAST|DEMOLITION|CANNON|ROCKET|MISSILE|BOMB|MM/.test(cause || '')) return false;
-    if (((s.id * 7 + Math.floor(this.game.time)) % 10) >= 4) return false;
+    if (!force && /MINE|BLAST|DEMOLITION|CANNON|ROCKET|MISSILE|BOMB|MM/.test(cause || '')) return false;
+    // M2-3: a torso / limb wound that is still bleeding (anatomy) leaves a casualty far more often than a clean kill
+    // to the head; blood loss (force) always does.
+    const A = this.game.anatomy, z = A && s.id < A.lastZone.length ? A.lastZone[s.id] : -1;
+    const odds = z === 0 ? 1 : z > 0 ? 6 : 4;
+    if (!force && ((s.id * 7 + Math.floor(this.game.time)) % 10) >= odds) return false;
     s.downed = true; s.health = 6; this.downT[s.id] = this.game.time;
     // A serious wound: it will not heal past Tier-1 (45 %) on its own (src/systems/medical.js).
     s.woundCap = 45;
@@ -1496,7 +1500,9 @@ export class FieldOps {
       s.stance = 2; s.moveX = s.moveZ = 0;
       if (s.health >= 30) { s.downed = false; this.stats.revived++; if (this.stats.revived <= 20) this.note(`${this._who(s)} revived by a medic under cover`); continue; }
       // Bled out: cardiac arrest first (12 s CPR window, src/systems/medical.js), then death.
-      if (time - this.downT[s.id] > 40 && !this.medical.arrest(s, time) && this.medical.arrestT[s.id] < 0) { s.downed = false; g.combat.kill(s, s.lastAttacker || null, 0, 0, 0, 'BLED OUT'); this.stats.bledOut++; }
+      // (M2-3: with anatomy, the clock is the blood volume — anatomy.update arrests him at 18 %; 40 s is the floor.)
+      const A = g.anatomy, bled = A ? A.bloodVolume[s.id] < 18 && time - this.downT[s.id] > 10 : false;
+      if ((bled || time - this.downT[s.id] > 40) && !this.medical.arrest(s, time) && this.medical.arrestT[s.id] < 0) { s.downed = false; g.combat.kill(s, s.lastAttacker || null, 0, 0, 0, 'BLED OUT'); this.stats.bledOut++; }
     }
   }
 

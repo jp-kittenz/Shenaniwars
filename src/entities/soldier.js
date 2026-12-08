@@ -117,7 +117,7 @@ export class Soldier {
     /** M1 PMC: detachment index (-1 none), contractor kit bits, fire-team start, insertion (0 HQ, 1 paradrop, 2 fast-rope) and drop point. */
     /** M1 radio tasking: patient id a medic was sent to, vehicle id a mechanic was sent to (-1 none). */
     this.medTask = -1; this.repTask = -1;
-    this.pmc = -1; this.pmcKit = 0; this.goggle = 0; this.gear = 0; this.squadBreak = false; this.pmcInsert = 0; this.pmcX = 0; this.pmcZ = 0;
+    this.pmc = -1; this.pmcKit = 0; this.goggle = 0; this.gear = 0; this.opticBits = 0; this.mobility = 1; this.crawl = false; this.squadBreak = false; this.pmcInsert = 0; this.pmcX = 0; this.pmcZ = 0;
     /** Squad morale 0..1 (mirrors the AI buffer) and POW state (0 free, 1 surrendered / escorted, 2 delivered). */
     this.pow = 0;
   }
@@ -242,7 +242,10 @@ export class Soldier {
     // Milestone 5 littoral layer: the wet tidal surf (down to 0.8 m) slows him to 0.75×, the shallow shelf (to 1.6 m:
     // wading, then swimming) to 0.45×; deeper water is refused.
     const wl = CONFIG.world.waterLevel, depth0 = wl - ground0;
-    const wade = !_onStructure && depth0 > 0.1 ? (depth0 > 0.8 ? 0.45 : 0.75) : 1;
+    let wade = !_onStructure && depth0 > 0.1 ? (depth0 > 0.8 ? 0.45 : 0.75) : 1;
+    // M2-3 anatomy: a leg wound limps (mobility), both legs (or a shattered femur) leave him crawling.
+    wade *= this.mobility;
+    if (this.crawl && this.grounded) this.stance = 2;
     let nx = this.rappel ? pos.x : pos.x + this.moveX * dt * wade, nz = this.rappel ? pos.z : pos.z + this.moveZ * dt * wade;
     const step = Math.hypot(nx - pos.x, nz - pos.z);
     if (step > 1e-5 && this.grounded) {

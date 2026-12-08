@@ -32,7 +32,11 @@ import { ChunkManager } from './chunk-manager.js';
 import { RocketFX } from './rocket-fx.js';
 import { ParticleSystem } from './particles.js';
 import { SoldierRenderer } from './soldier-renderer.js';
-import { goggleTierFor, packInstance, SoldierPoseBuffers } from '../entities/soldier-skeleton.ts';
+import { goggleTierFor, packInstance, InstanceBit, SoldierPoseBuffers } from '../entities/soldier-skeleton.ts';
+import { ActiveRagdoll } from '../physics/active-ragdoll.ts';
+import { PoseCtx } from '../entities/soldier-rig.js';
+import { RecoilSolver } from '../weapons/recoil-solver.ts';
+import { Anatomy } from './anatomy.ts';
 import { VehicleSystem } from './vehicles.js';
 import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
@@ -181,7 +185,7 @@ export class Game {
           const skin = profileSkin(profile, role, -1, false);
           const s = this._addSoldier(team, false, faction, i + 6, cls, role, skin, -1, 1, profile, '', true);
           s.pmc = d; s.pmcKit = pm ? pm.contractorKitBits : 0; s.squadBreak = k === 0;
-          s.goggle = goggleTierFor(profile, k === 0, true); s.gear = packInstance(0, s.goggle, s.pmcKit);
+          s.goggle = goggleTierFor(profile, k === 0, true); s.gear = packInstance(0, s.goggle, s.pmcKit, k === 0 ? InstanceBit.LEADER : 0);
           s.callsign = `${pm ? pm.callsign : 'PMC'} ${s.callsign}`;
         }
       }
@@ -190,8 +194,16 @@ export class Game {
     /** M2 pose / impulse buffers (1,000 slots; written in M1, integrated from M2). */
     this.pose = new SoldierPoseBuffers();
     for (const s of this.soldiers) if (s.id < this.pose.goggleTier.length) this.pose.goggleTier[s.id] = s.goggle;
+    /** M2-2 PD active ragdoll (16 bodies per soldier), 70-30 recoil solver; M2-3 anatomy. */
+    this.ragdoll = new ActiveRagdoll(this);
+    this.recoil = new RecoilSolver(this);
+    this.anatomy = new Anatomy(this);
+    for (const s of this.soldiers) if (s.id < this.anatomy.helmet.length) this.anatomy.armour(s);
+    this.bus.on('spawn', (s) => { if (s && s.id !== undefined && s.id < this.anatomy.helmet.length) { this.anatomy.spawn(s); this.ragdoll.clear(s.id); } });
     this.soldierRenderer = new SoldierRenderer(this.render, this.soldiers, this.map.terrain);
     this.soldierRenderer.pose = this.pose;
+    this.soldierRenderer.ragdoll = this.ragdoll;
+    this.soldierRenderer.recoil = this.recoil;
     this.vehicles = new VehicleSystem(this);
     /** Time of day and weather (lighting, lamps, rain, sight for the AI). */
     this.atmosphere = new AtmosphereSystem(this);
@@ -230,6 +242,8 @@ export class Game {
     this.logistics = new LogisticsSystem(this);
     this.ai = new AIDirector(/** @type {any} */ (this), (s) => /** @type {any} */ (new AIAgent(this, /** @type {Soldier} */ (s))),
       { seed: CONFIG.seed, waterLevel: CONFIG.world.waterLevel });
+    // M2-2: what poseSoldier reads (active ragdoll offsets, muzzle climb, physical actions, terrain slope).
+    Object.assign(PoseCtx, { theta: this.ragdoll.theta, awake: this.ragdoll.awake, muzzle: this.recoil.muzzle, act: this.ai.physical ? this.ai.physical.physicalAction : null, terrain: this.map.terrain });
     /** Field operations: engineering, mines, mortars, special forces, morale, casualties, POWs, emergent tactics. */
     this.fieldOps = new FieldOps(this);
     /** Milestone 4: logistic operations (routine duty vs operational mission) read from what logistics is doing. */
@@ -282,7 +296,7 @@ export class Game {
     s.cls = cls;
     s.role = role; s.skin = skin; s.sfTeam = sfTeam; s.squadKind = squadKind;
     s.profile = profile; s.musterVeh = veh; s.callsign = callsign(profile, role, cls === CLASS.LEADER);
-    s.goggle = goggleTierFor(profile, cls === CLASS.LEADER, false); s.gear = packInstance(0, s.goggle, 0);
+    s.goggle = goggleTierFor(profile, cls === CLASS.LEADER, false); s.gear = packInstance(0, s.goggle, 0, cls === CLASS.LEADER ? InstanceBit.LEADER : 0);
     s.reserve = reserve; s.permadeath = reserve; s.committed = !reserve;
     this.soldiers.push(s);
     return s;
@@ -607,6 +621,12 @@ export class Game {
 
     // 4) Combat resolution and match rules.
     this.combat.update(dt);
+    this.anatomy.update(dt);
+    this.recoil.update(dt, this.soldiers.length);
+    {
+      const cp = this.render.camera.position;
+      this.ragdoll.step(dt, cp.x, cp.z, this.player ? this.player.squad : null);
+    }
     this.vdmg.update(dt);
     this.airspace.update(dt);
     this.airLedger.update(dt);
