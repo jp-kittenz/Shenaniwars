@@ -31,7 +31,7 @@ export class Hud {
       vehicle: $('vehicle'), vehicleName: $('vehicle-name'), vehicleMods: $('vehicle-mods'),
       health: $('health'), healthBar: $('health-bar'), healthNum: $('health-num'),
       weapon: $('weapon-name'), ammo: $('ammo-num'), respawn: $('respawn'), respawnNum: $('respawn-num'),
-      crosshair: $('crosshair'), debug: $('debug'), flight: $('flight'), warn: $('warn'),
+      crosshair: $('crosshair'), aimcur: $('aimcur'), debug: $('debug'), flight: $('flight'), warn: $('warn'),
       phase: $('phase'), hq: [$('hq0'), $('hq1')],
     };
     /** HQ pips per side. */
@@ -229,6 +229,10 @@ export class Hud {
     const bs = ctl.boresight;
     const ox = bs ? Math.round(bs.x * this.root.clientWidth * 0.5) : 0, oy = bs ? Math.round(-bs.y * this.root.clientHeight * 0.5) : 0;
     this._set('bs', e.crosshair, 'transform', `${ox},${oy}`);
+    // Cursor flight: the aim circle the instructor flies the nose onto.
+    const ac = ctl.aimCursor;
+    this._set('ach', e.aimcur, 'hidden', !ac);
+    if (ac) this._set('acp', e.aimcur, 'transform', `${Math.round(ac.x * this.root.clientWidth * 0.5)},${Math.round(-ac.y * this.root.clientHeight * 0.5)}`);
     this._set('vh', e.vehicle, 'hidden', !v);
     if (v) {
       const role = v.def.kind !== 'ground' && s.seat === 0 ? 'PILOT' : v.def.seats[s.seat].role.toUpperCase();

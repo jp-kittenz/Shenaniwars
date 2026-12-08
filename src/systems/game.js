@@ -603,6 +603,7 @@ export class Game {
       const seatMounts = v ? v.mountList(player.seat) : null;
       const aimable = v ? this.playerCtl.mount >= 0 && v.def.mounts[this.playerCtl.mount].turnRate > 0 : true;
       input.setContext({
+        jetPilot: !!v && v.def.kind === 'jet' && player.seat === 0 && player.alive, jetThrottle: v ? v.controls.throttle : 0,
         freecam: this.freecam.on, inVehicle: !!v, canEnter: this.playerCtl.nearVehicle !== null, canSupply: this.playerCtl.nearCrate >= 0, canSwitchSeat: !!v && v.hasFreeSeat(),
         hasWeapon: player.alive && (!v || this.playerCtl.mount >= 0), onFoot: player.alive && !v,
         canAim: player.alive && aimable && (!v || this.playerCtl.mount >= 0),

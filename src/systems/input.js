@@ -30,6 +30,13 @@ export class InputSystem {
     this.lookX = 0; this.lookY = 0;
     /** Right thumb as a stick (used by aircraft), -1..1. */
     this.stickX = 0; this.stickY = 0;
+    /**
+     * Jet pilot (cursor flight, War Thunder Mobile style): the whole screen drags the aim cursor, a throttle slider
+     * on the left (holds where it is put), and left / right buttons (bank in the air, nose-wheel steering on the ground).
+     */
+    this.jetMode = false;
+    this.throttleSet = 0;
+    this.bankL = false; this.bankR = false;
     this.fire = false;
     this.ads = false;
     this.sprint = false;
@@ -68,6 +75,7 @@ export class InputSystem {
   reset() {
     this.moveX = this.moveY = this.lookX = this.lookY = this.stickX = this.stickY = 0;
     this.fire = this.ads = this.sprint = this.jumpHeld = false;
+    this.bankL = this.bankR = false;
     this._mouseFire = this._mouseAds = this._touchFire = this._touchAds = false;
     this._keys = {}; this._edges = {};
     this._move.id = -1; this._look.id = -1;
@@ -92,6 +100,7 @@ export class InputSystem {
       return;
     }
     if (b.freecam) b.freecam.classList.remove('latched');
+    this.setJet(!!c.jetPilot, c.jetThrottle);
     if (b.jump.textContent !== 'JUMP') b.jump.textContent = 'JUMP';
     show(b.interact, c.canEnter || c.inVehicle || c.canSupply);
     const label = c.inVehicle ? 'EXIT' : c.canEnter ? 'ENTER' : 'SUPPLY';
@@ -105,10 +114,77 @@ export class InputSystem {
     show(b.swap, c.canSwap);
   }
 
+  /**
+   * Jet cockpit controls on / off. Entering syncs the slider to the aircraft's throttle.
+   * @param {boolean} on @param {number} [throttle]
+   */
+  setJet(on, throttle) {
+    if (on === this.jetMode) return;
+    this.jetMode = on;
+    if (on) {
+      this.throttleSet = clamp(throttle || 0, 0, 1);
+      this._move.id = -1; this.moveX = this.moveY = 0; this.stickEl.style.display = 'none';
+    }
+    this.bankL = this.bankR = false;
+    const v = on ? '' : 'none';
+    this.jetEls.thr.style.display = v; this.jetEls.l.style.display = v; this.jetEls.r.style.display = v;
+    this._drawThrottle();
+  }
+
+  _drawThrottle() {
+    const t = this.throttleSet, J = this.jetEls;
+    if (!J) return;
+    J.fill.style.transform = `scaleY(${t})`;
+    J.knob.style.bottom = `calc(${(t * 100).toFixed(1)}% - 9px)`;
+    J.label.textContent = `${Math.round(t * 100)}%`;
+  }
+
+  /** Throttle slider (left edge) and the two bank / steer buttons. */
+  _buildJetUI(layer) {
+    const thr = document.createElement('div');
+    thr.className = 'jthr';
+    thr.innerHTML = '<div class="jthr-track"><div class="jthr-fill"></div><div class="jthr-knob"></div></div><div class="jthr-label">0%</div>';
+    layer.appendChild(thr);
+    const track = /** @type {HTMLElement} */ (thr.querySelector('.jthr-track'));
+    const set = (e) => {
+      const r = track.getBoundingClientRect();
+      this.throttleSet = clamp(1 - (e.clientY - r.top) / Math.max(1, r.height), 0, 1);
+      // (detents: snap to idle and full near the ends)
+      if (this.throttleSet < 0.04) this.throttleSet = 0; else if (this.throttleSet > 0.96) this.throttleSet = 1;
+      this._drawThrottle();
+    };
+    let tid = -1;
+    thr.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      try { thr.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+      tid = e.pointerId; set(e);
+    });
+    thr.addEventListener('pointermove', (e) => { if (e.pointerId === tid) set(e); });
+    const tup = (e) => { if (e.pointerId === tid) tid = -1; };
+    thr.addEventListener('pointerup', tup); thr.addEventListener('pointercancel', tup);
+    const mk = (cls, label, key) => {
+      const el = document.createElement('button');
+      el.className = `tbtn ${cls}`; el.type = 'button'; el.textContent = label;
+      layer.appendChild(el);
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        try { el.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+        this[key] = true; el.classList.add('on');
+      });
+      const up = () => { this[key] = false; el.classList.remove('on'); };
+      el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+      return el;
+    };
+    const l = mk('tbtn-bankl', '◀', 'bankL'), r = mk('tbtn-bankr', '▶', 'bankR');
+    this.jetEls = { thr, fill: /** @type {HTMLElement} */ (thr.querySelector('.jthr-fill')), knob: /** @type {HTMLElement} */ (thr.querySelector('.jthr-knob')), label: /** @type {HTMLElement} */ (thr.querySelector('.jthr-label')), l, r };
+    thr.style.display = 'none'; l.style.display = 'none'; r.style.display = 'none';
+  }
+
   // --- Touch -------------------------------------------------------------------
 
   _buildTouchUI() {
     const layer = this.layer;
+    this._buildJetUI(layer);
     this.stickEl = document.createElement('div');
     this.stickEl.className = 'stick';
     this.knobEl = document.createElement('div');
@@ -160,7 +236,7 @@ export class InputSystem {
       if (e.pointerType === 'mouse' || !this.enabled) return;
       e.preventDefault();
       const w = layer.clientWidth;
-      if (e.clientX < w * 0.42 && this._move.id < 0) {
+      if (!this.jetMode && e.clientX < w * 0.42 && this._move.id < 0) {
         this._move.id = e.pointerId; this._move.ox = e.clientX; this._move.oy = e.clientY;
         this.stickEl.style.display = 'block';
         this.stickEl.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
@@ -240,6 +316,12 @@ export class InputSystem {
       const len = Math.hypot(x, y) || 1;
       this.moveX = x / len; this.moveY = y / len;
       this.sprint = !!k.ShiftLeft && y > 0;
+    }
+    if (this.jetMode) {
+      // Keyboard: W / S walk the throttle, A / D bank (steer on the ground); the mouse flies the cursor.
+      const dt = 1 / 60, dthr = ((k.KeyW || k.ShiftLeft ? 1 : 0) - (k.KeyS || k.ControlLeft ? 1 : 0)) * 0.6 * dt;
+      if (dthr) { this.throttleSet = clamp(this.throttleSet + dthr, 0, 1); this._drawThrottle(); }
+      this._kbL = !!k.KeyA; this._kbR = !!k.KeyD;
     }
     if (this._look.id < 0) {
       this.stickX = (k.ArrowRight ? 1 : 0) - (k.ArrowLeft ? 1 : 0);

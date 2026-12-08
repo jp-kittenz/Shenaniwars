@@ -130,6 +130,16 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 .tbtn-view { right: calc(252px + var(--sr)); bottom: calc(124px + var(--sb)); width: 48px; height: 48px; }
 .tbtn-pause { right: calc(12px + var(--sr)); top: calc(8px + var(--st)); width: 34px; height: 34px; border-radius: 8px; font-size: 12px; }
 .tbtn-freecam { right: calc(54px + var(--sr)); top: calc(8px + var(--st)); width: 46px; height: 34px; border-radius: 8px; font-size: 11px; }
+/* Cursor flight (jets): aim circle, throttle slider, bank / steer buttons. */
+#aimcur { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; border: 2px solid rgba(120, 255, 170, 0.9); box-shadow: 0 0 3px rgba(0, 0, 0, 0.8); pointer-events: none; will-change: transform; }
+#aimcur.hidden { display: none; }
+.jthr { position: absolute; left: calc(18px + var(--sl)); bottom: calc(40px + var(--sb)); width: 56px; height: min(46vh, 230px); touch-action: none; }
+.jthr-track { position: absolute; left: 14px; top: 0; bottom: 22px; width: 28px; border-radius: 14px; border: 1.5px solid rgba(255, 255, 255, 0.35); background: rgba(10, 16, 20, 0.38); overflow: visible; }
+.jthr-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 100%; border-radius: 13px; background: rgba(255, 190, 80, 0.45); transform-origin: bottom; transform: scaleY(0); }
+.jthr-knob { position: absolute; left: -6px; right: -6px; height: 18px; bottom: -9px; border-radius: 6px; background: rgba(255, 255, 255, 0.85); }
+.jthr-label { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.9); }
+.tbtn-bankl { left: calc(92px + var(--sl)); bottom: calc(46px + var(--sb)); width: 58px; height: 58px; font-size: 18px; }
+.tbtn-bankr { left: calc(160px + var(--sl)); bottom: calc(46px + var(--sb)); width: 58px; height: 58px; font-size: 18px; }
 .tbtn-freecam.latched { background: rgba(226, 179, 92, 0.85); color: #1a1206; }
 /* Freecam: no crosshair or weapon readout (the camera is not the soldier). */
 body.freecam #crosshair, body.freecam #status, body.freecam #prompt { visibility: hidden; }

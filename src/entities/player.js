@@ -25,6 +25,48 @@ const FP_FWD = new THREE.Vector3(0, 0, 1);
 const SH_R = new THREE.Vector3(-0.21, -0.36, -0.06), SH_L = new THREE.Vector3(0.24, -0.38, 0.02);
 const _hold = { reloadT: -1, empty: false, loaded: true, sprint: 0, low: 0, kick: 0, ads: 0, fp: true };
 const _proj = new THREE.Vector3();
+const _jf = new THREE.Vector3(), _ju = new THREE.Vector3(), _jl = new THREE.Vector3();
+
+/**
+ * Cursor flight instructor (War Thunder Mobile style): flies the jet so its nose comes onto the aim direction
+ * (aimYaw / aimPitch, world). Rolls to put the cursor overhead and pulls toward it; near the nose it levels the wings
+ * and trims with the rudder. Held bank buttons override the roll. Low over the ground it will not dive steeply.
+ * Writes the stick (c.pitch / c.roll / c.yaw) of the raw rate-commanded flight model.
+ */
+function instructor(v, c, aimYaw, aimPitch, lr) {
+  const alt = v.altitude, sink = Math.max(0, -v.vel.y);
+  // Ground-collision guard: where the aircraft will be in ~4 s at this sink rate. Heading into the ground: pull out
+  // whatever the cursor says; low down the commanded dive shallows (a ~7° approach stays possible).
+  const pred = alt - sink * (4 + sink * 0.03);
+  // (held until well clear: on / off at one threshold chattered between pull-out and push-over)
+  const recover = v._gcas = pred < 45 || (!!v._gcas && pred < 110);
+  // Steepest dive that keeps ~5 s of height in hand at this speed (continuous, so no porpoising); ~5° near the ground.
+  const sp0 = Math.max(30, v.airspeed);
+  const floor = recover ? 0.12 : Math.min(-0.08, -Math.asin(clamp((alt - 60) / (sp0 * 5), 0, 1)));
+  const ap = Math.max(aimPitch, floor), cp = Math.cos(ap);
+  const Tx = Math.sin(aimYaw) * cp, Ty = Math.sin(ap), Tz = Math.cos(aimYaw) * cp;
+  const q = v.quat;
+  _jf.set(0, 0, 1).applyQuaternion(q); _ju.set(0, 1, 0).applyQuaternion(q); _jl.set(1, 0, 0).applyQuaternion(q);
+  const tx = -(Tx * _jl.x + Ty * _jl.y + Tz * _jl.z), ty = Tx * _ju.x + Ty * _ju.y + Tz * _ju.z, tz = Tx * _jf.x + Ty * _jf.y + Tz * _jf.z;
+  const off = Math.acos(clamp(tz, -1, 1));
+  const av = v.body.angvel();
+  const rollRate = av.x * _jf.x + av.y * _jf.y + av.z * _jf.z, pitchRate = -(av.x * _jl.x + av.y * _jl.y + av.z * _jl.z);
+  // Roll: toward the cursor (overhead) when it is well off the nose, wings level as it comes onto the nose.
+  const w = clamp((off - 0.06) / 0.3, 0, 1);
+  // (a cursor below the nose is reached by banking toward its side and pushing, not by rolling inverted; only a
+  // cursor far behind and below gets the roll-over-and-pull)
+  const rollToT = ty < 0 && off < 1.3 ? Math.atan2(tx, -ty) * 0.6 : Math.atan2(tx, ty), level = -_jl.y; // (right wing up → roll right)
+  const rollErr = w * rollToT + (1 - w) * level * 1.2;
+  c.roll = lr !== 0 && !recover ? lr : clamp(rollErr * 2 - rollRate * 0.4, -0.85, 0.85);
+  // Pitch: pull toward the cursor once the lift vector points at it (a gentle push only for small corrections).
+  const pe = Math.atan2(ty, Math.max(tz, 0.05));
+  const aligned = lr !== 0 ? 1 : clamp(1.4 - Math.abs(rollToT) * w, 0.15, 1);
+  // (the pull is limited by airspeed: no snapping round at the stall)
+  const sp = v.airspeed, fl = v.def.flight, pullMax = recover ? 1 : clamp((sp - fl.stall * 0.9) / (fl.stall * 1.2), 0.25, 0.9);
+  c.pitch = -clamp((pe * 2.6 - pitchRate * 0.5) * aligned, -0.45, pullMax);
+  // Rudder: fine aiming near the nose.
+  c.yaw = off < 0.35 ? -clamp(Math.atan2(tx, tz) * 2.5, -0.6, 0.6) : 0;
+}
 
 /**
  * Translates input into the player soldier's actions (on foot and in every
@@ -63,6 +105,8 @@ export class PlayerController {
     this.artyRange = 0;
     /** Screen-space boresight (NDC) for fixed aircraft weapons, or null. */
     this.boresight = null;
+    /** Cursor flight (jets): aim direction (world yaw / pitch), whether it is live, its screen position (NDC). */
+    this.aimOn = false; this.aimYaw = 0; this.aimPitch = 0; this.aimCursor = null; this._aimVeh = null; this._steer = 0;
     this._deathCam = new THREE.Vector3();
     this._camPos = new THREE.Vector3();
     this._resupply = 0;
@@ -146,6 +190,7 @@ export class PlayerController {
     input.consumeLook(_look);
     this.mount = -1;
     this.boresight = null;
+    this.aimCursor = null;
     this.artyRange = 0;
     if (!s.alive) { s.moveX = s.moveZ = 0; this.nearVehicle = null; this.lock = null; if (this.seatViewOn) this._setSeatView(false); return; }
     if (this.seatViewOn && !s.vehicle) { this._setSeatView(false); this._viewSeat = -1; }
@@ -260,10 +305,29 @@ export class PlayerController {
       c.yaw = -input.stickX; c.collective = input.stickY;
       s.yaw = v.yaw; s.pitch = 0;
     } else if (pilot) {
-      // Jets: left thumb flies (pitch / roll), right thumb is rudder and throttle.
-      c.pitch = input.moveY; c.roll = input.moveX;
-      c.yaw = -input.stickX;
-      c.throttle = clamp(c.throttle + input.stickY * 0.7 * dt, 0, 1);
+      if (this._aimVeh !== v) { this._aimVeh = v; this.aimOn = false; this._steer = 0; }
+      // Jets (cursor flight): throttle slider; ◀ ▶ bank in the air and steer the nose wheel on the ground; in the
+      // air a drag (or the mouse) moves the aim cursor and the instructor flies the nose onto it.
+      c.throttle = input.throttleSet;
+      const lr = ((input.bankR || input._kbR) ? 1 : 0) - ((input.bankL || input._kbL) ? 1 : 0);
+      const airborne = v.grounded === 0 && v.altitude > 2.5;
+      if (!airborne) {
+        this.aimOn = false;
+        // Nose-wheel steering, eased in and out (no snap to full lock).
+        this._steer = (this._steer || 0) + clamp(-lr - (this._steer || 0), -2.5 * dt, 2.5 * dt);
+        c.yaw = this._steer; c.roll = 0;
+        // Rotation: at take-off speed with power up the nose comes up on its own.
+        c.pitch = c.throttle > 0.5 && v.airspeed > def.flight.stall * 1.05 ? -0.6 : 0;
+      } else {
+        if (!this.aimOn) {
+          // In the air: the cursor starts a little above the nose (keeps climbing away from the strip).
+          v.forward(_fwd);
+          this.aimYaw = Math.atan2(_fwd.x, _fwd.z); this.aimPitch = 0.16; // (~9° climb-out, not the rotation attitude)
+          this.aimOn = true; this._steer = 0;
+        }
+        this.aimYaw -= _look.x; this.aimPitch = clamp(this.aimPitch - _look.y, -1.35, 1.35);
+        instructor(v, c, this.aimYaw, this.aimPitch, lr);
+      }
       c.brake = false;
       s.yaw = v.yaw; s.pitch = 0;
     } else {
@@ -449,13 +513,17 @@ export class PlayerController {
       this._deathCam.copy(v.pos);
       const pilot = s.seat === 0 && def.kind !== 'ground';
       let yaw = s.yaw, pitch = s.pitch;
+      this.aimCursor = null;
       if (pilot) {
         v.forward(_fwd);
         const noseYaw = def.kind === 'jet' ? Math.atan2(_fwd.x, _fwd.z) : v.yaw;
         const nosePitch = def.kind === 'jet' ? clamp(Math.asin(clamp(_fwd.y, -1, 1)), -0.9, 0.9) : 0;
         // The chase camera trails the airframe with a little lag so manoeuvres read well.
-        this.camYaw += angleDelta(this.camYaw, noseYaw) * (1 - Math.exp(-(def.kind === 'jet' ? 6 : 4.5) * dt));
-        this.camPitch += (nosePitch - this.camPitch) * (1 - Math.exp(-5 * dt));
+        // (cursor flight: the camera looks where the cursor points; the aircraft turns into the view)
+        const aim = def.kind === 'jet' && this.aimOn;
+        const tYaw = aim ? this.aimYaw : noseYaw, tPitch = aim ? clamp(this.aimPitch, -1.1, 1.1) : nosePitch;
+        this.camYaw += angleDelta(this.camYaw, tYaw) * (1 - Math.exp(-(def.kind === 'jet' ? 6 : 4.5) * dt));
+        this.camPitch += (tPitch - this.camPitch) * (1 - Math.exp(-5 * dt));
         yaw = this.camYaw; pitch = this.camPitch - 0.12;
       } else this.camYaw = yaw;
       const cp = Math.cos(pitch);
@@ -469,6 +537,13 @@ export class PlayerController {
       _v.copy(v.pos).addScaledVector(_fwd, 30);
       _v.y += def.camHeight * 0.55;
       cam.lookAt(_v);
+      if (pilot && def.kind === 'jet' && this.aimOn) {
+        // The aim cursor on the screen: where the instructor is flying the nose to.
+        const ac = Math.cos(this.aimPitch);
+        cam.updateMatrixWorld();
+        _proj.set(v.pos.x + Math.sin(this.aimYaw) * ac * 600, v.pos.y + Math.sin(this.aimPitch) * 600, v.pos.z + Math.cos(this.aimYaw) * ac * 600).project(cam);
+        this.aimCursor = _proj.z < 1 ? { x: _proj.x, y: _proj.y } : null;
+      }
       fov -= 34 * this.adsT;
     }
     if (this.shake > 0.01) {
