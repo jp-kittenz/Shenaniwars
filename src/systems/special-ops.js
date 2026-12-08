@@ -240,6 +240,7 @@ export class SpecialOps {
     }
     this.situation(q, time, S2);
     const odds = S2[0], detected = S2[1] > 0;
+    if (detected && op.stage >= SfStage.LOCATING && op.stage <= SfStage.IDENTIFYING_PARAMETERS) this.stats.compromised = (this.stats.compromised || 0) + 1;
     // Target state.
     const tgtV = op.vehicle !== undefined ? g.vehicles.list[op.vehicle] : null;
     const victim = op.victim !== undefined ? g.soldiers[op.victim] : null;
@@ -281,7 +282,9 @@ export class SpecialOps {
     Object.assign(sit, {
       routeReady: !!op.routeX || this.route(q, op), gathered: near / Math.max(1, q.alive), intel, eyesOn, urgent, inserted: dist < 70 || !!op.inserted,
       atObservation: atObs, watchedBlind: op.blindT !== undefined ? time - op.blindT : 0, entryReady: !!op.entryX, atTarget: dist < strikeR,
-      targetValid: valid, done, detected: detected && op.stage >= SfStage.LOCATING && op.stage <= SfStage.IDENTIFYING_PARAMETERS, odds, casualties: lost, clear: odds < 0.5,
+      // Spotted far out (still 300 m+ from the target) the team breaks contact and carries on: it only goes to ground
+      // when outnumbered, and only goes loud once it is close enough to finish the job.
+      targetValid: valid, done, detected: detected && op.stage >= SfStage.LOCATING && op.stage <= SfStage.IDENTIFYING_PARAMETERS && (dist < 300 || odds > 3), odds, casualties: lost, clear: odds < 0.5,
       home: this.home(q, q.cx, q.cz),
     });
     const prev = op.stage;
@@ -520,7 +523,9 @@ export class SpecialOps {
         q.holdFireUntil = time + 3;
         break;
       }
-      case SfStage.REPLANNING: if (!op.lost) go(op.x, op.z, 12, Order.ATTACK); break;
+      // Going loud: straight at the target, weapons free (a MOVE to the point — the squad attack planner would stop at
+      // an assembly area short of it).
+      case SfStage.REPLANNING: if (!op.lost) go(op.x, op.z, 10); break;
       case SfStage.EXECUTING: this.execute(q, op, time, dist, tgtV, victim); break;
       case SfStage.CONSIDERING: case SfStage.FINISHING: case SfStage.RETREATING: case SfStage.EXTRACTING: {
         let best = null, bd = 1e12;

@@ -2649,3 +2649,23 @@ Not yet: an ambulance seldom completes a delivery inside ten minutes (the drive 
 mechanics are on station but few vehicles come in for repairs (most are destroyed outright or keep fighting above
 half health); special operations still rarely finish; shock troopers and marksmen behave much like riflemen (no
 seeking of high ground for marksmen, no siege / POW role for shock troopers beyond what the squad does).
+
+### Second pass: tank desant mechanics, marksmen, shock troopers, special operations
+
+- **Tank desant mechanics.** Combat mechanics are mustered in turn as field (repair post), desant and aviation
+  mechanics. A desant mechanic rides on the deck of the nearest crewed MBT / heavy / light tank of his side that has
+  none (`vehicle-orchestrator.ts mechanicDesant`, a rider seat ticket). When his tank is damaged (below 90 % or a
+  module knocked out) and halted with no enemy on it, he climbs down and repairs it while the tank waits (up to
+  30 s at a time), then climbs back on; his tank lost, he picks another or takes a post. Measured: 7–16 mechanics
+  assigned per 10-minute match, riding ~35 % of the time; 3 field repairs of their own tank in 20 minutes.
+- **Marksmen** weigh overwatch posts like snipers (upper floors, roofs, watchtowers, ridges) but closer in (within
+  420 m of what they watch, at most 260 m of walking) and never more than 150 m from their squad. Overwatch rose
+  from ~1 % to 41–52 % of their time; elevated 1–3 % → 4–6 %.
+- **Shock troopers** weigh on the enemy's nerve: each one seen pressing within 80 m of an enemy squad drains its
+  morale (0.006/s, two at most), and an enemy shock trooper within 40 m counts double in a cornered soldier's odds
+  when he weighs surrender.
+- **Special operations** stalled in REPLANNING: a team spotted 400–1,400 m from its target went loud from there,
+  and "loud" was an ATTACK order whose planner stops at an assembly area. Now detection only forces a change of plan
+  within 300 m of the target (or when outnumbered 3:1, which still goes to ground), and going loud is a straight
+  move onto the target. 20-minute match (seed 3): 2 of 7 operations completed (before: 0 of 8 in two 10-minute
+  matches).

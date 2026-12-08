@@ -19,13 +19,20 @@ import { TruckClass, escortsWanted, routeRisk, truckClassOf } from './logistics.
 import { lureAnswers } from './emergent.ts';
 import { Role, profileAffinity } from './roles.ts';
 import {
-  AI_TUNING, Archetype, ARCHETYPE_OF, Insert, Logistics, MsgState, Order, Posture, RADIO_TYPE_COUNT, RadioType, SeatRole, SoldierClass, TicketState,
+  AI_TUNING, Action, Archetype, ARCHETYPE_OF, Insert, Logistics, MsgState, Order, Posture, RADIO_TYPE_COUNT, RadioType, SeatRole, SoldierClass, TicketState,
   clamp, hash01, rand,
 } from './types.ts';
 import type { AgentLike, FlagLike, GameLike, SoldierLike, VehicleLike } from './types.ts';
 
 // ---------------------------------------------------------------- data
 
+/** A module at ORANGE or worse (vehicle-damage.ts), as perception-utility judges a repair job. */
+function modulesDamaged(v: any): boolean {
+  const S = v.dmgState;
+  if (!S) return false;
+  const i = S.mostDamaged();
+  return i >= 0 && S.integ[i] < 0.4;
+}
 /** Scratch list of mechanic posts (repairPoint). */
 const MECH_POSTS: { x: number; z: number }[] = [];
 /** An atomic reservation of one seat by one soldier, with a time-to-live. */
@@ -147,6 +154,8 @@ export class VehicleManifest {
   supports = -1; supportState = 'none'; supportWhy = ''; supportT = 0; waitX = 0; waitZ = 0; extracting = false;
   /** Riders on a tank's deck: their squad, how long the tank waits for them, time spent stopped while carrying them. */
   riderSquad = -1; riderWaitUntil = 0; riderStill = 0; riderT = 0;
+  /** Tank desant mechanic (soldier id, -1 none) and until when the tank waits while he repairs it. */
+  mech = -1; mechHoldUntil = 0;
   /** Maintenance: heading for a repair point (supply truck or service station) until patched up. */
   servicing = false; svcX = 0; svcZ = 0; svcAt = -100;
   /** Milestone 5 tow & winch: the immobilised friendly vehicle being recovered (-1 none), phase, start time. */
@@ -275,6 +284,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     /** Tank riders: trips, and why they got off. */
     /** Transport relationships: transitions by state, pickups by the squad's own transport, extractions. */
     rel: {} as Record<string, number>, ownPickups: 0, extractClaims: 0, extractDelivered: 0, fireAborts: 0, fireShifted: 0, fireTurns: 0, fireTurnFails: 0, taskChanges: {} as Record<string, number>, taskThrash: 0, gapToNextTask: 0, nextTasks: 0,
+    desantAssigned: 0, desantRepairs: 0, desantBoardings: 0,
     riderTrips: 0, riderArrived: 0, riderContact: 0, riderDiverted: 0, riderStopped: 0, riderHit: 0, riderAborted: 0,
   };
   agents: (AgentLike | null)[] = [];
@@ -355,7 +365,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     for (let i = 0; i < this.tickets.length; i++) if (this.tickets[i].state !== TicketState.FREE) this.releaseTicket(i);
     for (const m of this.manifests) {
       m.mode = VMode.PARKED; m.squadId = -1; m.msg = null; m.objective = null; m.radarOn = false; m.missions = 0;
-      m.riderSquad = -1; m.servicing = false; m.svcAt = -100; m.supports = -1; m.supportState = 'none'; m.extracting = false;
+      m.riderSquad = -1; m.mech = -1; m.mechHoldUntil = 0; m.servicing = false; m.svcAt = -100; m.supports = -1; m.supportState = 'none'; m.extracting = false;
     }
   }
 
@@ -980,7 +990,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       this.radio.capacityKnown = true;
     }
     this.assignTimer -= dt;
-    if (this.assignTimer <= 0) { this.assignTimer = 1; this.assignCrews(time); this.squadSyncBoarding(time); this.riderBoarding(time); }
+    if (this.assignTimer <= 0) { this.assignTimer = 1; this.assignCrews(time); this.squadSyncBoarding(time); this.riderBoarding(time); this.mechanicDesant(time); }
     // Air: radar-lock warnings and low fly-by shock, four times a second.
     this.airTimer -= dt;
     if (this.airTimer <= 0) { this.airTimer = 0.25; this.scanLocks(time); this.flybyShock(); }
@@ -1155,6 +1165,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       case A.MEDEVAC: this.ctlMedevac(v, man, a, time); break;
     }
     if (man.riderSquad >= 0) this.tickRiders(v, man, a, time);
+    // Its desant mechanic is off the deck working on it: the tank waits (unless it is being shot at).
+    if (man.mechHoldUntil > time && this.crewThreat(v, P3) === 0) { a.holdVehicle = true; a.speedCap = 0; }
     if (v.def.kind === 'ground' && !(v.def as any).static) this.crewCoordination(v, man, a, time, bigHit);
     if (v.def.kind === 'ground') this.squads.applySlot(v, a);
     this.trackTask(v, man, time);
@@ -1382,6 +1394,64 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       man.riderSquad = q.id; man.riderWaitUntil = time + 14; man.riderStill = 0; man.riderT = time;
       q.vehicle = best; q.posture = Posture.MOUNTED;
       this.stats.riderTrips++;
+    }
+  }
+
+  /**
+   * Tank desant mechanics: a third of the ground combat mechanics (mustered with `desant`) ride on the deck of a
+   * crewed MBT / heavy / light tank of their side (one per tank, the nearest without one). Riding, they get off when
+   * their tank is damaged (below 90 % or a module knocked out) and halted with no enemy on it, repair it (their own
+   * REPAIR action; the tank waits up to 30 s at a time), and climb back on. Their tank lost, they pick another or
+   * take a mechanic's post (field-ops).
+   */
+  private mechanicDesant(time: number): void {
+    const list = this.game.vehicles.list, soldiers = this.game.soldiers;
+    for (const s of soldiers) {
+      const x = s as any;
+      if (!x.desant) continue;
+      if (!s.alive || s.isPlayer || x.downed || x.pow || !s.ai) { if (x.desantV >= 0) { const m = this.manifests[x.desantV]; if (m.mech === s.id) m.mech = -1; } x.desantV = -1; continue; }
+      let vi: number = x.desantV ?? -1;
+      let v = vi >= 0 ? list[vi] : null;
+      if (v && this.manifests[vi].mech !== s.id) { if (s.vehicle === v) v.exit(s); vi = -1; v = null; x.desantV = -1; }
+      if (v && (!v.alive || v.team !== s.team || !v.occupied || !v.driver || v.driver.isPlayer)) {
+        const m = this.manifests[vi]; if (m.mech === s.id) m.mech = -1;
+        if (s.vehicle === v) v.exit(s);
+        vi = -1; v = null; x.desantV = -1;
+      }
+      if (!v) {
+        if (s.vehicle) continue;
+        let bd = 450 * 450;
+        for (let i = 0; i < list.length; i++) {
+          const c = list[i], m = this.manifests[i];
+          if (!RIDE_ON[m.archetype] || !c.alive || c.team !== s.team || !c.occupied || m.mech >= 0 || !c.driver || c.driver.isPlayer) continue;
+          if (this.freeRiderSeats(c, m) < 1) continue;
+          const d = (c.pos.x - s.pos.x) ** 2 + (c.pos.z - s.pos.z) ** 2;
+          if (d < bd) { bd = d; vi = i; }
+        }
+        if (vi < 0) continue;
+        v = list[vi]; x.desantV = vi; this.manifests[vi].mech = s.id; this.stats.desantAssigned++;
+      }
+      const man = this.manifests[vi];
+      const damaged = v.health < v.def.health * 0.9 || modulesDamaged(v);
+      if (s.vehicle === v) {
+        if (damaged && Math.abs(v.speed) < 1.2 && this.crewThreat(v, P3) === 0) {
+          v.exit(s); man.mechHoldUntil = time + 30; this.stats.desantRepairs++;
+        }
+        continue;
+      }
+      if (s.vehicle) continue;
+      // On foot by his tank: repairing it (the tank waits), else back on the deck.
+      if (damaged && Math.hypot(v.pos.x - s.pos.x, v.pos.z - s.pos.z) < 12 && this.st.action[s.id] === Action.REPAIR) { man.mechHoldUntil = Math.max(man.mechHoldUntil, time + 3); continue; }
+      if (this.st.ticket[s.id] >= 0) continue;
+      for (let k = 0; k < v.seats.length; k++) {
+        if (man.seatRole[k] !== SeatRole.RIDER || v.seats[k] || man.ticket[k] >= 0) continue;
+        if (this.reserve(s, v, k, s.squad ? (s.squad as any).id : -1, time) >= 0) {
+          this.stats.desantBoardings++;
+          // The tank waits for him if he is close; a long walk, it carries on and he catches it at its next halt.
+          if (Math.hypot(v.pos.x - s.pos.x, v.pos.z - s.pos.z) < 60 && this.crewThreat(v, P3) === 0) man.mechHoldUntil = Math.max(man.mechHoldUntil, time + 12);
+        }
+        break;
+      }
     }
   }
 

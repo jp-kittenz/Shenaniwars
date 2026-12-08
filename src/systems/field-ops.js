@@ -49,6 +49,8 @@ import { buildingArmour, Mat } from './ballistics.ts';
  *    fortification masks.
  */
 
+/** Morale drain per second per enemy shock trooper pressing within 80 m (at most two count). */
+const SHOCK_DRAIN = 0.006;
 const MAX_MINES = 320;
 const PERIOD_SQUAD = 1.0;
 const _v = new THREE.Vector3(), _o = new THREE.Vector3(), _d = new THREE.Vector3();
@@ -393,6 +395,7 @@ export class FieldOps {
     for (const s of g.soldiers) {
       if (!s.alive || s.role !== Role.MECHANIC || s.vehicle || s.downed || s.pow || s.isPlayer || (s.reserve && !s.committed)) { this.mechPost.delete(s.id); continue; }
       if (this.st.action[s.id] === 15) continue; // repairing
+      if (s.desantV >= 0) { this.mechPost.delete(s.id); if (D.kind[s.id] === Duty.MECH_POST) D.clear(s.id); continue; } // riding his tank
       if (D.active(s.id, time) && D.kind[s.id] !== Duty.MECH_POST) continue;
       const aviation = s.profile === 13;
       const cur = this.mechPost.get(s.id);
@@ -520,9 +523,11 @@ export class FieldOps {
     while (L.length && time - L[0] > 30) L.shift();
     let art = 0;
     for (let k = 0; k < 32; k++) if (time - this.blastT[k] < 12 && (this.blastX[k] - q.cx) ** 2 + (this.blastZ[k] - q.cz) ** 2 < 70 * 70) art += 0.35;
-    let flank = 0, armour = 0, heli = 0, at = 0, medic = false, leader = false, cover = 0, dis = 0;
+    let flank = 0, armour = 0, heli = 0, at = 0, medic = false, leader = false, cover = 0, dis = 0, shock = 0;
     for (let i = 0; i < q.cTarget.length; i++) {
       if (q.cTarget[i] < 0 || time - q.cT[i] > 10) continue;
+      // Shock troopers seen pressing in close (assault kit, grenades, marching fire) weigh on the squad's nerve.
+      if (q.cTarget[i] < g.soldiers.length) { const e = g.soldiers[q.cTarget[i]]; if (e && e.alive && e.role === Role.SHOCK && Math.hypot(e.pos.x - q.cx, e.pos.z - q.cz) < 80) shock++; }
       const yaw = Math.atan2(q.cX[i] - q.cx, q.cZ[i] - q.cz);
       let d = Math.abs(((yaw - q.threatYaw + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI);
       if (d > 1.8) flank = 1;
@@ -545,7 +550,8 @@ export class FieldOps {
     const F = g.ai.frontline;
     const pocket = F ? F.zoneAt(q.team, q.cx, q.cz) === 4 : false;
     const rate = moraleRate({ suppression: q.suppressionAvg || 0, casualties: L.length, artillery: Math.min(1, art), flanked: flank, armour: at > 0 ? armour * 0.3 : armour, helicopter: heli, pocket, leader, cover: cover * 2 > dis, medic });
-    let m = Math.max(0, Math.min(1, this.morale[id] + rate * dt));
+    let m = Math.max(0, Math.min(1, this.morale[id] + rate * dt - SHOCK_DRAIN * Math.min(2, shock) * dt));
+    if (shock) this.stats.shockPressure = (this.stats.shockPressure || 0) + dt;
     this.morale[id] = m;
     // Members are pulled toward the squad's morale; each one panics on his own (bounded, never looping).
     for (let i = 0; i < q.count; i++) {
@@ -1534,7 +1540,8 @@ export class FieldOps {
     for (let k = 0; k < n; k++) {
       const o = g.soldiers[ids[k]];
       if (!o.alive || o.pow || o.downed) continue;
-      if (o.team === s.team) mine += 1; else { theirs += 1; near = Math.min(near, Math.hypot(o.pos.x - s.pos.x, o.pos.z - s.pos.z)); }
+      // An enemy shock trooper close in counts double: he is the one who comes to take prisoners.
+      if (o.team === s.team) mine += 1; else { const d = Math.hypot(o.pos.x - s.pos.x, o.pos.z - s.pos.z); theirs += o.role === Role.SHOCK && d < 40 ? 2 : 1; near = Math.min(near, d); }
     }
     for (const v of g.vehicles.list) if (v.alive && v.occupied && v.team !== s.team && !v.isAircraft && Math.hypot(v.pos.x - s.pos.x, v.pos.z - s.pos.z) < 60) theirs += v.def.armor === 'heavy' ? 3 : 2;
     const F = g.ai.frontline, pocket = F ? F.zoneAt(s.team, s.pos.x, s.pos.z) === 4 : false;

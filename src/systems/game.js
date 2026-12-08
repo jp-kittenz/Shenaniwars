@@ -144,9 +144,13 @@ export class Game {
         const veh = cls === CLASS.PILOT ? plan.pilots[i - infantry - cc.crew] || '' : cls === CLASS.CREWMAN ? plan.crew[i - infantry] || '' : '';
         // Each ambulance musters a driver (VeOp, M.) and an attendant medic.
         if (veh === 'linza' && (linzaCrew++ & 1)) { role = Role.MEDIC; skin0 = Role.MEDIC; }
-        const profile = profileFor(role, cls, veh, role === Role.SF ? i % 6 : -1, role === Role.MECHANIC && (mechN++ % 3) === 2);
+        // Combat mechanics, in turn: field (a repair post), tank desant (riding a tank), aviation (with the aircraft).
+        const mechK = role === Role.MECHANIC ? mechN++ % 3 : -1;
+        const profile = profileFor(role, cls, veh, role === Role.SF ? i % 6 : -1, mechK === 2);
         const skin = isPlayer ? 0 : profileSkin(profile, role, sfTeam, skin0 !== role && role === Role.MORTAR);
-        this._addSoldier(team, isPlayer, faction, i, cls, role, skin, sfTeam, squadKind, profile, veh, false);
+        const added = this._addSoldier(team, isPlayer, faction, i, cls, role, skin, sfTeam, squadKind, profile, veh, false);
+        const sol = added || this.soldiers[this.soldiers.length - 1];
+        if (mechK === 1 && sol) { sol.desant = true; sol.desantV = -1; }
       }
     }
     // Strategic reserves (Milestone 4): 20 per side after the active 200 (indices 200..239), held at the HQ until

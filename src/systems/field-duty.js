@@ -82,7 +82,7 @@ export class Overwatch {
   tick(time) {
     const g = this.fo.game, D = this.fo.duty;
     for (const s of g.soldiers) {
-      if (s.role !== Role.SNIPER || !s.alive || s.isPlayer || s.vehicle || s.pow || s.downed || !s.squad) continue;
+      if ((s.role !== Role.SNIPER && s.role !== Role.MARKSMAN) || !s.alive || s.isPlayer || s.vehicle || s.pow || s.downed || !s.squad) continue;
       if (time < this._next[s.id]) continue;
       this._next[s.id] = time + 5 + (s.id % 5);
       const kind = D.kind[s.id];
@@ -113,11 +113,15 @@ export class Overwatch {
     this.area(s, P4);
     const ax = P4[0], az = P4[1], ay = T.height(ax, az);
     const fol = ai && ai.foliage;
+    // A squad designated marksman works closer in and stays with his squad (a post within 150 m of it); the
+    // independent sniper ranges out to 800 m from what he watches.
+    const dm = s.role === Role.MARKSMAN, q0 = s.squad, maxD = dm ? 420 : 800, maxT = dm ? 260 : 600;
     let bestU = -1, bx = 0, bz = 0, bb = -1, by = 0, bk = 1;
     const consider = (x, z, y, b, conceal, lvl = 1) => {
       this.stats.evaluated++;
       const dist = Math.hypot(x - ax, z - az), travel = Math.hypot(x - s.pos.x, z - s.pos.z);
-      if (dist < 60 || dist > 800 || travel > 600) return;
+      if (dist < 60 || dist > maxD || travel > maxT) return;
+      if (dm && (x - q0.cx) ** 2 + (z - q0.cz) ** 2 > 150 * 150) return;
       const exposure = Math.min(1, (ai && ai.board ? ai.board.strengthNear(s.team, x, z, 120, time, 30) : 0) / 6);
       const u = overwatchScore(y - ay, dist, conceal, exposure, travel);
       if (u > bestU) { bestU = u; bx = x; bz = z; bb = b; by = y; bk = lvl; }
@@ -131,7 +135,7 @@ export class Overwatch {
         if (!S || !S[0].usable) continue;
         const b = floors.buildings[bi];
         const d2 = (b.x - ax) ** 2 + (b.z - az) ** 2;
-        if (d2 < 60 * 60 || d2 > 650 * 650) continue;
+        if (d2 < 60 * 60 || d2 > (dm ? 420 * 420 : 650 * 650)) continue;
         // Every storey and the roof: the higher the post, the better the view (overwatchScore weighs the height).
         for (const L of S) {
           if (!L.usable || !L.posts.length || !floors.ok(bi, s.ai, L.k)) continue;
@@ -157,7 +161,7 @@ export class Overwatch {
     }
     // Ridge samples: a ring around the area at 180–450 m, the highest ground wins on its own merits.
     for (let k = 0; k < 16; k++) {
-      const a = (k / 16) * Math.PI * 2 + (s.id % 7) * 0.2, r = 180 + ((k * 37 + s.id * 13) % 270);
+      const a = (k / 16) * Math.PI * 2 + (s.id % 7) * 0.2, r = dm ? 110 + ((k * 37 + s.id * 13) % 200) : 180 + ((k * 37 + s.id * 13) % 270);
       const x = ax + Math.cos(a) * r, z = az + Math.sin(a) * r;
       if (!T.inBounds(x, z, 20) || g.nav.blocked(x, z)) continue;
       const y = T.height(x, z);
