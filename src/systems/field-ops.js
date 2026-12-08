@@ -551,7 +551,9 @@ export class FieldOps {
       if (st.coverNode[s.id] >= 0) cover++;
     }
     const F = g.ai.frontline;
-    const pocket = F ? F.zoneAt(q.team, q.cx, q.cz) === 4 : false;
+    // A special-operations team behind the lines is there by plan, not cut off: no encirclement dread while the
+    // operation is live (either side's teams alike); it still feels fire, losses, flanking and armour like anyone.
+    const pocket = F && !q.sfOp ? F.zoneAt(q.team, q.cx, q.cz) === 4 : false;
     const rate = moraleRate({ suppression: q.suppressionAvg || 0, casualties: L.length, artillery: Math.min(1, art), flanked: flank, armour: at > 0 ? armour * 0.3 : armour, helicopter: heli, pocket, leader, cover: cover * 2 > dis, medic });
     let m = Math.max(0, Math.min(1, this.morale[id] + rate * dt - SHOCK_DRAIN * Math.min(2, shock) * dt));
     if (shock) this.stats.shockPressure = (this.stats.shockPressure || 0) + dt;

@@ -948,7 +948,9 @@ export class PerceptionAndUtilityEngine {
         if (st.smokeReadyAt[o] <= time && hasThreat) { this.maybeSmoke(o, hasThreat, tcx, tcz); st.smokeReadyAt[o] = Math.max(st.smokeReadyAt[o], time + 30); this.stats.panicSmoke++; }
       }
       // Ambush perimeter / empty-flag ambush: fire discipline until the enemy is in the crossfire.
-      if (q && (q as any).holdFireUntil > time && !(visible && tdist < 35)) { sc[Action.ENGAGE] = 0; sc[Action.SUPPRESS] = 0; sc[Action.INVESTIGATE] = 0; if (threatened) sc[Action.TAKE_COVER] = Math.max(sc[Action.TAKE_COVER], 0.5); }
+      // Fire held for concealment — unless the enemy is on top of him, or he is already under effective fire (the
+      // concealment is gone; sitting out a firefight only bleeds the squad's nerve). Same rule for every squad.
+      if (q && (q as any).holdFireUntil > time && !(visible && tdist < 35) && !(threatened && sup > 0.45)) { sc[Action.ENGAGE] = 0; sc[Action.SUPPRESS] = 0; sc[Action.INVESTIGATE] = 0; if (threatened) sc[Action.TAKE_COVER] = Math.max(sc[Action.TAKE_COVER], 0.5); }
       // CQB geometry: breachers and shock troopers lead the stack; frag prep into a room with a known enemy.
       if (q && (q as any).cqb > 0.5 && ((s as any).role === Role.BREACHER || (s as any).role === Role.SHOCK)) {
         if (sc[Action.ADVANCE] > 0) sc[Action.ADVANCE] += 0.12;

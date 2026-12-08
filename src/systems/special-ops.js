@@ -364,11 +364,15 @@ export class SpecialOps {
     // A helicopter insertion that has not happened in two minutes: release the helicopter and walk.
     if (st === SfStage.LOCATING && op.heli >= 0 && time - op.heliT > 120 && !this.aboard(q)) {
       this.releaseLift(q, op);
-      op.stageT = time; op.bestD = 1e9; op.bestT = time;
+      op.stageT = time; op.bestD = 1e9; op.bestT = time; op.locD0 = undefined;
       this.note(`${q.sfName}: no lift after ${(time - op.heliT).toFixed(0)} s — going in on foot`);
       return;
     }
-    if (!noProgress && inStage < SF_STAGE_BUDGET[st]) return;
+    // The walk in on foot gets time for its length (about 2.8 m/s for a team moving tactically, plus a minute),
+    // not a flat five minutes that a 1.4 km infiltration can never meet.
+    if (st === SfStage.LOCATING && op.heli < 0 && goal >= 0 && op.locD0 === undefined) op.locD0 = goal;
+    const budget = st === SfStage.LOCATING && op.locD0 !== undefined ? Math.max(SF_STAGE_BUDGET[st], op.locD0 / 2.8 + 60) : SF_STAGE_BUDGET[st];
+    if (!noProgress && inStage < budget) return;
     let next = -1, why = '';
     switch (st) {
       case SfStage.PLANNING: next = SfStage.ASSEMBLING; break;
