@@ -898,6 +898,8 @@ export class CombatSystem {
     if (victim.isPlayer) g.bus.emit('player:damaged', amount, attacker);
     const killed = victim.health <= 0;
     if (attacker && attacker.isPlayer && attacker !== victim) g.bus.emit('hit', killed, head);
+    // M2-6: a squadmate calls the hit, the wounded man answers.
+    if (g.radioDialogue && g.radioDialogue.talk && attacker && !victim.vehicle) g.radioDialogue.talk.onHit(victim, attacker, killed);
     // Small-arms / fragment wounds can leave a soldier down instead of dead (drag, medic, or he bleeds out).
     if (killed && F && F.down(victim, cause)) return;
     if (killed) this.kill(victim, attacker, dx, dy, dz, cause);

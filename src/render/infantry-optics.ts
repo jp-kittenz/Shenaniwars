@@ -27,7 +27,9 @@ export class InfantryOptics {
   private css: HTMLDivElement | null = null;
   stats = { botsDown: 0, frames: 0 };
 
-  constructor(private game: any) {
+  private readonly game: any;
+  constructor(game: any) {
+    this.game = game;
     this.laserPos = new Float32Array(6);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(this.laserPos, 3));

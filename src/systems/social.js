@@ -99,6 +99,11 @@ export class Social {
     this.grat[s] = Math.max(0, Math.min(100, Math.round(this.grat[s] + D4[2])));
     this.expo[s] = Math.max(0, Math.min(255, Math.round(this.expo[s] + D4[3])));
     this.stats.events[ev]++;
+    // M2-6 SAVIOR / LIFE_DEBT: the man saved thanks his saviour (a life debt once the gratitude makes them sworn).
+    if (ev === BondEvent.DRAGGED_ME || ev === BondEvent.CPR_ME || ev === BondEvent.SAVED_ME) {
+      const talk = this.fo.game.radioDialogue && this.fo.game.radioDialogue.talk;
+      if (talk) talk.saved(o, m, this.grat[s] >= 65);
+    }
   }
 
   /** Best bond of soldier o: [tier, mate] (strongest friendly tier). */
@@ -326,12 +331,12 @@ export class Social {
       const d2 = (m.pos.x - victim.pos.x) ** 2 + (m.pos.z - victim.pos.z) ** 2;
       if (d2 > 45 * 45 || !g.physics.losClear(m.pos.x, m.pos.y + 1.5, m.pos.z, victim.pos.x, victim.pos.y + 0.8, victim.pos.z)) continue;
       this.found[c * 2 + m.team] = 1;
-      this.bereave(m, t, who, time);
+      this.bereave(m, t, who, time, victim);
     }
   }
 
   /** Vengeance (bold, killer known) or grief (shaken / exhausted) — offered as a duty, weighed by his own brain. */
-  bereave(m, tier, killer, time) {
+  bereave(m, tier, killer, time, victim = null) {
     const FO = this.fo, g = FO.game, morale = m.squad ? FO.morale[m.squad.id] : 0.6;
     bereavement(tier, this.temper[m.id], morale, m.health / 100, killer >= 0, hash01(m.id, Math.floor(time)), BR);
     if (BR[0] === 1) {
@@ -342,6 +347,7 @@ export class Social {
       if (m.squad) this.addRep(m.squad.id, killer, 20, time);
       FO.duty.offer(m.id, Duty.VENGEANCE, k.pos.x, k.pos.z, 0.9, time + BR[1], 1, 1, 0.9, 1, m.rifle.ammo + m.rifle.reserve > 0 ? 1 : 0, killer);
       FO.duty.sprint[m.id] = 1; FO.duty.stance[m.id] = 0; FO.duty.fire[m.id] = 1; FO.duty.r[m.id] = 12;
+      if (victim && g.radioDialogue && g.radioDialogue.talk) g.radioDialogue.talk.venge(m, victim);
       this.note(`${m.callsign} ${m.name || m.id}: vengeance for a fallen ${BOND_TIER_NAMES[tier]} (${BR[1].toFixed(0)} s)`);
     } else if (BR[0] === 2) {
       this.stats.grief++;

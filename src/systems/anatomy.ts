@@ -53,7 +53,8 @@ export class Anatomy {
   stats = { hits: [0, 0, 0, 0, 0, 0, 0], helmetStops: 0, plateStops: 0, tourniquets: 0, dressings: 0, airways: 0, transfusions: 0, criticals: 0, bledOut: 0, crawlers: 0, limpers: 0, selfAid: 0 };
   private acc = 0;
 
-  constructor(private game: any) {}
+  private readonly game: any;
+  constructor(game: any) { this.game = game; }
 
   reset(): void {
     this.bloodVolume.fill(100); this.bleedRate.fill(0); this.shockLevel.fill(0); this.airwayPatency.fill(1);

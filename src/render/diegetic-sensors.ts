@@ -143,7 +143,9 @@ export class DiegeticSensors {
   private ly = new Float32Array(MAX_PANES);
   private kind = '';
 
-  constructor(private game: any) {
+  private readonly game: any;
+  constructor(game: any) {
+    this.game = game;
     const post = game.render.post;
     this.direct = !post;
     const uniforms = {

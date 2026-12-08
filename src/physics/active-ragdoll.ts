@@ -71,7 +71,8 @@ export class ActiveRagdoll {
   stats = { substeps: 0, full: 0, proxy: 0, asleep: 0, hits: 0, kicks: 0, us: 0 };
   private acc = 0;
 
-  constructor(private game: any) {}
+  private readonly game: any;
+  constructor(game: any) { this.game = game; }
 
   reset(): void {
     this.theta.fill(0); this.omega.fill(0); this.target.fill(0); this.relax.fill(0); this.stiff.fill(1);

@@ -31,7 +31,8 @@ export class RecoilSolver {
   readonly armSway = new Float32Array(N).fill(1);
   stats = { shots: 0, maxBloom: 0 };
 
-  constructor(private game: any) {}
+  private readonly game: any;
+  constructor(game: any) { this.game = game; }
 
   reset(): void { this.muzzle.fill(0); this.bloom.fill(0); this.armSway.fill(1); }
 

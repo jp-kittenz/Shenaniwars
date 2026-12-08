@@ -44,6 +44,9 @@ export const Ph = {
   PART_HIT: 11, CREW_KILL: 12, OWN_HIT: 13, SUGGEST: 14, PMC_DEPLOY: 15, PMC_ATTR: 16, PMC_COMP: 17, VOTE: 18,
   OFFER: 19, COMM_DONE: 20, ARTY_INTEL: 21, BOARD: 22, DROP: 23, REPAIR: 24, MEDIC: 25, URGENT: 26, MORE: 27,
   COMPLETE: 28, CONFIDENT: 29, PANIC: 30,
+  // M2-6 conversations (src/ai/conversation.ts): {cs} the speaker, {s0} the man he speaks to / about.
+  MATE_HIT: 31, BUDDY_HIT: 32, HIT_OK: 33, HIT_BAD: 34, RELOAD: 35, COVER: 36, BREACH: 37, BREACH_ACK: 38,
+  THANKS: 39, LIFE_DEBT: 40, WELCOME: 41, VENGE: 42, VENGE_ACK: 43, FLAG_TAKE: 44, FLAG_ACK: 45,
 } as const;
 
 /**
@@ -82,6 +85,21 @@ const T: readonly (readonly string[])[] = [
   /* COMPLETE  */ ['{cs}: {s0} complete. Out.', '{cs}: {s0} done.'],
   /* CONFIDENT */ ['{s0}'],
   /* PANIC     */ ['{s0}'],
+  /* MATE_HIT  */ ['{cs}: {s0} is hit!', '{cs}: man hit — {s0}!', '{cs}: {s0}\'s taken one!'],
+  /* BUDDY_HIT */ ['{cs}: {s0}! Hang on, I\'m coming!', '{cs}: stay with me, {s0} — I\'m on my way!', '{cs}: {s0}, don\'t you quit on me!'],
+  /* HIT_OK    */ ['{cs}: I\'m good, {s0} — just a graze.', '{cs}: hit, still in it!', '{cs}: took one, I can still fight.'],
+  /* HIT_BAD   */ ['{cs}: I\'m down — medic!', '{cs}: can\'t move my legs… medic!', '{cs}: I\'m hit bad, {s0}!'],
+  /* RELOAD    */ ['{cs}: reloading — cover me, {s0}!', '{cs}: changing mags!', '{cs}: last mag in — cover!'],
+  /* COVER     */ ['{cs}: covering, {s0}!', '{cs}: got you, {s0} — go!', '{cs}: on it, suppressing!'],
+  /* BREACH    */ ['{cs}: charge set — breaching in five!', '{cs}: breaching! Stack up, {s0}!', '{cs}: fire in the hole — breaching!'],
+  /* BREACH_ACK*/ ['{cs}: stacked, {s0}. Ready.', '{cs}: ready on the wall.', '{cs}: set — blow it!'],
+  /* THANKS    */ ['{cs}: thanks, {s0} — you got me out of there.', '{cs}: I owe you one, {s0}.', '{cs}: {s0}… thank you.'],
+  /* LIFE_DEBT */ ['{cs}: {s0}, I owe you my life. I won\'t forget it.', '{cs}: that\'s a life debt, {s0}. I\'ve got your back from here on.'],
+  /* WELCOME   */ ['{cs}: anytime, {s0}. Keep your head down.', '{cs}: you\'d do the same for me.', '{cs}: just stay alive, {s0}.'],
+  /* VENGE     */ ['{cs}: they got {s0}! I\'m going after them!', '{cs}: that one\'s mine — for {s0}!', '{cs}: {s0}… they\'ll pay for that!'],
+  /* VENGE_ACK */ ['{cs}: don\'t do anything stupid, {s0}!', '{cs}: with you — go!', '{cs}: easy! Stay with the squad!'],
+  /* FLAG_TAKE */ ['{cs}: {s0} is ours — dig in!', '{cs}: we hold {s0}! Set a perimeter.'],
+  /* FLAG_ACK  */ ['{cs}: copy, digging in.', '{cs}: roger, watching the approaches.'],
 ];
 
 const CLOCK = ['12', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'];
@@ -197,6 +215,8 @@ export class RadioDialogue {
   /** Newest accepted commission (the acceptance banner under the radio). */
   bannerCom = -1;
   bannerT = -1e9;
+  /** M2-6 conversations (src/ai/conversation.ts), attached by the game. */
+  talk: any = null;
   readonly stats = { lines: 0, orders: 0, denied: 0, handoffs: 0, arrivals: 0, cancels: 0, offers: 0, offersTaken: 0, crewCalls: 0, partCalls: 0, votes: 0, pmcAlerts: 0, lifts: 0 };
   private readonly game: any;
   private readonly seen = new Map<number, number>();
@@ -283,6 +303,7 @@ export class RadioDialogue {
 
   reset(): void {
     for (const R of this.rings) R.reset();
+    if (this.talk) this.talk.reset();
     for (const c of this.commissions) this.release(c);
     this.offer.active = false; this.lift = null; this.available = false; this.openForSquads = false; this.bannerCom = -1;
   }
@@ -688,6 +709,7 @@ export class RadioDialogue {
   update(dt: number): void {
     if ((this.t2 -= dt) > 0) return;
     this.t2 = 0.5;
+    if (this.talk) this.talk.update(0.5);
     const g = this.game, p = g.player;
     if (!p) return;
     for (const c of this.commissions) if (c.active) this.track(c);

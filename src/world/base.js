@@ -260,6 +260,14 @@ export function buildBase(ctx, b, B) {
   };
   hangar(['strikejet', 'lightattack'], 40, 44, 30);
   hangar(['transportplane'], 88, 40, 32, 11);
+  // M2-5 staging bay: the transport hangar's (u 20..52, v 68..108) clear side strip past the parked transport's
+  // wingtip, where reinforcement waves muster for the loadout check facing the doors (−u). Files of four run in
+  // from the side wall, rows back from the doors.
+  {
+    const o = W(25, 106.5), d = W(24, 106.5), sd = W(25, 105.5);
+    const fx = d.x - o.x, fz = d.z - o.z, rx = sd.x - o.x, rz = sd.z - o.z;
+    rec.staging = { x: o.x, z: o.z, fx, fz, rx, rz, yaw: Math.atan2(fx, fz) };
+  }
   hangar(['fighter2'], 133, 34, 30);
   hangar(['fighter3'], 175, 34, 30);
   hangar(['fighter'], 217, 34, 30);

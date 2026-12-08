@@ -38,6 +38,8 @@ import { PoseCtx } from '../entities/soldier-rig.js';
 import { RecoilSolver } from '../weapons/recoil-solver.ts';
 import { Anatomy } from './anatomy.ts';
 import { DiegeticSensors } from '../render/diegetic-sensors.ts';
+import { Conversation } from '../ai/conversation.ts';
+import { RespawnStaging } from './respawn-staging.ts';
 import { InfantryOptics } from '../render/infantry-optics.ts';
 import { VehicleSystem } from './vehicles.js';
 import { CombatSystem } from './combat.js';
@@ -255,6 +257,7 @@ export class Game {
     /** Conversational radio log (calls, acknowledgements, outcomes) read by the HUD's radio panel. */
     /** M1 radio rework: 14 channels, 512-slot rings per side, orders / COM / CREW / commissions (radio-dialogue.ts). */
     this.radioDialogue = new RadioDialogue(this);
+    this.radioDialogue.talk = new Conversation(this, this.radioDialogue);
     this.radioLog = new RadioLog(this);
     /** Milestone 4: brake / turn / hazard lamps on ground vehicles (one instanced draw). */
     this.vehicleSignals = new VehicleSignals(this);
@@ -269,6 +272,7 @@ export class Game {
     /** M2-4: the diegetic sensor veil (vehicle optics) and infantry optics (goggles, helmet camera, IR laser). */
     this.sensors = new DiegeticSensors(this);
     this.optics = new InfantryOptics(this);
+    this.staging = new RespawnStaging(this);
     this.hud = new Hud(this);
     for (const f of this.capture.flags) this.chunks.setFlagOwner(f.id, f.owner);
     this.bus.on('match:over', (winner) => this._onMatchOver(winner));
@@ -397,6 +401,8 @@ export class Game {
       const crew = s.cls === 5, pilot = s.cls === 6;
       const area = pilot ? base.aircraft : crew ? base.vehicles : base.infantry;
       cx = area.x; cz = area.z; spread = pilot ? 10 : 16;
+      // M2-5: bot infantry reinforce in waves (staging formation, loadout check, ground / paratroop / helo).
+      if (!crew && !pilot && this.staging && this.staging.intercept(s, base)) return;
       // Infantry deploy inside the barracks (a spawn point on a ground floor, a step from it).
       if (!crew && !pilot && base.spawnPoints && base.spawnPoints.length) {
         const sp = base.spawnPoints[Math.floor(Math.random() * base.spawnPoints.length)];
@@ -610,6 +616,7 @@ export class Game {
     for (let i = 0; i < this.soldiers.length; i++) {
       const s = this.soldiers[i];
       if (s.alive) {
+        if (s.stageHold > this.time) s.moveX = s.moveZ = 0;
         const fall = s.update(dt, this.time, terrain, this.physics);
         if (fall > 0) this.combat.damageSoldier(s, fall, null, 0, -1, 0, false, 'FALL');
         continue;
@@ -627,6 +634,7 @@ export class Game {
     // 4) Combat resolution and match rules.
     this.combat.update(dt);
     this.anatomy.update(dt);
+    this.staging.update(dt);
     this.recoil.update(dt, this.soldiers.length);
     {
       const cp = this.render.camera.position;

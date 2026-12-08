@@ -69,6 +69,8 @@ export class Soldier {
     this.health = S.health;
     this.alive = false;
     this.respawnTimer = 0;
+    /** M2-5 staging: held for the loadout check until this time; 2 while aboard a reinforcement transport. */
+    this.stageHold = 0; this.staged = 0;
     this.lastDamageTime = -100;
     /** @type {Soldier|null} */
     this.lastAttacker = null;

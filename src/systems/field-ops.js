@@ -771,7 +771,7 @@ export class FieldOps {
     if (capabilityStats.breachCharges <= 15) this.note(`${this._who(who)} plants a ${kg.toFixed(1)} kg breaching charge on a defended ${b.type}`);
     if (!this.dutyHandlers[Duty.BREACH_WALL]) this.dutyHandlers[Duty.BREACH_WALL] = (o) => {
       if (D.work[o] < 3) return;
-      for (const p of this.breaches) if (p.s && p.s.id === o && p.fireAt < 0) p.fireAt = g.time + 5;
+      for (const p of this.breaches) if (p.s && p.s.id === o && p.fireAt < 0) { p.fireAt = g.time + 5; if (g.radioDialogue && g.radioDialogue.talk) g.radioDialogue.talk.breach(p.s); }
       D.clear(o);
     };
     return true;
