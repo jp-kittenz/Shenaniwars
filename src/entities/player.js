@@ -561,7 +561,10 @@ export class PlayerController {
       } else this.camYaw = yaw;
       const cp = Math.cos(pitch);
       _fwd.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
-      const dist = def.camDist * (1 - this.adsT * 0.35);
+      // M2-4: sensors on — the chase camera rises ~10° and pulls back 15 % over 0.25 s to frame the veil.
+      const sk = g.sensors ? g.sensors.camK : 0;
+      if (sk > 0 && !pilot) pitch -= 0.175 * sk;
+      const dist = def.camDist * (1 - this.adsT * 0.35) * (1 + 0.15 * sk);
       _pos.copy(v.pos).addScaledVector(_fwd, -dist);
       _pos.y += def.camHeight;
       const floor = Math.max(terrain.height(_pos.x, _pos.z), 0) + 0.8;
@@ -584,6 +587,11 @@ export class PlayerController {
       cam.rotation.y += (Math.random() - 0.5) * 0.035 * this.shake;
       cam.rotation.z = (Math.random() - 0.5) * 0.03 * this.shake;
     } else cam.rotation.z = 0;
+    // M2-4 HELMET_CAM: the view from the right-side helmet rail, canted for point-shooting.
+    if (g.optics && g.optics.view === 2 && s.alive && !s.vehicle) {
+      cam.position.x -= Math.cos(s.yaw) * 0.19; cam.position.z += Math.sin(s.yaw) * 0.19; cam.position.y += 0.12;
+      cam.rotation.z -= 0.28;
+    }
     g.render.setFov(fov);
     this._camPos.copy(cam.position);
   }

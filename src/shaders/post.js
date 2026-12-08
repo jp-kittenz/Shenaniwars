@@ -78,18 +78,20 @@ float h21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453
 // Image-intensifier look: phosphor green, gain, scintillation noise.
 vec3 nvgGrade(vec3 c, vec2 uv) {
   float l = dot(c, vec3(0.299, 0.587, 0.114));
-  l = pow(clamp(l * 2.6 + 0.04, 0.0, 1.0), 0.75);
+  l = pow(clamp(l * 1.55 + 0.03, 0.0, 1.0), 0.85);
   l += (h21(uv * vec2(1733.0, 947.0) + fract(uTime * 7.3)) - 0.5) * 0.14;
   return vec3(0.16, 1.0, 0.34) * clamp(l, 0.0, 1.0) + vec3(0.01, 0.05, 0.02);
 }
 // Thermal from the heat in the scene alpha; the sky (far depth) is cold, the ground a little warm.
 float heatAt(vec2 uv) {
   float a = texture2D(tScene, uv).a, sky = texture2D(tDepth, uv).x >= 0.99999 ? 1.0 : 0.0;
-  return clamp((1.0 - a) * 1.35 + (1.0 - sky) * 0.16, 0.0, 1.0);
+  return clamp((1.0 - a) * 1.35 + (1.0 - sky) * 0.1, 0.0, 1.0);
 }
 vec3 thermalGrade(vec3 c, vec2 uv, float bhot) {
   float l = dot(c, vec3(0.299, 0.587, 0.114));
-  float t = clamp(heatAt(uv) + l * 0.22, 0.0, 1.0);
+  float sky = texture2D(tDepth, uv).x >= 0.99999 ? 1.0 : 0.0;
+  // Hot bodies and engines bright, sun-warmed ground in the mid greys, the sky cold.
+  float t = clamp(heatAt(uv) + (1.0 - sky) * l * 0.3, 0.0, 1.0);
   t += (h21(uv * vec2(911.0, 577.0) + fract(uTime * 3.1)) - 0.5) * 0.05;
   if (bhot > 0.5) t = 1.0 - t;
   return vec3(clamp(t, 0.0, 1.0));
@@ -156,7 +158,8 @@ void main() {
         if (band < dmg * 0.35) g *= 0.15;
         if (h21(vec2(floor(uTime * 9.0), 3.0)) < dmg * 0.25) g *= 0.05;
       }
-      col = mix(g, vec3(0.92, 0.95, 0.9), m.g);
+      // (graded in display space: back to linear before the final encode)
+      col = pow(mix(g, vec3(0.92, 0.95, 0.9), m.g), vec3(2.2));
     }
   }
   // --- M2-4 infantry optics: 1 / 2 / 4-tube goggle masks (black outside the tubes), COTI thermal edge outlines;
@@ -181,7 +184,7 @@ void main() {
       vec2 p = vUv - vec2(0.94, 0.92);
       g = mix(g, vec3(1.0, 0.1, 0.1), (1.0 - smoothstep(0.008, 0.012, length(p * vec2(uAspect, 1.0)))) * step(0.5, fract(uTime)));
     }
-    col = mix(vec3(0.0), g, inside);
+    col = pow(g, vec3(2.2)) * inside;
   }
 
   vec2 q = vUv - 0.5;

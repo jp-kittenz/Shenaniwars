@@ -37,6 +37,8 @@ import { ActiveRagdoll } from '../physics/active-ragdoll.ts';
 import { PoseCtx } from '../entities/soldier-rig.js';
 import { RecoilSolver } from '../weapons/recoil-solver.ts';
 import { Anatomy } from './anatomy.ts';
+import { DiegeticSensors } from '../render/diegetic-sensors.ts';
+import { InfantryOptics } from '../render/infantry-optics.ts';
 import { VehicleSystem } from './vehicles.js';
 import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
@@ -264,6 +266,9 @@ export class Game {
     /** M1-7 replay: 5 Hz binary delta recording (always on) and the theater viewer. */
     this.replay = new ReplaySystem(this);
     this.theater = new ReplayTheater(this, this.replay);
+    /** M2-4: the diegetic sensor veil (vehicle optics) and infantry optics (goggles, helmet camera, IR laser). */
+    this.sensors = new DiegeticSensors(this);
+    this.optics = new InfantryOptics(this);
     this.hud = new Hud(this);
     for (const f of this.capture.flags) this.chunks.setFlagOwner(f.id, f.owner);
     this.bus.on('match:over', (winner) => this._onMatchOver(winner));
@@ -645,7 +650,13 @@ export class Game {
     // 5) Presentation.
     const cam = this.render.camera;
     if (this.freecam.on && playing) { /* the free camera placed itself in step 1 */ }
-    else if (playing || this.mode === 'over') this.playerCtl.updateCamera(dt);
+    else if (playing || this.mode === 'over') {
+      // M2-4 sensor key: in a vehicle cycles its optics (veil), on foot flips the goggles; J the helmet camera.
+      if (playing && this.input.take('sensor')) this.bus.emit('notice', player.vehicle ? this.sensors.cycle() : this.optics.toggleGoggles());
+      if (playing && this.input.take('helmetcam')) this.bus.emit('notice', this.optics.toggleHelmetCam());
+      this.sensors.update(dt);
+      this.playerCtl.updateCamera(dt);
+    }
     else this._menuCamera(dt);
     this.vehicles.update(dt, cam.position);
     this.vehicleSignals.update(dt, cam.position);
@@ -657,6 +668,7 @@ export class Game {
     this.explosions.update(dt);
     this.rocketFX.update(dt, this.atmosphere);
     this.chunks.update(dt, cam.position);
+    this.optics.update(dt);
     this.soldierRenderer.update(dt, cam, this.playerCtl.firstPerson && playing ? player : null);
     this.audio.setListener(cam.position.x, cam.position.y, cam.position.z, player.yaw);
     this.audio.ambient(dt, this.map.zones, this.atmosphere);
