@@ -208,7 +208,7 @@ export const SQUAD_ROLES: readonly (readonly number[])[] = [
   /* assault   */ [Role.SHOCK, Role.BREACHER, Role.SOLDIER, Role.MEDIC, Role.SHOCK, Role.MARKSMAN],
   /* engineers */ [Role.ENGINEER, Role.ENGINEER, Role.ENGINEER, Role.MEDIC, Role.ENGINEER, Role.ENGINEER],
   /* pioneers  */ [Role.SOLDIER, Role.SAPPER, Role.SOLDIER, Role.MECHANIC, Role.SAPPER, Role.SCOUT],
-  /* fire spt  */ [Role.SOLDIER, Role.MORTAR, Role.SOLDIER, Role.MORTAR, Role.SNIPER, Role.SCOUT],
+  /* fire spt  */ [Role.SOLDIER, Role.MORTAR, Role.MORTAR, Role.MORTAR, Role.SNIPER, Role.SCOUT], // 3-man mortar crew
   /* line 2    */ [Role.SOLDIER, Role.MECHANIC, Role.SOLDIER, Role.MEDIC, Role.SAPPER, Role.MARKSMAN],
 ];
 export const SQUAD_KIND_NAMES = ['line', 'assault', 'engineers', 'pioneers', 'fire support', 'line'];
@@ -235,7 +235,8 @@ export function roleFor(index: number, cls: number, infantry: number): [number, 
   const kind = squad % SQUAD_ROLES.length;
   // The player's squad (squad 0) is always a line squad.
   const r = SQUAD_ROLES[squad === 0 ? 0 : kind][index % 6];
-  const skin = r === Role.MORTAR && cls === C.SUPPORT ? SKIN_MORTAR_B : r === Role.SNIPER ? SKIN_SNIPER : r;
+  // Mortar crew: the gunner (rifleman slot) and two ammunition bearers / loaders.
+  const skin = r === Role.MORTAR && cls !== C.RIFLEMAN ? SKIN_MORTAR_B : r === Role.SNIPER ? SKIN_SNIPER : r;
   return [r, skin, -1, squad === 0 ? 0 : kind];
 }
 

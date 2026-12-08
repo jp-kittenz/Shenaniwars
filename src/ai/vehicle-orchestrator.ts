@@ -1858,10 +1858,13 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       // Attacking, moving up, or on its own initiative toward an objective it does not hold.
       if (q.order !== Order.ATTACK && q.order !== Order.MOVE && !(q.order === Order.NONE && q.objective.owner !== q.team)) continue;
       const left = Math.hypot(q.objective.x - q.cx, q.objective.z - q.cz), d = Math.hypot(q.cx - v.pos.x, q.cz - v.pos.z);
-      if (left < 350 || d > 600 || d > left) continue;
+      // A mortar crew (tube, baseplate, rounds) is carried forward rather than walked: from 250 m and first in line.
+      let mortar = 0;
+      for (let i = 0; i < q.count; i++) { const m: any = this.game.soldiers[q.members[i]]; if (m && m.alive && m.role === Role.MORTAR) mortar++; }
+      if (left < (mortar >= 2 ? 250 : 350) || d > 600 || d > left) continue;
       if (nav.sameLandmass && !nav.sameLandmass(v.pos.x, v.pos.z, q.cx, q.cz)) continue;
       if (this.manifests.some((m: VehicleManifest) => m.squadId === q.id)) continue;
-      const sc = left - d * 0.5;
+      const sc = left - d * 0.5 + (mortar >= 2 ? 400 : 0);
       if (sc > bs) { bs = sc; best = q; }
     }
     return best;

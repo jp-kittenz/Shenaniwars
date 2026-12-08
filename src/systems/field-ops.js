@@ -1434,12 +1434,13 @@ export class FieldOps {
       m.set += 1;
       if (m.set < 3) continue; // emplacing the tube
       // Rounds: the bearer close by carries the rack.
-      let bearer = false;
+      // Two bearers / loaders: one feeds rounds (4.5 s a round), both keep the tube at 3.5 s; alone, 7 s.
+      let bearers = 0;
       const q = s.squad;
-      if (q) for (let i = 0; i < q.count; i++) { const b = g.soldiers[q.members[i]]; if (b && b.alive && b.skin === SKIN_MORTAR_B && Math.hypot(b.pos.x - s.pos.x, b.pos.z - s.pos.z) < 15) bearer = true; }
-      const ws = m.ws;
+      if (q) for (let i = 0; i < q.count; i++) { const b = g.soldiers[q.members[i]]; if (b && b.alive && !b.downed && b.skin === SKIN_MORTAR_B && Math.hypot(b.pos.x - s.pos.x, b.pos.z - s.pos.z) < 15) bearers++; }
+      const bearer = bearers > 0, ws = m.ws;
       if (ws.reserve <= 0 && bearer) ws.reserve = 6;
-      if (time - m.t < (bearer ? 4.5 : 7)) continue;
+      if (time - m.t < (bearers >= 2 ? 3.5 : bearer ? 4.5 : 7)) continue;
       ws.cooldown = 0; ws.reloadTimer = 0; if (ws.ammo <= 0 && ws.reserve > 0) { ws.ammo = 1; ws.reserve--; }
       if (ws.ammo <= 0) { this.stats.mortarDry++; continue; }
       const T = g.map.terrain, ox = s.pos.x, oz = s.pos.z, oy = T.height(ox, oz) + 0.9;
