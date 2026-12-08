@@ -40,12 +40,12 @@ const IDS = new Int32Array(96);
 
 /** Output of a squad position assignment (per member index). */
 export class PositionPlan {
-  readonly x = new Float32Array(8);
-  readonly z = new Float32Array(8);
-  readonly yaw = new Float32Array(8);
-  readonly stance = new Uint8Array(8);
+  readonly x = new Float32Array(9);
+  readonly z = new Float32Array(9);
+  readonly yaw = new Float32Array(9);
+  readonly stance = new Uint8Array(9);
   /** Cover node of each post (-1 open ground). */
-  readonly node = new Int32Array(8).fill(-1);
+  readonly node = new Int32Array(9).fill(-1);
   count = 0;
 }
 

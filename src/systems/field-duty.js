@@ -1,5 +1,6 @@
 import { overwatchScore } from '../ai/emergent.ts';
-import { Role } from '../ai/roles.ts';
+import { Role, Profile } from '../ai/roles.ts';
+import { SfStage } from '../ai/op-records.ts';
 
 /**
  * Field duties (Milestone 4): one slot per soldier for a job that field operations offers him — a sniper's
@@ -82,7 +83,7 @@ export class Overwatch {
   tick(time) {
     const g = this.fo.game, D = this.fo.duty;
     for (const s of g.soldiers) {
-      if ((s.role !== Role.SNIPER && s.role !== Role.MARKSMAN) || !s.alive || s.isPlayer || s.vehicle || s.pow || s.downed || !s.squad) continue;
+      if ((s.role !== Role.SNIPER && s.role !== Role.MARKSMAN && !this.sfOverwatch(s)) || !s.alive || s.isPlayer || s.vehicle || s.pow || s.downed || !s.squad) continue;
       if (time < this._next[s.id]) continue;
       this._next[s.id] = time + 5 + (s.id % 5);
       const kind = D.kind[s.id];
@@ -91,10 +92,20 @@ export class Overwatch {
     }
   }
 
-  /** Area the sniper watches: his squad's objective, nudged toward the freshest known enemy near it. */
+  /**
+   * The SF team's sniper covers the team's target once the team is on site (contemplating → executing): his post
+   * is chosen like any sniper's, around the operation's target instead of a squad objective.
+   */
+  sfOverwatch(s) {
+    if (s.role !== Role.SF || s.profile !== Profile.SF_SNIPER || !s.squad) return false;
+    const op = s.squad.sfOp;
+    return !!op && op.stage >= SfStage.ONSITE_CONTEMPLATING && op.stage <= SfStage.CONSIDERING;
+  }
+
+  /** Area the sniper watches: his squad's objective (an SF sniper: the operation's target), nudged toward the freshest known enemy near it. */
   area(s, out) {
-    const q = s.squad, o = q.objective;
-    let x = o ? o.x : q.cx, z = o ? o.z : q.cz;
+    const q = s.squad, op = s.role === Role.SF ? q.sfOp : null, o = q.objective;
+    let x = op ? op.x : o ? o.x : q.cx, z = op ? op.z : o ? o.z : q.cz;
     const B = this.fo.game.ai && this.fo.game.ai.board;
     if (B) {
       let best = -1, bt = 25;
@@ -115,13 +126,14 @@ export class Overwatch {
     const fol = ai && ai.foliage;
     // A squad designated marksman works closer in and stays with his squad (a post within 150 m of it); the
     // independent sniper ranges out to 800 m from what he watches.
-    const dm = s.role === Role.MARKSMAN, q0 = s.squad, maxD = dm ? 420 : 800, maxT = dm ? 260 : 600;
+    const dm = s.role === Role.MARKSMAN, sf = s.role === Role.SF, q0 = s.squad, maxD = dm ? 420 : sf ? 600 : 800, maxT = dm ? 260 : sf ? 400 : 600;
     let bestU = -1, bx = 0, bz = 0, bb = -1, by = 0, bk = 1;
     const consider = (x, z, y, b, conceal, lvl = 1) => {
       this.stats.evaluated++;
       const dist = Math.hypot(x - ax, z - az), travel = Math.hypot(x - s.pos.x, z - s.pos.z);
       if (dist < 60 || dist > maxD || travel > maxT) return;
       if (dm && (x - q0.cx) ** 2 + (z - q0.cz) ** 2 > 150 * 150) return;
+      if (sf && (x - q0.cx) ** 2 + (z - q0.cz) ** 2 > 350 * 350) return; // close enough to cover his team's withdrawal
       const exposure = Math.min(1, (ai && ai.board ? ai.board.strengthNear(s.team, x, z, 120, time, 30) : 0) / 6);
       const u = overwatchScore(y - ay, dist, conceal, exposure, travel);
       if (u > bestU) { bestU = u; bx = x; bz = z; bb = b; by = y; bk = lvl; }
@@ -170,6 +182,7 @@ export class Overwatch {
     }
     if (bestU <= 0) return;
     const D = this.fo.duty, o = s.id;
+    if (sf) this.stats.sfPosts = (this.stats.sfPosts || 0) + 1;
     const moving = Math.hypot(bx - s.pos.x, bz - s.pos.z) > 6;
     if (moving) { this.stats.moves++; if (bb >= 0) this.stats.roofs++; else if (bb === -2) this.stats.towers = (this.stats.towers || 0) + 1; else this.stats.ridges++; }
     this.stats.posts++;

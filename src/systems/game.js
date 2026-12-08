@@ -37,7 +37,7 @@ import { AudioSystem } from './audio.js';
 import { InputSystem } from './input.js';
 import { Soldier } from '../entities/soldier.js';
 import { FACTIONS, loadoutFor, classFor, crewCounts, crewPlan, CLASS } from '../entities/factions.js';
-import { roleFor, roleWeapon, profileFor, profileSkin, callsign, Role, STRATEGIC_RESERVE_PER_SIDE } from '../ai/roles.ts';
+import { roleFor, roleWeapon, profileFor, profileSkin, callsign, Role, Profile, STRATEGIC_RESERVE_PER_SIDE } from '../ai/roles.ts';
 import { LogisticsSystem } from './logistics.js';
 import { FieldOps } from './field-ops.js';
 import { RadioLog } from './radio-log.js';
@@ -243,7 +243,7 @@ export class Game {
   /** Creates one soldier with his class, role, profile and loadout (muster). */
   _addSoldier(team, isPlayer, faction, i, cls, role, skin, sfTeam, squadKind, profile, veh, reserve) {
     const loadout = loadoutFor(faction, i, isPlayer, cls);
-    const rw = isPlayer ? null : roleWeapon(role, cls);
+    const rw = isPlayer ? null : profile === Profile.SF_SNIPER ? 'sv98' : roleWeapon(role, cls);
     if (rw) loadout[0] = rw;
     const s = new Soldier(this.soldiers.length, team, isPlayer, loadout);
     s.cls = cls;

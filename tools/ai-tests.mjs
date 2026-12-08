@@ -655,10 +655,10 @@ function fakeVehicle(id, type, seats, team = 0) {
   const got = new Set();
   const C = { LEADER: 0, RIFLEMAN: 1, AT: 2, SUPPORT: 3, SPOTTER: 4, CREWMAN: 5, PILOT: 6 };
   for (const role of Object.values(Role)) for (const cls of Object.values(C)) for (const veh of ['', 'mbt', 'reconheli', 'fighter', 'transportheli', 'brdm', 'linza', 'ost'])
-    for (const sf of [0, 1, 3, 5]) for (const av of [false, true]) got.add(profileFor(role, cls, veh, sf, av));
+    for (const sf of [0, 1, 3, 4, 5]) for (const av of [false, true]) got.add(profileFor(role, cls, veh, sf, av));
   // The naval mechanic is an MM2 stub: never mustered in M4.
-  check('profiles: 24 registered, 23 reachable from the muster (naval mechanic is a stub), each with a prefix, kit and main role',
-    PROFILE_COUNT === 24 && got.size === 23 && !got.has(Profile.MECH_NAVAL) && PROFILE_PREFIX.length === 24 && PROFILE_KIT.length === 24 && PROFILE_ROLE.length === 24 && PROFILE_KIT.every((k) => k > 0));
+  check('profiles: 25 registered, 24 reachable from the muster (naval mechanic is a stub), each with a prefix, kit and main role',
+    PROFILE_COUNT === 25 && got.size === 24 && !got.has(Profile.MECH_NAVAL) && PROFILE_PREFIX.length === 25 && PROFILE_KIT.length === 25 && PROFILE_ROLE.length === 25 && PROFILE_KIT.every((k) => k > 0));
   check('profiles: operators split by vehicle family (crew / SO / pilot / logistics / recon / medical)',
     profileFor(Role.OPERATOR, C.CREWMAN, 'mbt') === Profile.VEOP_CREW && profileFor(Role.OPERATOR, C.PILOT, 'reconheli') === Profile.VEOP_SO &&
     profileFor(Role.OPERATOR, C.PILOT, 'fighter') === Profile.VEOP_PILOT && profileFor(Role.OPERATOR, C.PILOT, 'transportheli') === Profile.VEOP_SUPPLY &&

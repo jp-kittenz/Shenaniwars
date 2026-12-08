@@ -11,7 +11,8 @@ import {
 } from './types.ts';
 import type { AgentLike, FlagLike, GameLike, SoldierLike, VehicleLike } from './types.ts';
 
-const MAX_MEMBERS = 8;
+/** 9: a special-forces team bundled for a siege (special-ops.js SF_SIZE). */
+const MAX_MEMBERS = 9;
 const MAX_CONTACTS = 12;
 /** Breadcrumb trail length (points ~3 m apart). */
 const TRAIL = 128;

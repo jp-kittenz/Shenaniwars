@@ -32,7 +32,7 @@ export const SKIN_AIRCREW = 15;
 export const SKIN_AMBULANCE = 16;
 export const SKIN_COUNT = 17;
 
-// ---------------------------------------------------------------- 24 sub-role profiles (Milestone 4)
+// ---------------------------------------------------------------- 25 sub-role profiles (Milestone 4; SF sniper added)
 
 /** Profile ids (0..23): a main role plus its specialisation. */
 export const Profile = {
@@ -42,10 +42,12 @@ export const Profile = {
   SCOUT: 15, SHOCK: 16, BREACHER: 17, MARKSMAN: 18,
   SF_LEADER: 19, SF_MEDIC: 20, SF_RECON: 21, SF_OPERATOR: 22,
   SNIPER: 23,
+  /** SF team sniper (slot 4): long-range overwatch of the team's approach and target. */
+  SF_SNIPER: 24,
 } as const;
-export const PROFILE_COUNT = 24;
+export const PROFILE_COUNT = 25;
 /** Pre-allocated profile slots (MM1 capacity). */
-export const MAX_ROLE_PROFILES = 24;
+export const MAX_ROLE_PROFILES = 25;
 export const PROFILE_NAMES = [
   'Rifleman', 'Automatic Rifleman', 'Anti-Tank Rifleman',
   'Standard Crew', 'Special Operations Driver/Pilot', 'Fixed-Wing & Attack Pilot', 'Logistics & Transport Driver/Pilot', 'Recon Vehicle Crew', 'Medical Ambulance Crew',
@@ -53,6 +55,7 @@ export const PROFILE_NAMES = [
   'Forward Scout', 'Assault Shock Trooper', 'CQB Breacher', 'Squad Designated Marksman',
   'SF Team Leader', 'SF Combat Medic', 'SF Recon Specialist', 'SF Breacher / Saboteur',
   'Independent / Pair Sniper',
+  'SF Sniper',
 ];
 /** Callsign prefix per profile (Mortar Team crews keep profile 0 and read `Mtr.`, see callsign()). */
 export const PROFILE_PREFIX = [
@@ -62,10 +65,11 @@ export const PROFILE_PREFIX = [
   'Sct.', 'Shk.', 'Brch.', 'Mrk.',
   'SF, Ldr.', 'SF, M.', 'SF, Rcn.', 'SF, Op.',
   'Snp.',
+  'SF, Snp.',
 ];
 /** Main role of each profile. */
 export const PROFILE_ROLE = new Uint8Array([
-  0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 5, 5, 6, 7, 8, 9, 10, 10, 10, 10, 12,
+  0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 5, 5, 6, 7, 8, 9, 10, 10, 10, 10, 12, 10,
 ]);
 
 /**
@@ -105,6 +109,7 @@ export const PROFILE_KIT = new Uint32Array([
   /* 21 SF recon     */ K.RIFLE | K.SUPPRESSED | K.BINOCULARS | K.LASER_DESIGNATOR,
   /* 22 SF operator  */ K.RIFLE | K.SUPPRESSED | K.SATCHEL | K.BREACH_CHARGE,
   /* 23 sniper       */ K.SNIPER_RIFLE | K.GHILLIE | K.BINOCULARS,
+  /* 24 SF sniper    */ K.SNIPER_RIFLE | K.SUPPRESSED | K.GHILLIE | K.BINOCULARS,
 ]);
 
 /**
@@ -126,7 +131,7 @@ export function profileFor(role: number, cls: number, veh = '', sfSlot = -1, avi
     case Role.SHOCK: return Profile.SHOCK;
     case Role.BREACHER: return Profile.BREACHER;
     case Role.MARKSMAN: return Profile.MARKSMAN;
-    case Role.SF: return sfSlot === 0 ? Profile.SF_LEADER : sfSlot === 3 ? Profile.SF_MEDIC : sfSlot === 5 ? Profile.SF_RECON : Profile.SF_OPERATOR;
+    case Role.SF: return sfSlot === 0 ? Profile.SF_LEADER : sfSlot === 3 ? Profile.SF_MEDIC : sfSlot === 5 ? Profile.SF_RECON : sfSlot === 4 ? Profile.SF_SNIPER : Profile.SF_OPERATOR;
     case Role.SNIPER: return Profile.SNIPER;
     default: return Profile.RIFLEMAN;
   }

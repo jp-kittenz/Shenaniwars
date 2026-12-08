@@ -8,6 +8,7 @@ import {
   codename, darkSlot, mediumOf, roleNames, sfBehavior, sfStyle, supportNames, timeSlotOf, weatherOf,
 } from '../ai/op-records.ts';
 import { ARCHETYPE_NAMES, Order, RadioType } from '../ai/types.ts';
+import { Profile } from '../ai/roles.ts';
 
 const HV = { radar: 0.85, tel: 0.95, mlrs: 0.75, smerch: 0.8, grad: 0.7, sam: 0.72, howitzer: 0.68 };
 /** Importance bar for a special operation, and the minimum gap between two launches of one side (s). */
@@ -20,6 +21,11 @@ const SF_BAR = 0.75, SF_GAP = 150;
 const SF_MAX_TIME = 900, SF_WAIT_MAX = 120, SF_NO_PROGRESS = 75, SF_REACH = 1100;
 /** After leaving cover: seconds before a sighting can send the team back to ground; and how often it may go to ground. */
 const SF_REHOLD_COOLDOWN = 40, SF_MAX_HOLDS = 3;
+/**
+ * Team size each operation type is bundled to (5–9) from the faction's two standby teams: a quiet assassination or
+ * vehicle theft goes light, a siege or a raid goes heavy. Same table for both factions.
+ */
+const SF_SIZE = [7, 8, 9, 5, 6, 8, 5, 8];
 const SF_STAGE_BUDGET = [15, 40, 15, 300, 120, 15, 15, 180, 180, 40, 300, 90, 300, 300, 150];
 const STEAL = { mbt: 0.8, ht: 0.78, sam: 0.72, ost: 0.7, transportheli: 0.7, spaag: 0.68, ifv: 0.66 };
 /** Why each operating type is worth doing (the record's REASON, with the target and its importance). */
@@ -193,8 +199,68 @@ export class SpecialOps {
     D.none();
   }
 
+  /** Moves soldier s from squad `from` into squad `to` (both of his side's SF teams). */
+  _transfer(s, from, to) {
+    if (to.count >= to.members.length) return false;
+    from.removeMember(s.id);
+    if (!to.addMember(s.id)) { from.addMember(s.id); return false; }
+    s.squad = to;
+    const st = this.fo.st;
+    if (st) { st.slot[s.id] = to.count - 1; st.fireteam[s.id] = (to.count - 1) % 2; }
+    from.planTime = -100; to.planTime = -100;
+    if (from.leader === s.id) from.leader = -1;
+    return true;
+  }
+
+  /**
+   * Bundles the launching team to the size its operation calls for (SF_SIZE) from the sister team on HQ standby:
+   * borrows its fit, dismounted operators within 400 m when short, lends its own spare operators (never the leader,
+   * medic, recon or sniper) when heavy. Borrowed men go back to their team when the operation ends.
+   */
+  bundle(q, c) {
+    const g = this.fo.game, want = SF_SIZE[c.type] ?? 6;
+    const sis = this.fo.squads.find((o) => o !== q && o.team === q.team && o.sf !== undefined && o.sf >= 0 && o.sfName && !o.sfOp);
+    let have = 0;
+    for (let i = 0; i < q.count; i++) if (g.soldiers[q.members[i]].alive) have++;
+    c.bundled = [];
+    if (!sis) return;
+    const fit = (s) => s && s.alive && !s.vehicle && !s.downed && !s.pow && s.health > 60;
+    if (have < want) {
+      // Specialists first when the team has lost its own (by profile), then operators.
+      const pick = [];
+      for (let i = 0; i < sis.count; i++) { const s = g.soldiers[sis.members[i]]; if (fit(s) && Math.hypot(s.pos.x - q.cx, s.pos.z - q.cz) < 400) pick.push(s); }
+      const mine = new Set(); for (let i = 0; i < q.count; i++) { const s = g.soldiers[q.members[i]]; if (s.alive) mine.add(s.profile); }
+      pick.sort((a, b) => (mine.has(a.profile) ? 1 : 0) - (mine.has(b.profile) ? 1 : 0) || (a.id === sis.leader ? 1 : 0) - (b.id === sis.leader ? 1 : 0));
+      for (const s of pick) { if (have >= want) break; if (this._transfer(s, sis, q)) { c.bundled.push({ id: s.id, home: sis.id, lent: false }); have++; mine.add(s.profile); } }
+    } else if (have > want) {
+      for (let i = q.count - 1; i >= 0 && have > want; i--) {
+        const s = g.soldiers[q.members[i]];
+        if (!s.alive || s.id === q.leader || s.profile !== Profile.SF_OPERATOR) continue;
+        if (this._transfer(s, q, sis)) { c.bundled.push({ id: s.id, home: q.id, lent: true }); have--; }
+      }
+    }
+    c.size = have;
+    this.stats.bundled = (this.stats.bundled || 0) + c.bundled.length;
+    (this.stats.sizes || (this.stats.sizes = {}))[have] = (this.stats.sizes[have] || 0) + 1;
+    if (c.bundled.length) this.note(`${q.sfName} bundled to ${have} for ${SF_TYPE_NAMES[c.type]} (${c.bundled.filter((b) => !b.lent).length} from ${sis.sfName}, ${c.bundled.filter((b) => b.lent).length} left on standby)`);
+  }
+
+  /** Borrowed and lent operators go back to their own team once the operation is over. */
+  unbundle(q, op) {
+    if (!op || !op.bundled || !op.bundled.length) return;
+    const g = this.fo.game;
+    for (const b of op.bundled) {
+      const s = g.soldiers[b.id], home = this.fo.squads[b.home];
+      if (!s || !home) continue;
+      const cur = s.squad;
+      if (cur && cur !== home) this._transfer(s, cur, home);
+    }
+    op.bundled.length = 0;
+  }
+
   launch(q, c, time, cmd) {
     const g = this.fo.game;
+    this.bundle(q, c);
     q.sfOp = c; c.stage = SfStage.PLANNING; c.pct = new Float32Array(SF_STAGE_COUNT); c.since = time; c.stageT = time; c.bestD = 1e9; c.bestT = time; c.alive0 = q.alive; c.detected = false; c.done = false;
     c.id = this.nextId++; c.name = codename(q.team, 1, c.id); c.support = -1; c.lost = false;
     if (c.type === SfType.ASSASSINATION) { this.lastAssassination[q.team] = time; (this.tried || (this.tried = new Map())).set(c.victim, time); }
@@ -632,6 +698,7 @@ export class SpecialOps {
       r.outcome = `${aborted ? 'ABORTED' : 'DONE'}: ${why}`; r.endedAt = time;
       this.history.push(r); if (this.history.length > 16) this.history.shift();
     }
+    this.unbundle(q, op);
     q.sfOp = null; q.sfStatus = XStatus.STANDBY; q.held = `${q.sfName} on HQ standby`; q.holdFireUntil = 0;
     // Back to HQ to rest and refit before the next one (two minutes).
     q.sfT = this.fo.game.time + 120;
