@@ -10,6 +10,8 @@
  * Arm hits (anatomy) raise the wrist share's sway. Typed arrays for 1,000 soldiers; no allocation.
  */
 import { POSE_CAPACITY, RECOIL_SPLIT } from '../entities/soldier-skeleton.ts';
+// @ts-ignore (plain data module)
+import { ARSENAL, ALIAS } from './arsenal-data.js';
 
 const N = POSE_CAPACITY;
 /** Caliber / mass stats per infantry weapon id: bullet mass (g), muzzle velocity (m/s), weapon mass (kg). */
@@ -18,6 +20,9 @@ export const RecoilStats: Record<string, readonly [number, number, number]> = {
   rpk16: [3.4, 900, 4.8], saiga12: [32, 400, 3.6], vss: [16, 290, 2.6], pdw: [2.0, 715, 2.4],
   launcher: [0, 0, 6.4], rpg7: [0, 0, 7.0], mortar82: [0, 0, 14],
 };
+// Infantry arsenal (arsenal-data.js): every weapon's round and mass; launchers and tools are recoilless here.
+for (const id in ARSENAL) { const a = ARSENAL[id]; RecoilStats[id] = [a.bg || 0, a.mv || 0, a.kg || 3]; }
+for (const old in ALIAS) RecoilStats[old] = RecoilStats[(ALIAS as any)[old]];
 const DEFAULT: readonly [number, number, number] = [4.0, 900, 3.6];
 /** Muzzle climb spring (1/s) and bloom recovery (1/s). */
 const CLIMB_K = 9, BLOOM_K = 3.2;

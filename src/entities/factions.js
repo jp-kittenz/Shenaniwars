@@ -1,4 +1,5 @@
 import { VEHICLE_DEFS } from './vehicle-defs.js';
+import { arsenalOf } from '../weapons/arsenal-data.js';
 
 /**
  * Faction content: infantry loadouts, uniform palettes and vehicle rosters.
@@ -20,9 +21,10 @@ import { VEHICLE_DEFS } from './vehicle-defs.js';
 export const FACTIONS = {
   pampalona: {
     id: 'pampalona',
-    rifles: ['rifle'],
-    rifleMix: [1],
-    launcher: 'launcher',
+    rifles: ['sm4e1', 'mk416'],
+    rifleMix: [0.6, 1],
+    launcher: 'pamm3a1',
+    code: 'P',
     balaclava: false,
     uniform: {
       camo: [0xb39c74, 0x8c7752, 0x6f6b47, 0xcbb994],
@@ -60,6 +62,7 @@ export const FACTIONS = {
     rifles: ['ak12', 'ak47'],
     rifleMix: [0.6, 1],
     launcher: 'rpg7',
+    code: 'T',
     balaclava: true,
     uniform: {
       camo: [0x56653a, 0x6c7a47, 0x3e482b, 0x8b8a5d],
@@ -94,6 +97,24 @@ export const FACTIONS = {
     ],
   },
 };
+
+/**
+ * Each faction's arsenal by loadout slot, in a fixed order: a weapon's index in its slot list is its render variant
+ * (the soldier mesh carries every variant; the instance picks one per slot).
+ */
+for (const f of Object.values(FACTIONS)) {
+  f.arsenal = {
+    primary: [...arsenalOf(f.code, 'rifle'), ...arsenalOf(f.code, 'sniper'), ...arsenalOf(f.code, 'dmr'), ...arsenalOf(f.code, 'smgH'), ...arsenalOf(f.code, 'shotgun')],
+    secondary: [...arsenalOf(f.code, 'pistol'), ...arsenalOf(f.code, 'smgL')],
+    heavy: [...arsenalOf(f.code, 'launcher'), ...arsenalOf(f.code, 'antidrone'), ...arsenalOf(f.code, 'misc')],
+  };
+}
+
+/** Render variant index of weapon `id` in faction f's slot list (31: none / not in this faction's arsenal). */
+export function weaponVariant(f, slot, id) {
+  const i = f.arsenal[slot].indexOf(id);
+  return i < 0 ? 31 : i;
+}
 
 /** @param {number} team */
 export const factionOf = (team, teams) => FACTIONS[teams[team].faction];
@@ -138,24 +159,48 @@ export function classFor(f, index, perTeam) {
   return SQUAD_TEMPLATE[index % SQUAD_TEMPLATE.length];
 }
 
+/** Role numbers (src/ai/roles.ts Role) the arsenal picks by. */
+const R = { OPERATOR: 1, SAPPER: 3, ENGINEER: 4, MECHANIC: 5, BREACHER: 8, MARKSMAN: 9, SF: 10, SNIPER: 12 };
+const pick = (list, k) => list[Math.floor(((k * 0.6180339887) % 1) * list.length) % list.length];
+
 /**
- * Loadout for a soldier: only the AT class carries a launcher (one per fire
- * team); the human always carries both weapons.
+ * Loadout for a soldier: [primary, secondary, heavy?] weapon ids from his faction's arsenal by role and class.
+ * Riflemen take the faction's rifle mix; marksmen a marksman rifle, snipers a sniper rifle, breachers a shotgun,
+ * special forces a quiet / modern rifle, crews and sappers a heavy SMG. Everyone carries a sidearm; only the AT class
+ * a launcher (one per fire team). The human carries a launcher too (until his own loadout replaces it).
  * @param {Faction} f
  * @param {number} index   index of the soldier within its team
  * @param {boolean} isPlayer
  * @param {number} [cls]   soldier class
- * @returns {string[]} weapon ids, rifle first
+ * @param {number} [role]  roles.ts Role
+ * @param {boolean} [sfSniper]
+ * @returns {string[]} weapon ids, primary first
  */
-export function loadoutFor(f, index, isPlayer, cls = CLASS.RIFLEMAN) {
+export function loadoutFor(f, index, isPlayer, cls = CLASS.RIFLEMAN, role = 0, sfSniper = false) {
+  const A = (cat) => arsenalOf(f.code, cat);
   const r = ((index * 0.6180339887) % 1);
-  let rifle = f.rifles[0];
-  // Leaders and spotters favour the modern rifle.
-  if (cls !== CLASS.LEADER && cls !== CLASS.SPOTTER) {
-    for (let i = 0; i < f.rifles.length; i++) if (r < f.rifleMix[i]) { rifle = f.rifles[i]; break; }
+  let primary = f.rifles[0];
+  if (sfSniper || role === R.SNIPER) primary = pick(A('sniper'), index);
+  else if (role === R.MARKSMAN) primary = pick(A('dmr'), index);
+  else if (role === R.BREACHER) primary = pick(A('shotgun'), index);
+  else if (role === R.SF) primary = f.code === 'T' ? pick(['vss', 'vasjks94'], index) : pick(['mk416', 'sm38sdmr'], index);
+  else if (role === R.ENGINEER) primary = f.code === 'T' ? 'tk15' : 'carbanh';
+  else if ((role === R.OPERATOR || role === R.MECHANIC || role === R.SAPPER) && cls !== CLASS.AT) primary = pick(A('smgH'), index);
+  else {
+    const rifles = A('rifle');
+    // Leaders and spotters favour the modern rifle; the rest are spread over the rifle mix and the other rifles.
+    if (cls !== CLASS.LEADER && cls !== CLASS.SPOTTER) {
+      for (let i = 0; i < f.rifles.length; i++) if (r < f.rifleMix[i]) { primary = f.rifles[i]; break; }
+      if (((index * 0.381966) % 1) < 0.3) primary = pick(rifles, index * 7 + 3);
+    }
   }
+  const secondary = (role === R.OPERATOR) ? pick(A('smgL'), index) : pick(A('pistol'), index);
   const at = isPlayer || cls === CLASS.AT;
-  return at ? [rifle, f.launcher] : [rifle];
+  if (!at) return [primary, secondary];
+  // AT: mostly the faction's reloadable launcher, some disposables and (Pampalona) the guided one.
+  const L = A('launcher'), k = ((index * 0.7548776662) % 1);
+  const heavy = k < 0.6 ? f.launcher : pick(L.filter((id) => id !== f.launcher), index);
+  return [primary, secondary, heavy];
 }
 
 /**

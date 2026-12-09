@@ -132,6 +132,8 @@ export class Soldier {
     this.rifle = this.weapons[0];
     /** @type {WeaponState|null} */
     this.launcher = this.weapons.find((w) => w.def.slot === 'launcher') || null;
+    /** Sidearm (pistol / light SMG), drawn when the primary runs dry up close. @type {WeaponState|null} */
+    this.secondary = this.weapons.find((w) => w.def.lslot === 'secondary') || null;
   }
 
   get weapon() { return this.weapons[this.weaponIdx]; }

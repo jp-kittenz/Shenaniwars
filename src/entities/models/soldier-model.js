@@ -3,6 +3,7 @@ import { noise2 } from '../../core/math.js';
 import { CONFIG } from '../../core/config.js';
 import { FACTIONS } from '../factions.js';
 import { WEAPON_MODELS } from './weapon-models.js';
+import { LOD1_CAT } from './gun-models.js';
 import { BONE, BONE_COUNT, RIG } from '../soldier-rig.js';
 import { Role, SKIN_COUNT, SKIN_SF_B, SKIN_MORTAR_B, SKIN_SNIPER, SKIN_AIRCREW, SKIN_AMBULANCE } from '../../ai/roles.ts';
 import { factionById } from '../../core/manifests.ts';
@@ -189,12 +190,20 @@ export function buildSoldierParts(factionId, team, lod) {
   gogglesAndKit(add, hi, R, hy, { camo, skin });
 
   // --- Weapons, magazines, AT pack and parachute -------------------------------------------
-  const weaponBones = [[f.rifles[0], BONE.RIFLE_A, BONE.MAG_A], [f.rifles[1] || f.rifles[0], BONE.RIFLE_B, BONE.MAG_B], [f.launcher, BONE.LAUNCHER, BONE.ROCKET]];
-  for (const [id, wb, mb] of weaponBones) {
-    if (wb === BONE.RIFLE_B && !f.rifles[1]) continue;
-    const g = WEAPON_MODELS[id].build(lod);
-    bones[wb].push(...kitPart(g.body));
-    bones[mb].push(...kitPart(g.mag));
+  // Every weapon of the faction's arsenal is in the mesh, tagged with its variant bit within its loadout slot
+  // (aWVar); the renderer shows the one each soldier carries (aWeap). Far detail: one silhouette per category.
+  for (const [slot, wb, mb] of [['primary', BONE.RIFLE_A, BONE.MAG_A], ['secondary', BONE.RIFLE_B, BONE.MAG_B], ['heavy', BONE.LAUNCHER, BONE.ROCKET]]) {
+    const list = f.arsenal[slot], groups = new Map();
+    list.forEach((id, i) => {
+      const key = hi ? id : LOD1_CAT[WEAPON_MODELS[id].cat] || id;
+      const e = groups.get(key);
+      if (e) e[1] |= 1 << i; else groups.set(key, [id, 1 << i]);
+    });
+    for (const [id, mask] of groups.values()) {
+      const g = WEAPON_MODELS[id].build(lod);
+      for (const p of kitPart(g.body)) { p.userData.wvar = mask; bones[wb].push(p); }
+      for (const p of kitPart(g.mag)) { p.userData.wvar = mask; bones[mb].push(p); }
+    }
   }
   add(BONE.PACK, part(rbox(0.28, 0.34, 0.14, 0.05, hi ? 2 : 1), strap, 0, 0, 0));
   for (const x of [-0.07, 0.07]) {
@@ -371,21 +380,10 @@ function roleKit(add0, only, hi, R, hy, c) {
   if (hi) add(BONE.TORSO, part(cyl(0.025, 0.025, 0.14, 6), 0x5a4630, -0.17, 0.6, -0.25, 0, 0, -0.12), M(RO.BREACHER));
   if (hi) add(BONE.TORSO, part(cyl(0.07, 0.07, 0.12, 8), 0x1e2022, 0.27, 0.53, -0.26, 0, 0, 0.8), M(RO.BREACHER));
 
-  // --- 9 Marksman: low-profile cap; sniper veil over one shoulder; scoped long barrel with bipod (rifle bones).
+  // --- 9 Marksman: low-profile cap; sniper veil over one shoulder.
   add(BONE.HEAD, part(dome(0.175, R + 2, 2, 1, 0.55, 1.05), c.camo, 0, hy + 0.06, -0.005), M(RO.MARKSMAN));
   add(BONE.HEAD, part(bx(0.17, 0.015, 0.11), c.camo, 0, hy + 0.07, 0.19), M(RO.MARKSMAN));
   add(BONE.TORSO, part(rbox(0.22, 0.42, 0.06, 0.03, 1), [0x55603a, 0x3e472b, 0x6d7350], 0.17, 0.32, -0.12, 0.1, 0, -0.2, 29), M(RO.MARKSMAN));
-  // --- Rifle-bone silhouettes: marksman scope / long barrel / bipod; engineer LMG drum and bipod; SF suppressor,
-  //     optic and laser. (Weapon local axes: +z muzzle, +y up.)
-  for (const [wb, mb] of [[BONE.RIFLE_A, BONE.MAG_A], [BONE.RIFLE_B, BONE.MAG_B]]) {
-    add(wb, part(cyl(0.024, 0.024, 0.22, 8), 0x141517, 0, 0.11, 0.05, Math.PI / 2, 0, 0), M(RO.MARKSMAN));
-    add(wb, part(cyl(0.012, 0.012, 0.42, 6), 0x141517, 0, 0.04, 0.62, Math.PI / 2, 0, 0), M(RO.MARKSMAN));
-    for (const x of [-0.03, 0.03]) add(wb, part(cyl(0.006, 0.006, 0.22, 4), 0x141517, x, -0.06, 0.48, 0, 0, x * 8), M(RO.MARKSMAN, RO.ENGINEER));
-    add(mb, part(cyl(0.07, 0.07, 0.07, 10), 0x1f2123, 0, -0.06, 0, 0, 0, Math.PI / 2), M(RO.ENGINEER));
-    add(wb, part(cyl(0.022, 0.022, 0.2, 8), 0x101112, 0, 0.04, 0.52, Math.PI / 2, 0, 0), M(RO.SF, SKIN_SF_B));
-    add(wb, part(rbox(0.04, 0.05, 0.09, 0.012, 1), 0x101112, 0, 0.1, 0.05), M(RO.SF, SKIN_SF_B));
-    if (hi) add(wb, part(bx(0.02, 0.025, 0.06), 0x2b2e1f, 0.035, 0.05, 0.25), M(RO.SF, SKIN_SF_B));
-  }
 
   // --- 10 Special forces: high-cut helmet with NVG mount (the tubes come from the goggle tier) and headset; low-profile plate carrier;
   //     team shoulder patch (gold for the first team, crimson for the second).
@@ -407,18 +405,13 @@ function roleKit(add0, only, hi, R, hy, c) {
   add(BONE.TORSO, part(bx(0.36, 0.05, 0.2), 0x2b2c26, 0, 0.08, -0.29), M(SKIN_MORTAR_B));
   add(BONE.TORSO, part(bx(0.36, 0.04, 0.2), 0x2b2c26, 0, 0.5, -0.29), M(SKIN_MORTAR_B));
 
-  // --- 12 Sniper (Milestone 4): full ghillie suit (hood, shaggy mantle, leg strips), veiled long rifle with a big
-  //     scope and suppressor-length barrel on the rifle bones, rangefinder pouch.
+  // --- 12 Sniper (Milestone 4): full ghillie suit (hood, shaggy mantle, leg strips),
+  //     rangefinder pouch (the rifle itself is his loadout's sniper rifle).
   const shag = [0x4a5530, 0x37411f, 0x5f6640, 0x2b3218, 0x6b6a45];
   add(BONE.HEAD, part(dome(0.23, R + 2, hi ? 4 : 2, 1.08, 1.2, 1.2), shag, 0, hy + 0.0, -0.035, 0, 0, 0, 31), M(SKIN_SNIPER));
   add(BONE.TORSO, part(rbox(0.7, 0.62, 0.48, 0.12, hi ? 2 : 1), shag, 0, 0.3, -0.02, 0, 0, 0, 37), M(SKIN_SNIPER));
   if (hi) for (const tb of [BONE.THIGH_L, BONE.THIGH_R]) add(tb, part(rbox(0.22, 0.36, 0.2, 0.06, 1), shag, 0, -0.18, 0, 0, 0, 0, 41), M(SKIN_SNIPER));
   for (const ub of [BONE.UARM_L, BONE.UARM_R]) add(ub, part(rbox(0.18, 0.26, 0.18, 0.05, 1), shag, 0, -0.08, 0, 0, 0, 0, 43), M(SKIN_SNIPER));
-  for (const wb of [BONE.RIFLE_A, BONE.RIFLE_B]) {
-    add(wb, part(cyl(0.03, 0.03, 0.3, 8), 0x141517, 0, 0.12, 0.06, Math.PI / 2, 0, 0), M(SKIN_SNIPER));
-    add(wb, part(cyl(0.014, 0.014, 0.55, 6), 0x141517, 0, 0.04, 0.7, Math.PI / 2, 0, 0), M(SKIN_SNIPER));
-    add(wb, part(rbox(0.07, 0.05, 0.4, 0.02, 1), shag, 0, 0.06, 0.2, 0, 0, 0, 47), M(SKIN_SNIPER));
-  }
 
   // --- 13 Aircrew (fixed-wing / attack / special-operations pilots): flight helmet with a dark visor and an
   //     oxygen-mask hose; flight-suit cloth (per-skin tint) under the operator's harness.
@@ -441,7 +434,7 @@ function roleKit(add0, only, hi, R, hy, c) {
 export function mergeSkinned(bones) {
   let vCount = 0, iCount = 0;
   for (const list of bones) for (const g of list) { vCount += g.attributes.position.count; iCount += g.index.count; }
-  const pos = new Float32Array(vCount * 3), nrm = new Float32Array(vCount * 3), col = new Float32Array(vCount * 3), bone = new Float32Array(vCount), roles = new Float32Array(vCount);
+  const pos = new Float32Array(vCount * 3), nrm = new Float32Array(vCount * 3), col = new Float32Array(vCount * 3), bone = new Float32Array(vCount), roles = new Float32Array(vCount), wvar = new Float32Array(vCount);
   const idx = vCount > 65535 ? new Uint32Array(iCount) : new Uint16Array(iCount);
   let vo = 0, io = 0;
   bones.forEach((list, b) => {
@@ -453,6 +446,7 @@ export function mergeSkinned(bones) {
       col.set(/** @type {Float32Array} */ (g.attributes.color.array).subarray(0, n * 3), vo * 3);
       bone.fill(b, vo, vo + n);
       roles.fill(g.userData.roles ?? ALL_SKINS, vo, vo + n);
+      wvar.fill(g.userData.wvar ?? 0, vo, vo + n);
       const src = g.index.array;
       for (let i = 0; i < src.length; i++) idx[io + i] = src[i] + vo;
       vo += n; io += src.length;
@@ -465,6 +459,7 @@ export function mergeSkinned(bones) {
   out.setAttribute('color', new THREE.BufferAttribute(col, 3));
   out.setAttribute('aBone', new THREE.BufferAttribute(bone, 1));
   out.setAttribute('aRoles', new THREE.BufferAttribute(roles, 1));
+  out.setAttribute('aWVar', new THREE.BufferAttribute(wvar, 1));
   out.setIndex(new THREE.BufferAttribute(idx, 1));
   return out;
 }

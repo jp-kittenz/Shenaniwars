@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { Pool } from '../core/pool.js';
-import { FACTIONS } from '../entities/factions.js';
+import { FACTIONS, weaponVariant } from '../entities/factions.js';
+import { WEAPON_MODELS } from '../entities/models/weapon-models.js';
+import { CATS } from '../weapons/arsenal-data.js';
 import { BONE, BONE_COUNT, RIG, poseSoldier, limbMatrix, weaponBones } from '../entities/soldier-rig.js';
 import { TIER_CAP } from '../physics/biped-tier.ts';
 import { gaitReset } from '../entities/gait.ts';
@@ -24,11 +26,31 @@ const LINKS = [
 ];
 const JOINT_R = [0.12, 0.12, 0.17, 0.08, 0.07, 0.07, 0.08, 0.07, 0.07, 0.09, 0.08, 0.08, 0.09, 0.08, 0.08];
 
+const _wSlot = { primary: 0, secondary: 5, heavy: 10 };
+/**
+ * Per-instance weapon variants (aWeap): the soldier's loadout as 5-bit variant indices per slot, cached on the
+ * soldier until his loadout array changes.
+ */
+function weapCode(s, faction) {
+  if (s._wLoad === s.weapons) return s._wCode;
+  let code = 31 | (31 << 5) | (31 << 10);
+  for (const w of s.weapons) {
+    const m = WEAPON_MODELS[w.id], ls = m && m.cat && CATS[m.cat] ? CATS[m.cat].slot : null;
+    if (!ls) continue;
+    const sh = _wSlot[ls], v = weaponVariant(faction, ls, w.id);
+    code = (code & ~(31 << sh)) | (v << sh);
+  }
+  s._wLoad = s.weapons; s._wCode = code;
+  return code;
+}
+
 const SKIN_VERT_HEAD = /* glsl */ `
 attribute float aSlot;
 attribute float aBone;
 attribute float aRoles;
 attribute float aSkin;
+attribute float aWVar;
+attribute float aWeap;
 uniform highp sampler2D uBones;
 uniform vec3 uTint[${SKIN_COUNT}];
 uniform vec3 uPalette;
@@ -43,9 +65,17 @@ mat4 soldierBone() {
 // (+0.25, not +0.5: from 2^23 up a float steps by 1, so +0.5 would round odd masks up.)
 // Gear (Milestone M1-5): vertex bits 18..20 gear class (1-4 goggle tier, 5 standard headgear, 6 standard vest,
 // 7 goggle mount), bits 21..23 PMC kit piece; instance bits 5..7 goggle tier, 8..13 PMC kit.
+// Weapons: every gun of the faction is in the mesh; a weapon vertex carries the variants (within its loadout slot)
+// it is drawn for (aWVar, 0 = not a weapon), the instance its variant per slot (aWeap: 5 bits each, 31 = none).
 bool soldierHidden() {
   int m = int(aRoles + 0.25); int a = int(aSkin + 0.5); int k = a & 31;
   if (((m >> k) & 1) == 0) return true;
+  int wv = int(aWVar + 0.25);
+  if (wv != 0) {
+    int b = int(aBone + 0.5); int w = int(aWeap + 0.5);
+    int v = b >= 15 ? (w >> 10) & 31 : b >= 13 ? (w >> 5) & 31 : w & 31;
+    if (v == 31 || ((wv >> v) & 1) == 0) return true;
+  }
   int gc = (m >> 18) & 7; int pk = (m >> 21) & 7; int gt = (a >> 5) & 7; int kit = (a >> 8) & 127;
   if (gc >= 1 && gc <= 4 && gc != gt) return true;
   if (gc == 7 && gt == 0) return true;
@@ -167,6 +197,9 @@ export class SoldierRenderer {
         const skins = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
         skins.setUsage(THREE.DynamicDrawUsage);
         geo.setAttribute('aSkin', skins);
+        const weaps = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
+        weaps.setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute('aWeap', weaps);
         geo.instanceCount = 0;
         const mesh = new THREE.Mesh(geo, material);
         mesh.customDepthMaterial = depth;
@@ -175,7 +208,7 @@ export class SoldierRenderer {
         mesh.castShadow = lod === 0 || render.quality?.cascades >= 3;
         mesh.receiveShadow = true;
         render.scene.add(mesh);
-        return { mesh, geo, slots, skins, count: 0, verts: base.attributes.position.count };
+        return { mesh, geo, slots, skins, weaps, count: 0, verts: base.attributes.position.count };
       });
       return { faction, members, capacity, data, tex, lods };
     });
@@ -221,7 +254,7 @@ export class SoldierRenderer {
     for (let i = 0; i < this.ragdolls.active; i++) { const it = this.ragdolls.items[i]; if (it !== r && it.team === s.team) taken.add(it.slot); }
     let slot = 0;
     while (taken.has(slot)) slot++;
-    r.slot = slot; r.team = s.team; r.skin = (s.skin || 0) | s.gear; r.life = RAGDOLL_LIFE;
+    r.slot = slot; r.team = s.team; r.skin = (s.skin || 0) | s.gear; r.weap = weapCode(s, this.teams[s.team].faction); r.life = RAGDOLL_LIFE;
     s.ragdollPose = true;
     poseSoldier(s, team.faction, this._time, r.pose, 0, _tmpJoints);
     s.ragdollPose = false;
@@ -435,6 +468,7 @@ export class SoldierRenderer {
         else if (fade >= 0) this._blendFade(fade, s, team.data, s.row * MAT_FLOATS);
       }
       l.skins.array[l.count] = (s.skin || 0) | s.gear | s.opticBits;
+      l.weaps.array[l.count] = weapCode(s, team.faction);
       l.slots.array[l.count++] = s.row;
     }
     // near-tier corpses: drawn from their bodies in their own (dead) soldier's row
@@ -453,6 +487,7 @@ export class SoldierRenderer {
         const d2 = (X[kp] - cx) ** 2 + (X[kp + 1] - cy) ** 2 + (X[kp + 2] - cz) ** 2;
         const l = team.lods[d2 < lod2 ? 0 : 1];
         l.skins.array[l.count] = (s.skin || 0) | s.gear;
+        l.weaps.array[l.count] = weapCode(s, team.faction);
         l.slots.array[l.count++] = s.row;
       }
     }
@@ -468,6 +503,7 @@ export class SoldierRenderer {
       const d2 = (r.p[0] - cx) ** 2 + (r.p[1] - cy) ** 2 + (r.p[2] - cz) ** 2;
       const l = team.lods[d2 < lod2 ? 0 : 1];
       l.skins.array[l.count] = r.skin || 0;
+      l.weaps.array[l.count] = r.weap;
       l.slots.array[l.count++] = row;
     }
     for (const team of this.teams) {
@@ -476,6 +512,7 @@ export class SoldierRenderer {
         l.mesh.visible = l.count > 0;
         l.slots.needsUpdate = true;
         l.skins.needsUpdate = true;
+        l.weaps.needsUpdate = true;
       }
       team.tex.needsUpdate = true;
     }

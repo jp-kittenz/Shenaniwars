@@ -6,6 +6,8 @@
  *   heavy — main battle tanks        heli / jet — aircraft
  */
 
+import { ARSENAL, CATS, ALIAS } from '../weapons/arsenal-data.js';
+
 /** @typedef {'soft'|'light'|'heavy'|'heli'|'jet'} ArmorClass */
 
 /**
@@ -280,6 +282,37 @@ derive('bomb500', 'gbu32', 'GBU-32 JDAM', { damage: 1700, radius: 15, mag: 2, re
 derive('aam', 'aim120', 'AIM-120 AMRAAM', { damage: 950, range: 1000, lockRange: 950, speed: 190, seeker: 'radar', burn: 4.2, vmax: 640, maxG: 32 });
 derive('aam', 'aim9', 'AIM-9X SIDEWINDER', { damage: 880, turn: 3.2, range: 850, burn: 2.6, maxG: 45 });
 
+
+// --- Infantry arsenal (src/weapons/arsenal-data.js): every primary, secondary and heavy-utility item -----------------
+for (const id in ARSENAL) {
+  const a = ARSENAL[id], cat = CATS[a.cat], proj = a.cat === 'launcher' || a.net;
+  /** @type {any} */
+  const d = {
+    id, name: a.name, cat: a.cat, lslot: cat.slot, type: a.tool ? 'tool' : proj ? 'projectile' : 'hitscan',
+    slot: a.cat === 'launcher' ? 'launcher' : a.tool || a.net ? 'tool' : 'rifle',
+    damage: a.dmg || 0, rpm: a.rpm || 60, mag: a.mag || 1, reserve: (a.mag || 1) * (a.mags ?? 0), reload: a.rl || 1,
+    reloadEmpty: a.rle, spread: a.sp ?? 0.01, range: a.rng || 100, auto: !!a.auto, burst: a.burst || 0,
+    sound: proj ? (a.net ? 'reload' : 'rocket') : a.quiet ? 'shot' : a.cat === 'sniper' && a.kg > 8 ? 'shotHeavy' : 'shot',
+    headMul: proj ? 1 : a.cat === 'sniper' ? 2.8 : a.cat === 'shotgun' ? 1.5 : 2.2,
+    vsVehicle: a.vs ? V(a.vs[0], a.vs[1], a.vs[2], a.vs[3], a.vs[4]) : proj && !a.net ? V(1.2, 1, 0.6, 1.4, 1.2) : a.net ? V(0, 0, 0, 0, 0) : V(1, 0.08, 0, 0.6, 0.4),
+    zoom: a.zoom || 50, recoil: 0, kg: a.kg || 3, att: a.att || {}, bipod: !!a.bipod,
+  };
+  if (a.quiet) d.quiet = a.quiet;
+  if (a.pump) d.pump = 1;
+  if (a.bolt) d.bolt = 1;
+  if (proj) { d.radius = a.radius || 0; d.speed = a.speed; d.gravity = a.grav ?? 3.5; d.trail = !a.net; if (a.life) d.life = a.life; }
+  if (a.net) d.net = 1;
+  if (a.homing) { d.homing = a.homing; d.turn = 1.4; d.lockRange = a.rng; d.topAttack = 1; }
+  if (a.disposable) d.disposable = 1;
+  if (a.decoy) d.decoy = 1;
+  if (a.tool) d.tool = a.tool;
+  // view kick per shot: recoil momentum against the weapon's mass (the old 0.0065 for a 5.56 carbine)
+  const p = a.bg ? a.bg * 1e-3 * a.mv * 1.6 : proj ? 2 : 0;
+  d.recoil = proj ? 0.03 : Math.min(0.05, 0.0065 * (p / 5.8) * Math.sqrt(3.4 / Math.max(0.7, a.kg)));
+  WEAPONS[id] = d;
+}
+// Pampalona's placeholder ids are now its SM4E1 and M3A1 (the stats, names and models of those).
+for (const [old, now] of Object.entries(ALIAS)) WEAPONS[old] = { ...WEAPONS[now], id: old };
 
 /**
  * Launch pitch that lands a projectile `dx` metres away horizontally and `dy`

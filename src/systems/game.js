@@ -309,9 +309,7 @@ export class Game {
 
   /** Creates one soldier with his class, role, profile and loadout (muster). */
   _addSoldier(team, isPlayer, faction, i, cls, role, skin, sfTeam, squadKind, profile, veh, reserve) {
-    const loadout = loadoutFor(faction, i, isPlayer, cls);
-    const rw = isPlayer ? null : profile === Profile.SF_SNIPER ? 'sv98' : roleWeapon(role, cls);
-    if (rw) loadout[0] = rw;
+    const loadout = loadoutFor(faction, i, isPlayer, cls, isPlayer ? 0 : role, !isPlayer && profile === Profile.SF_SNIPER);
     const s = new Soldier(this.soldiers.length, team, isPlayer, loadout);
     s.cls = cls;
     s.role = role; s.skin = skin; s.sfTeam = sfTeam; s.squadKind = squadKind;
@@ -457,7 +455,7 @@ export class Game {
     bot.isPlayer = true; bot.name = 'YOU';
     old.isPlayer = false; old.name = `${CONFIG.teams[old.team].name[0]}-${String(old.id).padStart(3, '0')}`;
     const fOld = FACTIONS[CONFIG.teams[old.team].faction], fNew = FACTIONS[CONFIG.teams[team].faction];
-    old.setLoadout(loadoutFor(fOld, old.id, false, old.cls));
+    old.setLoadout(loadoutFor(fOld, old.id, false, old.cls, old.role, old.profile === Profile.SF_SNIPER));
     bot.setLoadout(loadoutFor(fNew, 0, true, bot.cls));
     this.ai.adoptAgent(old);
     old.respawnTimer = Math.random() * 2;

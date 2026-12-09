@@ -435,7 +435,7 @@ export class AIAgent {
   /** Chooses rifle or launcher from the preference and the target. */
   _pickWeapon(t) {
     const s = this.s, launcher = s.launcher;
-    if (!launcher || launcher.ammo + launcher.reserve <= 0 || this.fireMode !== 1) return 0;
+    if (!launcher || launcher.ammo + launcher.reserve <= 0 || this.fireMode !== 1) return this._sidearm(t);
     if (this.weaponPref === 1) return 0;
     if (this.weaponPref === 2) return s.weapons.indexOf(launcher);
     let use = t.kind === 'vehicle' && t.def.kind !== 'jet' && (t.def.kind !== 'heli' || this._distTo(t.pos.x, t.pos.z) < 120);
@@ -446,7 +446,19 @@ export class AIAgent {
       const armour = V.facingArmour(t, launcher.def, s.pos.x, s.pos.z);
       if (armour > ammoOf(launcher.def.id).p0 * 1.05 && this._distTo(t.pos.x, t.pos.z) > 60) use = false;
     }
-    return use ? s.weapons.indexOf(launcher) : 0;
+    return use ? s.weapons.indexOf(launcher) : this._sidearm(t);
+  }
+
+  /**
+   * Primary (0), or the sidearm when the primary is dry: out of ammunition, or empty and mid-reload with the enemy
+   * close (drawing the pistol is faster than finishing the reload; the reload resumes when he switches back).
+   */
+  _sidearm(t) {
+    const s = this.s, p = s.rifle, sec = s.secondary;
+    if (!sec || sec.ammo + sec.reserve <= 0 || !p || p.ammo > 0) return 0;
+    if (p.reserve > 0 && !(p.reloadTimer > 0 && this._distTo(t.pos.x, t.pos.z) < 25)) return 0;
+    if (s.weapon === sec && p.reserve > 0 && sec.ammo <= 0) return 0;
+    return s.weapons.indexOf(sec);
   }
 
   _aimAndFire(dt) {

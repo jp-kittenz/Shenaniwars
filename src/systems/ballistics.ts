@@ -39,6 +39,9 @@ export const MAT_SPALL = new Float32Array([0.35, 1.0, 0.85, 0.25, 0.4, 1.25, 0.0
 // ------------------------------------------------------------------ ammunition
 
 export const AmmoKind = { BALL: 0, AP: 1, APFSDS: 2, APHE: 3, HEAT: 4, HE: 5, PROX: 6 } as const;
+// @ts-ignore (plain data module)
+import { ARSENAL, ALIAS } from '../weapons/arsenal-data.js';
+
 export const AMMO_KIND_NAMES = ['ball', 'AP', 'APFSDS', 'APHE', 'HEAT', 'HE', 'proximity'];
 /** Ricochet threshold (degrees from the surface normal) per kind; HE and proximity rounds burst, never skip. */
 const RICOCHET_DEG = new Float32Array([68, 68, 72, 68, 78, 90, 90]);
@@ -98,6 +101,9 @@ export const AMMO: Record<string, AmmoProfile> = {
   aam: P(AmmoKind.PROX, 20, 0, 0, 7), arm: P(AmmoKind.HE, 40, 0, 0, 9), agm88: P(AmmoKind.HE, 40, 0, 0, 9), sam: P(AmmoKind.PROX, 20, 0, 0, 20), basesam: P(AmmoKind.PROX, 20, 0, 0, 20),
 };
 const FALLBACK = P(AmmoKind.BALL, 6, 0.0013);
+// Infantry arsenal (arsenal-data.js): each weapon's round; the old placeholder ids follow their new weapons.
+for (const id in ARSENAL) { const a = ARSENAL[id]; if (a.ammo) AMMO[id] = P(a.ammo[0], a.ammo[1], a.ammo[2]); }
+for (const old in ALIAS) AMMO[old] = AMMO[(ALIAS as any)[old]];
 export function ammoOf(id: string): AmmoProfile { return AMMO[id] || FALLBACK; }
 export const isChemical = (k: number): boolean => k === AmmoKind.HEAT;
 export const isKinetic = (k: number): boolean => k === AmmoKind.BALL || k === AmmoKind.AP || k === AmmoKind.APFSDS || k === AmmoKind.APHE;

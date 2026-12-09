@@ -1,4 +1,6 @@
 import { DARK, STEEL, WOOD, GLASS, box, tubeZ, side, cone, place } from './kit.js';
+import { gunModel } from './gun-models.js';
+import { ARSENAL, ALIAS } from '../../weapons/arsenal-data.js';
 
 /**
  * Infantry weapon models (metres, origin at the pistol grip, +Z toward the
@@ -153,6 +155,18 @@ export const WEAPON_MODELS = {
     hold: [-0.18, 0.0, 0.16], holdFP: [-0.28, -0.16, 0.36],
   },
 };
-// Role weapons share the pose / hold data of a rifle model (their silhouettes are role kit on the rifle bones).
-for (const id of ['svd', 'sv98', 'rpk16', 'saiga12', 'vss', 'pdw']) WEAPON_MODELS[id] = WEAPON_MODELS.ak12;
+// Old role weapons outside the arsenal share the pose / hold data of a rifle model.
+for (const id of ['sv98', 'rpk16', 'pdw']) WEAPON_MODELS[id] = WEAPON_MODELS.ak12;
+
+// The arsenal (arsenal-data.js): a procedural model for every weapon and tool (gun-models.js). The hand-made TK-12,
+// TK-47 and RATL-7V2 keep their geometry and anchors and take the generated model's extra holds and sling points.
+for (const id in ARSENAL) {
+  const a = ARSENAL[id], g = gunModel(id, a.cat, a.m);
+  const own = WEAPON_MODELS[id];
+  if (own && (id === 'ak47' || id === 'ak12' || id === 'rpg7')) {
+    own.cat = a.cat; own.butt = g.butt; own.sling = g.sling;
+    own.holds = { ...g.holds, support: own.support, eye: own.sight[1] };
+  } else WEAPON_MODELS[id] = g;
+}
+for (const old in ALIAS) WEAPON_MODELS[old] = WEAPON_MODELS[ALIAS[old]];
 

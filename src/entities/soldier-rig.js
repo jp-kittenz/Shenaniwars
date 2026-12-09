@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { angleDelta, clamp, smoothstep } from '../core/math.js';
 import { WEAPON_MODELS } from './models/weapon-models.js';
+import { CATS } from '../weapons/arsenal-data.js';
 import { gaitUpdate, GaitOut, GAIT_CAP } from './gait.ts';
 
 /** Bone slots of the soldier skeleton (body parts, carried kit, accessories). */
@@ -160,12 +161,14 @@ const ZERO16 = new Float32Array(16);
 const _hold = /** @type {HoldParams} */ ({ reloadT: -1, empty: false, loaded: true, sprint: 0, low: 0, kick: 0, ads: 0, fp: false });
 
 /**
- * Maps a faction's weapon ids to their bone slots.
- * @param {{rifles: string[], launcher: string}} faction
+ * Maps a weapon id to its bone slots by loadout slot: primary on the RIFLE bones, the sidearm (pistol / light SMG)
+ * on the second rifle bones, heavy utility (launchers, anti-drone, tools) on the launcher bones.
+ * @param {{launcher: string}} faction
  */
 export function weaponBones(faction, id, out = _wbOut) {
-  if (id === faction.launcher) { out[0] = BONE.LAUNCHER; out[1] = BONE.ROCKET; }
-  else if (faction.rifles[1] && id === faction.rifles[1] && faction.rifles[1] !== faction.rifles[0]) { out[0] = BONE.RIFLE_B; out[1] = BONE.MAG_B; }
+  const m = WEAPON_MODELS[id], cat = m && m.cat ? CATS[m.cat] : null, ls = cat ? cat.slot : '';
+  if (ls === 'heavy' || id === faction.launcher) { out[0] = BONE.LAUNCHER; out[1] = BONE.ROCKET; }
+  else if (ls === 'secondary') { out[0] = BONE.RIFLE_B; out[1] = BONE.MAG_B; }
   else { out[0] = BONE.RIFLE_A; out[1] = BONE.MAG_A; }
   return out;
 }
@@ -344,8 +347,12 @@ export function poseSoldier(s, faction, time, out, off, joints) {
     const otherModel = WEAPON_MODELS[other.id];
     const obs = weaponBones(faction, other.id), ob = obs[0], omb = obs[1];
     _t2.copy(_torso);
-    // Launchers hang muzzle-down diagonally across the back; rifles ride muzzle-up the other way.
-    if (otherModel.kind === 'launcher') { tr(_t2, 0.02, 0.22, -0.28); rz(_t2, -1.05); rx(_t2, 1.85); }
+    // Launchers and tools hang muzzle-down diagonally across the back; rifles ride muzzle-up the other way; pistols
+    // sit holstered on the right thigh (muzzle down), light SMGs hang muzzle-down on a chest sling.
+    if (ob === BONE.RIFLE_B) {
+      if (otherModel.kind === 'pistol') { _t2.copy(_pelvis); tr(_t2, -0.2, -0.06, 0.02); rx(_t2, 1.5); }
+      else { tr(_t2, -0.08, 0.16, 0.19); rx(_t2, 1.25); rz(_t2, -0.35); }
+    } else if (otherModel.kind === 'launcher' || otherModel.kind === 'tool') { tr(_t2, 0.02, 0.22, -0.28); rz(_t2, -1.05); rx(_t2, 1.85); }
     else { tr(_t2, -0.04, 0.22, -0.25); rx(_t2, -1.3); rz(_t2, 0.5); }
     write(ob, _t2);
     if (otherModel.kind !== 'launcher' || other.ammo > 0) {

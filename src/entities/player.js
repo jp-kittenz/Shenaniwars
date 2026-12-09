@@ -204,13 +204,16 @@ export class PlayerController {
     // Upper arms would fill the lower screen right in front of the camera; the forearms tell the story.
     arms[BONE.UARM_L].visible = false;
     arms[BONE.UARM_R].visible = false;
-    const f = FACTIONS[factionId];
+    // (the rest of the body parts are not used here)
+    bones.forEach((list, b) => { if (!arms[b]) for (const g of list) g.dispose(); });
+    // View-model weapons are built on first use (the loadout can hold any gun of the arsenal).
     const weapons = {};
-    for (const id of new Set([...f.rifles, f.launcher])) {
-      const g = WEAPON_MODELS[id].build(0);
-      weapons[id] = { body: mk(merge(g.body, 0, false)), mag: mk(merge(g.mag, 0, false)) };
-    }
-    return { root, arms, weapons };
+    const weapon = (id) => {
+      let e = weapons[id];
+      if (!e) { const g = WEAPON_MODELS[id].build(0); e = weapons[id] = { body: mk(merge(g.body, 0, false)), mag: mk(merge(g.mag, 0, false)) }; }
+      return e;
+    };
+    return { root, arms, weapons, weapon };
   }
 
   /** True while the camera is inside the player's head. */
@@ -570,6 +573,7 @@ export class PlayerController {
     const magState = _hold.reloadT >= 0
       ? (model.kind === 'launcher' ? (_hold.reloadT < 0.24 ? 'hidden' : 'shown') : (_hold.reloadT >= 0.36 && _hold.reloadT < 0.42 ? 'hidden' : 'shown'))
       : (model.kind === 'launcher' && w.ammo <= 0 ? 'hidden' : 'shown');
+    kit.weapon(w.id);
     for (const id in kit.weapons) {
       const e = kit.weapons[id], on = id === w.id;
       e.body.visible = on; e.mag.visible = on && magState === 'shown';

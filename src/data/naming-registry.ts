@@ -1,3 +1,5 @@
+// @ts-ignore (plain data module)
+import { ARSENAL, ALIAS } from '../weapons/arsenal-data.js';
 /**
  * MM1 user-authored naming registry.
  *
@@ -167,6 +169,9 @@ export const WeaponRegistry: Record<string, string> = {
   hydra7: 'HYDRA 70 (7-TUBE)', apkws: 'APKWS LASER ROCKETS', mk82: 'MK 82 BOMBS', gbu32: 'GBU-32 JDAM',
   aim120: 'AIM-120 AMRAAM', aim9: 'AIM-9X SIDEWINDER',
 };
+// The infantry arsenal (src/weapons/arsenal-data.js) carries its own display names.
+for (const id in ARSENAL) WeaponRegistry[id] = (ARSENAL as Record<string, { name: string }>)[id].name;
+for (const id in ALIAS) WeaponRegistry[id] = (ARSENAL as Record<string, { name: string }>)[(ALIAS as Record<string, string>)[id]].name;
 
 /** Display names onto the defs / weapons (once, at start-up). Returns the keys the registry did not know. */
 export function applyNamingRegistry(defs: Record<string, any>, weapons: Record<string, any>): string[] {
