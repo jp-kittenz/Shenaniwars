@@ -34,6 +34,7 @@ import { ParticleSystem } from './particles.js';
 import { SoldierRenderer } from './soldier-renderer.js';
 import { goggleTierFor, packInstance, InstanceBit, SoldierPoseBuffers } from '../entities/soldier-skeleton.ts';
 import { ActiveRagdoll } from '../physics/active-ragdoll.ts';
+import { BipedTier } from '../physics/biped-tier.ts';
 import { PoseCtx } from '../entities/soldier-rig.js';
 import { RecoilSolver } from '../weapons/recoil-solver.ts';
 import { Anatomy } from './anatomy.ts';
@@ -200,6 +201,10 @@ export class Game {
     for (const s of this.soldiers) if (s.id < this.pose.goggleTier.length) this.pose.goggleTier[s.id] = s.goggle;
     /** M2-2 PD active ragdoll (16 bodies per soldier), 70-30 recoil solver; M2-3 anatomy. */
     this.ragdoll = new ActiveRagdoll(this);
+    /** Near tier: whole rigid-body ragdolls that walk and balance themselves (biped.ts, biped-tier.ts). */
+    this.bipeds = new BipedTier(this, 1024);
+    // (weak devices simulate fewer whole bodies; the rest keep the balance layer over the procedural rig)
+    this.bipeds.maxLive = this.qualityTier === 'LOW' ? 8 : this.qualityTier === 'MEDIUM' ? 14 : 24;
     this.recoil = new RecoilSolver(this);
     this.anatomy = new Anatomy(this);
     for (const s of this.soldiers) if (s.id < this.anatomy.helmet.length) this.anatomy.armour(s);
@@ -207,6 +212,7 @@ export class Game {
     this.soldierRenderer = new SoldierRenderer(this.render, this.soldiers, this.map.terrain);
     this.soldierRenderer.pose = this.pose;
     this.soldierRenderer.ragdoll = this.ragdoll;
+    this.soldierRenderer.bipeds = this.bipeds;
     this.soldierRenderer.recoil = this.recoil;
     this.vehicles = new VehicleSystem(this);
     /** Time of day and weather (lighting, lamps, rain, sight for the AI). */
@@ -617,8 +623,11 @@ export class Game {
       const s = this.soldiers[i];
       if (s.alive) {
         if (s.stageHold > this.time) s.moveX = s.moveZ = 0;
-        // Active ragdoll: a stumbling soldier's feet chase his falling centre of mass (catch steps); bots only.
-        if (!s.isPlayer && !s.vehicle && this.ragdoll.stumble[s.id] > 0) {
+        // Near tier: knocked down (or getting up), he stays where his body lies.
+        if (s.bodyDown) s.moveX = s.moveZ = 0;
+        // Active ragdoll: a stumbling soldier's feet chase his falling centre of mass (catch steps); bots only (the
+        // near tier's bodies make their own catch steps).
+        if (!s.isPlayer && !s.vehicle && this.ragdoll.stumble[s.id] > 0 && !this.bipeds.has(s)) {
           const R = this.ragdoll, o = s.id * 3, sev = R.stumbleDir[o + 2], k = Math.min(1, R.stumble[s.id] * 2.5);
           s.moveX = s.moveX * (1 - 0.75 * k) + R.stumbleDir[o] * (1.5 + 2.5 * sev) * k;
           s.moveZ = s.moveZ * (1 - 0.75 * k) + R.stumbleDir[o + 1] * (1.5 + 2.5 * sev) * k;
@@ -634,6 +643,10 @@ export class Game {
       if (s.permadeath && s.everSpawned) continue;
       s.respawnTimer -= dt;
       if (s.respawnTimer <= 0 && this.capture.tickets[s.team] > 0 && !this.capture.over) this.spawnSoldier(s);
+    }
+    {
+      const cp = this.render.camera.position;
+      this.bipeds.update(dt, cp.x, cp.z);
     }
     this._roadkill();
 

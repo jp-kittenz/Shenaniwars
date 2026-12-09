@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { Pool } from '../core/pool.js';
 import { FACTIONS } from '../entities/factions.js';
-import { BONE, BONE_COUNT, RIG, poseSoldier, limbMatrix } from '../entities/soldier-rig.js';
+import { BONE, BONE_COUNT, RIG, poseSoldier, limbMatrix, weaponBones } from '../entities/soldier-rig.js';
+import { TIER_CAP } from '../physics/biped-tier.ts';
 import { buildSoldierParts, mergeSkinned } from '../entities/models/soldier-model.js';
 import { SKIN_COUNT } from '../ai/roles.ts';
 import { factionById } from '../core/manifests.ts';
@@ -374,9 +375,32 @@ export class SoldierRenderer {
       const l = team.lods[i < HI_MAX && s.camDist2 < lod2 ? 0 : 1];
       // Skeleton refresh: every frame within 60 m, 25 Hz to 200 m, 10 Hz beyond.
       const due = s.camDist2 < POSE_NEAR2 ? 0 : s.camDist2 < POSE_MID2 ? POSE_MID_DT : POSE_FAR_DT;
-      if (due === 0 || this._time - (s.poseT || -1) >= due || s.poseRow !== s.row) { poseSoldier(s, team.faction, this._time, team.data, s.row * MAT_FLOATS); s.poseT = this._time; s.poseRow = s.row; this.posed++; }
+      const tk = this.bipeds ? this.bipeds.slot(s) : -1;
+      if (tk >= 0 || due === 0 || this._time - (s.poseT || -1) >= due || s.poseRow !== s.row) {
+        poseSoldier(s, team.faction, this._time, team.data, s.row * MAT_FLOATS); s.poseT = this._time; s.poseRow = s.row; this.posed++;
+        // near tier: every body bone where the physics has it (the procedural pose only places the kit it carries)
+        if (tk >= 0) { const wb = weaponBones(team.faction, s.weapon.id); this.bipeds.writeBones(tk, team.data, s.row * MAT_FLOATS, wb[0], wb[1]); }
+      }
       l.skins.array[l.count] = (s.skin || 0) | s.gear | s.opticBits;
       l.slots.array[l.count++] = s.row;
+    }
+    // near-tier corpses: drawn from their bodies in their own (dead) soldier's row
+    if (this.bipeds) {
+      const T = this.bipeds;
+      for (let k = 0; k < TIER_CAP; k++) {
+        const s = T.who[k];
+        if (!s || T.corpse[k] <= 0 || s.alive) continue;
+        const kp = k * T.B.S.nb * 3, X = T.B.S.x;
+        _sphere.center.set(X[kp], X[kp + 1], X[kp + 2]); _sphere.radius = 1.5;
+        if (!_frustum.intersectsSphere(_sphere)) continue;
+        const team = this.teams[s.team];
+        const wb = weaponBones(team.faction, s.weapon.id);
+        T.writeBones(k, team.data, s.row * MAT_FLOATS, wb[0], wb[1]);
+        const d2 = (X[kp] - cx) ** 2 + (X[kp + 1] - cy) ** 2 + (X[kp + 2] - cz) ** 2;
+        const l = team.lods[d2 < lod2 ? 0 : 1];
+        l.skins.array[l.count] = (s.skin || 0) | s.gear;
+        l.slots.array[l.count++] = s.row;
+      }
     }
     const pool = this.ragdolls;
     for (let i = pool.active - 1; i >= 0; i--) {

@@ -10,6 +10,10 @@ import { EXIT } from '../entities/vehicle-damage.ts';
 import { How, Charge } from './explosions.js';
 
 const _d = new THREE.Vector3();
+/** Near tier: the weapon body's muzzle and bore (world). */
+const _muzO = new THREE.Vector3(), _boreP = new Float64Array(3), _boreD = new Float64Array(3);
+/** How far (rad) the bore may pull a shot off the aim: the physical sway of the rifle in the hands. */
+const BORE_PULL = 0.035;
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _p = new THREE.Vector3();
@@ -160,6 +164,16 @@ export class CombatSystem {
       telQueue(vehicle, impactPoint(g, origin, _d, /** @type {number} */ (def.speed), /** @type {number} */ (def.gravity)), shooter);
       if (shooter.isPlayer) g.bus.emit('notice', vehicle.tel.erect < 1 ? 'HALT — ERECTING LAUNCHER' : 'LAUNCH SEQUENCE');
       return true;
+    }
+    // Near tier: the round leaves the physical barrel — from its muzzle, pulled off the aim by where the bore really
+    // points (the rifle swaying in the hands, recoil not yet recovered), up to BORE_PULL.
+    if (!vehicle && g.bipeds && shooter.id !== undefined && g.bipeds.muzzle(shooter, _boreP, _boreD)) {
+      origin = _muzO.set(_boreP[0], _boreP[1], _boreP[2]);
+      let ex = _boreD[0] - _d.x, ey = _boreD[1] - _d.y, ez = _boreD[2] - _d.z;
+      const el = Math.hypot(ex, ey, ez);
+      if (el > BORE_PULL) { ex *= BORE_PULL / el; ey *= BORE_PULL / el; ez *= BORE_PULL / el; }
+      _d.set(_d.x + ex, _d.y + ey, _d.z + ez).normalize();
+      g.bipeds.kick(shooter, Math.min(12, 2.5 * (def.recoil || 0.007) / 0.007));
     }
     const exclude = vehicle ? vehicle.body : undefined;
     shooter.spotted = 2.5;
@@ -886,6 +900,11 @@ export class CombatSystem {
     if (g.ragdoll && !victim.vehicle) {
       const J = Math.min(60, amount) * (blast ? 0.25 : 0.12);
       g.ragdoll.hit(victim.id, victim.yaw, dx * J, (blast ? 0.6 : dy) * J, dz * J, ragZone);
+      // the near tier's rigid bodies take the impulse where it lands (a blast front on the whole body, much harder)
+      if (g.bipeds) {
+        const k = blast ? 10 : 1.5;
+        g.bipeds.hit(victim, dx * J * k, (blast ? 0.6 : dy) * J * k, dz * J * k, ragZone, blast, this._hpSet ? this._hpx : NaN, this._hpy, this._hpz);
+      }
     }
     victim.health -= amount;
     victim.lastDamageTime = g.time;
@@ -910,7 +929,8 @@ export class CombatSystem {
     if (!victim.alive) return;
     const g = this.game;
     if (victim.vehicle) victim.vehicle.exit(victim);
-    g.soldierRenderer.spawnRagdoll(victim, dx * 3, dy * 2, dz * 3);
+    // near tier: the body itself goes slack and falls as it was struck; otherwise the renderer's Verlet ragdoll
+    if (!(g.bipeds && g.bipeds.kill(victim, dx * 40, dy * 20, dz * 40))) g.soldierRenderer.spawnRagdoll(victim, dx * 3, dy * 2, dz * 3);
     if (g.pose) { g.pose.impulse(victim.id, dx * 3, dy * 2, dz * 3); if (victim.id < g.pose.semanticPoseFlags.length) g.pose.semanticPoseFlags[victim.id] = 128; }
     victim.alive = false;
     victim.health = 0;

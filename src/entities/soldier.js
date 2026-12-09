@@ -15,7 +15,7 @@ let _onStructure = false;
  * building floor, stair, roof or deck he can stand on from height `y`.
  * Sets `_onStructure` when a structure surface wins.
  */
-function groundAt(terrain, st, x, z, y) {
+export function groundAt(terrain, st, x, z, y) {
   let h = terrain.baseHeight(x, z);
   _onStructure = false;
   // A parked cargo aircraft's ramp and hold floor (deck surfaces): stood on when within a step of his feet (from
