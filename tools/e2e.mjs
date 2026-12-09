@@ -161,7 +161,7 @@ await page.evaluate(() => {
     for (let i = 0; i < n; i++) {
       g.sensors.update(1 / 60); if (cam) g.playerCtl.updateCamera(1 / 60);
       g.optics.update(1 / 60); g.vehicles.update(1 / 60, g.render.camera.position);
-      g.soldierRenderer.update(1 / 60, g.render.camera, null); g.render.render(1 / 60);
+      g.soldierRenderer.update(1 / 60, g.render.camera, cam && g.playerCtl.firstPerson ? g.player : null); g.render.render(1 / 60);
     }
   };
   // An open, flat patch near the centre flag (nothing on the navmesh within 15 × 11 m).
@@ -264,7 +264,6 @@ check('M2 ragdoll / recoil / drag scene', rag.theta > 0.05 && rag.climb > 0 && r
 // 3-5. Diegetic sensor veil: armour DRIVER + TURRET MERGE, heli HUD + BOTTOM CAM, jet HUD + SIDE + BOMB CAM, AA sky pane.
 const veils = [['m2-3-armour-merge', 'pim1a2', 2, 0, 0.3, 0], ['m2-4a-heli-hud-bottomcam', 'pha64', 2, 120, 0, 0],
   ['m2-4b-jet-hud-side-bomb', 'pan10', 1, 600, 0, 0], ['m2-5-aa-turret-sky', 'pimshoraa', 1, 0, 0, 0.5]];
-const memBefore = await page.evaluate(() => ({ ...window.__game.render.renderer.info.memory }));
 for (const [name, key, mode, alt, turret, pitch] of veils) {
   const r = await page.evaluate(([key, mode, alt, turret, pitch]) => window.__m2.veil(key, mode, alt, turret, pitch), [key, mode, alt, turret, pitch]);
   await shot(name);
@@ -274,10 +273,14 @@ for (const [name, key, mode, alt, turret, pitch] of veils) {
   check(`M2 veil ${name}`, ok, JSON.stringify(r));
   await page.evaluate(() => window.__m2.unveil());
 }
-// Leak check: a second pass over every veil allocates no new GPU resources.
-for (const [, key, mode, alt, turret, pitch] of veils) { await page.evaluate(([key, mode, alt, turret, pitch]) => window.__m2.veil(key, mode, alt, turret, pitch), [key, mode, alt, turret, pitch]); await page.evaluate(() => window.__m2.unveil()); }
+// Leak check: once warm (one more pass after the shots: first-use allocations), two further passes over every veil
+// allocate no new GPU resources.
+const veilPass = async () => { for (const [, key, mode, alt, turret, pitch] of veils) { await page.evaluate(([key, mode, alt, turret, pitch]) => window.__m2.veil(key, mode, alt, turret, pitch), [key, mode, alt, turret, pitch]); await page.evaluate(() => window.__m2.unveil()); } };
+await veilPass();
+const memBefore = await page.evaluate(() => ({ ...window.__game.render.renderer.info.memory }));
+await veilPass(); await veilPass();
 const mem = await page.evaluate(() => ({ after: { ...window.__game.render.renderer.info.memory }, contexts: window.__glContexts }));
-check('M2 no GPU resource growth across veil passes', mem.after.geometries <= memBefore.geometries + 2 && mem.after.textures <= memBefore.textures + 1, JSON.stringify({ before: memBefore, after: mem.after }));
+check('M2 no GPU resource growth across warm veil passes', mem.after.geometries <= memBefore.geometries + 1 && mem.after.textures <= memBefore.textures, JSON.stringify({ before: memBefore, after: mem.after }));
 check('M2 no WebGL context leak', mem.contexts <= 2, `${mem.contexts} context(s)`);
 
 // 6. Infantry optics at night: 2-tube and 4-tube goggles vs the helmet camera with the IR laser.
