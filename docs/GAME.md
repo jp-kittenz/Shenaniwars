@@ -1086,23 +1086,7 @@ Keys: P play, [ and ] highlights, H helmet, U Clean Feed, Esc exit. EXIT puts th
 - a dead soldier goes fully limp (Kp 0); an unconscious one, or one playing dead, is nearly limp.
 
 Level of detail: soldiers within 90 m of the camera are fully articulated. So is anyone hit in the last 3 s, anyone
-being treated, dragged or given CPR, and the player's squad. Everyone else runs a 4-body proxy. Only the dead sleep.
-
-**Continuous balance.** Every living soldier is a ragdoll holding himself up, all the time: standing, walking,
-running, crouching, crawling, riding and falling.
-- His centre of mass is an inverted pendulum over his feet. It pivots at the ankles, or at the hips when he is
-  seated. A balance controller holds it against gravity and his own acceleration, and the whole body (weapon and
-  hands included) leans with it.
-- He leans into a start and into a turn, and brakes back when he stops while his head and arms swing on.
-- His weight shifts from foot to foot as he walks, and he never stands perfectly still (postural sway).
-- Every body feels his acceleration as a pseudo-force: the head nods, the arms and the rifle lag and swing, and the
-  knees give on landing. Each heel strike jolts the chain.
-- The hips and head counter the lean, so his eyes stay level.
-- In a vehicle, the hips hold his torso against its surges and braking.
-- He rides out his own movement. An outside shove (a hit, a blast, a hard landing) that tips him more than about 7°
-  past the lean he means makes him stumble. His arms go out and catch steps follow his fall until his feet are back
-  under him; bots' movement follows those steps.
-- Cost: about 0.4 ms per step for 500 soldiers.
+being treated, dragged or given CPR, and the player's squad. Everyone else runs a 4-body proxy. Soldiers at rest sleep.
 
 Physical actions are posed on the rig:
 - BUDDY_DRAG: a crouched drag by the vest handle;
@@ -1204,17 +1188,19 @@ Rules that keep it from cluttering the radio:
 - at most one pending answer per soldier;
 - a side-wide budget of 3 lines, one more every 4 s, which only the bond lines may overdraw.
 
-### 8.22 Whole-body active ragdolls (near tier)
+### 8.22 Whole-body active ragdolls for the badly hurt (injury tier)
 
-Near the camera, a soldier is no longer animated at all. He is 14 rigid bodies (pelvis, torso, head, arms,
-forearms, thighs, shins, feet, and the weapon), joined by limited joints and moved only by joint muscles. The AI
-decides where he goes and where he aims. The body has to get him there on its own legs.
+Healthy soldiers are animated (procedural gait, §8.23, with the M2 flinch springs of §8.17 on top). A soldier near
+the camera who is hurt badly enough becomes a whole physical body instead: 14 rigid bodies (pelvis, torso, head,
+arms, forearms, thighs, shins, feet, and the weapon), joined by limited joints and moved only by joint muscles. The
+AI still decides where he goes and where he aims; the body has to get him there on its own, wounded legs.
 
 Files:
 - `src/physics/xpbd-rig.ts`: the rigid-body solver (XPBD joints, joint limits, foot and ground contacts, wall
   push-out with no bounce, 6 substeps per frame);
 - `src/physics/biped.ts`: the controller (the "muscles" and the balance);
-- `src/physics/biped-tier.ts`: which soldiers get a body, and how the body and the soldier's capsule stay together.
+- `src/physics/biped-tier.ts`: which soldiers get a body, how it takes over from the animation and hands back, and
+  how the body and the soldier's capsule stay together.
 
 **What the muscles do.**
 - He balances like a pendulum on his feet. When his centre of mass would carry him past his feet he takes a step,
@@ -1254,17 +1240,29 @@ Files:
 - *Bore pull* (`BORE_PULL` in `combat.js`): bullets leave the real muzzle, and the shot direction is pulled at most
   0.035 rad toward where the AI aims. The arms still shake.
 
-**Which soldiers get a body.**
-- Every eligible soldier within 55 m of the camera gets one (he lets go of it at 65 m), up to a cap of 48 on high
-  quality, 24 on medium and 12 on low, plus 16 corpses.
-- Level of detail: within 25 m a body takes 6 physics substeps per frame, beyond it 4 (the lab passes the same
-  scenarios at 4). A corpse that has come to rest sleeps at no cost until something strikes it.
-- A cost budget (5, 3.5 and 2.5 ms per frame by quality) lowers the cap when the frame is too expensive. The
-  farthest soldier on his feet then goes back to animation, one body every half second.
-- Some poses stay animated, because the body does not model them: riding a vehicle, prone, parachuting and
-  fast-roping, ladders, climbing, prisoners, the player, and scripted actions (dragging, CPR, digging, building,
-  repairing, being seated, surrendering, playing dead). Moving, firing, taking cover, flinching and lying wounded
-  are all done by the body.
+**Which soldiers get a body.** Only the badly hurt, within 55 m of the camera (released beyond 65 m):
+- a leg wound (6+ damage): the knee gives, he stumbles or goes down;
+- a head hit the helmet held (stunned), a pelvis wound (10+), a heavy trunk hit (30+), a blast (12+);
+- any wound that leaves him under 30 health, and any downed casualty;
+- a death: the body goes slack and falls as it was struck, a corpse for 10 s (up to 16 at once; beyond that the
+  renderer's light Verlet ragdoll).
+Arm hits and grazes stay animated: the M2 flinch springs answer those.
+- The body is seeded from the bones the renderer drew him with on the previous frame (feet and an undrawn rifle ride
+  on their parents), moving at his capsule's velocity, so the hand-over does not pop. If he was not drawn lately it
+  falls back to a standing pose at his capsule.
+- He is released once his wounds have settled: every limb's weakness under 0.15, no shock or stun, his balance back
+  and on his feet for 1.2 s. Wound weakness heals over about 4 s. The renderer then blends his last body pose into
+  the animation over 0.35 s (per bone: slerp and lerp), and the gait re-plants his feet. A lasting wound shows from
+  then on as the gait's limp (§8.23).
+- A downed casualty keeps his body (muscle tone 0.25: he lies slack) until he is dragged, treated or dies. Once he
+  has lain still for 45 frames his body sleeps at no cost until something strikes it or he is revived.
+- Cap: 24 live bodies on high quality, 14 on medium and 8 on low, plus 16 corpses. A cost budget (3, 2 and 1.5 ms
+  per frame) lowers the cap when the frame is too expensive; the farthest one on his feet then goes back to
+  animation.
+- Level of detail: within 25 m a body takes 6 physics substeps per frame, beyond it 4.
+- Some poses stay animated, because the body does not model them: riding a vehicle, prone (unless downed),
+  parachuting and fast-roping, ladders, climbing, prisoners, the player, and scripted actions (dragging, CPR,
+  digging, building, repairing, being seated, surrendering, playing dead).
 
 **The body and the capsule.** The AI still moves a capsule.
 - On his feet, the capsule leads. The body follows the capsule's measured velocity, so it stops when the capsule is
@@ -1297,10 +1295,14 @@ Files:
   contact.
 
 **Cost.** The solver keeps each body's world inverse inertia once per substep and passes hot-path vectors through
-scratch arrays (no boxed numbers, no garbage): 64 µs per body per frame at 6 substeps (was 84) and 44 µs at 4, on
-the build machine. 48 bodies cost about 2.5–3 ms per frame; the budget above trims the count on slower devices. In
-the 500-soldier battle (`MM1_TIER=1`, 120 s) every eligible soldier within 55 m of the camera had a body; the tier
-averaged 0.65 ms per frame and the AI median was 1.30 ms (budget 1.75).
+scratch arrays (no boxed numbers, no garbage): 64 µs per body per frame at 6 substeps and 44 µs at 4, on the build
+machine. Healthy soldiers cost nothing here; a handful of wounded and fresh corpses near the camera cost a few tenths
+of a millisecond, and sleeping casualties and corpses cost nothing. In the 500-soldier battle (`MM1_TIER=1`, 120 s)
+the tier averaged 0.015 ms per frame.
+
+`node tools/injury-e2e.mjs` checks it in the real game (after `npx vite build`): a healthy bot has no body; a leg hit
+gives him one seeded from his drawn pose; he is handed back once the wound settles; an arm graze stays animated; a
+kill near the camera falls as a physical corpse.
 
 **Robustness.**
 - In the test sweep (every scenario × rifle, launcher and empty hands × 2 seeds, with light random shoves), 258 of
@@ -1311,9 +1313,29 @@ averaged 0.65 ms per frame and the AI median was 1.30 ms (budget 1.75).
   re-placements.
 
 **Limits.**
-- Near-camera sprinting is capped at 6.5 m/s (see above).
-- The far tier keeps the M2 balance layer over the animated rig (§8.17).
+- A wounded body runs at most 6.5 m/s (see above).
 - Dragging, CPR and seats switch to animation, with a visible change of pose.
+
+### 8.23 Procedural gait
+
+Every healthy soldier on his feet walks on a procedural gait (`src/entities/gait.ts`, posed in
+`soldier-rig.js`): no physics, no floating, the feet stay where they land.
+- **Feet.** Each foot is planted on the ground (terrain, floors, stairs) and does not move until it lifts. A swing
+  lands where the hip will be when it touches down, plus a lead from his velocity; step length is capped (0.5 m
+  walking, 0.75 m running). Its path eases out and in and lifts 7–20 cm by speed. Behind the hip the heel rises and
+  the foot rolls over its toe. Standing, a foot left more than 15 cm from its rest point steps back under him (so he
+  shuffles round when he turns on the spot).
+- **Cadence.** Walking: 1.5–2.6 steps a second per leg pair with speed, the foot on the ground 58–66 % of the
+  cycle. Running (above 3.1 m/s, not crouched): 2.7–3.6, on the ground 27–36 % (a flight phase).
+- **Legs.** Two-bone IK from the hip to the planted or swinging ankle, the knee pointing forward.
+- **Pelvis and trunk.** The pelvis dips at each contact and rises over the stance leg, sways towards it, yaws with
+  the stride (the torso counter-rotates) and drops when a foot is far away (it never over-stretches a leg). The
+  trunk leans into speed, acceleration and turns.
+- **Wounds.** A leg wound (the anatomy's wound bits) makes him limp: the bad leg's stance is shorter, its swing
+  lower, the pelvis drops on it, and he leans away from it.
+- **Tests.** `node tools/gait-lab.mjs [scenario]` measures stand, walk, jog, run, sprint, stop, strafe, back,
+  turn in place, circle, crouch walk, stairs, slope and limp: planted-foot slide (at most 4.6 mm), leg stretch,
+  steps and pelvis height. `npm test` runs `gait-tests.mjs` on them; `gait-film.mjs` draws a contact sheet.
 
 ---
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { angleDelta, clamp, smoothstep } from '../core/math.js';
 import { WEAPON_MODELS } from './models/weapon-models.js';
+import { gaitUpdate, GaitOut, GAIT_CAP } from './gait.ts';
 
 /** Bone slots of the soldier skeleton (body parts, carried kit, accessories). */
 export const BONE = {
@@ -173,11 +174,12 @@ const _wbOut = [0, 0];
 /**
  * M2-2 pose context, set once by the soldier renderer: the active ragdoll's per-body offsets θ (soldier × 16 bodies ×
  * xyz) and awake flags, the recoil solver's muzzle climb, the director's physical action per soldier (PhysAct) and
- * the terrain (slope foot placement), and the balance layer's centre-of-mass lean per soldier (pitch, roll: the whole
- * body tilts about the ankles, or about the hips when seated). poseSoldier reads them without allocating; null = M1
- * behaviour.
+ * the terrain (slope foot placement). poseSoldier reads them without allocating; null = M1 behaviour.
  */
-export const PoseCtx = { theta: null, awake: null, muzzle: null, act: null, terrain: null, lean: null };
+export const PoseCtx = { theta: null, awake: null, muzzle: null, act: null, terrain: null, ground: null, wounds: null, mobility: null };
+/** Procedural gait input (reused; gait.ts). */
+const _gi = { id: 0, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, crouch: 0, sprint: false, limp: -1, limpK: 0 };
+const _groundT = (x, z) => PoseCtx.terrain.height(x, z);
 /** PhysAct values poseSoldier turns into postures (agent-state.ts). */
 const ACT = { BUDDY_DRAG: 4, CPR: 5, PLAY_DEAD: 6, SURRENDER: 7, FAST_ROPE: 9, ESCORTED: 21 };
 const LEG_LEN = RIG.thigh + RIG.shin;
@@ -243,16 +245,17 @@ export function poseSoldier(s, faction, time, out, off, joints) {
     rideBob = Math.sin(time * 9.3 + s.id * 1.7) * 0.012 * sp + Math.sin(time * 2.1 + s.id) * 0.004;
     rideSway = Math.sin(time * 1.3 + s.id * 0.7) * (0.02 + 0.03 * sp);
   } else _yawRoot.makeRotationY(s.yaw).setPosition(s.pos.x, s.pos.y, s.pos.z);
-  // Balance: the body leans as one about the ankles (the hips when seated) — the weapon, the hands and the gait with it.
-  const LN = C.lean;
-  if (LN && id >= 0 && id * 2 < LN.length && !chute && !rope) {
-    const lp = LN[id * 2], lr = LN[id * 2 + 1];
-    if (lp || lr) {
-      const ph = seated ? (rider && rPose === 2 ? 0.5 : RIG.seatHip) : 0;
-      if (ph) tr(_yawRoot, 0, ph, 0);
-      rx(_yawRoot, lp); rz(_yawRoot, -lr);
-      if (ph) tr(_yawRoot, 0, -ph, 0);
-    }
+  // Procedural locomotion (gait.ts): planted feet, pelvis and torso motion, for anyone on his feet.
+  const gait = !seated && !prone && !back && !kneel && !limpDead && s.grounded && !chute && !rope && id >= 0 && id < GAIT_CAP && (C.ground || C.terrain);
+  const G = GaitOut;
+  if (gait) {
+    _gi.id = id; _gi.x = s.pos.x; _gi.y = s.pos.y; _gi.z = s.pos.z; _gi.yaw = s.yaw; _gi.vx = s.moveX || 0; _gi.vz = s.moveZ || 0;
+    _gi.crouch = crouch ? 1 : 0; _gi.sprint = !!s.sprinting;
+    // a leg wound (anatomy): limp on it
+    const w = C.wounds && id < C.wounds.length ? C.wounds[id] : 0, lL = w & 17, lR = w & 34;
+    _gi.limp = lL && !lR ? 0 : lR && !lL ? 1 : lL && lR ? 0 : -1;
+    _gi.limpK = _gi.limp >= 0 ? clamp((C.mobility ? C.mobility[id] : 0.5) * 1.6, 0.4, 1) : 0;
+    gaitUpdate(_gi, time, C.ground && s.camDist2 < 3600 ? C.ground : _groundT);
   }
   _root.copy(_yawRoot);
   if (back) { tr(_root, 0, 0.16, 0.86); rx(_root, -PRONE_PITCH); }
@@ -261,7 +264,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   // downhill foot, the uphill knee folds, and the body leans into the slope.
   let footL = 0, footR = 0, pelvisDrop = 0, slopeLean = 0;
   const T = C.terrain;
-  if (T && !seated && !prone && !back && !kneel && s.grounded && !chute && !rope && s.camDist2 < 3600) {
+  if (T && !gait && !seated && !prone && !back && !kneel && s.grounded && !chute && !rope && s.camDist2 < 3600) {
     const cy = Math.cos(s.yaw), sy = Math.sin(s.yaw), px = s.pos.x, pz = s.pos.z;
     const g0 = T.height(px, pz);
     if (Math.abs(g0 - s.pos.y) < 0.08) {
@@ -274,21 +277,28 @@ export function poseSoldier(s, faction, time, out, off, joints) {
     }
   }
   // --- Hips & spine ----------------------------------------------------------------
-  const bob = seated || prone || back ? 0 : -Math.abs(Math.sin(phase)) * 0.045 * amp;
+  const bob = gait ? G.dy + (crouch ? CROUCH_DROP : 0) : seated || prone || back ? 0 : -Math.abs(Math.sin(phase)) * 0.045 * amp;
+  // (slope lean, gait or not: the body leans into the hill)
+  if (gait && T && s.camDist2 < 3600) {
+    const cy = Math.cos(s.yaw), sy = Math.sin(s.yaw), px = s.pos.x, pz = s.pos.z;
+    const hF = T.height(px + sy * 0.35, pz + cy * 0.35) - T.height(px - sy * 0.35, pz - cy * 0.35);
+    slopeLean = clamp(Math.atan2(hF, 0.7), -0.5, 0.5) * 0.35;
+  }
   // CPR: 110 compressions a minute, the whole upper body driving down through straight arms.
   const comp = cpr ? 0.5 + 0.5 * Math.sin(time * 11.5 + id) : 0;
-  const sway = rider ? rideSway : Math.sin(phase) * 0.06 * amp + Math.sin(time * 1.7 + s.id) * 0.01;
-  const lean = back ? 0 : prone ? -0.25 : rider ? (rPose === 2 ? 0.15 : 0.08) : cpr ? 0.75 + comp * 0.08 : pow ? -0.05 : drag ? 0.45 : amp * 0.1 + sprint * 0.2 + (crouch ? 0.3 : 0) + slopeLean;
+  const sway = rider ? rideSway : gait ? G.roll + Math.sin(time * 1.7 + s.id) * 0.006 : Math.sin(phase) * 0.06 * amp + Math.sin(time * 1.7 + s.id) * 0.01;
+  const lean = back ? 0 : prone ? -0.25 : rider ? (rPose === 2 ? 0.15 : 0.08) : cpr ? 0.75 + comp * 0.08 : pow ? -0.05 : drag ? 0.45 : gait ? G.leanF + (crouch ? 0.3 : 0) + slopeLean : amp * 0.1 + sprint * 0.2 + (crouch ? 0.3 : 0) + slopeLean;
   const twist = rider ? look : fixedSeat || back || cpr || pow || drag || limpDead ? 0 : seated || chute ? 0 : (launcherInHands ? -0.25 : -0.5) * (1 - sprint) * (prone ? 0.3 : 1);
   const hipH = rider && rPose === 2 ? 0.5 : RIG.seatHip;
   _pelvis.copy(_root);
-  tr(_pelvis, 0, seated ? hipH + rideBob : kneel ? 0.5 : RIG.hipY + bob - (crouch ? CROUCH_DROP : 0) - pelvisDrop, 0);
+  tr(_pelvis, gait ? G.dx : 0, seated ? hipH + rideBob : kneel ? 0.5 : RIG.hipY + bob - (crouch ? CROUCH_DROP : 0) - pelvisDrop, 0);
   // Riders stay seated (hips and legs fixed to the deck); the shoulders and head turn to look.
-  rz(_pelvis, sway); ry(_pelvis, rider ? 0 : twist * 0.35);
+  rz(_pelvis, sway); ry(_pelvis, rider ? 0 : twist * 0.35 + (gait ? G.yaw : 0));
   if (th) { rx(_pelvis, th[tb]); ry(_pelvis, th[tb + 1]); rz(_pelvis, th[tb + 2]); }
   _torso.copy(_pelvis);
   tr(_torso, 0, RIG.waist, 0);
-  ry(_torso, rider ? look * 0.55 : twist * 0.65); rx(_torso, lean - (cpr || back ? 0 : pitch * (prone ? 0.05 : 0.12))); rz(_torso, -sway * 0.5);
+  // (walking, the shoulders counter-rotate the hips: the chest and the rifle stay on the aim)
+  ry(_torso, rider ? look * 0.55 : twist * 0.65 - (gait ? G.yaw : 0)); rx(_torso, lean - (cpr || back ? 0 : pitch * (prone ? 0.05 : 0.12))); rz(_torso, gait ? G.leanS - sway * 0.8 : -sway * 0.5);
   if (th) { rx(_torso, th[tb + 3] + th[tb + 6]); ry(_torso, th[tb + 4] + th[tb + 7]); rz(_torso, th[tb + 5] + th[tb + 8]); }
   _head.copy(_torso);
   tr(_head, 0, RIG.neck, 0);
@@ -303,6 +313,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   if (prone) tr(_aim, 0, 0.32, 0.55);
   else tr(_aim, 0, seated ? hipH + rideBob + RIG.waist + RIG.shoulderY : RIG.aimY + bob - (crouch ? CROUCH_DROP + 0.05 : 0), 0);
   if (rider) ry(_aim, look);
+  if (gait) { ry(_aim, G.aimYaw); rz(_aim, G.leanS * 0.5); }
   rx(_aim, -pitch);
   // 70-30 recoil: the wrist's 30 % climbs the muzzle; the shoulder / spine's 70 % rocks the aim frame with the torso.
   if (C.muzzle && id >= 0 && id * 2 < C.muzzle.length) { const mc = C.muzzle[id * 2], my = C.muzzle[id * 2 + 1]; if (mc || my) { rx(_aim, -mc); ry(_aim, my); } }
@@ -312,12 +323,6 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   // Riders keep their rifle in their hands (low ready unless they are shooting). Casualties, medics at CPR,
   // prisoners and draggers have their hands busy.
   const handsOnWeapon = (!seated || rider) && !chute && !rope && !back && !limpDead && !cpr && !pow && !drag;
-  // The loose arms carry the weapon with them: the right arm's swing (lagging a start, bouncing on a footfall, struck)
-  // moves the rifle, and the hands stay on it.
-  if (th && handsOnWeapon) {
-    const ao = tb + 21;
-    rx(_aim, (th[ao] + th[ao + 3] * 0.5) * 0.6); ry(_aim, (th[ao + 1] + th[ao + 4] * 0.5) * 0.6); rz(_aim, (th[ao + 2] + th[ao + 5] * 0.5) * 0.4);
-  }
   if (handsOnWeapon) {
     _hold.reloadT = ws.reloading ? ws.reloadProgress : -1;
     _hold.empty = ws.reloadEmpty;
@@ -423,9 +428,8 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   const down = V[5].set(0, -1, 0);
   for (let li = 0; li < 2; li++) {
     const side = li ? -1 : 1, sh = li ? shR : shL, hand = li ? rightHand : leftHand, ub = li ? BONE.UARM_R : BONE.UARM_L, fb = li ? BONE.FARM_R : BONE.FARM_L;
-    // Active ragdoll: the upper arm and forearm offsets swing a free hand about the shoulder (torso axes); a hand on
-    // the weapon went with the weapon above.
-    if (th && !handsOnWeapon) {
+    // Active ragdoll: the upper arm and forearm offsets swing the hand about the shoulder (torso axes).
+    if (th) {
       const ao = tb + (li ? 21 : 12);
       const ax = th[ao] + th[ao + 3] * 0.5, az = th[ao + 2] + th[ao + 5] * 0.5;
       if (ax || az) {
@@ -456,7 +460,23 @@ export function poseSoldier(s, faction, time, out, off, joints) {
     const l = Math.hypot(lx, lz) || 1; lx /= l; lz /= l;
   }
   const swingAmp = 0.55 * amp + 0.25 * sprint;
-  for (let li = 0; li < 2; li++) {
+  if (gait) {
+    // Two-bone IK from each hip onto its foot; the knee bends forward (a little out).
+    const fw = V[2].setFromMatrixColumn(_yawRoot, 2), lat = V[6].setFromMatrixColumn(_yawRoot, 0);
+    for (let li = 0; li < 2; li++) {
+      const side = li ? -1 : 1;
+      _t2.copy(_pelvis); tr(_t2, side * RIG.hipX, -RIG.hipDrop, 0);
+      const hip = V[9].setFromMatrixPosition(_t2);
+      const ank = V[11].set(G.feet[li * 3], G.feet[li * 3 + 1], G.feet[li * 3 + 2]);
+      const pole = V[8].addVectors(hip, ank).multiplyScalar(0.5).addScaledVector(fw, 0.8).addScaledVector(lat, side * 0.02);
+      const knee = V[10], foot = V[12];
+      ik(hip, ank, RIG.thigh, RIG.shin, pole, knee, foot);
+      write(li ? BONE.THIGH_R : BONE.THIGH_L, limbMatrix(hip, knee, fw, _limb));
+      write(li ? BONE.SHIN_R : BONE.SHIN_L, limbMatrix(knee, foot, fw, _limb));
+      if (joints) joints.set([hip.x, hip.y, hip.z, knee.x, knee.y, knee.z, foot.x, foot.y, foot.z], (side > 0 ? 9 : 12) * 3);
+    }
+  }
+  for (let li = 0; li < 2 && !gait; li++) {
     const tbn = li ? BONE.THIGH_R : BONE.THIGH_L, sb = li ? BONE.SHIN_R : BONE.SHIN_L, side = li ? -1 : 1, ph = li ? Math.PI : 0;
     _t2.copy(_pelvis);
     tr(_t2, side * RIG.hipX, -RIG.hipDrop, 0);

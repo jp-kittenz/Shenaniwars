@@ -4,6 +4,7 @@ import { Pool } from '../core/pool.js';
 import { FACTIONS } from '../entities/factions.js';
 import { BONE, BONE_COUNT, RIG, poseSoldier, limbMatrix, weaponBones } from '../entities/soldier-rig.js';
 import { TIER_CAP } from '../physics/biped-tier.ts';
+import { gaitReset } from '../entities/gait.ts';
 import { buildSoldierParts, mergeSkinned } from '../entities/models/soldier-model.js';
 import { SKIN_COUNT } from '../ai/roles.ts';
 import { factionById } from '../core/manifests.ts';
@@ -119,6 +120,10 @@ const _dq = new THREE.Quaternion(), _s = new THREE.Vector3(1, 1, 1), _eul = new 
 const J = Array.from({ length: JOINTS }, () => new THREE.Vector3());
 const _tmpJoints = new Float32Array(JOINTS * 3);
 const _tmpPose = new Float32Array(MAT_FLOATS);
+/** Injury-tier hand-back: a released body's last pose blends into the animation over FADE_T s (FADES at once). */
+const FADES = 16, FADE_T = 0.35;
+const _fp = new THREE.Vector3(), _fq = new THREE.Quaternion(), _fs = new THREE.Vector3();
+const _ap = new THREE.Vector3(), _aq = new THREE.Quaternion(), _as = new THREE.Vector3(), _fm = new THREE.Matrix4();
 
 /**
  * Renders every soldier with GPU skinning: per team, one draw call for the
@@ -181,6 +186,11 @@ export class SoldierRenderer {
       weaponBone: -1, magBone: -1, torso0Inv: new THREE.Matrix4(), weapon0Inv: new THREE.Matrix4(),
     }));
     this._time = 0;
+    this._fadeData = new Float32Array(FADES * MAT_FLOATS);
+    this._fadeWho = new Array(FADES).fill(null);
+    this._fadeT0 = new Float64Array(FADES);
+    /** boneRow(): the row's texture data and the held weapon's bone */
+    this.rowData = null; this.rowWeapon = -1;
     /** M2 pose buffers (game.pose), set by the game. */
     this.pose = null;
     /** @type {import('../entities/soldier.js').Soldier[]} scratch list of visible soldiers */
@@ -286,6 +296,45 @@ export class SoldierRenderer {
     }
   }
 
+  /**
+   * Offset of soldier s's bone row if it holds a pose drawn in the last moment (else −1), for seeding an injury-tier
+   * body; sets `rowData` (the row's array) and `rowWeapon` (the held weapon's bone, −1 none).
+   */
+  boneRow(s) {
+    const team = this.teams[s.team];
+    if (!team || s.row === undefined || s.poseRow !== s.row || !(this._time - (s.poseT ?? -1) < 0.15)) return -1;
+    this.rowData = team.data;
+    this.rowWeapon = s.weapon ? weaponBones(team.faction, s.weapon.id)[0] : -1;
+    return s.row * MAT_FLOATS;
+  }
+
+  /** Keeps the pose in data[off..] (a released body's) to blend from. */
+  _startFade(s, data, off) {
+    let f = 0, old = Infinity;
+    for (let i = 0; i < FADES; i++) {
+      if (!this._fadeWho[i] || this._time - this._fadeT0[i] > FADE_T) { f = i; break; }
+      if (this._fadeT0[i] < old) { old = this._fadeT0[i]; f = i; }
+    }
+    this._fadeData.set(data.subarray(off, off + MAT_FLOATS), f * MAT_FLOATS);
+    this._fadeWho[f] = s; this._fadeT0[f] = this._time; s._fade = f;
+    gaitReset(s.id);
+  }
+
+  /** Blends fade f's pose into the freshly animated bones at data[off..] (per bone: slerp + lerp, the animation's scale). */
+  _blendFade(f, s, data, off) {
+    const u = (this._time - this._fadeT0[f]) / FADE_T;
+    if (u >= 1) { this._fadeWho[f] = null; s._fade = -1; return; }
+    const w = 1 - u * u * (3 - 2 * u), F = this._fadeData, fo = f * MAT_FLOATS;
+    for (let b = 0; b < BONE_COUNT; b++) {
+      const o = off + b * 16;
+      if (data[o + 15] === 0 || F[fo + b * 16 + 15] === 0) continue;
+      _fm.fromArray(F, fo + b * 16).decompose(_fp, _fq, _fs);
+      _fm.fromArray(data, o).decompose(_ap, _aq, _as);
+      _ap.lerp(_fp, w); _aq.slerp(_fq, w);
+      _fm.compose(_ap, _aq, _as).toArray(data, o);
+    }
+  }
+
   /** Rebuilds a ragdoll's bone matrices from its joints into its texture row. */
   _writeRagdoll(r, out, off) {
     out.fill(0, off, off + MAT_FLOATS);
@@ -376,10 +425,14 @@ export class SoldierRenderer {
       // Skeleton refresh: every frame within 60 m, 25 Hz to 200 m, 10 Hz beyond.
       const due = s.camDist2 < POSE_NEAR2 ? 0 : s.camDist2 < POSE_MID2 ? POSE_MID_DT : POSE_FAR_DT;
       const tk = this.bipeds ? this.bipeds.slot(s) : -1;
-      if (tk >= 0 || due === 0 || this._time - (s.poseT || -1) >= due || s.poseRow !== s.row) {
+      // injury tier released him this frame: his last body pose (still in his row) blends back into the animation
+      if (tk < 0 && s._physT !== undefined && s._physT >= 0) { if (this._time - s._physT < 0.1) this._startFade(s, team.data, s.row * MAT_FLOATS); s._physT = -1; }
+      const fade = s._fade !== undefined && s._fade >= 0 && this._fadeWho[s._fade] === s ? s._fade : -1;
+      if (tk >= 0 || fade >= 0 || due === 0 || this._time - (s.poseT || -1) >= due || s.poseRow !== s.row) {
         poseSoldier(s, team.faction, this._time, team.data, s.row * MAT_FLOATS); s.poseT = this._time; s.poseRow = s.row; this.posed++;
-        // near tier: every body bone where the physics has it (the procedural pose only places the kit it carries)
-        if (tk >= 0) { const wb = weaponBones(team.faction, s.weapon.id); this.bipeds.writeBones(tk, team.data, s.row * MAT_FLOATS, wb[0], wb[1]); }
+        // injury tier: every body bone where the physics has it (the procedural pose only places the kit it carries)
+        if (tk >= 0) { const wb = weaponBones(team.faction, s.weapon.id); this.bipeds.writeBones(tk, team.data, s.row * MAT_FLOATS, wb[0], wb[1]); s._physT = this._time; }
+        else if (fade >= 0) this._blendFade(fade, s, team.data, s.row * MAT_FLOATS);
       }
       l.skins.array[l.count] = (s.skin || 0) | s.gear | s.opticBits;
       l.slots.array[l.count++] = s.row;
@@ -390,6 +443,7 @@ export class SoldierRenderer {
       for (let k = 0; k < TIER_CAP; k++) {
         const s = T.who[k];
         if (!s || T.corpse[k] <= 0 || s.alive) continue;
+        s._physT = -1;
         const kp = k * T.B.S.nb * 3, X = T.B.S.x;
         _sphere.center.set(X[kp], X[kp + 1], X[kp + 2]); _sphere.radius = 1.5;
         if (!_frustum.intersectsSphere(_sphere)) continue;

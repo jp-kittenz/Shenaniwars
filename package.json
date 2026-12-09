@@ -8,7 +8,7 @@
     "dev": "vite --host",
     "build": "vite build",
     "preview": "vite preview --host",
-    "test": "node tools/smoke-sim.mjs && node tools/ai-tests.mjs && node tools/m5-tests.mjs && node tools/mm1-tests.mjs && node tools/m2-tests.mjs && node tools/biped-tests.mjs && node tools/floating-parts.mjs",
+    "test": "node tools/smoke-sim.mjs && node tools/ai-tests.mjs && node tools/m5-tests.mjs && node tools/mm1-tests.mjs && node tools/m2-tests.mjs && node tools/biped-tests.mjs && node tools/gait-tests.mjs && node tools/floating-parts.mjs",
     "e2e": "vite build && node tools/e2e.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "battle": "vite build && node tools/battle-report.mjs"

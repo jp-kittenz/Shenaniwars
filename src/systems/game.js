@@ -36,6 +36,7 @@ import { goggleTierFor, packInstance, InstanceBit, SoldierPoseBuffers } from '..
 import { ActiveRagdoll } from '../physics/active-ragdoll.ts';
 import { BipedTier } from '../physics/biped-tier.ts';
 import { PoseCtx } from '../entities/soldier-rig.js';
+import { groundAt } from '../entities/soldier.js';
 import { RecoilSolver } from '../weapons/recoil-solver.ts';
 import { Anatomy } from './anatomy.ts';
 import { DiegeticSensors } from '../render/diegetic-sensors.ts';
@@ -201,11 +202,11 @@ export class Game {
     for (const s of this.soldiers) if (s.id < this.pose.goggleTier.length) this.pose.goggleTier[s.id] = s.goggle;
     /** M2-2 PD active ragdoll (16 bodies per soldier), 70-30 recoil solver; M2-3 anatomy. */
     this.ragdoll = new ActiveRagdoll(this);
-    /** Near tier: whole rigid-body ragdolls that walk and balance themselves (biped.ts, biped-tier.ts). */
+    /** Injury tier: whole rigid-body ragdolls for the badly hurt, the downed and the dying near the camera (biped.ts, biped-tier.ts). */
     this.bipeds = new BipedTier(this, 1024);
     // (weak devices simulate fewer whole bodies; the rest keep the balance layer over the procedural rig)
-    this.bipeds.maxLive = this.bipeds.liveCap = this.qualityTier === 'LOW' ? 12 : this.qualityTier === 'MEDIUM' ? 24 : 48;
-    this.bipeds.budgetMs = this.qualityTier === 'LOW' ? 2.5 : this.qualityTier === 'MEDIUM' ? 3.5 : 5;
+    this.bipeds.maxLive = this.bipeds.liveCap = this.qualityTier === 'LOW' ? 8 : this.qualityTier === 'MEDIUM' ? 14 : 24;
+    this.bipeds.budgetMs = this.qualityTier === 'LOW' ? 1.5 : this.qualityTier === 'MEDIUM' ? 2 : 3;
     this.recoil = new RecoilSolver(this);
     this.anatomy = new Anatomy(this);
     for (const s of this.soldiers) if (s.id < this.anatomy.helmet.length) this.anatomy.armour(s);
@@ -254,7 +255,10 @@ export class Game {
     this.ai = new AIDirector(/** @type {any} */ (this), (s) => /** @type {any} */ (new AIAgent(this, /** @type {Soldier} */ (s))),
       { seed: CONFIG.seed, waterLevel: CONFIG.world.waterLevel });
     // M2-2: what poseSoldier reads (active ragdoll offsets, muzzle climb, physical actions, terrain slope).
-    Object.assign(PoseCtx, { theta: this.ragdoll.theta, awake: this.ragdoll.awake, muzzle: this.recoil.muzzle, act: this.ai.physical ? this.ai.physical.physicalAction : null, terrain: this.map.terrain, lean: this.ragdoll.lean });
+    Object.assign(PoseCtx, { theta: this.ragdoll.theta, awake: this.ragdoll.awake, muzzle: this.recoil.muzzle, act: this.ai.physical ? this.ai.physical.physicalAction : null, terrain: this.map.terrain,
+      // procedural gait: the ground under each foot (terrain, decks, floors, stairs) and leg wounds (a limp)
+      ground: (x, z, y) => groundAt(this.map.terrain, this.physics ? this.physics.structures : null, x, z, y + 0.5),
+      wounds: this.anatomy.wounds, mobility: this.anatomy.mobilityPenalty });
     /** Field operations: engineering, mines, mortars, special forces, morale, casualties, POWs, emergent tactics. */
     this.fieldOps = new FieldOps(this);
     /** Milestone 4: logistic operations (routine duty vs operational mission) read from what logistics is doing. */
@@ -624,15 +628,8 @@ export class Game {
       const s = this.soldiers[i];
       if (s.alive) {
         if (s.stageHold > this.time) s.moveX = s.moveZ = 0;
-        // Near tier: knocked down (or getting up), he stays where his body lies.
+        // Injured whole body: knocked down (or getting up), he stays where his body lies.
         if (s.bodyDown) s.moveX = s.moveZ = 0;
-        // Active ragdoll: a stumbling soldier's feet chase his falling centre of mass (catch steps); bots only (the
-        // near tier's bodies make their own catch steps).
-        if (!s.isPlayer && !s.vehicle && this.ragdoll.stumble[s.id] > 0 && !this.bipeds.has(s)) {
-          const R = this.ragdoll, o = s.id * 3, sev = R.stumbleDir[o + 2], k = Math.min(1, R.stumble[s.id] * 2.5);
-          s.moveX = s.moveX * (1 - 0.75 * k) + R.stumbleDir[o] * (1.5 + 2.5 * sev) * k;
-          s.moveZ = s.moveZ * (1 - 0.75 * k) + R.stumbleDir[o + 1] * (1.5 + 2.5 * sev) * k;
-        }
         const fall = s.update(dt, this.time, terrain, this.physics);
         if (fall > 0) this.combat.damageSoldier(s, fall, null, 0, -1, 0, false, 'FALL');
         continue;

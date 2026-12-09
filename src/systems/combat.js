@@ -900,10 +900,10 @@ export class CombatSystem {
     if (g.ragdoll && !victim.vehicle) {
       const J = Math.min(60, amount) * (blast ? 0.25 : 0.12);
       g.ragdoll.hit(victim.id, victim.yaw, dx * J, (blast ? 0.6 : dy) * J, dz * J, ragZone);
-      // the near tier's rigid bodies take the impulse where it lands (a blast front on the whole body, much harder)
+      // a severe wound gives him a whole rigid body (injury tier): it takes the impulse where it lands (a blast front on the whole body, much harder)
       if (g.bipeds) {
         const k = blast ? 10 : 1.5;
-        g.bipeds.hit(victim, dx * J * k, (blast ? 0.6 : dy) * J * k, dz * J * k, ragZone, blast, this._hpSet ? this._hpx : NaN, this._hpy, this._hpz);
+        g.bipeds.hit(victim, dx * J * k, (blast ? 0.6 : dy) * J * k, dz * J * k, ragZone, blast, this._hpSet ? this._hpx : NaN, this._hpy, this._hpz, amount);
       }
     }
     victim.health -= amount;

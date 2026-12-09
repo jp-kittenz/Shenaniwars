@@ -84,7 +84,7 @@ await page.evaluate(([split, tc]) => {
   }
   const sim = g._simulate.bind(g);
   window.__stepMs = [];
-  // MM1_TIER=1: the camera rides with an infantryman in the fight, so the whole-body tier runs at full size (24, no budget)
+  // MM1_TIER=1: the camera rides with an infantryman in the fight, so the injury tier sees every wound near him (24, no budget)
   let rider = null, riderT = 0;
   window.__rider = () => rider && rider.pos;
   const tierCam = () => {
@@ -100,7 +100,7 @@ await page.evaluate(([split, tc]) => {
     }
   };
   if (window.__tierCam) {
-    g.bipeds.maxLive = g.bipeds.liveCap = 48; g.bipeds.budgetMs = 1e9; g.bipeds.log = [];
+    g.bipeds.maxLive = g.bipeds.liveCap = 24; g.bipeds.budgetMs = 1e9; g.bipeds.log = [];
     const up = g.bipeds.update.bind(g.bipeds);
     g.bipeds.update = (dt, x, z) => up(dt, rider ? rider.pos.x : x, rider ? rider.pos.z : z);
   }
@@ -121,7 +121,7 @@ for (let t = 0; t < total; t += 10) {
       const k = T.has(s) ? 'body' : s.isPlayer ? 'player' : s.vehicle ? 'vehicle' : !s.grounded ? 'air' : s.downed ? 'downed' : s.stance === 2 ? 'prone' : s.parachute || s.rappel ? 'rope' : s.transT > 0 ? 'trans' : s.ladder || s.climb ? 'climb' : s.pow ? 'pow' : 'action';
       why[k] = (why[k] || 0) + 1;
     }
-    return { t: Math.round(g.time), live: T.stats.live, hits: T.stats.hits, kills: T.stats.kills, why };
+    return { t: Math.round(g.time), live: T.stats.live, corpses: T.stats.corpses, admits: T.stats.admits, released: T.stats.released, hits: T.stats.hits, kills: T.stats.kills, ms: +T.stats.ms.toFixed(2), why };
   }, hz).then((x) => { if (x) console.log('tier', JSON.stringify(x)); });
 }
 const r = await page.evaluate(() => {
@@ -172,6 +172,5 @@ if (process.env.MM1_TIER_PROBE) {
 }
 if (process.env.MM1_TIER_LOG) { const L = await page.evaluate(() => window.__game.bipeds.log); (await import('node:fs')).writeFileSync(process.env.MM1_TIER_LOG, JSON.stringify(L, null, 0).replace(/},{/g, '},\n{')); }
 if (r.tier) console.log(`whole-body tier: ${r.tier.live} live / cap ${r.tier.cap}, ${r.tier.corpses} corpses, admits ${r.tier.admits}, desync snaps ${r.tier.snaps}, hits ${r.tier.hits}, deaths ${r.tier.kills}, falls ${r.tier.B.falls}, get-ups ${r.tier.B.getups}`);
-if (r.rag) console.log(`active ragdoll: ${r.rag.balancing} balancing (${r.rag.full} full / ${r.rag.proxy} proxy), hits ${r.rag.hits}, stumbles ${r.rag.stumbles}, footfalls ${r.rag.footfalls}, landings ${r.rag.landings}`);
 console.log(errors.length ? `errors (${errors.length}): ${errors.slice(0, 3).join('\n')}` : 'no errors');
 await browser.close(); await server.close();
