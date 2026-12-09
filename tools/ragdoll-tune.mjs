@@ -5,6 +5,7 @@ import { writeFileSync, readFileSync } from 'node:fs';
 import { Biped, Bd } from '../src/physics/biped.ts';
 import { WEAPON_MODELS } from '../src/entities/models/weapon-models.js';
 import { SCEN } from './ragdoll-lab.mjs';
+import { look } from './ragdoll-look.mjs';
 
 export const SPACE = {
   kpStand: [10, 60], kdStand: [3, 20], kvMove: [0, 3], kStance: [0.02, 0.6], kSwing: [0.1, 1.2],
@@ -14,9 +15,10 @@ export const SPACE = {
   hDrop: [0, 0.06], toeOff: [0.03, 0.3], hurry: [0, 3], thr: [0.2, 1.2], runV: [2.2, 4.2], kvRun: [0, 0.3],
   rH: [0.1, 0.6], rV: [0.1, 1], rT: [50, 500], rKp: [5, 60], rKd: [2, 20], rKpV: [10, 120], rKdV: [2, 25], rKpT: [200, 2000], rKdT: [20, 250],
   vLead: [0.3, 1.5], kAx: [0, 1], kAxRun: [0, 1], rReach: [0.2, 0.4], tf0: [0, 0.08], tfk: [0, 0.03], kRunH: [0, 1.5],
+  gNeck: [0.5, 6], gArm: [0.5, 4], gWaist: [0.5, 3], gGrip: [0.5, 3], gLeg: [0.6, 2.5], gAnkle: [0.6, 3], gDamp: [0.7, 2], rFold: [0.4, 0.8], rBack: [0.1, 0.4],
 };
-/** Assist budget penalty (the legs should do the work): up to BUDGET points at the top of every range. */
-const BUDGET = 60;
+/** weight of the look penalty (0: survival and speed only) */
+const LOOK = +(process.env.LOOK ?? 1), PW = +(process.env.PW ?? 4), HW = +(process.env.HW ?? 600);
 const SUITE = ['stand', 'march', 'slow', 'walk', 'jog', 'run', 'sprint', 'stop', 'strafe', 'back', 'turn', 'circle', 'push', 'pushBack', 'crouch', 'slope', 'downhill', 'stairs', 'knock',
   'sprintDiag', 'sprintWander', 'sprintCut', 'sprintStop', 'fastNoSprint', 'runTurn', 'steep', 'steepDown', 'hitch', 'swapRun', 'wall', 'crouchRun'];
 /** loadouts by seed: rifle, launcher, empty hands */
@@ -61,8 +63,17 @@ export function evaluate(params, seeds = 2) {
     per[name] = s / seeds;
     score += s / seeds;
   }
-  const P = { ...new Biped(1, flat), ...params };
-  score -= BUDGET * (P.rH / 0.6 + P.rV / 1 + P.rT / 500) / 3;
+  // how human it looks: no invisible support, an upright steady torso, a steady head and arms, hips up, feet low
+  const L = look(params);
+  let lp = 0;
+  for (const [g, m] of Object.entries(L)) {
+    if (m.fell) { lp += 400; continue; }
+    const run = g === 'run' || g === 'sprint';
+    lp += 300 * m.float + PW * Math.max(0, m.pitch - 8) + 40 * Math.max(0, m.head - 0.8) + 20 * Math.max(0, m.arm - 1.2)
+      + HW * Math.max(0, (run ? 0.82 : 0.85) - m.hip) + 300 * Math.max(0, m.foot - (run ? 0.55 : 0.2));
+  }
+  per.look = -lp;
+  score -= LOOK * lp;
   return { score, per };
 }
 

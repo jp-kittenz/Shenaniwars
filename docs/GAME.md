@@ -1228,7 +1228,17 @@ Files:
   arms when sprinting. During a reload the support hand goes to the magazine. Recoil kicks the real gun body
   against the hands.
 - A hit is an impulse on the body part it struck; a blast hits every part. A hard enough hit knocks him over. He
-  falls with his hands out, lies there a moment and then gets up by himself. A wounded soldier who goes down
+  falls with his hands out, lies there a moment and then gets up by himself.
+- A hit also wounds the muscles where it lands (`Biped.wound`); nothing is scripted, the body reacts through its own
+  muscles:
+  - leg: that leg's hip, knee and ankle muscles lose 45–85 % of their strength, and the leg carries only what it
+    still can. Walking, the knee gives and he limps; running, he usually goes down;
+  - arm: the arm's muscles weaken and the rifle sags off the aim;
+  - chest or belly: a shock dips every muscle for about a second, and he staggers;
+  - head (the helmet held): a stun holds every muscle near slack for 0.3–0.7 s, and he crumples;
+  - pelvis: both legs weaken, with a shock.
+  Limb weakness heals over about 4 s, shock over about 1 s. A wound also takes his balance (the stabiliser below
+  lets go), so what holds him up is his own legs. A wounded soldier who goes down
   collapses slack and stays down until he is revived, and then gets up the same way. A killed soldier goes limp,
   drops his weapon and lies as a corpse for 10 s.
 
@@ -1245,10 +1255,12 @@ Files:
   0.035 rad toward where the AI aims. The arms still shake.
 
 **Which soldiers get a body.**
-- The nearest soldiers within 55 m of the camera get one (they let go of it at 65 m). The cap is 24 on high
-  quality, 14 on medium and 8 on low.
-- A cost budget (4, 3 and 2 ms per frame by quality) lowers the cap when the frame is too expensive. The farthest
-  soldier on his feet then goes back to animation, one body every half second.
+- Every eligible soldier within 55 m of the camera gets one (he lets go of it at 65 m), up to a cap of 48 on high
+  quality, 24 on medium and 12 on low, plus 16 corpses.
+- Level of detail: within 25 m a body takes 6 physics substeps per frame, beyond it 4 (the lab passes the same
+  scenarios at 4). A corpse that has come to rest sleeps at no cost until something strikes it.
+- A cost budget (5, 3.5 and 2.5 ms per frame by quality) lowers the cap when the frame is too expensive. The
+  farthest soldier on his feet then goes back to animation, one body every half second.
 - Some poses stay animated, because the body does not model them: riding a vehicle, prone, parachuting and
   fast-roping, ladders, climbing, prisoners, the player, and scripted actions (dragging, CPR, digging, building,
   repairing, being seated, surrendering, playing dead). Moving, firing, taking cover, flinching and lying wounded
@@ -1271,22 +1283,32 @@ Files:
   sprinting (including diagonal sprints, sharp cuts, stops and a wandering heading), strafing, backing up, turning,
   shoves, crouching, slopes, stairs, kerbs, ledges, walls, frame hitches, weapon swaps, reloading on the run,
   knockdowns, being wounded and revived, and death.
-- `ragdoll-tune.mjs` tunes the parameters against randomised runs: shoves, yaw jitter, and rifle, launcher or empty
-  hands.
+- `ragdoll-tune.mjs` tunes the parameters against randomised runs (shoves, yaw jitter, and rifle, launcher or empty
+  hands) and against how human the gait looks (`ragdoll-look.mjs`): head and arm wobble relative to the chest, torso
+  pitch swing, hip height, foot lift and how much of his weight the stabiliser carries. Muscle stiffness is tuned by
+  group (neck, waist, arms, grip, legs, ankles, damping), so joints hold firm instead of flopping. Against the
+  previous tuning: head wobble 2.0–6.0 → 0.7–2.1 rad/s and torso pitch swing 19–38° → 8–15° from walk to sprint;
+  the hips ride at 0.83–0.87 m (sprint 0.71 m) instead of sinking to 0.60 m; the stabiliser's share of his weight is
+  31–50 % (was 39–66 %).
+- `npm test` runs `biped-tests.mjs`: core scenarios, zone hits (head drops him, a leg hit at a run drops him or
+  makes him stumble hard, every hit ends with him back on his feet) and a robustness floor.
 - `ragdoll-film.mjs` draws a run as a strip of skeletons.
 - `MM1_TIER=1 node tools/mm1-report.mjs` benches a 500-soldier battle with the camera riding with a soldier in
   contact.
 
-**Cost.** In that 500-soldier battle in headless Chromium, the tier costs about 1–1.5 ms per frame with 18–24
-bodies live. The AI median stays inside its 1.75 ms budget: 1.5 ms with the tier riding along, 1.6 ms without it,
-on the same run.
+**Cost.** The solver keeps each body's world inverse inertia once per substep and passes hot-path vectors through
+scratch arrays (no boxed numbers, no garbage): 64 µs per body per frame at 6 substeps (was 84) and 44 µs at 4, on
+the build machine. 48 bodies cost about 2.5–3 ms per frame; the budget above trims the count on slower devices. In
+the 500-soldier battle (`MM1_TIER=1`, 120 s) every eligible soldier within 55 m of the camera had a body; the tier
+averaged 0.65 ms per frame and the AI median was 1.30 ms (budget 1.75).
 
 **Robustness.**
-- In the lab sweep (every scenario × rifle, launcher and empty hands × 6 seeds, with light random shoves), about 99 %
-  of runs stay on their feet. 27° climbs and descents pass every time.
-- The weakest case left is long sprints with a shove, at about 2 %.
-- In a 500-soldier battle with the camera riding along (`MM1_TIER=1`), bodies fell on their own about 1.5 times per
-  minute across the whole tier, and got up again. There were no desync re-placements.
+- In the test sweep (every scenario × rifle, launcher and empty hands × 2 seeds, with light random shoves), 258 of
+  258 runs stay on their feet. 27° climbs and descents pass every time.
+- The weakest cases left are sprints above the 6.5 m/s cap (7.2 m/s, never commanded in game) and side knockdowns
+  of far bodies at 4 substeps, which sometimes catch themselves instead of falling.
+- In the 500-soldier battle with the camera riding along, no body fell on its own and there were no desync
+  re-placements.
 
 **Limits.**
 - Near-camera sprinting is capped at 6.5 m/s (see above).

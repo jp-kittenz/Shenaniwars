@@ -76,7 +76,15 @@ export const SCEN = {
   die: { T: 5, cmd(B, t) { if (t > 1) B.tone[0] = 0; }, dead: true },
   // wounded (slack, down, no get-up), then revived: he gets up by himself
   downed: { T: 9, cmd(B, t, st) { if (t > 1 && t < 4) { B.tone[0] = 0.35; if (!st.p) { st.p = 1; B.mode[0] = 2; B.modeT[0] = 0; } } else if (t >= 4) B.tone[0] = 1; if (t > 3.9 && t < 4 && B.mode[0] !== 2) st.bad = 1; }, recover: true },
+  // shot while walking, by zone (as the near tier's hit(): impulse on the struck body + the wound); he must end on his feet
+  shotLeg: { T: 10, cmd(B, t, st) { B.cmdV[1] = t > 0.5 ? 2 : 0; if (!st.p && t > 3) { st.p = 1; shoot(B, Bd.THIGH_L, 0, 0, 9); B.wound(0, 0, 0.85, 0.1); } }, endsUp: true },
+  shotLegRun: { T: 10, cmd(B, t, st) { B.cmdV[1] = t > 0.5 ? 4.6 : 0; if (!st.p && t > 3) { st.p = 1; shoot(B, Bd.THIGH_R, 0, 0, 9); B.wound(0, 1, 0.85, 0.1); } }, endsUp: true, stumbles: true },
+  shotChest: { T: 10, cmd(B, t, st) { B.cmdV[1] = t > 0.5 ? 2 : 0; if (!st.p && t > 3) { st.p = 1; shoot(B, Bd.TORSO, 0, 0, -9); B.wound(0, -1, 0, 0.6); B.bal[0] = Math.max(0, B.bal[0] - 0.53); } }, endsUp: true },
+  shotHead: { T: 12, cmd(B, t, st) { B.cmdV[1] = t > 0.5 ? 2 : 0; if (!st.p && t > 3) { st.p = 1; shoot(B, Bd.HEAD, 0, 0, -9); B.wound(0, -1, 0, 0.95, 0.6); B.bal[0] = 0; } }, endsUp: true, downs: true },
+  shotArm: { T: 8, cmd(B, t, st) { B.cmdV[1] = t > 0.5 ? 2 : 0; if (!st.p && t > 3) { st.p = 1; shoot(B, Bd.UARM_R, 9, 0, 0); B.wound(0, 3, 0.9, 0.05); } } },
 };
+
+function shoot(B, b, jx, jy, jz) { const S = B.S; S.impulse(0, b, S.x[b * 3], S.x[b * 3 + 1], S.x[b * 3 + 2], jx, jy, jz); B.bal[0] = Math.max(0, B.bal[0] - Math.hypot(jx, jy, jz) / 40); }
 
 function run(name, sc) {
   const ground = sc.ground || flat;
@@ -103,7 +111,7 @@ function run(name, sc) {
   }
   const ms = (performance.now() - t0) / N;
   const vAvg = vN ? vSum / vN : 0;
-  let ok = st.bad ? false : sc.dead ? true : sc.recover ? nanAt < 0 && B.mode[0] === 0 && torsoUp(B, 0) > 0.85 && B.stats.getups > 0 : fell < 0 && nanAt < 0;
+  let ok = st.bad ? false : sc.dead ? true : sc.endsUp ? nanAt < 0 && B.mode[0] === 0 && torsoUp(B, 0) > 0.85 && (!sc.downs || B.stats.falls > 0) && (!sc.stumbles || B.stats.falls > 0 || minPel < 0.65) : sc.recover ? nanAt < 0 && B.mode[0] === 0 && torsoUp(B, 0) > 0.85 && B.stats.getups > 0 : fell < 0 && nanAt < 0;
   if (sc.want !== undefined && ok) ok = Math.abs(vAvg - sc.want) < Math.max(0.35, sc.want * 0.15);
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name.padEnd(9)} fell=${fell < 0 ? '-' : fell.toFixed(2)} nan=${nanAt < 0 ? '-' : nanAt.toFixed(2)} up≥${minUp.toFixed(2)} pel ${minPel.toFixed(2)}..${maxPel.toFixed(2)} v̄=${vAvg.toFixed(2)}${sc.want !== undefined ? '/' + sc.want : ''} steps=${B.stats.steps} falls=${B.stats.falls} up=${B.stats.getups} ${ms.toFixed(3)}ms/frame`);
   return ok;

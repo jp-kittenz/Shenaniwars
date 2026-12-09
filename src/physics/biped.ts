@@ -160,6 +160,8 @@ export class Biped {
   /** Desired velocity (x, z) m/s, body facing yaw, aim yaw / pitch, crouch 0..1, sprint 0/1, muscle tone 0..1. */
   readonly cmdV: Float64Array; readonly cmdYaw: Float64Array; readonly aimYaw: Float64Array; readonly aimPitch: Float64Array;
   readonly crouch: Float64Array; readonly sprint: Uint8Array; readonly tone: Float64Array; readonly lowReady: Float64Array;
+  /** Wounds: per-limb weakness 0..1 (leg L, leg R, arm L, arm R), healing back over seconds; shock 0..1 dips all tone. */
+  readonly hurt: Float64Array; readonly shk: Float64Array; readonly stun: Float64Array;
   /** Weapon model per rig (weapon-models entry) and its hold state (reload progress, empty, loaded). */
   readonly model: any[]; readonly reloadT: Float64Array; readonly reloadEmpty: Uint8Array; readonly loaded: Uint8Array;
   /** Support hand on the handguard (0 = off: reloading, signalling, hands busy). */
@@ -195,15 +197,21 @@ export class Biped {
   wall_: WallFn | null = null;
   totalMass = 0; bodyMass = 0;
   /** running: share of the stance height spring kept in the bounce (restores height lost stride by stride) */
-  kRunH = 0.25;
+  kRunH = 0.604;
   /** fallen if the hips stay this low (m above the ground) */
   lowH = 0.3;
+  /** running: where the pushed-off leg trails (behind the hip, below it: a smaller drop folds the knee more) */
+  rBack = 0.375; rFold = 0.697;
+  /** Wound healing rates (per second): limb weakness, shock. */
+  hurtHeal = 0.22; shkHeal = 1.1;
+  /** muscle stiffness by group (× the base tables) and extra damping */
+  gNeck = 4.28; gWaist = 0.839; gArm = 3.01; gGrip = 0.5; gLeg = 1.34; gAnkle = 0.848; gDamp = 1.05;
   /** Tuning (exposed for the lab). */
-  kpStand = 19.6; kdStand = 18.8; kvMove = 2.21; kStance = 0.368; kSwing = 0.259; swKp = 580; swKd = 36.4; swMax = 351; dsT = 0.122;
-  footR = 0.0609; kCounter = 0; assistYaw = 497; thr = 0.349; hDrop = 0.00522; toeOff = 0.0863; hurry = 1.78; getUpT = 1.4; rReach = 0.26; kAx = 0.155; kAxRun = 0.345; vLead = 1.01;
+  kpStand = 23.7; kdStand = 15; kvMove = 0.922; kStance = 0.6; kSwing = 0.437; swKp = 699; swKd = 67.7; swMax = 438; dsT = 0.1;
+  footR = 0.0954; kCounter = 0; assistYaw = 316; thr = 0.309; hDrop = 0; toeOff = 0.0334; hurry = 2.54; getUpT = 1.4; rReach = 0.208; kAx = 0.45; kAxRun = 0; vLead = 1.36;
   /** Residual root control budgets (fractions of body weight; torque N·m) and gains. */
-  rH = 0.497; rV = 0.715; rT = 186; rKp = 59; rKd = 10.5; rKpV = 120; rKdV = 22.8; rKpT = 1679; rKdT = 198; refMax = 0.3; tf0 = 0.00343; tfk = 0; fallUp = 0.45; kph = 5818; kdh = 2344; fyMax = 2.81;
-  gT0 = 0.303; gTk = 0.015; gTmin = 0.277; W0 = 0.28; clr0 = 0.114; kpa = 1423; kda = 292; attMax = 1016; aMax = 3; runV = 2.23; kvRun = 0.265;
+  rH = 0.508; rV = 0.729; rT = 437; rKp = 48.7; rKd = 12.9; rKpV = 109; rKdV = 25; rKpT = 2000; rKdT = 94.6; refMax = 0.3; tf0 = 0.000454; tfk = 0.00555; fallUp = 0.45; kph = 3000; kdh = 2500; fyMax = 2.9;
+  gT0 = 0.319; gTk = 0.0316; gTmin = 0.216; W0 = 0.144; clr0 = 0.108; kpa = 2395; kda = 118; attMax = 1113; aMax = 3; runV = 2.27; kvRun = 0.3;
   /** Debug: never start a step. */
   noStep = false;
   /** Debug: step in place forever, feet under the hips. */
@@ -217,6 +225,7 @@ export class Biped {
     this.ground_ = ground;
     this.cmdV = new Float64Array(cap * 2); this.cmdYaw = new Float64Array(cap); this.aimYaw = new Float64Array(cap); this.aimPitch = new Float64Array(cap);
     this.crouch = new Float64Array(cap); this.sprint = new Uint8Array(cap); this.tone = new Float64Array(cap).fill(1); this.lowReady = new Float64Array(cap);
+    this.hurt = new Float64Array(cap * 4); this.shk = new Float64Array(cap); this.stun = new Float64Array(cap);
     this.model = new Array(cap).fill(null); this.reloadT = new Float64Array(cap).fill(-1); this.reloadEmpty = new Uint8Array(cap); this.loaded = new Uint8Array(cap).fill(1);
     this.support = new Uint8Array(cap).fill(1);
     this.mode = new Uint8Array(cap); this.gait = new Uint8Array(cap); this.gt = new Float64Array(cap); this.gT = new Float64Array(cap).fill(0.35);
@@ -240,6 +249,7 @@ export class Biped {
     S.place(r, x, y, z, yaw);
     this.cmdV[r * 2] = this.cmdV[r * 2 + 1] = 0; this.vC[r * 2] = this.vC[r * 2 + 1] = 0; this.cmdYaw[r] = yaw; this.aimYaw[r] = yaw; this.aimPitch[r] = 0;
     this.crouch[r] = 0; this.sprint[r] = 0; this.tone[r] = 1; this.lowReady[r] = 0;
+    this.shk[r] = 0; this.stun[r] = 0; this.hurt[r * 4] = this.hurt[r * 4 + 1] = this.hurt[r * 4 + 2] = this.hurt[r * 4 + 3] = 0;
     this.mode[r] = Mode.LOCO; this.gait[r] = Gait.DOUBLE; this.gt[r] = 0; this.modeT[r] = 0; this.feet[r] = 3;
     this.reloadT[r] = -1; this.support[r] = 1; this.pelH[r] = HIP_Y - 0.035;
     this.setWeapon(r, model);
@@ -290,6 +300,7 @@ export class Biped {
     S.jOn[r * nj + Jt.GRIP] = 1; S.jOn[r * nj + Jt.SUPPORT] = this.support[r];
     S.jComp[r * nj + Jt.SUPPORT] = 4e-4;
     S.jComp[r * nj + Jt.GRIP] = 2e-5;
+    S.refreshI(r);
   }
 
   /** Whole-body centre of mass and its velocity; feet contact; ground under the COM. */
@@ -350,7 +361,12 @@ export class Biped {
 
   /** Decides the gait and writes every muscle's target for this frame. */
   targets(r: number, dt: number): void {
-    const S = this.S, nj = S.nj, tone = this.tone[r];
+    const S = this.S, nj = S.nj;
+    // wounds heal (a limb's weakness over ~4 s, shock over ~1 s)
+    if (this.stun[r] > 0) this.stun[r] -= dt;
+    else if (this.shk[r] > 0) this.shk[r] = Math.max(0, this.shk[r] - dt * this.shkHeal);
+    for (let i = r * 4; i < r * 4 + 4; i++) if (this.hurt[i] > 0) this.hurt[i] = Math.max(0, this.hurt[i] - dt * this.hurtHeal);
+    const tone = this.tn(r);
     // Dead: no muscle at all, only a little joint friction.
     if (tone <= 0 || this.mode[r] === Mode.LIMP) {
       for (let j = 0; j < nj; j++) { const d = r * nj + j; S.dKp[d] = 0; S.dKd[d] = j === Jt.GRIP ? 0 : 0.6; S.dMax[d] = 6; }
@@ -391,15 +407,35 @@ export class Biped {
     if (this.mode[r] === Mode.LOCO) this.gaitUpdate(r, dt);
     this.upperBody(r);
     this.legs(r);
+    this.scaleTone(r, tone);
+  }
+
+  /** Effective muscle tone: tone less shock. */
+  tn(r: number): number { return this.tone[r] * (1 - this.shk[r]); }
+
+  /** Which wound slot weakens joint j (−1: none). */
+  private static readonly PART = [-1, -1, 2, 2, 3, 3, 0, 0, 0, 1, 1, 1, 3, -1];
+
+  /** Scales every muscle by tone and by the wound of its limb. */
+  private scaleTone(r: number, tone: number): void {
+    const S = this.S, nj = S.nj, P = Biped.PART, H = this.hurt, o = r * 4;
     for (let j = 0; j < nj; j++) {
-      const d = r * nj + j;
-      S.dKp[d] *= tone; S.dKd[d] *= Math.max(0.2, tone); S.dMax[d] *= tone;
+      const d = r * nj + j, p = P[j], t = p < 0 ? tone : tone * (1 - H[o + p]);
+      S.dKp[d] *= t; S.dKd[d] *= Math.max(0.2, t); S.dMax[d] *= t;
     }
   }
 
-  private scaleTone(r: number, tone: number): void {
-    const S = this.S, nj = S.nj;
-    for (let j = 0; j < nj; j++) { const d = r * nj + j; S.dKp[d] *= tone; S.dKd[d] *= Math.max(0.2, tone); S.dMax[d] *= tone; }
+  /**
+   * A wound where a round struck: `part` 0/1 leg L/R, 2/3 arm L/R, −1 trunk; `w` its weakness 0..1 (stacking),
+   * `shock` a brief loss of tone everywhere (held for `hold` s: a stun). A leg hit buckles the knee under his weight, an arm drops the rifle,
+   * a trunk or head hit staggers or drops him — all through his own muscles, nothing scripted.
+   */
+  wound(r: number, part: number, w: number, shock: number, hold = 0): void {
+    this.stun[r] = Math.max(this.stun[r], hold);
+    if (part >= 0) { const i = r * 4 + part; this.hurt[i] = Math.min(0.95, this.hurt[i] + w); }
+    this.shk[r] = Math.min(0.95, Math.max(this.shk[r], shock));
+    // and his balance goes with it (the stabiliser lets go: what holds him up is his own legs)
+    this.bal[r] = Math.max(0, this.bal[r] - 0.6 * w - shock);
   }
 
   /** World-up component of the torso's own up axis (1 upright, 0 lying flat). */
@@ -437,7 +473,7 @@ export class Biped {
     }
     S.jOn[r * nj + Jt.SUPPORT] = 0;
     const o = r * 3, sp = Math.hypot(this.comV[o], this.comV[o + 1], this.comV[o + 2]);
-    if (this.modeT[r] > 1.2 && sp < 0.35 && this.tone[r] >= 0.5) {
+    if (this.modeT[r] > 1.2 && sp < 0.35 && this.tn(r) >= 0.5) {
       // get up where he lies, facing where he wants to go
       this.mode[r] = Mode.GETUP; this.modeT[r] = 0;
       const k = r * nb * 3, g = r * 4;
@@ -474,7 +510,7 @@ export class Biped {
 
   /** Get-up assist forces (per substep): the pelvis rises over his feet, pelvis and chest are righted. */
   private getUpForces(r: number): void {
-    const S = this.S, nb = S.nb, g = r * 4, M = this.mass(r), tone = this.tone[r];
+    const S = this.S, nb = S.nb, g = r * 4, M = this.mass(r), tone = this.tn(r);
     const t = clamp(this.modeT[r] / this.getUpT, 0, 1), sm = t * t * (3 - 2 * t);
     const kp = (r * nb + Bd.PELVIS) * 3;
     const hy = this.ground[r] + this.gu[g + 1] + (0.87 - this.gu[g + 1]) * sm;
@@ -773,9 +809,8 @@ export class Biped {
           const o = r * 3, lx = Math.cos(fy), lz = -Math.sin(fy), w = side ? -RIG.hipX : RIG.hipX;
           if (this.running[r] && this.mode[r] === Mode.LOCO) {
             // pushed off, running: the leg trails and folds, heel up behind him
-            _tgt[0] = _hip[0] + lz * 0.25 + lx * 0; _tgt[2] = _hip[2] - lx * 0.25;
-            _tgt[0] = _hip[0] - Math.sin(fy) * 0.25; _tgt[2] = _hip[2] - Math.cos(fy) * 0.25;
-            _tgt[1] = _hip[1] - 0.45;
+            _tgt[0] = _hip[0] - Math.sin(fy) * this.rBack; _tgt[2] = _hip[2] - Math.cos(fy) * this.rBack;
+            _tgt[1] = _hip[1] - this.rFold;
             this.leg(r, side, _tgt, 0.6);
           } else {
             // a stance foot off the ground (toe-off, a stumble): the leg reaches for the ground under the hip
@@ -882,13 +917,23 @@ export class Biped {
   private setDrive(r: number, j: number, parent: number, desired: Float64Array, k: number): void {
     const S = this.S, d = r * S.nj + j;
     qconjMul(S.q, (r * S.nb + parent) * 4, desired, 0, S.dT, d * 4);
-    S.dKp[d] = KP[j] * k; S.dKd[d] = KD[j] * Math.max(0.3, k); S.dMax[d] = TMAX[j];
+    this.gains(d, j, k);
+  }
+  /** Muscle gains of joint j (scaled by k): the base tables times the joint group's stiffness, damped near critical. */
+  private gains(d: number, j: number, k: number): void {
+    const S = this.S, g = this.stiff(j);
+    S.dKp[d] = KP[j] * g * k; S.dKd[d] = KD[j] * Math.sqrt(g) * this.gDamp * Math.max(0.3, k); S.dMax[d] = TMAX[j] * g;
+  }
+  /** Stiffness multiplier of joint j's group. */
+  stiff(j: number): number {
+    return j === Jt.NECK ? this.gNeck : j === Jt.WAIST ? this.gWaist : j <= Jt.ELB_R ? this.gArm : j === Jt.GRIP ? this.gGrip
+      : j === Jt.ANK_L || j === Jt.ANK_R ? this.gAnkle : j <= Jt.ANK_R ? this.gLeg : 1;
   }
   /** Drive of joint j: target = conj(parentDesired) ⊗ childDesired. */
   private setDriveRel(r: number, j: number, parentDesired: Float64Array, childDesired: Float64Array, k = 1): void {
     const S = this.S, d = r * S.nj + j;
     qconjMul(parentDesired, 0, childDesired, 0, S.dT, d * 4);
-    S.dKp[d] = KP[j] * k; S.dKd[d] = KD[j] * Math.max(0.3, k); S.dMax[d] = TMAX[j];
+    this.gains(d, j, k);
   }
 
   // ---------------------------------------------------------------- per substep: virtual forces
@@ -898,7 +943,7 @@ export class Biped {
    * attitude torque; gravity compensation of the arms, the head and the swing leg.
    */
   forces(r: number, h: number): void {
-    const S = this.S, nb = S.nb, nj = S.nj, tone = this.tone[r];
+    const S = this.S, nb = S.nb, nj = S.nj, tone = this.tn(r);
     if (tone <= 0 || this.mode[r] === Mode.LIMP || this.mode[r] === Mode.FALLEN) return;
     this.measure(r);
     const o = r * 3, M = this.mass(r);
@@ -956,6 +1001,7 @@ export class Biped {
       fy = sT < 1 ? this.thr * M * G * (Tc + Tf) / Tc * 1.5708 * Math.sin(Math.PI * sT) + this.kRunH * kph * (this.pelH[r] - hNow) - 0.25 * kdh * vyRel : M * G * 0.3;
       fy = clamp(fy, 0, M * G * 4);
     }
+    fy *= tone; // a stunned or dying man's legs carry only what his muscles still give
     if (r === 0) { this.dbg[5] = fy; this.dbg[6] = hNow; }
     const vdx = this.vC[r * 2], vdz = this.vC[r * 2 + 1];
     let fx: number, fz: number;
@@ -992,8 +1038,10 @@ export class Biped {
       this.pivot(r, side ? Jt.HIP_R : Jt.HIP_L, _hip);
       this.pivot(r, side ? Jt.KNEE_R : Jt.KNEE_L, _knee);
       this.ankle(r, side, _ank);
-      let Fx = fx * sh, Fz = fz * sh;
-      const Fy = fy * sh;
+      // a wounded leg gives under him: it carries only what its muscles still can
+      const lw = 1 - this.hurt[r * 4 + side];
+      let Fx = fx * sh * lw, Fz = fz * sh * lw;
+      const Fy = fy * sh * lw;
       {
         // the leg pushes along itself (a spring leg): braking while the foot is ahead, driving once it is behind
         const dy = _hip[1] - _ank[1], ka = this.running[r] ? this.kAxRun : this.kAx;
@@ -1042,7 +1090,7 @@ export class Biped {
    */
   private residual(r: number): void {
     const S = this.S, nb = S.nb, o = r * 3, M = this.mass(r), kt = r * nb + Bd.PELVIS;
-    const k = this.tone[r] * this.bal[r] * clamp(1 - (this.air[r] - 0.25) / 0.3, 0, 1);
+    const k = this.tn(r) * this.bal[r] * clamp(1 - (this.air[r] - 0.25) / 0.3, 0, 1);
     if (k <= 0) return;
     const c = this.com, v = this.comV;
     // horizontal: onto the intended path at the commanded velocity
@@ -1057,6 +1105,7 @@ export class Biped {
     const vyRel = v[o + 1] - this.gSlope[r * 2] * v[o] - this.gSlope[r * 2 + 1] * v[o + 2];
     const fy = clamp(M * (this.rKpV * kv * (this.pelH[r] - hNow) - this.rKdV * kv * vyRel), -this.rV * M * G * k, this.rV * M * G * k);
     S.fo[kt * 3] += fx; S.fo[kt * 3 + 1] += fy; S.fo[kt * 3 + 2] += fz;
+    if (r === 0) { this.dbg[8] = fx; this.dbg[9] = fy; this.dbg[10] = fz; }
     // upright: pelvis to its attitude, chest to its lean (pitch and roll; yaw is the feet's, see assistYaw)
     const tm = this.rT * k;
     qmulConj(this.pelQ, r * 4, S.q, kt * 4, _a, 0); qlog(_a, 0, _e, 0);
@@ -1191,6 +1240,7 @@ export class Biped {
       S.v[k * 3] = vx; S.v[k * 3 + 1] = vy; S.v[k * 3 + 2] = vz;
       S.w[k * 3] = S.w[k * 3 + 1] = S.w[k * 3 + 2] = 0;
     }
+    S.refreshI(r);
     this.gait[r] = Gait.DOUBLE; this.gt[r] = 0; this.ds[r] = 0;
     // (the intended velocity starts as the one he was placed with, not whatever the old body was doing)
     this.vC[r * 2] = vx; this.vC[r * 2 + 1] = vz;

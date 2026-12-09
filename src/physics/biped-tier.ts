@@ -28,7 +28,9 @@ import { PhysAct } from '../ai/agent-state.ts';
 const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
 
 /** Live bodies and corpses at once. */
-export const TIER_LIVE = 24, TIER_CORPSES = 8, TIER_CAP = TIER_LIVE + TIER_CORPSES;
+export const TIER_LIVE = 48, TIER_CORPSES = 16, TIER_CAP = TIER_LIVE + TIER_CORPSES;
+/** Within this camera distance (m) a body takes the full substeps; beyond it, `subFar` (it holds, with less margin). */
+export const TIER_NEAR = 25;
 /** Camera distance (m) to enter / leave the tier. */
 export const TIER_IN = 55, TIER_OUT = 65;
 /** Seconds a corpse body stays (then the slot is freed and the corpse is no longer drawn). */
@@ -76,6 +78,8 @@ export class BipedTier {
   private readonly vm = new Float64Array(TIER_CAP * 2);
   /** how long each body has been beyond SNAP_DIST from its capsule */
   private readonly apart = new Float64Array(TIER_CAP);
+  /** each slot's squared camera distance this frame (substep level of detail) */
+  private readonly d2 = new Float64Array(TIER_CAP);
   /** (debug) seconds since a wall last pushed any part of the body */
   private readonly wallT = new Float64Array(TIER_CAP).fill(99);
   /** The soldier whose body is being stepped (for the ground query). */
@@ -83,7 +87,7 @@ export class BipedTier {
   private dtNow = 1 / 60;
   enabled = true;
   /** Live bodies allowed (quality: fewer on weak devices) and physics substeps per frame. */
-  maxLive = TIER_LIVE; sub = 6;
+  maxLive = TIER_LIVE; sub = 6; subFar = 4;
   /** Frame budget (ms) for the whole tier: over it, the live count backs off (farthest bodies go back to animation). */
   budgetMs = 3;
   /** the adaptive live cap (≤ maxLive) and the smoothed tier cost */
@@ -196,6 +200,7 @@ export class BipedTier {
       if (!s) continue;
       if (this.corpse[k] > 0) { this.corpse[k] -= dt; if (this.corpse[k] <= 0 || s.alive) this.release(k); continue; }
       const d2 = (s.pos.x - camX) ** 2 + (s.pos.z - camZ) ** 2;
+      this.d2[k] = d2;
       if (d2 > TIER_OUT * TIER_OUT || !this.eligible(s) && !this.held(k, s)) { this.release(k); continue; }
       if (B.mode[k] === Mode.LOCO && d2 > farD2) { farD2 = d2; far = k; }
       live++;
@@ -227,9 +232,16 @@ export class BipedTier {
       const s = this.who[k];
       if (!s) continue;
       this.cur = s;
-      if (this.corpse[k] > 0) { corpses++; B.step(k, dt, this.sub); continue; }
+      if (this.corpse[k] > 0) {
+        corpses++;
+        // a corpse that has come to rest sleeps (no cost) until something strikes it
+        if (S.asleep[k]) continue;
+        B.step(k, Math.min(dt, 1 / 30), this.subFar);
+        if (this.resting(k)) { if (++S.still[k] > 30) S.asleep[k] = 1; } else S.still[k] = 0;
+        continue;
+      }
       this.drive(k, s, dt);
-      B.step(k, Math.min(dt, 1 / 30), this.sub);
+      B.step(k, Math.min(dt, 1 / 30), this.d2[k] < TIER_NEAR * TIER_NEAR ? this.sub : this.subFar);
       if (this.log) {
         const S2 = B.S, nc = S2.nc; let any = false;
         for (let c = 0; c < nc; c++) { const q = (k * nc + c) * 3; if (S2.wall[q] !== 0 || S2.wall[q + 2] !== 0) { any = true; break; } }
@@ -251,6 +263,16 @@ export class BipedTier {
     }
     this.stats.cap = this.liveCap;
     void S;
+  }
+
+  /** Every part of body k nearly still (a settled corpse). */
+  private resting(k: number): boolean {
+    const S = this.B.S, nb = S.nb;
+    for (let b = 0; b < nb; b++) {
+      const o = (k * nb + b) * 3;
+      if (S.v[o] * S.v[o] + S.v[o + 1] * S.v[o + 1] + S.v[o + 2] * S.v[o + 2] > 0.01 || S.w[o] * S.w[o] + S.w[o + 1] * S.w[o + 1] + S.w[o + 2] * S.w[o + 2] > 0.04) return false;
+    }
+    return true;
   }
 
   /** The soldier's intent → the body's commands. */
@@ -328,13 +350,24 @@ export class BipedTier {
         const kb = k * nb + b, m = 1 / S.im[kb], share = m / B.totalMass;
         S.impulse(k, b, S.x[kb * 3], S.x[kb * 3 + 1], S.x[kb * 3 + 2], jx * share, jy * share, jz * share);
       }
-      B.bal[k] = Math.max(0, B.bal[k] - Math.hypot(jx, jy, jz) / 60);
+      const jm = Math.hypot(jx, jy, jz);
+      B.bal[k] = Math.max(0, B.bal[k] - jm / 60);
+      B.wound(k, -1, 0, clamp(jm / 120, 0, 0.9));
       return true;
     }
     const b = ZONE_BODY[zone] ?? Bd.TORSO, kb = k * nb + b;
     if (!Number.isFinite(px)) { px = S.x[kb * 3]; py = S.x[kb * 3 + 1]; pz = S.x[kb * 3 + 2]; }
     S.impulse(k, b, px, py, pz, jx, jy, jz);
-    B.bal[k] = Math.max(0, B.bal[k] - Math.hypot(jx, jy, jz) / 40);
+    // the wound where it struck (severity from the round's impulse): his own muscles do the rest
+    const jm = Math.hypot(jx, jy, jz), sv = clamp(jm / 8, 0.25, 1);
+    switch (zone) {
+      case 2: case 3: B.wound(k, zone - 2, 0.45 + 0.4 * sv, 0.1 * sv); break; // leg: the knee gives, he stumbles
+      case 4: case 5: B.wound(k, zone - 2, 0.5 + 0.4 * sv, 0.05 * sv); break; // arm: the rifle sags
+      case 1: B.wound(k, -1, 0, 0.7 + 0.25 * sv, 0.3 + 0.4 * sv); break; // head (the helmet held): stunned, he crumples
+      case 6: B.wound(k, 0, 0.3 * sv, 0.35 * sv); B.wound(k, 1, 0.3 * sv, 0); break; // pelvis: both legs
+      default: B.wound(k, -1, 0, 0.25 + 0.35 * sv); // chest/belly: a stagger
+    }
+    B.bal[k] = Math.max(0, B.bal[k] - jm / 40 - (zone === 0 || zone === 1 ? 0.3 * sv : 0));
     return true;
   }
 

@@ -100,7 +100,7 @@ await page.evaluate(([split, tc]) => {
     }
   };
   if (window.__tierCam) {
-    g.bipeds.maxLive = g.bipeds.liveCap = 24; g.bipeds.budgetMs = 1e9; g.bipeds.log = [];
+    g.bipeds.maxLive = g.bipeds.liveCap = 48; g.bipeds.budgetMs = 1e9; g.bipeds.log = [];
     const up = g.bipeds.update.bind(g.bipeds);
     g.bipeds.update = (dt, x, z) => up(dt, rider ? rider.pos.x : x, rider ? rider.pos.z : z);
   }

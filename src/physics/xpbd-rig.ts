@@ -42,6 +42,8 @@ export type WallFn = (x: number, y: number, z: number, r: number, out: Float64Ar
 const _g = new Float64Array(3);
 const _t = new Float64Array(3);
 const _u = new Float64Array(3);
+/** Hot-path argument scratch: _s a vector, _P posFix/rotFix inputs (ra, rb, d, compliance, h). */
+const _s = new Float64Array(3), _P = new Float64Array(11);
 const _qa = new Float64Array(4), _qb = new Float64Array(4), _qc = new Float64Array(4), _qd = new Float64Array(4);
 
 // ---------------------------------------------------------------- quaternion / vector helpers (x, y, z, w)
@@ -76,6 +78,14 @@ export function qconjMul(q: Float64Array | number[], qo: number, p: Float64Array
 /** Rotates (x, y, z) by q (or its conjugate) into out[oo..]. */
 export function qrot(q: Float64Array | number[], qo: number, x: number, y: number, z: number, out: Float64Array, oo: number, conj = false): void {
   const qx = conj ? -q[qo] : q[qo], qy = conj ? -q[qo + 1] : q[qo + 1], qz = conj ? -q[qo + 2] : q[qo + 2], qw = q[qo + 3];
+  const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+  out[oo] = x + qw * tx + qy * tz - qz * ty;
+  out[oo + 1] = y + qw * ty + qz * tx - qx * tz;
+  out[oo + 2] = z + qw * tz + qx * ty - qy * tx;
+}
+/** Rotates the vector v[vo..vo+2] by q into out[oo..]. */
+export function qrotv(q: Float64Array, qo: number, v: Float64Array, vo: number, out: Float64Array, oo: number): void {
+  const qx = q[qo], qy = q[qo + 1], qz = q[qo + 2], qw = q[qo + 3], x = v[vo], y = v[vo + 1], z = v[vo + 2];
   const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
   out[oo] = x + qw * tx + qy * tz - qz * ty;
   out[oo + 1] = y + qw * ty + qz * tx - qx * tz;
@@ -120,7 +130,9 @@ export class RigStore {
   readonly x: Float64Array; readonly xp: Float64Array; readonly q: Float64Array; readonly qp: Float64Array;
   readonly v: Float64Array; readonly w: Float64Array;
   /** Per body: inverse mass, inverse principal inertia; the torque / force the muscles put on it this substep. */
-  readonly im: Float64Array; readonly ii: Float64Array; readonly tq: Float64Array; readonly fo: Float64Array;
+  readonly im: Float64Array; readonly ii: Float64Array;
+  /** World inverse inertia per body (symmetric: xx yy zz xy xz yz), refreshed once a substep after prediction. */
+  readonly iw: Float64Array; readonly tq: Float64Array; readonly fo: Float64Array;
   /** Per rig × joint: anchors (rig-specific, so a carried weapon can change its grip). */
   readonly aP: Float64Array; readonly aC: Float64Array;
   /** Per rig × joint: joint enabled (0 = broken, e.g. the support hand off the handguard). */
@@ -157,7 +169,7 @@ export class RigStore {
     this.x = new Float64Array(nB * 3); this.xp = new Float64Array(nB * 3);
     this.q = new Float64Array(nB * 4); this.qp = new Float64Array(nB * 4);
     this.v = new Float64Array(nB * 3); this.w = new Float64Array(nB * 3);
-    this.im = new Float64Array(nB); this.ii = new Float64Array(nB * 3);
+    this.im = new Float64Array(nB); this.ii = new Float64Array(nB * 3); this.iw = new Float64Array(nB * 6);
     this.tq = new Float64Array(nB * 3); this.fo = new Float64Array(nB * 3);
     this.aP = new Float64Array(cap * this.nj * 3); this.aC = new Float64Array(cap * this.nj * 3);
     this.jOn = new Uint8Array(cap * this.nj); this.jComp = new Float64Array(cap * this.nj);
@@ -175,7 +187,7 @@ export class RigStore {
     qyaw(yaw, _qa, 0);
     for (let b = 0; b < nb; b++) {
       const k = r * nb + b;
-      qrot(_qa, 0, sk.rest[b * 3], sk.rest[b * 3 + 1], sk.rest[b * 3 + 2], _t, 0);
+      qrotv(_qa, 0, sk.rest, b * 3, _t, 0);
       this.x[k * 3] = this.xp[k * 3] = px + _t[0]; this.x[k * 3 + 1] = this.xp[k * 3 + 1] = py + _t[1]; this.x[k * 3 + 2] = this.xp[k * 3 + 2] = pz + _t[2];
       for (let a = 0; a < 4; a++) this.q[k * 4 + a] = this.qp[k * 4 + a] = _qa[a];
       for (let a = 0; a < 3; a++) { this.v[k * 3 + a] = 0; this.w[k * 3 + a] = 0; this.tq[k * 3 + a] = 0; this.fo[k * 3 + a] = 0; }
@@ -193,20 +205,38 @@ export class RigStore {
     }
     for (let c = 0; c < this.nc; c++) { this.cOn[r * this.nc + c] = 1; this.cLam[r * this.nc + c] = 0; }
     this.live[r] = 1; this.asleep[r] = 0; this.still[r] = 0;
+    this.refreshI(r);
+  }
+
+  /** Recomputes rig r's world inverse inertias from its orientations (after any outside change to q). */
+  refreshI(r: number): void { for (let b = 0; b < this.nb; b++) this.bodyI(r * this.nb + b); }
+
+  /** iw[k] = R · diag(ii) · Rᵀ from body k's orientation. */
+  private bodyI(k: number): void {
+    const q = this.q, o = k * 4, x = q[o], y = q[o + 1], z = q[o + 2], w = q[o + 3], ii = this.ii, a = ii[k * 3], b = ii[k * 3 + 1], c = ii[k * 3 + 2];
+    const r00 = 1 - 2 * (y * y + z * z), r01 = 2 * (x * y - z * w), r02 = 2 * (x * z + y * w);
+    const r10 = 2 * (x * y + z * w), r11 = 1 - 2 * (x * x + z * z), r12 = 2 * (y * z - x * w);
+    const r20 = 2 * (x * z - y * w), r21 = 2 * (y * z + x * w), r22 = 1 - 2 * (x * x + y * y);
+    const I = this.iw, i = k * 6;
+    I[i] = r00 * r00 * a + r01 * r01 * b + r02 * r02 * c;
+    I[i + 1] = r10 * r10 * a + r11 * r11 * b + r12 * r12 * c;
+    I[i + 2] = r20 * r20 * a + r21 * r21 * b + r22 * r22 * c;
+    I[i + 3] = r00 * r10 * a + r01 * r11 * b + r02 * r12 * c;
+    I[i + 4] = r00 * r20 * a + r01 * r21 * b + r02 * r22 * c;
+    I[i + 5] = r10 * r20 * a + r11 * r21 * b + r12 * r22 * c;
   }
 
   /** Sets body b of rig r's mass and principal inertia (a weapon change). */
   setMass(r: number, b: number, m: number, ix: number, iy: number, iz: number): void {
     const k = r * this.nb + b;
     this.im[k] = m > 0 ? 1 / m : 0; this.ii[k * 3] = 1 / ix; this.ii[k * 3 + 1] = 1 / iy; this.ii[k * 3 + 2] = 1 / iz;
+    this.bodyI(k);
   }
 
   /** out = I_world⁻¹ · (x, y, z) for body k. */
   invI(k: number, x: number, y: number, z: number, out: Float64Array): void {
-    const q = this.q, o = k * 4, ii = this.ii;
-    qrot(q, o, x, y, z, _u, 0, true);
-    _u[0] *= ii[k * 3]; _u[1] *= ii[k * 3 + 1]; _u[2] *= ii[k * 3 + 2];
-    qrot(q, o, _u[0], _u[1], _u[2], out, 0);
+    const I = this.iw, i = k * 6, xy = I[i + 3], xz = I[i + 4], yz = I[i + 5];
+    out[0] = I[i] * x + xy * y + xz * z; out[1] = xy * x + I[i + 1] * y + yz * z; out[2] = xz * x + yz * y + I[i + 2] * z;
   }
 
   /** Adds a world-space torque pair: +τ on body c, −τ on body p (a muscle between them). */
@@ -221,7 +251,7 @@ export class RigStore {
     const k = r * this.nb + b, im = this.im[k];
     this.v[k * 3] += jx * im; this.v[k * 3 + 1] += jy * im; this.v[k * 3 + 2] += jz * im;
     const rx = px - this.x[k * 3], ry = py - this.x[k * 3 + 1], rz = pz - this.x[k * 3 + 2];
-    this.invI(k, ry * jz - rz * jy, rz * jx - rx * jz, rx * jy - ry * jx, _g);
+    (_s[0] = ry * jz - rz * jy, _s[1] = rz * jx - rx * jz, _s[2] = rx * jy - ry * jx, this.iv(k));
     this.w[k * 3] += _g[0]; this.w[k * 3 + 1] += _g[1]; this.w[k * 3 + 2] += _g[2];
     this.asleep[r] = 0; this.still[r] = 0;
   }
@@ -271,12 +301,13 @@ export class RigStore {
       const k = r * nb + b, k3 = k * 3, k4 = k * 4;
       if (im[k] === 0) continue;
       v[k3] += fo[k3] * im[k] * h; v[k3 + 1] += (fo[k3 + 1] * im[k] - g) * h; v[k3 + 2] += fo[k3 + 2] * im[k] * h;
-      this.invI(k, tq[k3], tq[k3 + 1], tq[k3 + 2], _g);
+      (_s[0] = tq[k3], _s[1] = tq[k3 + 1], _s[2] = tq[k3 + 2], this.iv(k));
       w[k3] += _g[0] * h; w[k3 + 1] += _g[1] * h; w[k3 + 2] += _g[2] * h;
       xp[k3] = x[k3]; xp[k3 + 1] = x[k3 + 1]; xp[k3 + 2] = x[k3 + 2];
       qp[k4] = q[k4]; qp[k4 + 1] = q[k4 + 1]; qp[k4 + 2] = q[k4 + 2]; qp[k4 + 3] = q[k4 + 3];
       x[k3] += v[k3] * h; x[k3 + 1] += v[k3 + 1] * h; x[k3 + 2] += v[k3 + 2] * h;
-      this.spin(k, w[k3] * h, w[k3 + 1] * h, w[k3 + 2] * h);
+      (_s[0] = w[k3] * h, _s[1] = w[k3 + 1] * h, _s[2] = w[k3 + 2] * h, this.sp(k));
+      this.bodyI(k);
     }
     // Constraints: muscles (soft), joints (positions, then limits), contacts.
     this.solveDrives(r, h);
@@ -312,13 +343,13 @@ export class RigStore {
       const th = Math.sqrt(_t[0] * _t[0] + _t[1] * _t[1] + _t[2] * _t[2]);
       if (th < 1e-7) continue;
       const nx = _t[0] / th, ny = _t[1] / th, nz = _t[2] / th;
-      this.invI(ka, nx, ny, nz, _g); let w = nx * _g[0] + ny * _g[1] + nz * _g[2];
-      this.invI(kb, nx, ny, nz, _g); w += nx * _g[0] + ny * _g[1] + nz * _g[2];
+      (_s[0] = nx, _s[1] = ny, _s[2] = nz, this.iv(ka)); let w = nx * _g[0] + ny * _g[1] + nz * _g[2];
+      (_s[0] = nx, _s[1] = ny, _s[2] = nz, this.iv(kb)); w += nx * _g[0] + ny * _g[1] + nz * _g[2];
       let lam = th / (w + 1 / (kp * h * h));
       const cap = this.dMax[d] * h * h;
       if (lam > cap) lam = cap;
-      this.invI(ka, nx * lam, ny * lam, nz * lam, _g); this.spin(ka, -_g[0], -_g[1], -_g[2]);
-      this.invI(kb, nx * lam, ny * lam, nz * lam, _g); this.spin(kb, _g[0], _g[1], _g[2]);
+      (_s[0] = nx * lam, _s[1] = ny * lam, _s[2] = nz * lam, this.iv(ka)); (_s[0] = -_g[0], _s[1] = -_g[1], _s[2] = -_g[2], this.sp(ka));
+      (_s[0] = nx * lam, _s[1] = ny * lam, _s[2] = nz * lam, this.iv(kb)); (_s[0] = _g[0], _s[1] = _g[1], _s[2] = _g[2], this.sp(kb));
       const tau = lam / (h * h);
       this.dTau[d * 3] = nx * tau; this.dTau[d * 3 + 1] = ny * tau; this.dTau[d * 3 + 2] = nz * tau;
     }
@@ -335,14 +366,33 @@ export class RigStore {
       const rl = Math.sqrt(rx * rx + ry * ry + rz * rz);
       if (rl < 1e-6) continue;
       const nx = rx / rl, ny = ry / rl, nz = rz / rl;
-      this.invI(ka, nx, ny, nz, _g); let wg = nx * _g[0] + ny * _g[1] + nz * _g[2];
-      this.invI(kb, nx, ny, nz, _g); wg += nx * _g[0] + ny * _g[1] + nz * _g[2];
+      (_s[0] = nx, _s[1] = ny, _s[2] = nz, this.iv(ka)); let wg = nx * _g[0] + ny * _g[1] + nz * _g[2];
+      (_s[0] = nx, _s[1] = ny, _s[2] = nz, this.iv(kb)); wg += nx * _g[0] + ny * _g[1] + nz * _g[2];
       let p = kd * rl * h / (1 + kd * h * wg);
       const cap = this.dMax[d] * h;
       if (p > cap) p = cap;
-      this.invI(ka, nx * p, ny * p, nz * p, _g); w[ka * 3] += _g[0]; w[ka * 3 + 1] += _g[1]; w[ka * 3 + 2] += _g[2];
-      this.invI(kb, nx * p, ny * p, nz * p, _g); w[kb * 3] -= _g[0]; w[kb * 3 + 1] -= _g[1]; w[kb * 3 + 2] -= _g[2];
+      (_s[0] = nx * p, _s[1] = ny * p, _s[2] = nz * p, this.iv(ka)); w[ka * 3] += _g[0]; w[ka * 3 + 1] += _g[1]; w[ka * 3 + 2] += _g[2];
+      (_s[0] = nx * p, _s[1] = ny * p, _s[2] = nz * p, this.iv(kb)); w[kb * 3] -= _g[0]; w[kb * 3 + 1] -= _g[1]; w[kb * 3 + 2] -= _g[2];
     }
+  }
+
+  /** _g = I_world⁻¹(k) · _s (scratch in, scratch out: no boxed doubles on the hot path). */
+  private iv(k: number): void {
+    const I = this.iw, i = k * 6, x = _s[0], y = _s[1], z = _s[2], xy = I[i + 3], xz = I[i + 4], yz = I[i + 5];
+    _g[0] = I[i] * x + xy * y + xz * z; _g[1] = xy * x + I[i + 1] * y + yz * z; _g[2] = xz * x + yz * y + I[i + 2] * z;
+  }
+  /** Turns body k by the small rotation vector _s. */
+  private sp(k: number): void {
+    const q = this.q, o = k * 4, qx = q[o], qy = q[o + 1], qz = q[o + 2], qw = q[o + 3], dx = _s[0], dy = _s[1], dz = _s[2];
+    const nx = qx + 0.5 * (dx * qw + dy * qz - dz * qy), ny = qy + 0.5 * (dy * qw + dz * qx - dx * qz);
+    const nz = qz + 0.5 * (dz * qw + dx * qy - dy * qx), nw = qw + 0.5 * (-dx * qx - dy * qy - dz * qz);
+    const l = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz + nw * nw);
+    q[o] = nx * l; q[o + 1] = ny * l; q[o + 2] = nz * l; q[o + 3] = nw * l;
+  }
+  /** out = velocity of the point at offset _s from body k's centre. */
+  private pv(k: number, out: Float64Array): void {
+    const v = this.v, w = this.w, k3 = k * 3, rx = _s[0], ry = _s[1], rz = _s[2], wx = w[k3], wy = w[k3 + 1], wz = w[k3 + 2];
+    out[0] = v[k3] + wy * rz - wz * ry; out[1] = v[k3 + 1] + wz * rx - wx * rz; out[2] = v[k3 + 2] + wx * ry - wy * rx;
   }
 
   /** q_k += ½ [δ, 0] ⊗ q_k, normalized. */
@@ -358,22 +408,22 @@ export class RigStore {
    * Positional correction closing world points pa (body ka, offset ra) and pb (body kb, offset rb); kb < 0 = the
    * static world. `comp` compliance (m/N); returns the impulse magnitude.
    */
-  private posFix(ka: number, kb: number, rax: number, ray: number, raz: number, rbx: number, rby: number, rbz: number,
-    dx: number, dy: number, dz: number, comp: number, h: number): number {
+  private posFix(ka: number, kb: number): void {
+    const P = _P, rax = P[0], ray = P[1], raz = P[2], rbx = P[3], rby = P[4], rbz = P[5], dx = P[6], dy = P[7], dz = P[8], comp = P[9], h = P[10];
     const c = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (c < 1e-9) return 0;
+    if (c < 1e-9) return;
     const nx = dx / c, ny = dy / c, nz = dz / c;
     // generalized inverse masses
     let wa = 0, wb = 0;
     let ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
     if (ka >= 0 && this.im[ka] > 0) {
       ax = ray * nz - raz * ny; ay = raz * nx - rax * nz; az = rax * ny - ray * nx;
-      this.invI(ka, ax, ay, az, _g);
+      (_s[0] = ax, _s[1] = ay, _s[2] = az, this.iv(ka));
       wa = this.im[ka] + ax * _g[0] + ay * _g[1] + az * _g[2];
     }
     if (kb >= 0 && this.im[kb] > 0) {
       bx = rby * nz - rbz * ny; by = rbz * nx - rbx * nz; bz = rbx * ny - rby * nx;
-      this.invI(kb, bx, by, bz, _g);
+      (_s[0] = bx, _s[1] = by, _s[2] = bz, this.iv(kb));
       wb = this.im[kb] + bx * _g[0] + by * _g[1] + bz * _g[2];
     }
     const lam = c / (wa + wb + comp / (h * h));
@@ -382,30 +432,30 @@ export class RigStore {
     if (wa > 0) {
       const k3 = ka * 3, m = this.im[ka];
       this.x[k3] -= px * m; this.x[k3 + 1] -= py * m; this.x[k3 + 2] -= pz * m;
-      this.invI(ka, ray * pz - raz * py, raz * px - rax * pz, rax * py - ray * px, _g);
-      this.spin(ka, -_g[0], -_g[1], -_g[2]);
+      (_s[0] = ray * pz - raz * py, _s[1] = raz * px - rax * pz, _s[2] = rax * py - ray * px, this.iv(ka));
+      (_s[0] = -_g[0], _s[1] = -_g[1], _s[2] = -_g[2], this.sp(ka));
     }
     if (wb > 0) {
       const k3 = kb * 3, m = this.im[kb];
       this.x[k3] += px * m; this.x[k3 + 1] += py * m; this.x[k3 + 2] += pz * m;
-      this.invI(kb, rby * pz - rbz * py, rbz * px - rbx * pz, rbx * py - rby * px, _g);
-      this.spin(kb, _g[0], _g[1], _g[2]);
+      (_s[0] = rby * pz - rbz * py, _s[1] = rbz * px - rbx * pz, _s[2] = rbx * py - rby * px, this.iv(kb));
+      (_s[0] = _g[0], _s[1] = _g[1], _s[2] = _g[2], this.sp(kb));
     }
-    return lam;
   }
 
   /** Rotational correction: turns body kb relative to ka by the rotation vector (ex, ey, ez). */
-  private rotFix(ka: number, kb: number, ex: number, ey: number, ez: number): void {
+  private rotFix(ka: number, kb: number): void {
+    const ex = _P[0], ey = _P[1], ez = _P[2];
     const th = Math.sqrt(ex * ex + ey * ey + ez * ez);
     if (th < 1e-9) return;
     const nx = ex / th, ny = ey / th, nz = ez / th;
     let wa = 0, wb = 0;
-    if (ka >= 0 && this.im[ka] > 0) { this.invI(ka, nx, ny, nz, _g); wa = nx * _g[0] + ny * _g[1] + nz * _g[2]; }
-    if (kb >= 0 && this.im[kb] > 0) { this.invI(kb, nx, ny, nz, _g); wb = nx * _g[0] + ny * _g[1] + nz * _g[2]; }
+    if (ka >= 0 && this.im[ka] > 0) { (_s[0] = nx, _s[1] = ny, _s[2] = nz, this.iv(ka)); wa = nx * _g[0] + ny * _g[1] + nz * _g[2]; }
+    if (kb >= 0 && this.im[kb] > 0) { (_s[0] = nx, _s[1] = ny, _s[2] = nz, this.iv(kb)); wb = nx * _g[0] + ny * _g[1] + nz * _g[2]; }
     if (wa + wb <= 0) return;
     const lam = th / (wa + wb);
-    if (wa > 0) { this.invI(ka, nx * lam, ny * lam, nz * lam, _g); this.spin(ka, -_g[0], -_g[1], -_g[2]); }
-    if (wb > 0) { this.invI(kb, nx * lam, ny * lam, nz * lam, _g); this.spin(kb, _g[0], _g[1], _g[2]); }
+    if (wa > 0) { (_s[0] = nx * lam, _s[1] = ny * lam, _s[2] = nz * lam, this.iv(ka)); (_s[0] = -_g[0], _s[1] = -_g[1], _s[2] = -_g[2], this.sp(ka)); }
+    if (wb > 0) { (_s[0] = nx * lam, _s[1] = ny * lam, _s[2] = nz * lam, this.iv(kb)); (_s[0] = _g[0], _s[1] = _g[1], _s[2] = _g[2], this.sp(kb)); }
   }
 
   private solveJoints(r: number, h: number): void {
@@ -413,10 +463,10 @@ export class RigStore {
     for (let j = 0; j < nj; j++) {
       if (!this.jOn[r * nj + j]) continue;
       const ka = r * nb + sk.parent[j], kb = r * nb + sk.child[j], o = (r * nj + j) * 3;
-      qrot(q, ka * 4, this.aP[o], this.aP[o + 1], this.aP[o + 2], _t, 0);
-      qrot(q, kb * 4, this.aC[o], this.aC[o + 1], this.aC[o + 2], _u, 0);
+      qrotv(q, ka * 4, this.aP, o, _t, 0);
+      qrotv(q, kb * 4, this.aC, o, _u, 0);
       const dx = x[ka * 3] + _t[0] - x[kb * 3] - _u[0], dy = x[ka * 3 + 1] + _t[1] - x[kb * 3 + 1] - _u[1], dz = x[ka * 3 + 2] + _t[2] - x[kb * 3 + 2] - _u[2];
-      this.posFix(ka, kb, _t[0], _t[1], _t[2], _u[0], _u[1], _u[2], dx, dy, dz, this.jComp[r * nj + j], h);
+      (_P[0] = _t[0], _P[1] = _t[1], _P[2] = _t[2], _P[3] = _u[0], _P[4] = _u[1], _P[5] = _u[2], _P[6] = dx, _P[7] = dy, _P[8] = dz, _P[9] = this.jComp[r * nj + j], _P[10] = h, this.posFix(ka, kb));
     }
   }
 
@@ -451,7 +501,7 @@ export class RigStore {
       qmul(q, ka * 4, _qd, 0, _qb, 0);
       qmulConj(_qb, 0, q, kb * 4, _qc, 0); // world rotation taking b onto its clamped orientation
       qlog(_qc, 0, _t, 0);
-      this.rotFix(ka, kb, _t[0], _t[1], _t[2]);
+      (_P[0] = _t[0], _P[1] = _t[1], _P[2] = _t[2], this.rotFix(ka, kb));
     }
   }
 
@@ -463,7 +513,7 @@ export class RigStore {
       if (!this.cOn[o]) continue;
       const k = r * nb + sk.cBody[c], rad = sk.cRad[c];
       if (this.im[k] === 0) continue;
-      qrot(q, k * 4, sk.cOff[c * 3], sk.cOff[c * 3 + 1], sk.cOff[c * 3 + 2], _t, 0);
+      qrotv(q, k * 4, sk.cOff, c * 3, _t, 0);
       const px = x[k * 3] + _t[0], py = x[k * 3 + 1] + _t[1], pz = x[k * 3 + 2] + _t[2];
       // Ground plane: y = H + gx·x + gz·z; normal (−gx, 1, −gz).
       const gx = this.gH[o * 3 + 1], gz = this.gH[o * 3 + 2];
@@ -473,27 +523,27 @@ export class RigStore {
       if (pen > 0) {
         // contact point on the sphere's surface
         const rx = _t[0] - nx * rad, ry = _t[1] - ny * rad, rz = _t[2] - nz * rad;
-        this.posFix(-1, k, 0, 0, 0, rx, ry, rz, nx * pen, ny * pen, nz * pen, 0, 1);
+        (_P[0] = 0, _P[1] = 0, _P[2] = 0, _P[3] = rx, _P[4] = ry, _P[5] = rz, _P[6] = nx * pen, _P[7] = ny * pen, _P[8] = nz * pen, _P[9] = 0, _P[10] = 1, this.posFix(-1, k));
         // (the correction depth: pen / h is the normal velocity change, which bounds the friction)
         this.cLam[o] = pen;
         this.touch[k] = 1;
         // static friction: undo the tangential slide of the contact point this substep while it is within the cone
-        qrot(qp, k * 4, sk.cOff[c * 3], sk.cOff[c * 3 + 1], sk.cOff[c * 3 + 2], _u, 0);
-        qrot(q, k * 4, sk.cOff[c * 3], sk.cOff[c * 3 + 1], sk.cOff[c * 3 + 2], _t, 0);
+        qrotv(qp, k * 4, sk.cOff, c * 3, _u, 0);
+        qrotv(q, k * 4, sk.cOff, c * 3, _t, 0);
         const ddx = x[k * 3] + _t[0] - xp[k * 3] - _u[0], ddy = x[k * 3 + 1] + _t[1] - xp[k * 3 + 1] - _u[1], ddz = x[k * 3 + 2] + _t[2] - xp[k * 3 + 2] - _u[2];
         const dn = ddx * nx + ddy * ny + ddz * nz;
         const tx = ddx - dn * nx, ty = ddy - dn * ny, tz = ddz - dn * nz, tl = Math.sqrt(tx * tx + ty * ty + tz * tz);
-        if (tl > 1e-9 && tl < this.mu * pen) this.posFix(-1, k, 0, 0, 0, _t[0] - nx * rad, _t[1] - ny * rad, _t[2] - nz * rad, -tx, -ty, -tz, 0, 1);
+        if (tl > 1e-9 && tl < this.mu * pen) (_P[0] = 0, _P[1] = 0, _P[2] = 0, _P[3] = _t[0] - nx * rad, _P[4] = _t[1] - ny * rad, _P[5] = _t[2] - nz * rad, _P[6] = -tx, _P[7] = -ty, _P[8] = -tz, _P[9] = 0, _P[10] = 1, this.posFix(-1, k));
       }
       // Walls: the push found this frame, as a plane through the pushed-out point.
       const wx = this.wall[o * 3], wy = this.wall[o * 3 + 1], wz = this.wall[o * 3 + 2], wl = Math.sqrt(wx * wx + wy * wy + wz * wz);
       this.wHit[o] = 0;
       if (wl > 1e-6) {
-        qrot(q, k * 4, sk.cOff[c * 3], sk.cOff[c * 3 + 1], sk.cOff[c * 3 + 2], _t, 0);
+        qrotv(q, k * 4, sk.cOff, c * 3, _t, 0);
         const ux = wx / wl, uy = wy / wl, uz = wz / wl;
         // how far the sphere has moved back out along the push since the query (the frame's first position)
         const pen2 = wl - ((x[k * 3] + _t[0] - this.wallRef(o, 0)) * ux + (x[k * 3 + 1] + _t[1] - this.wallRef(o, 1)) * uy + (x[k * 3 + 2] + _t[2] - this.wallRef(o, 2)) * uz);
-        if (pen2 > 0) { this.posFix(-1, k, 0, 0, 0, _t[0], _t[1], _t[2], ux * pen2, uy * pen2, uz * pen2, 0, 1); this.touch[k] = 1; this.wHit[o] = 1; }
+        if (pen2 > 0) { (_P[0] = 0, _P[1] = 0, _P[2] = 0, _P[3] = _t[0], _P[4] = _t[1], _P[5] = _t[2], _P[6] = ux * pen2, _P[7] = uy * pen2, _P[8] = uz * pen2, _P[9] = 0, _P[10] = 1, this.posFix(-1, k)); this.touch[k] = 1; this.wHit[o] = 1; }
       }
     }
   }
@@ -511,14 +561,14 @@ export class RigStore {
       const wx = this.wall[o * 3], wy = this.wall[o * 3 + 1], wz = this.wall[o * 3 + 2], wl = Math.sqrt(wx * wx + wy * wy + wz * wz);
       if (wl < 1e-6) continue;
       const ux = wx / wl, uy = wy / wl, uz = wz / wl;
-      qrot(q, k * 4, sk.cOff[c * 3], sk.cOff[c * 3 + 1], sk.cOff[c * 3 + 2], _t, 0);
+      qrotv(q, k * 4, sk.cOff, c * 3, _t, 0);
       const rx = _t[0], ry = _t[1], rz = _t[2];
-      this.pointVel(k, x[k * 3] + rx, x[k * 3 + 1] + ry, x[k * 3 + 2] + rz, _u);
+      (_s[0] = rx, _s[1] = ry, _s[2] = rz, this.pv(k, _u));
       const vn = _u[0] * ux + _u[1] * uy + _u[2] * uz;
       if (vn <= 0) continue;
       // impulse −vn along the push at the sphere centre
       const ax = -(ry * uz - rz * uy), ay = -(rz * ux - rx * uz), az = -(rx * uy - ry * ux);
-      this.invI(k, ax, ay, az, _g);
+      (_s[0] = ax, _s[1] = ay, _s[2] = az, this.iv(k));
       const wgen = this.im[k] + ax * _g[0] + ay * _g[1] + az * _g[2], p = vn / wgen;
       v[k * 3] -= ux * p * this.im[k]; v[k * 3 + 1] -= uy * p * this.im[k]; v[k * 3 + 2] -= uz * p * this.im[k];
       w[k * 3] += _g[0] * p; w[k * 3 + 1] += _g[1] * p; w[k * 3 + 2] += _g[2] * p;
@@ -529,9 +579,9 @@ export class RigStore {
       const k = r * nb + sk.cBody[c], rad = sk.cRad[c];
       const gx = this.gH[o * 3 + 1], gz = this.gH[o * 3 + 2], nl = 1 / Math.sqrt(gx * gx + 1 + gz * gz);
       const nx = -gx * nl, ny = nl, nz = -gz * nl;
-      qrot(q, k * 4, sk.cOff[c * 3], sk.cOff[c * 3 + 1], sk.cOff[c * 3 + 2], _t, 0);
+      qrotv(q, k * 4, sk.cOff, c * 3, _t, 0);
       const rx = _t[0] - nx * rad, ry = _t[1] - ny * rad, rz = _t[2] - nz * rad;
-      this.pointVel(k, x[k * 3] + rx, x[k * 3 + 1] + ry, x[k * 3 + 2] + rz, _u);
+      (_s[0] = rx, _s[1] = ry, _s[2] = rz, this.pv(k, _u));
       const vn = _u[0] * nx + _u[1] * ny + _u[2] * nz;
       const tx = _u[0] - vn * nx, ty = _u[1] - vn * ny, tz = _u[2] - vn * nz, vt = Math.sqrt(tx * tx + ty * ty + tz * tz);
       // desired change: no normal velocity at all (no bounce: the push-out of this substep must not become a
@@ -545,7 +595,7 @@ export class RigStore {
       if (dl < 1e-9) continue;
       const ux = dvx / dl, uy = dvy / dl, uz = dvz / dl;
       const ax = ry * uz - rz * uy, ay = rz * ux - rx * uz, az = rx * uy - ry * ux;
-      this.invI(k, ax, ay, az, _g);
+      (_s[0] = ax, _s[1] = ay, _s[2] = az, this.iv(k));
       const wgen = this.im[k] + ax * _g[0] + ay * _g[1] + az * _g[2];
       const p = dl / wgen;
       v[k * 3] += ux * p * this.im[k]; v[k * 3 + 1] += uy * p * this.im[k]; v[k * 3 + 2] += uz * p * this.im[k];
