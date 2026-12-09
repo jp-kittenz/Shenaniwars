@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { clamp, damp, angleDelta } from '../core/math.js';
-import { MASK_LOS } from '../systems/physics.js';
+import { MASK_LOS, MASK_SHOT } from '../systems/physics.js';
 import { FACTIONS } from './factions.js';
 import { WEAPON_MODELS } from './models/weapon-models.js';
 import { buildSoldierParts, mergeSkinned } from './models/soldier-model.js';
 import { merge } from './models/kit.js';
 import { BONE, RIG, holdWeapon, ik, limbMatrix } from './soldier-rig.js';
 import { ballisticPitch } from './weapons.js';
+import { WeaponHandling, assistPick, ASSIST_CONE, ASSIST_CONE_ADS, ASSIST_RANGE, ASSIST_SHOT } from '../weapons/weapon-handling.ts';
 
 const S = CONFIG.soldier;
 const _look = { x: 0, y: 0 };
@@ -26,6 +27,9 @@ const SH_R = new THREE.Vector3(-0.21, -0.36, -0.06), SH_L = new THREE.Vector3(0.
 const _hold = { reloadT: -1, empty: false, loaded: true, sprint: 0, low: 0, kick: 0, ads: 0, fp: true };
 const _proj = new THREE.Vector3();
 const _jf = new THREE.Vector3(), _ju = new THREE.Vector3(), _jl = new THREE.Vector3();
+const _pick = new Float64Array(4), _elOut = new Float64Array(3);
+const _ws = new THREE.Vector3(), _wh = new THREE.Vector3(), _wp = new THREE.Vector3(), _mz = new THREE.Vector3();
+const _R = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _eul = new THREE.Euler();
 
 /**
  * Cursor flight instructor (War Thunder Mobile style): flies the jet so its nose comes onto the aim direction
@@ -145,6 +149,11 @@ export class PlayerController {
     this.nearCrate = -1;
     this._flashT = 0;
     this._triggerHeld = false;
+    /** The gun and arms as physical things: inertia, collision, loose elbows, aim assist (weapon-handling.ts). */
+    this.handling = new WeaponHandling();
+    /** Aim-assist target (soldier index, -1 none), its chest point and angle off the crosshair. */
+    this.assist = -1;
+    this._lastPos = new THREE.Vector3(); this._hasLast = false;
 
     this.viewRoot = new THREE.Group();
     this.viewRoot.rotation.y = Math.PI;
@@ -173,6 +182,8 @@ export class PlayerController {
     for (const k in this._kits) this._kits[k].root.visible = false;
     if (!this._kits[factionId]) this._kits[factionId] = this._buildKit(factionId, s.team);
     this.kit = this._kits[factionId];
+    if (this.handling) this.handling.reset();
+    this._hasLast = false;
   }
 
   /** Arms (sleeves + gloves) and the faction's weapons as separate meshes for the view model. */
@@ -231,12 +242,12 @@ export class PlayerController {
   }
 
   _updateFoot(dt, adsScale) {
-    const g = this.game, s = this.s, input = g.input;
-    s.yaw -= _look.x * adsScale;
-    s.pitch = clamp(s.pitch - _look.y * adsScale, -1.45, 1.45);
+    const g = this.game, s = this.s, input = g.input, H = this.handling;
+    const w = s.weapon;
+    H.setWeapon(w.id);
+    this._assist(dt, adsScale, input);
     this.lock = null;
 
-    const w = s.weapon;
     const ads = input.ads && !w.reloading;
     this.adsT = damp(this.adsT, ads ? 1 : 0, 14, dt);
     const sprinting = input.sprint && !ads && !input.fire;
@@ -281,13 +292,16 @@ export class PlayerController {
       return;
     }
 
-    if (input.fire && !sprinting && (w.def.auto || !this._triggerHeld)) {
+    // A gun jammed against a wall cannot be brought to bear.
+    if (input.fire && !sprinting && H.blocked() && !this._triggerHeld) { H.stats.blockedShots++; g.bus.emit('sound', 'clank'); }
+    if (input.fire && !sprinting && !H.blocked() && (w.def.auto || !this._triggerHeld)) {
       s.eye(_eye);
-      s.aimDir(_dir);
+      this._shotDir(_dir, ads);
       const moving = s.speed > 1 ? 1.8 : 1;
       if (g.combat.fire(s, w, _eye, _dir, (ads ? 0.35 : 1.6) * moving * (s.grounded ? 1 : 2.5))) {
         const heavy = w.def.type === 'projectile';
         const rec = w.def.recoil || 0.0065;
+        H.fired(heavy ? 1.2 : Math.min(1, rec / 0.0065 * 0.35), Math.random());
         this.recoil += rec * (heavy ? 1 : 1.6);
         s.pitch = Math.min(1.45, s.pitch + rec);
         s.yaw += (Math.random() - 0.5) * rec * 0.9;
@@ -297,6 +311,59 @@ export class PlayerController {
     }
     this._triggerHeld = input.fire;
 
+  }
+
+  /**
+   * Look input with the subtle aim assist: friction while the crosshair is on an enemy, a gentle pull toward his
+   * centre of mass only while the player is already turning or moving (never when the stick is still).
+   */
+  _assist(dt, adsScale, input) {
+    const g = this.game, s = this.s, H = this.handling;
+    s.eye(_eye); s.aimDir(_dir);
+    const cone = ASSIST_CONE + (ASSIST_CONE_ADS - ASSIST_CONE) * this.adsT;
+    let i = assistPick(_eye.x, _eye.y, _eye.z, _dir.x, _dir.y, _dir.z, g.soldiers, s.team, cone, ASSIST_RANGE, _pick);
+    if (i >= 0) {
+      const dx = _pick[0] - _eye.x, dy = _pick[1] - _eye.y, dz = _pick[2] - _eye.z, d = Math.hypot(dx, dy, dz);
+      const r = g.physics.castRay(_eye.x, _eye.y, _eye.z, dx / d, dy / d, dz / d, d, MASK_SHOT, null);
+      if (r.hit && r.toi < d - 0.5) i = -1;
+    }
+    this.assist = i;
+    H.friction = 1;
+    if (i >= 0) {
+      const a = _pick[3], near = 1 - a / cone;
+      H.friction = 1 - 0.3 * near * (0.6 + 0.4 * this.adsT);
+      H.stats.assistFrames++;
+    }
+    const k = adsScale * H.friction;
+    const lx = _look.x * k, ly = _look.y * k;
+    s.yaw -= lx;
+    s.pitch = clamp(s.pitch - ly, -1.45, 1.45);
+    if (i >= 0 && (Math.abs(lx) + Math.abs(ly) > 1e-4 || Math.abs(input.moveX) + Math.abs(input.moveY) > 0.1)) {
+      const dx = _pick[0] - _eye.x, dy = _pick[1] - _eye.y, dz = _pick[2] - _eye.z;
+      const ty = Math.atan2(dx, dz), tp = Math.atan2(dy, Math.hypot(dx, dz));
+      const pull = (1 - Math.exp(-(1.6 + 1.4 * this.adsT) * dt)) * (1 - _pick[3] / cone);
+      s.yaw += angleDelta(s.yaw, ty) * pull;
+      s.pitch = clamp(s.pitch + (tp - s.pitch) * pull * 0.7, -1.45, 1.45);
+      H.stats.pulls++;
+    }
+  }
+
+  /**
+   * Where a shot goes: along the barrel (the swinging gun's lag shows, less when aimed), bent onto the assist
+   * target's centre of mass when it is within ~1.2°.
+   */
+  _shotDir(out, ads) {
+    const s = this.s, H = this.handling;
+    const lag = ads ? 0.25 : 0.6;
+    const yaw = s.yaw + H.yaw * lag, pitch = s.pitch + (H.pitch + H.breathPitch) * lag;
+    const cp = Math.cos(pitch);
+    out.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
+    if (this.assist >= 0) {
+      _v.set(_pick[0] - _eye.x, _pick[1] - _eye.y, _pick[2] - _eye.z).normalize();
+      const a = Math.acos(clamp(out.dot(_v), -1, 1));
+      if (a < ASSIST_SHOT) { out.lerp(_v, 0.6 * (1 - a / ASSIST_SHOT) + 0.25).normalize(); H.stats.aligned++; }
+    }
+    return out;
   }
 
   _updateVehicle(dt, adsScale) {
@@ -458,22 +525,48 @@ export class PlayerController {
     this.boresight = _proj.z < 1 ? { x: _proj.x, y: _proj.y } : null;
   }
 
-  /** Poses the first-person arms and weapon. */
+  /**
+   * Poses the first-person arms and weapon. The hand-authored hold (and its reload / sprint / ADS animation) is the
+   * target; weapon-handling.ts makes the gun a mass that trails the view, gets shoved by the body, tucks against
+   * walls and bounces off them, and hangs the elbows loose in the world. Call with the camera's final transform.
+   */
   _poseViewModel(dt) {
-    const s = this.s, w = s.weapon, kit = this.kit;
+    const g = this.game, s = this.s, w = s.weapon, kit = this.kit, H = this.handling, cam = g.render.camera;
     const model = WEAPON_MODELS[w.id];
-    const sway = Math.sin(this.bob) * 0.012 * (1 - this.adsT);
+    // Body motion for the gun's inertia (from the soldier's actual travel this frame).
+    let vx = 0, vy = 0, vz = 0;
+    if (this._hasLast && dt > 0) { vx = (s.pos.x - this._lastPos.x) / dt; vy = (s.pos.y - this._lastPos.y) / dt; vz = (s.pos.z - this._lastPos.z) / dt; }
+    this._lastPos.copy(s.pos); this._hasLast = true;
+    H.setWeapon(w.id);
+    H.step(dt, s.yaw, s.pitch + this.recoil, vx, vy, vz, s.speed, s.grounded, this.adsT, s.sprinting && s.speed > 3);
     _hold.reloadT = w.reloading ? w.reloadProgress : -1;
     _hold.empty = w.reloadEmpty;
     _hold.loaded = w.ammo > 0;
-    _hold.sprint = s.sprinting && s.speed > 5 ? 1 : 0;
+    _hold.sprint = H.sprintT;
     _hold.low = 0;
     _hold.kick = Math.min(1, this.kick);
     _hold.ads = this.adsT;
     holdWeapon(model, _hold, _W, _MAG, _rh, _lh);
-    // Bob and sway ride on top of the hold.
-    _T.makeTranslation(sway, -Math.abs(sway) * 0.6, 0);
-    _W.premultiply(_T); _MAG.premultiply(_T); _rh.applyMatrix4(_T); _lh.applyMatrix4(_T);
+    // The barrel against the world: from the eye along where the gun really points, out to the muzzle.
+    cam.updateMatrixWorld(true);
+    this.viewRoot.updateMatrixWorld(true);
+    _mz.set(model.muzzle[0], model.muzzle[1], model.muzzle[2]).applyMatrix4(_W);
+    const reach = _mz.length() + 0.08;
+    _eul.set(-(H.pitch + H.breathPitch), H.yaw, 0, 'YXZ');
+    _wp.set(0, 0, 1).applyEuler(_eul).transformDirection(this.viewRoot.matrixWorld);
+    const hit = g.physics.castRay(cam.position.x, cam.position.y, cam.position.z, _wp.x, _wp.y, _wp.z, reach, MASK_SHOT, null);
+    H.collide(dt, hit.hit ? hit.toi : reach, reach);
+    // The gun's offset from the hold, pivoting on the firing hand: lag / overshoot, cant, shove, gait, breathing,
+    // and the tuck (back, down and muzzle up) when it is jammed against something.
+    const tk = H.tuck * H.tuck * (3 - 2 * H.tuck);
+    _eul.set(-(H.pitch + H.breathPitch + tk * 0.75), H.yaw + tk * 0.15, H.roll - tk * 0.25, 'YXZ');
+    _R.makeRotationFromEuler(_eul);
+    _T.makeTranslation(-_rh.x, -_rh.y, -_rh.z);
+    _R.multiply(_T);
+    // (the whole gun drifts with the lag too, not only the muzzle: it reads as weight)
+    _T.makeTranslation(_rh.x + H.x + H.bobX + H.yaw * 0.14 + tk * 0.03, _rh.y + H.y + H.bobY + H.pitch * 0.1 - tk * 0.05, _rh.z + H.z - tk * 0.22);
+    _R.premultiply(_T);
+    _W.premultiply(_R); _MAG.premultiply(_R); _rh.applyMatrix4(_R); _lh.applyMatrix4(_R);
     const magState = _hold.reloadT >= 0
       ? (model.kind === 'launcher' ? (_hold.reloadT < 0.24 ? 'hidden' : 'shown') : (_hold.reloadT >= 0.36 && _hold.reloadT < 0.42 ? 'hidden' : 'shown'))
       : (model.kind === 'launcher' && w.ammo <= 0 ? 'hidden' : 'shown');
@@ -482,9 +575,17 @@ export class PlayerController {
       e.body.visible = on; e.mag.visible = on && magState === 'shown';
       if (on) { e.body.matrix.copy(_W); e.mag.matrix.copy(_MAG); }
     }
-    for (const [sh, hand, ub, fb, side] of [[SH_L, _lh, BONE.UARM_L, BONE.FARM_L, 1], [SH_R, _rh, BONE.UARM_R, BONE.FARM_R, -1]]) {
+    // Arms: hands stay on the grip and the handguard; the elbows hang loose in the world (they trail a swing, sag,
+    // settle) and are pulled softly toward the natural elbow.
+    const M = this.viewRoot.matrixWorld;
+    _inv.copy(M).invert();
+    for (let a = 0; a < 2; a++) {
+      const sh = a ? SH_R : SH_L, hand = a ? _rh : _lh, ub = a ? BONE.UARM_R : BONE.UARM_L, fb = a ? BONE.FARM_R : BONE.FARM_L, side = a ? -1 : 1;
       _pole.copy(sh).add(_v.set(side * 0.35, -0.5, -0.1));
       ik(sh, hand, RIG.upperArm, RIG.foreArm, _pole, _el, _hd);
+      _ws.copy(sh).applyMatrix4(M); _wh.copy(_hd).applyMatrix4(M); _wp.copy(_el).applyMatrix4(M);
+      H.elbowStep(a, _ws.x, _ws.y, _ws.z, _wh.x, _wh.y, _wh.z, _wp.x, _wp.y, _wp.z, RIG.upperArm, RIG.foreArm, dt, _elOut);
+      _el.set(_elOut[0], _elOut[1], _elOut[2]).applyMatrix4(_inv);
       limbMatrix(sh, _el, FP_FWD, kit.arms[ub].matrix);
       limbMatrix(_el, _hd, FP_FWD, kit.arms[fb].matrix);
     }
@@ -520,7 +621,6 @@ export class PlayerController {
       cam.rotation.set(s.pitch + this.recoil, s.yaw + Math.PI, 0, 'YXZ');
       const zoom = s.weapon.def.zoom || 50;
       fov += (zoom - fov) * this.adsT;
-      this._poseViewModel(dt);
     } else if (this.seatViewOn && s.vehicle === this._viewVeh) {
       // Seat view: from the occupant's eyes (turned out of the hatch for armour crews), easing between seats.
       const v = s.vehicle, def = v.def;
@@ -594,5 +694,8 @@ export class PlayerController {
     }
     g.render.setFov(fov);
     this._camPos.copy(cam.position);
+    // The view model last, against the camera's final transform (shake and helmet cam included).
+    if (showVM) this._poseViewModel(dt);
+    else { this.handling.resetArms(); this._hasLast = false; }
   }
 }

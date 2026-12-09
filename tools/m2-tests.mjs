@@ -12,6 +12,7 @@ import { RespawnStaging, Insert } from '../src/systems/respawn-staging.ts';
 import { RadioDialogue, Ph, RCh } from '../src/ai/radio-dialogue.ts';
 import { Conversation, Talk } from '../src/ai/conversation.ts';
 import { Role } from '../src/ai/roles.ts';
+import { WeaponHandling, assistPick } from '../src/weapons/weapon-handling.ts';
 
 let failures = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${info}`); if (!ok) failures++; };
@@ -233,6 +234,61 @@ const game = (n = 8) => {
   g.time += 20; T.breach(g.soldiers[4]);
   check('talk: an SF breach goes out on SPF', last().ph === Ph.BREACH && last().ch === RCh.SPF, last().text);
   check('talk: every exchange kind is wired', [Talk.MATE_HIT, Talk.BUDDY_HIT, Talk.RELOAD, Talk.BREACH, Talk.THANKS, Talk.LIFE_DEBT, Talk.VENGE].every((k) => T.stats.byKind[k] > 0), Array.from(T.stats.byKind).join(','));
+}
+
+// ── Weapon handling: inertia, collision, loose arms, aim assist ─────────────────────────────────────────────────
+{
+  const dt = 1 / 60;
+  const H = new WeaponHandling(); H.setWeapon('ak12');
+  for (let i = 0; i < 10; i++) H.step(dt, 0, 0, 0, 0, 0, 0, true, 0, false);
+  // A quick swing left: 0.4 rad over 0.1 s.
+  let yaw = 0, peak = 0;
+  for (let i = 0; i < 6; i++) { yaw += 0.4 / 6; H.step(dt, yaw, 0, 0, 0, 0, 0, true, 0, false); peak = Math.min(peak, H.yaw); }
+  check('handling: the gun trails a swing (offset opposite the turn)', peak < -0.08, peak.toFixed(3));
+  check('handling: and cants into the turn', H.roll < -0.01, H.roll.toFixed(3));
+  let over = 0;
+  for (let i = 0; i < 90; i++) { H.step(dt, yaw, 0, 0, 0, 0, 0, true, 0, false); over = Math.max(over, H.yaw); }
+  check('handling: it overshoots a little and settles back on the hold', over > 0.003 && over < 0.08 && Math.abs(H.yaw) < 0.004, `${over.toFixed(4)} → ${H.yaw.toFixed(4)}`);
+  const lag = (id, ads) => {
+    const h = new WeaponHandling(); h.setWeapon(id);
+    h.step(dt, 0, 0, 0, 0, 0, 0, true, ads, false);
+    let y = 0, p = 0; for (let i = 0; i < 6; i++) { y += 0.05; h.step(dt, y, 0, 0, 0, 0, 0, true, ads, false); p = Math.min(p, h.yaw); }
+    return -p;
+  };
+  check('handling: a heavy rifle swings further than a PDW', lag('sv98', 0) > lag('pdw', 0) * 1.2, `${lag('sv98', 0).toFixed(3)} vs ${lag('pdw', 0).toFixed(3)}`);
+  check('handling: aiming down the sights braces it', lag('ak12', 1) < lag('ak12', 0) * 0.7, `${lag('ak12', 1).toFixed(3)} vs ${lag('ak12', 0).toFixed(3)}`);
+  const h2 = new WeaponHandling(); h2.setWeapon('ak12');
+  h2.step(dt, 0, 0, 0, 0, 5, 5, true, 0, false); h2.step(dt, 0, 0, 0, 0, 0, 0, true, 0, false);
+  for (let i = 0; i < 3; i++) h2.step(dt, 0, 0, 0, 0, 0, 0, true, 0, false);
+  check('handling: stopping short throws the gun forward', h2.z > 0.002, h2.z.toFixed(4));
+  const h3 = new WeaponHandling(); h3.step(dt, 0, 0, 0, 0, 0, 0, true, 0, false); h3.fired(1, 0.5);
+  for (let i = 0; i < 3; i++) h3.step(dt, 0, 0, 0, 0, 0, 0, true, 0, false);
+  check('handling: a shot kicks the muzzle up', h3.pitch > 0.01, h3.pitch.toFixed(4));
+  // Collision: barrel 0.3 m from a wall with a 0.8 m reach tucks and blocks; open air releases.
+  const h4 = new WeaponHandling();
+  for (let i = 0; i < 30; i++) h4.collide(dt, 0.3, 0.8);
+  check('handling: a gun pushed into a wall tucks back and will not fire', h4.tuck > 0.8 && h4.blocked(), h4.tuck.toFixed(3));
+  for (let i = 0; i < 60; i++) h4.collide(dt, 0.8, 0.8);
+  check('handling: and comes back out in the open', h4.tuck < 0.05 && !h4.blocked(), h4.tuck.toFixed(3));
+  const h5 = new WeaponHandling(); h5.vYaw = 2; h5.collide(dt, 0.2, 0.8);
+  check('handling: swung into a wall it bounces off', h5.vYaw < 0 && h5.stats.bumps === 1, h5.vYaw.toFixed(3));
+  // Loose arms: bone lengths hold, the elbow trails a hand that moves, then settles at the natural elbow.
+  const h6 = new WeaponHandling(), out = new Float64Array(3);
+  const U = 0.3, F = 0.28;
+  for (let i = 0; i < 60; i++) h6.elbowStep(0, 0, 0, 0, 0, -0.1, 0.45, 0, -0.3, 0.2, U, F, dt, out);
+  const len = (ax, ay, az, bx, by, bz) => Math.hypot(ax - bx, ay - by, az - bz);
+  check('handling: elbow keeps both bone lengths', Math.abs(len(out[0], out[1], out[2], 0, 0, 0) - U) < 0.02 && Math.abs(len(out[0], out[1], out[2], 0, -0.1, 0.45) - F) < 0.02,
+    `${len(out[0], out[1], out[2], 0, 0, 0).toFixed(3)} / ${len(out[0], out[1], out[2], 0, -0.1, 0.45).toFixed(3)}`);
+  const ex0 = out[0];
+  for (let i = 0; i < 3; i++) h6.elbowStep(0, 0.3 * (i + 1) / 3, 0, 0, 0.3 * (i + 1) / 3, -0.1, 0.45, 0.3 * (i + 1) / 3, -0.3, 0.2, U, F, dt, out);
+  check('handling: a swung arm\'s elbow lags behind the hand (loose)', out[0] - ex0 < 0.3 - 0.02, (out[0] - ex0).toFixed(3));
+  // Aim assist: picks the enemy nearest the crosshair inside the cone, never a friend or the dead.
+  const mk = (x, z, team, alive = true) => ({ pos: { x, y: 0, z }, team, alive, stance: 0, downed: false, pow: 0, vehicle: null });
+  const sol = [mk(0, 50, 0), mk(2, 50, 1), mk(0.5, 50, 1, false), mk(30, 50, 1), mk(0.2, 200, 1)];
+  const pk = new Float64Array(4);
+  const i = assistPick(0, 1.2, 0, 0, 0, 1, sol, 0, 0.06, 150, pk);
+  check('handling: aim assist picks the live enemy near the crosshair (not friend, corpse, far or out of cone)', i === 1 && pk[3] < 0.05, `${i} ${pk[3].toFixed(3)}`);
+  check('handling: no target outside the cone', assistPick(0, 1.2, 0, 1, 0, 0, sol, 0, 0.06, 150, pk) === -1);
 }
 
 console.log(failures ? `\n${failures} M2 test(s) FAILED` : '\nall M2 tests passed');

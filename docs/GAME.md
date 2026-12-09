@@ -571,6 +571,26 @@ deep sea, soil, mud, concrete, building, forest, armour) and what charge (HE, HE
 
 ---
 
+
+### 7.7 Weapon handling (first person)
+
+The gun and your arms are physical things in the world (`src/weapons/weapon-handling.ts`, posed in
+`PlayerController._poseViewModel`).
+- **Inertia**: the gun is a mass on a spring hanging from your hands. Turn quickly and it trails behind the view, cants
+  into the turn, overshoots a little and settles. Starting, stopping, sidestepping, jumping and landing shove it too.
+  Heavier weapons swing slower and further; aiming down the sights braces it. Each shot kicks it up and back.
+- **Collision**: the barrel is swept against walls, terrain and vehicles. Pushed into something, the gun tucks back
+  with the muzzle up and will not fire (a clank). Swing it into a wall and it bounces off.
+- **Loose arms**: the hands stay on the grip and the handguard, so the hold, sprint, aim and reload animations play as
+  authored. The elbows hang loose in the world: they sag, trail a swing and settle, without leaving their sockets.
+- **Smooth motion**: a gait loop (longer and lower when sprinting), breathing and eased stance changes ride on top.
+- **Shots go along the barrel**: a gun still swinging fires a little off the crosshair (60 % of the lag from the hip,
+  25 % aimed).
+- **Subtle aim assist**, against enemies within 150 m and about 3.5° (4.5° aimed) of the crosshair, in line of sight:
+  - up to 30 % look friction;
+  - a gentle pull toward the enemy's centre of mass, only while you are already turning or moving;
+  - a shot within 1.2° of the enemy's centre of mass is bent toward it.
+
 ## 8. The AI
 
 ### 8.1 How it is organised
