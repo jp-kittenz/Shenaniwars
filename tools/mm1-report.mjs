@@ -18,8 +18,8 @@ page.on('pageerror', (e) => errors.push(e.stack || e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await page.goto(`http://localhost:4193/?q=low&simseed=${seed}${extra}`);
 await page.waitForFunction(() => window.__game && window.__game.mode === 'menu', null, { timeout: 180000 });
-await page.evaluate((split) => {
-  window.__split = split;
+await page.evaluate(([split, tc]) => {
+  window.__split = split; window.__tierCam = tc;
   const g = window.__game;
   g.stop(); g.render.render = () => {};
   // Time each system's update (by file).
@@ -55,6 +55,7 @@ await page.evaluate((split) => {
   wrap(g.physics, 'step', 'systems/physics.js (Rapier)');
   // M2 systems.
   if (g.ragdoll) wrap(g.ragdoll, 'step', 'physics/active-ragdoll.ts');
+  if (g.bipeds) wrap(g.bipeds, 'update', 'physics/biped-tier.ts (whole-body ragdolls)');
   if (g.recoil) wrap(g.recoil, 'update', 'weapons/recoil-solver.ts');
   if (g.anatomy) wrap(g.anatomy, 'update', 'systems/anatomy.ts');
   if (g.staging) wrap(g.staging, 'update', 'systems/respawn-staging.ts');
@@ -83,16 +84,45 @@ await page.evaluate((split) => {
   }
   const sim = g._simulate.bind(g);
   window.__stepMs = [];
-  g._simulate = (dt) => { const t = performance.now(); sim(dt); N.steps++; window.__stepMs.push(performance.now() - t); };
+  // MM1_TIER=1: the camera rides with an infantryman in the fight, so the whole-body tier runs at full size (24, no budget)
+  let rider = null, riderT = 0;
+  window.__rider = () => rider && rider.pos;
+  const tierCam = () => {
+    // every 10 s (or when he is gone): the infantryman closest to an enemy infantryman
+    if (!rider || !rider.alive || rider.vehicle || g.time > riderT) {
+      riderT = g.time + 10; let best = 1e18;
+      const foot = g.soldiers.filter((s) => s.alive && !s.vehicle && !s.reserve && !s.isPlayer && g.bipeds.eligible(s));
+      for (const a of foot) for (const b of foot) {
+        if (a.team === b.team) continue;
+        const d = (a.pos.x - b.pos.x) ** 2 + (a.pos.z - b.pos.z) ** 2;
+        if (d < best) { best = d; rider = a; }
+      }
+    }
+  };
+  if (window.__tierCam) {
+    g.bipeds.maxLive = g.bipeds.liveCap = 24; g.bipeds.budgetMs = 1e9; g.bipeds.log = [];
+    const up = g.bipeds.update.bind(g.bipeds);
+    g.bipeds.update = (dt, x, z) => up(dt, rider ? rider.pos.x : x, rider ? rider.pos.z : z);
+  }
+  g._simulate = (dt) => { if (window.__tierCam) tierCam(); const t = performance.now(); sim(dt); N.steps++; window.__stepMs.push(performance.now() - t); };
   window.__aiMs = [];
-}, process.env.MM1_SPLIT === '1');
+}, [process.env.MM1_SPLIT === '1', process.env.MM1_TIER === '1']);
 const t0 = Date.now();
 for (let t = 0; t < total; t += 10) {
   await page.evaluate((hz) => {
     const g = window.__game;
     for (let i = 0; i < 10 * hz; i++) g._simulate(1 / hz);
     window.__aiMs.push(g.ai.stats.ms);
-  }, hz);
+    if (!window.__tierCam) return null;
+    // why the soldiers near the camera are (not) whole bodies
+    const T = g.bipeds, why = {}, c = window.__rider() || { x: 1e9, z: 1e9 };
+    for (const s of g.soldiers) {
+      if (!s.alive || (s.pos.x - c.x) ** 2 + (s.pos.z - c.z) ** 2 > 55 * 55) continue;
+      const k = T.has(s) ? 'body' : s.isPlayer ? 'player' : s.vehicle ? 'vehicle' : !s.grounded ? 'air' : s.downed ? 'downed' : s.stance === 2 ? 'prone' : s.parachute || s.rappel ? 'rope' : s.transT > 0 ? 'trans' : s.ladder || s.climb ? 'climb' : s.pow ? 'pow' : 'action';
+      why[k] = (why[k] || 0) + 1;
+    }
+    return { t: Math.round(g.time), live: T.stats.live, hits: T.stats.hits, kills: T.stats.kills, why };
+  }, hz).then((x) => { if (x) console.log('tier', JSON.stringify(x)); });
 }
 const r = await page.evaluate(() => {
   const g = window.__game, ai = g.ai, B = ai.board;
@@ -106,7 +136,7 @@ const r = await page.evaluate(() => {
     t: g.time, steps: window.__N.steps, T: window.__T, aiMs: window.__aiMs, aiFrames: window.__aiFrames, stepMs: window.__stepMs,
     stats: ai.stats, active, reserves, committed, alive: [0, 1].map((t) => soldiers.filter((s) => s.team === t && s.alive).length),
     bnSide, bnStats: bn.stats, obsUsed, obsCap: B.cap ? B.cap / 2 : null, mlp: L ? { enabled: L.enabled, eligible: L.stats.eligible, modulated: L.stats.modulated } : null,
-    flags: g.capture.flags.filter((f) => !f.base).map((f) => f.owner), tickets: g.capture.tickets, cap: g.capability ? { ...g.capability } : null, sync: g.syncReport || null, nav: g.navStats || null, spawnDeferred: g.vehicles.spawnDeferred || 0, rag: g.ragdoll ? { ...g.ragdoll.stats } : null,
+    flags: g.capture.flags.filter((f) => !f.base).map((f) => f.owner), tickets: g.capture.tickets, cap: g.capability ? { ...g.capability } : null, sync: g.syncReport || null, nav: g.navStats || null, spawnDeferred: g.vehicles.spawnDeferred || 0, rag: g.ragdoll ? { ...g.ragdoll.stats } : null, tier: g.bipeds ? { ...g.bipeds.stats, B: { ...g.bipeds.B.stats } } : null,
     kills: [0, 1].map((t) => soldiers.filter((s) => s.team !== t && !s.alive).length),
   };
 });
@@ -123,6 +153,25 @@ console.log(`Micro-MLP: ${JSON.stringify(r.mlp)}; flags ${r.flags.map((o) => (o 
 if (r.cap) console.log(`destructive capability: ${JSON.stringify(r.cap)}`);
 if (r.sync) console.log(`startup geometry sync: ${JSON.stringify(r.sync)}`);
 console.log(`flow: bridge yields ${r.nav && r.nav.bridgeYields || 0} (timeouts ${r.nav && r.nav.bridgeYieldTimeouts || 0}), spawn deferrals ${r.spawnDeferred}`);
+if (process.env.MM1_TIER_PROBE) {
+  // the ground and walls the whole-body tier sees around each fall: a 0.25 m grid, 2 m around
+  const P = await page.evaluate(() => {
+    const g = window.__game, T = g.bipeds, o = new Float64Array(3), out = [];
+    for (const e of T.log.filter((e) => e.kind === 'fall').slice(0, 6)) {
+      const [px, py, pz] = e.pos, hs = {}; let walls = 0, n = 0;
+      for (let dx = -2; dx <= 2; dx += 0.25) for (let dz = -2; dz <= 2; dz += 0.25) {
+        T.ground(px + dx, pz + dz, py + 0.1, o); const h = Math.round(o[0] * 100) / 100; hs[h] = (hs[h] || 0) + 1; n++;
+        T.cur = { pos: { y: py } }; if (T.wall(px + dx, py + 0.9, pz + dz, 0.12, o)) walls++;
+      }
+      out.push({ t: e.t, pos: e.pos, terrain: Math.round(g.map.terrain.height(px, pz) * 100) / 100, heights: hs, wallCells: walls, cells: n });
+    }
+    T.cur = null;
+    return out;
+  });
+  for (const p of P) console.log('probe', JSON.stringify(p));
+}
+if (process.env.MM1_TIER_LOG) { const L = await page.evaluate(() => window.__game.bipeds.log); (await import('node:fs')).writeFileSync(process.env.MM1_TIER_LOG, JSON.stringify(L, null, 0).replace(/},{/g, '},\n{')); }
+if (r.tier) console.log(`whole-body tier: ${r.tier.live} live / cap ${r.tier.cap}, ${r.tier.corpses} corpses, admits ${r.tier.admits}, desync snaps ${r.tier.snaps}, hits ${r.tier.hits}, deaths ${r.tier.kills}, falls ${r.tier.B.falls}, get-ups ${r.tier.B.getups}`);
 if (r.rag) console.log(`active ragdoll: ${r.rag.balancing} balancing (${r.rag.full} full / ${r.rag.proxy} proxy), hits ${r.rag.hits}, stumbles ${r.rag.stumbles}, footfalls ${r.rag.footfalls}, landings ${r.rag.landings}`);
 console.log(errors.length ? `errors (${errors.length}): ${errors.slice(0, 3).join('\n')}` : 'no errors');
 await browser.close(); await server.close();

@@ -1204,6 +1204,95 @@ Rules that keep it from cluttering the radio:
 - at most one pending answer per soldier;
 - a side-wide budget of 3 lines, one more every 4 s, which only the bond lines may overdraw.
 
+### 8.22 Whole-body active ragdolls (near tier)
+
+Near the camera, a soldier is no longer animated at all. He is 14 rigid bodies (pelvis, torso, head, arms,
+forearms, thighs, shins, feet, and the weapon), joined by limited joints and moved only by joint muscles. The AI
+decides where he goes and where he aims. The body has to get him there on its own legs.
+
+Files:
+- `src/physics/xpbd-rig.ts`: the rigid-body solver (XPBD joints, joint limits, foot and ground contacts, wall
+  push-out with no bounce, 6 substeps per frame);
+- `src/physics/biped.ts`: the controller (the "muscles" and the balance);
+- `src/physics/biped-tier.ts`: which soldiers get a body, and how the body and the soldier's capsule stay together.
+
+**What the muscles do.**
+- He balances like a pendulum on his feet. When his centre of mass would carry him past his feet he takes a step,
+  and the step goes where it will catch him (capture-point stepping when walking, Raibert foot placement when
+  running).
+- The stance leg holds his weight and his height through the joints it actually has (a virtual force through the
+  leg, plus a push along it). Running is a bounce: each contact throws him into the next flight.
+- The swing foot follows a servo path: it lifts, clears the ground and reaches for its target. It steps up stairs
+  and kerbs and down slopes.
+- The arms are muscle-driven too. Shoulders, elbows and wrists carry the rifle to the aim, at low ready or at port
+  arms when sprinting. During a reload the support hand goes to the magazine. Recoil kicks the real gun body
+  against the hands.
+- A hit is an impulse on the body part it struck; a blast hits every part. A hard enough hit knocks him over. He
+  falls with his hands out, lies there a moment and then gets up by himself. A wounded soldier who goes down
+  collapses slack and stays down until he is revived, and then gets up the same way. A killed soldier goes limp,
+  drops his weapon and lies as a corpse for 10 s.
+
+**Help the body gets** (these are not muscle forces, and they are kept small):
+- *Yaw assist* (`assistYaw`, at most 500 N·m): when his planted feet cannot twist him to face his aim, a bounded
+  external yaw torque supplies the rest. Only while a foot is down.
+- *Residual root stabiliser* (`rH`, `rV`, `rT`): a bounded force and torque on the pelvis. It pulls him toward his
+  path (at most about half his weight sideways), toward his hip height, and toward upright pitch and roll. It works
+  only on the ground. It fades out after 0.25 s in the air, and a hit weakens it (balance recovers over about a
+  second), so knockdowns stay real.
+- *Get-up assist*: while getting up, a bounded lift and righting torque (up to 1.4 × body weight) raises his pelvis
+  over 1.4 s. It scales with muscle tone, so the wounded and the dead get none.
+- *Bore pull* (`BORE_PULL` in `combat.js`): bullets leave the real muzzle, and the shot direction is pulled at most
+  0.035 rad toward where the AI aims. The arms still shake.
+
+**Which soldiers get a body.**
+- The nearest soldiers within 55 m of the camera get one (they let go of it at 65 m). The cap is 24 on high
+  quality, 14 on medium and 8 on low.
+- A cost budget (4, 3 and 2 ms per frame by quality) lowers the cap when the frame is too expensive. The farthest
+  soldier on his feet then goes back to animation, one body every half second.
+- Some poses stay animated, because the body does not model them: riding a vehicle, prone, parachuting and
+  fast-roping, ladders, climbing, prisoners, the player, and scripted actions (dragging, CPR, digging, building,
+  repairing, being seated, surrendering, playing dead). Moving, firing, taking cover, flinching and lying wounded
+  are all done by the body.
+
+**The body and the capsule.** The AI still moves a capsule.
+- On his feet, the capsule leads. The body follows the capsule's measured velocity, so it stops when the capsule is
+  blocked or slowed. The capsule is held within 0.45 m of the body.
+- A whole body runs at most 6.5 m/s, a loaded soldier's sprint. Above that the running gait loses its margin. A
+  faster command is held to 6.5 m/s and the capsule waits on its leash, so soldiers near the camera sprint about
+  10 % slower than animated ones.
+- If body and capsule stay more than 1.6 m apart for 0.75 s (or ever get 4 m apart), the body is re-placed on the
+  capsule at the capsule's speed. The delay lets a body braking from a sprint overshoot a capsule that stopped.
+- The stabiliser's reference path is not the capsule. It runs from the body at the commanded velocity, as in the
+  lab, because the capsule leads by up to the leash and the stabiliser would drag him toward it.
+- While he is knocked down or getting up, the body leads and the capsule waits where he lies.
+
+**Testing.**
+- `node tools/ragdoll-lab.mjs [scenario]`: 40+ scenarios, each pass/fail. They cover standing, walking, running and
+  sprinting (including diagonal sprints, sharp cuts, stops and a wandering heading), strafing, backing up, turning,
+  shoves, crouching, slopes, stairs, kerbs, ledges, walls, frame hitches, weapon swaps, reloading on the run,
+  knockdowns, being wounded and revived, and death.
+- `ragdoll-tune.mjs` tunes the parameters against randomised runs: shoves, yaw jitter, and rifle, launcher or empty
+  hands.
+- `ragdoll-film.mjs` draws a run as a strip of skeletons.
+- `MM1_TIER=1 node tools/mm1-report.mjs` benches a 500-soldier battle with the camera riding with a soldier in
+  contact.
+
+**Cost.** In that 500-soldier battle in headless Chromium, the tier costs about 1–1.5 ms per frame with 18–24
+bodies live. The AI median stays inside its 1.75 ms budget: 1.5 ms with the tier riding along, 1.6 ms without it,
+on the same run.
+
+**Robustness.**
+- In the lab sweep (every scenario × rifle, launcher and empty hands × 6 seeds, with light random shoves), about 99 %
+  of runs stay on their feet. 27° climbs and descents pass every time.
+- The weakest case left is long sprints with a shove, at about 2 %.
+- In a 500-soldier battle with the camera riding along (`MM1_TIER=1`), bodies fell on their own about 1.5 times per
+  minute across the whole tier, and got up again. There were no desync re-placements.
+
+**Limits.**
+- Near-camera sprinting is capped at 6.5 m/s (see above).
+- The far tier keeps the M2 balance layer over the animated rig (§8.17).
+- Dragging, CPR and seats switch to animation, with a visible change of pose.
+
 ---
 
 ## 9. Environment and atmosphere

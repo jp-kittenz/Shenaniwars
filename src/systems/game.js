@@ -204,7 +204,8 @@ export class Game {
     /** Near tier: whole rigid-body ragdolls that walk and balance themselves (biped.ts, biped-tier.ts). */
     this.bipeds = new BipedTier(this, 1024);
     // (weak devices simulate fewer whole bodies; the rest keep the balance layer over the procedural rig)
-    this.bipeds.maxLive = this.qualityTier === 'LOW' ? 8 : this.qualityTier === 'MEDIUM' ? 14 : 24;
+    this.bipeds.maxLive = this.bipeds.liveCap = this.qualityTier === 'LOW' ? 8 : this.qualityTier === 'MEDIUM' ? 14 : 24;
+    this.bipeds.budgetMs = this.qualityTier === 'LOW' ? 2 : this.qualityTier === 'MEDIUM' ? 3 : 4;
     this.recoil = new RecoilSolver(this);
     this.anatomy = new Anatomy(this);
     for (const s of this.soldiers) if (s.id < this.anatomy.helmet.length) this.anatomy.armour(s);

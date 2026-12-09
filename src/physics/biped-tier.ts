@@ -24,6 +24,8 @@ import { qrot } from './xpbd-rig.ts';
 import { WEAPON_MODELS } from '../entities/models/weapon-models.js';
 import { BONE, RIG } from '../entities/soldier-rig.js';
 import { groundAt } from '../entities/soldier.js';
+import { PhysAct } from '../ai/agent-state.ts';
+const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
 
 /** Live bodies and corpses at once. */
 export const TIER_LIVE = 24, TIER_CORPSES = 8, TIER_CAP = TIER_LIVE + TIER_CORPSES;
@@ -31,8 +33,13 @@ export const TIER_LIVE = 24, TIER_CORPSES = 8, TIER_CAP = TIER_LIVE + TIER_CORPS
 export const TIER_IN = 55, TIER_OUT = 65;
 /** Seconds a corpse body stays (then the slot is freed and the corpse is no longer drawn). */
 export const CORPSE_LIFE = 10;
+/** Top speed of a whole body (m/s): a loaded soldier's sprint. Faster commands are held to it (the capsule waits on
+ *  its leash): past this the running gait loses its margin and falls. */
+export const TIER_VMAX = 6.5;
 /** Body more than this far from the capsule (m): snapped back (teleport, vehicle exit, the nav moved him). */
 const SNAP_DIST = 1.6;
+/** …for this long (s), or ever beyond SNAP_FAR (m): a body braking from a run may overshoot a capsule that stopped */
+const SNAP_T = 0.75, SNAP_FAR = 4;
 /** While on his feet the capsule is pulled to within this of the body (a shove carries him). */
 const LEASH = 0.45;
 
@@ -64,12 +71,28 @@ export class BipedTier {
   readonly slotOf: Int16Array;
   /** Corpse timer per slot (> 0: a corpse). */
   readonly corpse = new Float64Array(TIER_CAP);
+  /** each capsule's position after the last coupling and its measured (smoothed) velocity */
+  private readonly last = new Float64Array(TIER_CAP * 2);
+  private readonly vm = new Float64Array(TIER_CAP * 2);
+  /** how long each body has been beyond SNAP_DIST from its capsule */
+  private readonly apart = new Float64Array(TIER_CAP);
+  /** (debug) seconds since a wall last pushed any part of the body */
+  private readonly wallT = new Float64Array(TIER_CAP).fill(99);
   /** The soldier whose body is being stepped (for the ground query). */
   private cur: any = null;
+  private dtNow = 1 / 60;
   enabled = true;
   /** Live bodies allowed (quality: fewer on weak devices) and physics substeps per frame. */
   maxLive = TIER_LIVE; sub = 6;
-  stats = { live: 0, corpses: 0, snaps: 0, falls: 0, ms: 0 };
+  /** Frame budget (ms) for the whole tier: over it, the live count backs off (farthest bodies go back to animation). */
+  budgetMs = 3;
+  /** the adaptive live cap (≤ maxLive) and the smoothed tier cost */
+  liveCap = TIER_LIVE; private ema = 0; private adaptT = 0;
+  /** debug: when an array, every fall and desync snap is recorded in it (tools only) */
+  log: any[] | null = null;
+  /** (debug) per slot: the drive inputs since admission (up to 60 s), attached to each logged fall for replay in the lab */
+  private rec: number[][][] = [];
+  stats = { live: 0, corpses: 0, snaps: 0, admits: 0, cap: TIER_LIVE, hits: 0, kills: 0, falls: 0, ms: 0 };
   private readonly cand: any[] = [];
 
   constructor(game: any, maxSoldiers = 1024) {
@@ -112,9 +135,27 @@ export class BipedTier {
   eligible(s: any): boolean {
     if (!s.alive || s.isPlayer || s.vehicle || !s.grounded || s.parachute || s.rappel || s.downed || s.stance === 2) return false;
     if (s.transT > 0 || s.ladder || s.climb || s.pow) return false;
+    return !this.acted(s);
+  }
+
+  /** Is soldier s in a scripted physical action (drag, CPR, rope, digging, a seat…)? Those stay procedural.
+   *  Moving, firing, taking cover, flinching and lying wounded are the body's own business. */
+  private acted(s: any): boolean {
     const P = this.game.ai && this.game.ai.physical;
-    if (P && P.physicalAction && s.id < P.physicalAction.length && P.physicalAction[s.id]) return false;
-    return true;
+    const a = P && P.physicalAction && s.id < P.physicalAction.length ? P.physicalAction[s.id] : 0;
+    return a !== PhysAct.IDLE && a !== PhysAct.MOVE && a !== PhysAct.FIRE && a !== PhysAct.COVER &&
+      a !== PhysAct.SUPPRESSION_FLINCH && a !== PhysAct.RECON_FIRE && a !== PhysAct.DOWNED;
+  }
+
+  /** Is soldier s flinching under fire this moment? (he ducks: a crouch the body has to balance through) */
+  private flinch(s: any): boolean {
+    const P = this.game.ai && this.game.ai.physical;
+    return !!(P && P.physicalAction && s.id < P.physicalAction.length && P.physicalAction[s.id] === PhysAct.SUPPRESSION_FLINCH);
+  }
+
+  /** A body already in the tier that is down (knocked over, getting up, or wounded and helpless) stays physical. */
+  private held(k: number, s: any): boolean {
+    return s.alive && !s.vehicle && !this.acted(s) && (s.downed || this.B.mode[k] !== Mode.LOCO);
   }
 
   private release(k: number): void {
@@ -132,28 +173,38 @@ export class BipedTier {
     const model = s.weapon ? WEAPON_MODELS[s.weapon.id] : null;
     B.spawn(k, s.pos.x, s.pos.y, s.pos.z, s.yaw, model && model.kind !== 'launcher' ? model : model);
     B.snap(k, s.pos.x, s.pos.y, s.pos.z, s.yaw, s.moveX || 0, 0, s.moveZ || 0);
-    B.follow[k] = 1;
+    // (his intended path runs from where he stands at the commanded velocity, as in the lab; the capsule is not
+    // the reference: it leads the body by up to the leash, and the stabiliser would drag him forward to it)
+    B.follow[k] = 0;
     B.vC[k * 2] = s.moveX || 0; B.vC[k * 2 + 1] = s.moveZ || 0;
-    this.stats.snaps++;
+    this.last[k * 2] = s.pos.x; this.last[k * 2 + 1] = s.pos.z;
+    this.vm[k * 2] = s.moveX || 0; this.vm[k * 2 + 1] = s.moveZ || 0;
+    this.stats.admits++;
+    if (this.rec[k]) this.rec[k].length = 0;
   }
 
   /** Per frame: (re)assign slots by camera distance, drive and step every body, couple capsules to bodies. */
   update(dt: number, camX: number, camZ: number): void {
     if (!this.enabled) return;
     const t0 = performance.now();
+    this.dtNow = dt;
     const g = this.game, B = this.B, S = B.S, soldiers = g.soldiers;
     // 1) release: out of range, no longer eligible (corpses age out)
-    let live = 0;
+    let live = 0, far = -1, farD2 = -1;
     for (let k = 0; k < TIER_CAP; k++) {
       const s = this.who[k];
       if (!s) continue;
       if (this.corpse[k] > 0) { this.corpse[k] -= dt; if (this.corpse[k] <= 0 || s.alive) this.release(k); continue; }
       const d2 = (s.pos.x - camX) ** 2 + (s.pos.z - camZ) ** 2;
-      if (d2 > TIER_OUT * TIER_OUT || !this.eligible(s) && !(s.alive && B.mode[k] !== Mode.LOCO)) { this.release(k); continue; }
+      if (d2 > TIER_OUT * TIER_OUT || !this.eligible(s) && !this.held(k, s)) { this.release(k); continue; }
+      if (B.mode[k] === Mode.LOCO && d2 > farD2) { farD2 = d2; far = k; }
       live++;
     }
+    // over budget: one body a frame goes back to the cheap tier (the farthest one on his feet)
+    const cap = Math.min(this.maxLive, this.liveCap);
+    if (live > cap && far >= 0) { this.release(far); live--; }
     // 2) admit the nearest eligible soldiers into free live slots
-    if (live < this.maxLive) {
+    if (live < cap) {
       const cand = this.cand; cand.length = 0;
       for (let i = 0; i < soldiers.length; i++) {
         const s = soldiers[i];
@@ -163,7 +214,7 @@ export class BipedTier {
         s._tierD2 = d2; cand.push(s);
       }
       cand.sort(byD2);
-      for (let i = 0; i < cand.length && live < this.maxLive; i++) {
+      for (let i = 0; i < cand.length && live < cap; i++) {
         let k = -1;
         for (let j = 0; j < TIER_CAP; j++) if (!this.who[j]) { k = j; break; }
         if (k < 0) break;
@@ -177,31 +228,65 @@ export class BipedTier {
       if (!s) continue;
       this.cur = s;
       if (this.corpse[k] > 0) { corpses++; B.step(k, dt, this.sub); continue; }
-      this.drive(k, s);
+      this.drive(k, s, dt);
       B.step(k, Math.min(dt, 1 / 30), this.sub);
+      if (this.log) {
+        const S2 = B.S, nc = S2.nc; let any = false;
+        for (let c = 0; c < nc; c++) { const q = (k * nc + c) * 3; if (S2.wall[q] !== 0 || S2.wall[q + 2] !== 0) { any = true; break; } }
+        this.wallT[k] = any ? 0 : this.wallT[k] + dt;
+      }
       this.couple(k, s);
+      this.last[k * 2] = s.pos.x; this.last[k * 2 + 1] = s.pos.z;
     }
     this.cur = null;
-    this.stats.live = live; this.stats.corpses = corpses; this.stats.ms = performance.now() - t0;
+    const ms = performance.now() - t0;
+    this.stats.live = live; this.stats.corpses = corpses; this.stats.ms = ms;
+    // adapt the live cap to the budget (slowly: one body per half second)
+    this.ema += (ms - this.ema) * 0.05;
+    this.adaptT += dt;
+    if (this.adaptT > 0.5) {
+      this.adaptT = 0;
+      if (this.ema > this.budgetMs && this.liveCap > 4) this.liveCap--;
+      else if (this.ema < this.budgetMs * 0.7 && this.liveCap < this.maxLive && live >= this.liveCap) this.liveCap++;
+    }
+    this.stats.cap = this.liveCap;
     void S;
   }
 
   /** The soldier's intent → the body's commands. */
-  private drive(k: number, s: any): void {
+  private drive(k: number, s: any, dt: number): void {
     const B = this.B, o = k * 2;
-    B.cmdV[o] = s.moveX || 0; B.cmdV[o + 1] = s.moveZ || 0;
+    // wounded and down: his muscles go slack and he collapses; he cannot get up until he is revived
+    if (s.downed) {
+      B.tone[k] = 0.35;
+      if (B.mode[k] === Mode.LOCO) { B.mode[k] = Mode.FALLEN; B.modeT[k] = 0; B.stats.falls++; }
+    } else B.tone[k] = 1;
+    // what his capsule actually did (blocked by a wall, slowed by water or a wound), not just what he wanted
+    const ix = s.moveX || 0, iz = s.moveZ || 0, il = Math.hypot(ix, iz);
+    let mx = (s.pos.x - this.last[o]) / Math.max(dt, 1e-3), mz = (s.pos.z - this.last[o + 1]) / Math.max(dt, 1e-3);
+    const ml = Math.hypot(mx, mz), cap = Math.max(il, 1) * 1.2;
+    if (ml > cap) { mx *= cap / ml; mz *= cap / ml; }      // a teleport is not a velocity
+    const a = Math.min(1, dt * 12);
+    this.vm[o] += (mx - this.vm[o]) * a; this.vm[o + 1] += (mz - this.vm[o + 1]) * a;
+    // the measured speed, steered by his intent (so a stop or a turn is not a frame late)
+    // (only the part of it along his intent: a capsule pushed back off a wall is not moving forward)
+    const vl = il > 1e-3 ? clamp((this.vm[o] * ix + this.vm[o + 1] * iz) / il, 0, il) : 0;
+    const vc = Math.min(vl, TIER_VMAX);
+    B.cmdV[o] = il > 1e-3 ? ix * vc / il : 0; B.cmdV[o + 1] = il > 1e-3 ? iz * vc / il : 0;
     B.cmdYaw[k] = s.yaw; B.aimYaw[k] = s.yaw; B.aimPitch[k] = s.pitch || 0;
-    B.crouch[k] = s.stance === 1 ? 1 : 0;
+    B.crouch[k] = s.stance === 1 || this.flinch(s) ? 1 : 0;
     B.sprint[k] = s.sprinting && s.speed > 5.4 ? 1 : 0;
     B.lowReady[k] = s.alert ? 0 : 1;
     const ws = s.weapon, model = ws ? WEAPON_MODELS[ws.id] : null;
     if (model !== B.model[k]) B.setWeapon(k, model);
+    if (this.log) {
+      const R = this.rec[k] || (this.rec[k] = []);
+      R.push([dt, B.cmdV[o], B.cmdV[o + 1], B.cmdYaw[k], B.aimYaw[k], B.aimPitch[k], B.crouch[k], B.sprint[k], B.lowReady[k], B.ground[k]]);
+      if (R.length > 3600) R.shift();
+    }
     B.reloadT[k] = ws && ws.reloading ? ws.reloadProgress : -1;
     B.reloadEmpty[k] = ws && ws.reloadEmpty ? 1 : 0;
     B.loaded[k] = ws && ws.ammo > 0 ? 1 : 0;
-    // the path he is meant to be on: his capsule
-    const r3 = k * 3;
-    B.ref[r3] = s.pos.x; B.ref[r3 + 2] = s.pos.z;
   }
 
   /** Body ↔ capsule: on his feet the capsule leads (leashed to the body); down, the body leads and he is held. */
@@ -210,14 +295,25 @@ export class BipedTier {
     const dx = c[o] - s.pos.x, dz = c[o + 2] - s.pos.z, d = Math.hypot(dx, dz);
     if (B.mode[k] !== Mode.LOCO) {
       // knocked down or getting up: he stays where his body is
+      if (this.log && !s.bodyDown && B.mode[k] === Mode.FALLEN) this.note('fall', k, s, d);
       s.bodyDown = true;
       const kp = k * NB * 3;
       s.pos.x = B.S.x[kp]; s.pos.z = B.S.x[kp + 2];
       return;
     }
     if (s.bodyDown) { s.bodyDown = false; this.stats.falls++; }
-    if (d > SNAP_DIST) { B.snap(k, s.pos.x, s.pos.y, s.pos.z, s.yaw, s.moveX || 0, 0, s.moveZ || 0); this.stats.snaps++; return; }
+    this.apart[k] = d > SNAP_DIST ? this.apart[k] + Math.min(this.dtNow, 1 / 30) : 0;
+    if (d > SNAP_FAR || this.apart[k] > SNAP_T) { this.apart[k] = 0; if (this.log) this.note('snap', k, s, d); B.snap(k, s.pos.x, s.pos.y, s.pos.z, s.yaw, B.cmdV[k * 2], 0, B.cmdV[k * 2 + 1]); this.stats.snaps++; return; }
     if (d > LEASH) { const e = (d - LEASH) / d; s.pos.x += dx * e; s.pos.z += dz * e; }
+  }
+
+  private note(kind: string, k: number, s: any, d: number): void {
+    const B = this.B, o = k * 3, P = this.game.ai && this.game.ai.physical;
+    const f = (v: number) => Math.round(v * 100) / 100;
+    this.log!.push({ kind, t: f(this.game.time), id: s.id, d: f(d), pos: [f(s.pos.x), f(s.pos.y), f(s.pos.z)], com: [f(B.com[o]), f(B.com[o + 1]), f(B.com[o + 2])],
+      ground: f(B.ground[k]), slope: [f(B.gSlope[k * 2]), f(B.gSlope[k * 2 + 1])], cmd: [f(B.cmdV[k * 2]), f(B.cmdV[k * 2 + 1])], intent: [f(s.moveX || 0), f(s.moveZ || 0)],
+      v: [f(B.comV[o]), f(B.comV[o + 1]), f(B.comV[o + 2])], crouch: B.crouch[k], act: P ? P.physicalAction[s.id] : -1, bal: f(B.bal[k]), air: f(B.air[k]),
+      feet: B.feet[k], gait: B.gait[k], wallT: f(this.wallT[k]), yawOff: f(Math.atan2(Math.sin(s.yaw - Math.atan2(B.cmdV[k * 2], B.cmdV[k * 2 + 1])), Math.cos(s.yaw - Math.atan2(B.cmdV[k * 2], B.cmdV[k * 2 + 1])))), sprint: B.sprint[k], weapon: s.weapon ? s.weapon.id : null, up: f(B.torsoUp(k)), stance: s.stance, hp: f(s.health), rec: kind === 'fall' && this.rec[k] ? this.rec[k].slice() : null, weaponId: s.weapon ? s.weapon.id : null });
   }
 
   /** A ballistic or blast impulse (world N·s) on soldier s at world point (px, py, pz) (NaN: by zone). */
@@ -225,6 +321,7 @@ export class BipedTier {
     const k = s.id < this.slotOf.length ? this.slotOf[s.id] : -1;
     if (k < 0) return false;
     const B = this.B, S = B.S, nb = S.nb;
+    this.stats.hits++;
     if (blast) {
       // the blast front takes the whole body (a little more on the trunk), and his balance with it
       for (let b = 0; b < NB; b++) {
@@ -250,7 +347,7 @@ export class BipedTier {
     S.impulse(k, Bd.TORSO, S.x[(k * NB + Bd.TORSO) * 3], S.x[(k * NB + Bd.TORSO) * 3 + 1], S.x[(k * NB + Bd.TORSO) * 3 + 2], jx, jy, jz);
     // the rifle drops from the dead hands
     S.jOn[k * S.nj + 12] = 0; S.jOn[k * S.nj + 13] = 0;
-    this.corpse[k] = CORPSE_LIFE;
+    this.corpse[k] = CORPSE_LIFE; this.stats.kills++;
     s.bodyDown = false;
     return true;
   }

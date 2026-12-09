@@ -10,7 +10,11 @@ const sc = SCEN[name];
 const flat = (x, z, y, o) => { o[0] = 0; o[1] = 0; o[2] = 0; };
 const ground = sc.ground || flat;
 const B = new Biped(1, ground);
-B.spawn(0, 0, 0, 0, 0, WEAPON_MODELS.ak47);
+// SEED=n: the robustness sweep's run n (spawn yaw jitter and light random shoves every 1.5 s), to film its failures
+const W_ = process.env.WEAPON || 'ak47', seedN = process.env.SEED === undefined ? -1 : +process.env.SEED, PUSH = +(process.env.PUSH ?? 10);
+let rnd = 1234567 + seedN * 7919 + name.length * 131 + W_.length * 17;
+const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
+B.spawn(0, 0, 0, 0, seedN >= 0 ? (rand() - 0.5) * 0.2 : 0, W_ === 'none' ? null : WEAPON_MODELS[W_]);
 const S = B.S, t0 = +t0s, t1 = +t1s, n = +ns, DT = 1 / 60;
 const shots = []; const st = {};
 const want = new Set(); for (let i = 0; i < n; i++) want.add(Math.round((t0 + (t1 - t0) * i / (n - 1)) / DT));
@@ -35,6 +39,7 @@ for (let i = 0; i <= Math.round(t1 / DT); i++) {
       ] });
   }
   sc.cmd(B, i * DT, st);
+  if (seedN >= 0 && PUSH && i % 90 === 45) { const k = Bd.TORSO * 3; S.impulse(0, Bd.TORSO, S.x[k], S.x[k + 1], S.x[k + 2], (rand() - 0.5) * PUSH, 0, (rand() - 0.5) * PUSH); }
   B.step(0, DT, +(process.env.SUB || 6));
 }
 const W = 150, H = 230, cols = 8;

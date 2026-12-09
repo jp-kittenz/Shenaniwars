@@ -13,11 +13,15 @@ export const SPACE = {
   W0: [0.12, 0.3], clr0: [0.04, 0.12], kpa: [800, 4000], kda: [60, 400], attMax: [300, 1200],
   hDrop: [0, 0.06], toeOff: [0.03, 0.3], hurry: [0, 3], thr: [0.2, 1.2], runV: [2.2, 4.2], kvRun: [0, 0.3],
   rH: [0.1, 0.6], rV: [0.1, 1], rT: [50, 500], rKp: [5, 60], rKd: [2, 20], rKpV: [10, 120], rKdV: [2, 25], rKpT: [200, 2000], rKdT: [20, 250],
-  vLead: [0.3, 1.5], kAx: [0, 1], kAxRun: [0, 1], rReach: [0.2, 0.4], tf0: [0, 0.08], tfk: [0, 0.03],
+  vLead: [0.3, 1.5], kAx: [0, 1], kAxRun: [0, 1], rReach: [0.2, 0.4], tf0: [0, 0.08], tfk: [0, 0.03], kRunH: [0, 1.5],
 };
 /** Assist budget penalty (the legs should do the work): up to BUDGET points at the top of every range. */
 const BUDGET = 60;
-const SUITE = ['stand', 'march', 'slow', 'walk', 'jog', 'run', 'sprint', 'stop', 'strafe', 'back', 'turn', 'circle', 'push', 'pushBack', 'crouch', 'slope', 'downhill', 'stairs', 'knock'];
+const SUITE = ['stand', 'march', 'slow', 'walk', 'jog', 'run', 'sprint', 'stop', 'strafe', 'back', 'turn', 'circle', 'push', 'pushBack', 'crouch', 'slope', 'downhill', 'stairs', 'knock',
+  'sprintDiag', 'sprintWander', 'sprintCut', 'sprintStop', 'fastNoSprint', 'runTurn', 'steep', 'steepDown', 'hitch', 'swapRun', 'wall', 'crouchRun'];
+/** loadouts by seed: rifle, launcher, empty hands */
+const LOAD = ['ak47', 'rpg7', null];
+const PUSH = +(process.env.PUSH || 20);
 const flat = (x, z, y, o) => { o[0] = 0; o[1] = 0; o[2] = 0; };
 const up0 = (B) => { const q = B.S.q, k = Bd.TORSO * 4; return 1 - 2 * (q[k] * q[k] + q[k + 2] * q[k + 2]); };
 
@@ -32,18 +36,21 @@ export function evaluate(params, seeds = 2) {
       let rnd = 1234567 + seed * 7919 + name.length * 131;
       const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
       const B = new Biped(1, sc.ground || flat);
-      B.spawn(0, 0, 0, 0, (rand() - 0.5) * 0.2, WEAPON_MODELS.ak47);
+      if (sc.wall) B.wall_ = sc.wall;
+      const ld = LOAD[seed % LOAD.length];
+      B.spawn(0, 0, 0, 0, (rand() - 0.5) * 0.2, ld ? WEAPON_MODELS[ld] : null);
       Object.assign(B, params);
       const st = {}, N = Math.round(sc.T * 60);
       let fell = -1, vErr = 0, vN = 0;
       for (let i = 0; i < N; i++) {
         const t = i / 60;
         sc.cmd(B, t, st);
-        if (i % 90 === 45) { const k = Bd.TORSO * 3; B.S.impulse(0, Bd.TORSO, B.S.x[k], B.S.x[k + 1], B.S.x[k + 2], (rand() - 0.5) * 30, 0, (rand() - 0.5) * 30); }
-        B.step(0, 1 / 60, +(process.env.SUB || 8));
+        if (i % 90 === 45) { const k = Bd.TORSO * 3; B.S.impulse(0, Bd.TORSO, B.S.x[k], B.S.x[k + 1], B.S.x[k + 2], (rand() - 0.5) * PUSH, 0, (rand() - 0.5) * PUSH); }
+        B.step(0, sc.dtJitter && i % 37 === 0 ? 3 / 60 : 1 / 60, +(process.env.SUB || 6));
         const q = B.S.q, k = Bd.TORSO * 4, up = 1 - 2 * (q[k] * q[k] + q[k + 2] * q[k + 2]);
         const py = B.S.x[1] - B.ground[0];
         if (!Number.isFinite(py)) { fell = t; break; }
+        if (!sc.recover && py < 0.25) { fell = t; break; }
         if (!sc.recover && (up < 0.5 || B.mode[0] !== 0)) { fell = t; break; }
         if (sc.want !== undefined && t > sc.T * 0.5) { vErr += Math.abs(Math.hypot(B.comV[0], B.comV[2]) - sc.want) / Math.max(1, sc.want); vN++; }
       }
@@ -70,7 +77,7 @@ if (process.argv[2] === '--worker') {
   if (from) best = { ...best, ...JSON.parse(readFileSync(from.slice(7), 'utf8')) };
   const W = 4, workers = [];
   for (let i = 0; i < W; i++) workers.push(fork(new URL(import.meta.url).pathname, ['--worker']));
-  const run = (params, id) => new Promise((res) => { const w = workers[id % W]; const h = (m) => { if (m.id === id) { w.off('message', h); res(m); } }; w.on('message', h); w.send({ id, params, seeds: 2 }); });
+  const run = (params, id) => new Promise((res) => { const w = workers[id % W]; const h = (m) => { if (m.id === id) { w.off('message', h); res(m); } }; w.on('message', h); w.send({ id, params, seeds: +(process.env.SEEDS || 3) }); });
   let id = 0;
   let bestR = await run(best, id++);
   console.log('start', bestR.score.toFixed(1), JSON.stringify(bestR.per));

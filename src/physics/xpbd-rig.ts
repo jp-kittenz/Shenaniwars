@@ -130,6 +130,8 @@ export class RigStore {
   /** Per rig × contact sphere: the ground plane under it this frame (height, slope x, slope z), the wall push and
    *  where it was found, and the depth it was pushed out of the ground last substep (contact detection). */
   readonly gH: Float64Array; readonly wall: Float64Array; readonly wref: Float64Array; readonly cLam: Float64Array;
+  /** per contact: pushed out of a wall this substep */
+  readonly wHit: Uint8Array;
   /** Per rig × contact sphere: enabled. */
   readonly cOn: Uint8Array;
   /**
@@ -159,7 +161,7 @@ export class RigStore {
     this.tq = new Float64Array(nB * 3); this.fo = new Float64Array(nB * 3);
     this.aP = new Float64Array(cap * this.nj * 3); this.aC = new Float64Array(cap * this.nj * 3);
     this.jOn = new Uint8Array(cap * this.nj); this.jComp = new Float64Array(cap * this.nj);
-    this.gH = new Float64Array(cap * this.nc * 3); this.wall = new Float64Array(cap * this.nc * 3); this.wref = new Float64Array(cap * this.nc * 3); this.cLam = new Float64Array(cap * this.nc);
+    this.gH = new Float64Array(cap * this.nc * 3); this.wall = new Float64Array(cap * this.nc * 3); this.wref = new Float64Array(cap * this.nc * 3); this.cLam = new Float64Array(cap * this.nc); this.wHit = new Uint8Array(cap * this.nc);
     this.cOn = new Uint8Array(cap * this.nc);
     this.dT = new Float64Array(cap * this.nj * 4); this.dKp = new Float64Array(cap * this.nj); this.dKd = new Float64Array(cap * this.nj);
     this.dMax = new Float64Array(cap * this.nj); this.dTau = new Float64Array(cap * this.nj * 3);
@@ -485,12 +487,13 @@ export class RigStore {
       }
       // Walls: the push found this frame, as a plane through the pushed-out point.
       const wx = this.wall[o * 3], wy = this.wall[o * 3 + 1], wz = this.wall[o * 3 + 2], wl = Math.sqrt(wx * wx + wy * wy + wz * wz);
+      this.wHit[o] = 0;
       if (wl > 1e-6) {
         qrot(q, k * 4, sk.cOff[c * 3], sk.cOff[c * 3 + 1], sk.cOff[c * 3 + 2], _t, 0);
         const ux = wx / wl, uy = wy / wl, uz = wz / wl;
         // how far the sphere has moved back out along the push since the query (the frame's first position)
         const pen2 = wl - ((x[k * 3] + _t[0] - this.wallRef(o, 0)) * ux + (x[k * 3 + 1] + _t[1] - this.wallRef(o, 1)) * uy + (x[k * 3 + 2] + _t[2] - this.wallRef(o, 2)) * uz);
-        if (pen2 > 0) { this.posFix(-1, k, 0, 0, 0, _t[0], _t[1], _t[2], ux * pen2, uy * pen2, uz * pen2, 0, 1); this.touch[k] = 1; }
+        if (pen2 > 0) { this.posFix(-1, k, 0, 0, 0, _t[0], _t[1], _t[2], ux * pen2, uy * pen2, uz * pen2, 0, 1); this.touch[k] = 1; this.wHit[o] = 1; }
       }
     }
   }
@@ -500,6 +503,26 @@ export class RigStore {
   /** Dynamic friction and no bounce, on the contacts that carried load this substep. */
   private velocityPass(r: number, h: number): void {
     const sk = this.sk, nb = this.nb, nc = this.nc, x = this.x, q = this.q, v = this.v, w = this.w;
+    // walls: the push-out is not a bounce either (restitution 0 along the push; no wall friction)
+    for (let c = 0; c < nc; c++) {
+      const o = r * nc + c;
+      if (!this.wHit[o]) continue;
+      const k = r * nb + sk.cBody[c];
+      const wx = this.wall[o * 3], wy = this.wall[o * 3 + 1], wz = this.wall[o * 3 + 2], wl = Math.sqrt(wx * wx + wy * wy + wz * wz);
+      if (wl < 1e-6) continue;
+      const ux = wx / wl, uy = wy / wl, uz = wz / wl;
+      qrot(q, k * 4, sk.cOff[c * 3], sk.cOff[c * 3 + 1], sk.cOff[c * 3 + 2], _t, 0);
+      const rx = _t[0], ry = _t[1], rz = _t[2];
+      this.pointVel(k, x[k * 3] + rx, x[k * 3 + 1] + ry, x[k * 3 + 2] + rz, _u);
+      const vn = _u[0] * ux + _u[1] * uy + _u[2] * uz;
+      if (vn <= 0) continue;
+      // impulse −vn along the push at the sphere centre
+      const ax = -(ry * uz - rz * uy), ay = -(rz * ux - rx * uz), az = -(rx * uy - ry * ux);
+      this.invI(k, ax, ay, az, _g);
+      const wgen = this.im[k] + ax * _g[0] + ay * _g[1] + az * _g[2], p = vn / wgen;
+      v[k * 3] -= ux * p * this.im[k]; v[k * 3 + 1] -= uy * p * this.im[k]; v[k * 3 + 2] -= uz * p * this.im[k];
+      w[k * 3] += _g[0] * p; w[k * 3 + 1] += _g[1] * p; w[k * 3 + 2] += _g[2] * p;
+    }
     for (let c = 0; c < nc; c++) {
       const o = r * nc + c, lam = this.cLam[o];
       if (lam <= 0) continue;
