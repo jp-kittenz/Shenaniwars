@@ -29,10 +29,10 @@ import { Mod } from '../entities/vehicle-damage.ts';
 export const MAX_PANES = 6;
 export const SensorMode = { OFF: 0, NVG: 1, WHOT: 2, BHOT: 3 } as const;
 export const SENSOR_MODE_NAMES = ['OFF', 'NVG', 'THERMAL WHOT', 'THERMAL BHOT'];
-const enum Lock { HULL, TURRET, NOSE }
+const Lock = { HULL: 0, TURRET: 1, NOSE: 2 } as const;
 /** Pane layout: centre azimuth (+ left of the hull's / nose's forward), elevation, half extents (rad), frame. */
-interface PaneLayout { az: number; el: number; hAz: number; hEl: number; lock: Lock; label: string; thermal?: boolean }
-const L = (az: number, el: number, hAz: number, hEl: number, lock: Lock, label: string, thermal = false): PaneLayout => ({ az, el, hAz, hEl, lock, label, thermal });
+interface PaneLayout { az: number; el: number; hAz: number; hEl: number; lock: number; label: string; thermal?: boolean }
+const L = (az: number, el: number, hAz: number, hEl: number, lock: number, label: string, thermal = false): PaneLayout => ({ az, el, hAz, hEl, lock, label, thermal });
 const LAYOUT: Record<OpticPane, PaneLayout> = {
   DRIVER: L(0, -0.06, 0.42, 0.3, Lock.HULL, 'DRIVER'),
   OPT3: L(1.05, -0.06, 0.3, 0.28, Lock.HULL, 'OPT 3'),

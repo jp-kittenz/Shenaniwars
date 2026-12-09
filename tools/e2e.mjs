@@ -11,6 +11,16 @@ const shots = process.argv[3] || '';
 const server = await preview({ preview: { port: 4179, strictPort: true }, logLevel: 'error' });
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
 const page = await browser.newPage({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 1 });
+// WebGL context count (leak check): every canvas that obtains a WebGL context.
+await page.addInitScript(() => {
+  const get = HTMLCanvasElement.prototype.getContext;
+  window.__glContexts = 0;
+  HTMLCanvasElement.prototype.getContext = function (type, ...a) {
+    const c = get.call(this, type, ...a);
+    if (c && /webgl/.test(type) && !this.__glCounted) { this.__glCounted = true; window.__glContexts++; }
+    return c;
+  };
+});
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(`[${m.type()}] ${m.text()}`); });
 page.on('pageerror', (e) => errors.push(`[pageerror] ${e.stack || e.message}`));
@@ -102,7 +112,8 @@ for (const type of E2E_VEHICLES) {
     let killedBy = null;
     const off = g.bus.on('vehicle:destroyed', (dv, attacker) => { if (dv === v) killedBy = attacker ? `${attacker.name} (${attacker.team === p.team ? 'friendly' : 'enemy'})` : 'crash/self'; });
     if (v.def.kind === 'heli') { g.input._keys.Space = true; await simWait(2.5); g.input._keys.KeyW = true; }
-    else if (v.def.kind === 'jet') g.input._keys.Space = true;
+    // Jets fly cursor flight: the throttle slider (W ramps it) holds where it is set.
+    else if (v.def.kind === 'jet') { g.input._keys.KeyW = true; g.input.throttleSet = 1; }
     else g.input._keys.KeyW = true;
     await simWait(v.def.kind === 'jet' ? 7 : 5);
     g.input._mouseFire = true;
@@ -113,6 +124,7 @@ for (const type of E2E_VEHICLES) {
     // Hand the vehicle back to its pad so it cannot fall or roll into the next test's lane.
     v.exit(p);
     v.reset();
+    g.input.throttleSet = 0;
     g.ai.orchestrator.lock(v, false);
     return result;
   }, [type, E2E_VEHICLES]);
@@ -134,6 +146,204 @@ const rt = await page.evaluate(() => {
   return { ok, loaded, same: JSON.stringify(g.state.snapshot().data.capture) === before };
 });
 check('state save/restore round-trips', rt.ok && rt.loaded && rt.same, JSON.stringify(rt));
+
+
+// ---------------------------------------------------------------- M2: seven deterministic scenes
+// The loop is stopped and every frame is stepped and rendered by hand, so each scene is the same on every run.
+await page.evaluate(() => {
+  const g = window.__game;
+  g.stop(); g.deploy(); g.stop();
+  for (let i = 0; i < 20; i++) g._simulate(1 / 30);
+  document.getElementById('hud').style.display = 'none';
+  const H = window.__m2 = {};
+  H.T = g.map.terrain;
+  H.frame = (n = 1, cam = false) => {
+    for (let i = 0; i < n; i++) {
+      g.sensors.update(1 / 60); if (cam) g.playerCtl.updateCamera(1 / 60);
+      g.optics.update(1 / 60); g.vehicles.update(1 / 60, g.render.camera.position);
+      g.soldierRenderer.update(1 / 60, g.render.camera, null); g.render.render(1 / 60);
+    }
+  };
+  // An open, flat patch near the centre flag (nothing on the navmesh within 15 × 11 m).
+  H.open = () => {
+    const c = g._centreFlag(), T = H.T;
+    for (let r = 30; r < 500; r += 15) for (let a = 0; a < 6.28; a += 0.4) {
+      const x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r, h = T.height(x, z);
+      let ok = true;
+      for (let dx = -15; dx <= 15 && ok; dx += 2.5) for (let dz = -11; dz <= 11 && ok; dz += 2.5) if (g.nav.blocked(x + dx, z + dz) || Math.abs(T.height(x + dx, z + dz) - h) > 1) ok = false;
+      if (ok) return { x, z };
+    }
+    return { x: c.x, z: c.z };
+  };
+  H.place = (s, x, z, yaw) => {
+    if (s.vehicle) s.vehicle.exit(s);
+    s.spawn(x, H.T.height(x, z), z, yaw);
+    s.alive = true; s.downed = false; s.pow = 0; s.parachute = false; s.rappel = false; s.moveX = s.moveZ = 0; s.stance = 0; s.pitch = 0;
+    if (g.ai.physical) g.ai.physical.physicalAction[s.id] = 0;
+    g.ragdoll.clear(s.id); g.recoil.muzzle[s.id * 2] = 0;
+  };
+  H.look = (x, y, z, tx, ty, tz) => { const c = g.render.camera; c.position.set(x, y, z); c.lookAt(tx, ty, tz); c.updateMatrixWorld(); };
+  H.thirdPerson = () => { const p = g.player; if (p.vehicle) p.vehicle.exit(p); g.playerCtl.viewRoot.visible = false; p.alive = true; p.health = 1e6; p.pos.set(0, -500, 0); };
+  // Veil scene: a vehicle on the player's runway (airborne for aircraft), the player in the driver's / pilot's seat.
+  H.veil = (key, mode, alt, turret, pitch) => {
+    const p = g.player;
+    if (p.vehicle) p.vehicle.exit(p);
+    p.alive = true; p.health = 1e6; g.playerCtl.viewRoot.visible = true;
+    const v = g.vehicles.list.find((v) => v.def.key === key);
+    if (!v) return { key, missing: true };
+    if (!v.alive) v.reset();
+    g.ai.orchestrator.lock(v, true);
+    for (const o of v.seats.slice()) if (o) v.exit(o);
+    const rw = g.map.runways.find((r) => r.team === p.team) || g.map.runways[0];
+    const x = rw.x0 + rw.dx * 120 + rw.dz * 30, z = rw.z0 + rw.dz * 120 - rw.dx * 30, yaw = rw.yaw;
+    v.body.setTranslation({ x, y: H.T.height(x, z) + v.def.ride + 0.05 + alt, z }, true);
+    v.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
+    v.body.setLinvel({ x: Math.sin(yaw) * (alt ? 120 : 0), y: 0, z: Math.cos(yaw) * (alt ? 120 : 0) }, true);
+    v.teleported(); g.vehicles.update(1 / 60, g.render.camera.position);
+    v.enter(p, 0);
+    p.yaw = v.yaw; p.pitch = alt ? -0.1 : 0;
+    const st = v.def.mounts.length ? v.operatorSeat(0) : 0;
+    v.aimYaw[st] = v.yaw + turret; if (pitch) v.aimPitch[st] = pitch;
+    g.sensors.mode = mode;
+    H.frame(24, true);
+    const S = g.sensors;
+    return { key, entered: p.vehicle === v, n: S.n, labels: S.labels.slice(0, S.n), merged: S.overlaps(), boxes: S.stats.boxes, camK: +S.camK.toFixed(2) };
+  };
+  H.unveil = () => { const p = g.player, v = p.vehicle; if (v) { v.exit(p); v.reset(); g.ai.orchestrator.lock(v, false); } g.sensors.mode = 0; H.frame(1); };
+});
+
+// 1. Soldier lineup: every role silhouette, both factions (palette), leader / crew / pilot / PMC.
+const lineup = await page.evaluate(() => {
+  const g = window.__game, H = window.__m2, { x, z } = H.open();
+  H.thirdPerson();
+  const kinds = [(s) => s.role === 0 && !(s.squad && s.squad.leader === s), (s) => s.role === 2, (s) => s.role === 3, (s) => s.role === 4, (s) => s.role === 5,
+    (s) => s.role === 8, (s) => s.role === 9, (s) => s.role === 12 || s.skin === 12, (s) => s.role === 10 || s.role === 1, (s) => s.role === 11, (s) => s.role === 7,
+    (s) => !!(s.squad && s.squad.leader === s), (s) => s.cls === 5, (s) => s.cls === 6, (s) => s.pmc >= 0];
+  const used = new Set(), rows = [[], []];
+  for (const t of [0, 1]) for (const k of kinds) {
+    const s = g.soldiers.find((s) => s.team === t && !s.isPlayer && !used.has(s) && k(s));
+    if (s) { used.add(s); rows[t].push(s); }
+  }
+  for (const t of [0, 1]) rows[t].forEach((s, i) => H.place(s, x + (i - (rows[t].length - 1) / 2) * 1.2 + t * 0.6, z + t * 2.2, Math.PI));
+  H.lineup = [...rows[0], ...rows[1]];
+  H.look(x, H.T.height(x, z) + 2.4, z - 7.5, x, H.T.height(x, z) + 0.9, z + 1.2);
+  H.frame(3);
+  const skins = new Set([...rows[0], ...rows[1]].map((s) => `${s.skin}|${s.gear}`));
+  return { row0: rows[0].length, row1: rows[1].length, distinct: skins.size };
+});
+await shot('m2-1-lineup');
+check('M2 lineup: role silhouettes of both factions', lineup.row0 >= 10 && lineup.row1 >= 10 && lineup.distinct >= 12, JSON.stringify(lineup));
+
+// 2. PD ragdoll hit, 70-30 recoil, a medic dragging a casualty.
+const rag = await page.evaluate(() => {
+  const g = window.__game, H = window.__m2, { x, z } = H.open(), P = g.ai.physical;
+  // Clear the lineup off the patch.
+  for (const s of H.lineup) { s.alive = false; s.respawnTimer = 1e9; }
+  const pick = (f) => g.soldiers.find((s) => s.team === 0 && !s.isPlayer && f(s) && !s.__m2);
+  const shooter = pick((s) => s.role === 0); shooter.__m2 = 1;
+  const hit = pick((s) => s.role === 0); hit.__m2 = 1;
+  const medic = pick((s) => s.role === 2); medic.__m2 = 1;
+  const cas = pick((s) => s.role === 0); cas.__m2 = 1;
+  H.place(shooter, x - 4, z, Math.PI / 2); H.place(hit, x, z + 1, -Math.PI / 2); H.place(medic, x + 3.5, z, Math.PI / 2); H.place(cas, x + 2.4, z, Math.PI / 2);
+  cas.downed = true;
+  if (P) { P.physicalAction[medic.id] = 4; P.physicalAction[cas.id] = 17; }
+  const def = shooter.weapon.def || { id: 'rifle' };
+  for (let k = 0; k < 4; k++) g.recoil.fire(shooter.id, def, 1);
+  g.ragdoll.hit(hit.id, hit.yaw, 0, 0, 5, 0);
+  g.ragdoll.hit(hit.id, hit.yaw, 0, 0, 3, 1);
+  g.ragdoll.step(0.1, x, z, null);
+  H.look(x, H.T.height(x, z) + 1.7, z - 6.5, x, H.T.height(x, z) + 0.7, z);
+  H.frame(2);
+  let th = 0; for (let k = 0; k < 48; k++) th = Math.max(th, Math.abs(g.ragdoll.theta[hit.id * 48 + k]));
+  for (const s of [shooter, hit, medic, cas]) delete s.__m2;
+  return { theta: +th.toFixed(3), climb: +g.recoil.muzzle[shooter.id * 2].toFixed(4), bloom: +g.recoil.bloom[shooter.id].toFixed(3), kicks: g.ragdoll.stats.kicks, drag: P ? P.physicalAction[medic.id] : -1 };
+});
+await shot('m2-2-ragdoll-recoil-drag');
+check('M2 ragdoll / recoil / drag scene', rag.theta > 0.05 && rag.climb > 0 && rag.bloom > 0 && rag.drag === 4, JSON.stringify(rag));
+
+// 3-5. Diegetic sensor veil: armour DRIVER + TURRET MERGE, heli HUD + BOTTOM CAM, jet HUD + SIDE + BOMB CAM, AA sky pane.
+const veils = [['m2-3-armour-merge', 'pim1a2', 2, 0, 0.3, 0], ['m2-4a-heli-hud-bottomcam', 'pha64', 2, 120, 0, 0],
+  ['m2-4b-jet-hud-side-bomb', 'pan10', 1, 600, 0, 0], ['m2-5-aa-turret-sky', 'pimshoraa', 1, 0, 0, 0.5]];
+const memBefore = await page.evaluate(() => ({ ...window.__game.render.renderer.info.memory }));
+for (const [name, key, mode, alt, turret, pitch] of veils) {
+  const r = await page.evaluate(([key, mode, alt, turret, pitch]) => window.__m2.veil(key, mode, alt, turret, pitch), [key, mode, alt, turret, pitch]);
+  await shot(name);
+  const L = (r.labels || []).join(' ');
+  const ok = r.entered && r.n > 0 && r.camK > 0.9 && (key === 'pim1a2' ? r.merged > 0 && /DRIVER/.test(L) && /GUN/.test(L)
+    : key === 'pha64' ? /HUD/.test(L) && /BOTTOM/.test(L) : key === 'pan10' ? /HUD/.test(L) && /SIDE/.test(L) && /BOMB/.test(L) : /TURRET/.test(L));
+  check(`M2 veil ${name}`, ok, JSON.stringify(r));
+  await page.evaluate(() => window.__m2.unveil());
+}
+// Leak check: a second pass over every veil allocates no new GPU resources.
+for (const [, key, mode, alt, turret, pitch] of veils) { await page.evaluate(([key, mode, alt, turret, pitch]) => window.__m2.veil(key, mode, alt, turret, pitch), [key, mode, alt, turret, pitch]); await page.evaluate(() => window.__m2.unveil()); }
+const mem = await page.evaluate(() => ({ after: { ...window.__game.render.renderer.info.memory }, contexts: window.__glContexts }));
+check('M2 no GPU resource growth across veil passes', mem.after.geometries <= memBefore.geometries + 2 && mem.after.textures <= memBefore.textures + 1, JSON.stringify({ before: memBefore, after: mem.after }));
+check('M2 no WebGL context leak', mem.contexts <= 2, `${mem.contexts} context(s)`);
+
+// 6. Infantry optics at night: 2-tube and 4-tube goggles vs the helmet camera with the IR laser.
+for (const [name, tier, cam] of [['m2-6a-goggles-bino', 2, false], ['m2-6b-goggles-quad', 3, false], ['m2-6c-helmetcam-ir', 3, true]]) {
+  const r = await page.evaluate(([tier, cam]) => {
+    const g = window.__game, H = window.__m2, p = g.player, O = g.optics, { x, z } = H.open();
+    g.environment.setTimeOfDay('NIGHT', 0); g.environment.update(0.1);
+    if (p.vehicle) p.vehicle.exit(p);
+    H.place(p, x, z - 6, 0); p.health = 1e6; p.goggle = tier;
+    // Two squadmates ahead, one aiming his own laser past them.
+    const mates = g.soldiers.filter((s) => s.team === p.team && !s.isPlayer && s.role === 0).slice(0, 2);
+    mates.forEach((s, i) => H.place(s, x - 1.5 + i * 3, z + 2, Math.PI));
+    O.nvgDown = true; O.helmetCam = cam;
+    H.frame(6, true);
+    // Goggles: the weapon is lowered (the view model would fill the tubes); the helmet camera shows it canted.
+    g.playerCtl.viewRoot.visible = cam; H.frame(1, true);
+    return { view: O.view, circles: O.optic.y, laser: O.stats ? O.laser?.visible ?? null : null, dark: +g.atmosphere.dark.toFixed(2) };
+  }, [tier, cam]);
+  await shot(name);
+  check(`M2 optics ${name}`, cam ? r.view === 2 : r.view === 1 && r.circles === (tier === 2 ? 2 : 4), JSON.stringify(r));
+}
+await page.evaluate(() => { const g = window.__game, O = g.optics; O.nvgDown = false; O.helmetCam = false; g.environment.setTimeOfDay('NOON', 0); g.environment.update(0.1); window.__m2.frame(1); });
+
+// 7. Respawn staging: a wave mustered in the hangar bay, then a paratroop drop over a far DZ.
+const stage = await page.evaluate(() => {
+  const g = window.__game, H = window.__m2, St = g.staging, base = g.map.bases[0], f = St.flights[0], st = base.staging;
+  H.thirdPerson();
+  St.reset();
+  let k = 0;
+  for (const s of g.soldiers) if (s.team === 0 && !s.isPlayer && s.cls < 5 && !s.reserve && k < 12) { k++; if (s.vehicle) s.vehicle.exit(s); s.alive = false; s.everSpawned = true; St.intercept(s, base); }
+  const a = g.soldiers[f.members[0]], b = g.soldiers[f.members[11]], cx = (a.pos.x + b.pos.x) / 2, cz = (a.pos.z + b.pos.z) / 2;
+  H.look(cx + st.rx * 9 + st.fx * 4, a.pos.y + 2.4, cz + st.rz * 9 + st.fz * 4, cx, a.pos.y + 1, cz);
+  H.frame(2);
+  return { n: f.n, held: f.members.slice(0, f.n).every((i) => g.soldiers[i].stageHold > g.time) };
+});
+await shot('m2-7a-staging-hangar');
+check('M2 staging: a wave musters in the hangar bay for its loadout check', stage.n === 12 && stage.held, JSON.stringify(stage));
+const wave = await page.evaluate(() => {
+  const g = window.__game, H = window.__m2, St = g.staging, f = St.flights[0], base = g.map.bases[0];
+  const dz = g.capture.flags.filter((fl) => !fl.base && !St.contested(0, fl.x, fl.z)).sort((p, q) => Math.hypot(q.x - base.x, q.z - base.z) - Math.hypot(p.x - base.x, p.z - base.z))[0];
+  for (let i = 0; i < f.n; i++) { const s = g.soldiers[f.members[i]]; s.stageHold = 0; if (s.squad) s.squad.objective = dz; }
+  f.t0 = g.time - 30; St.update(1 / 30);
+  for (let i = 0; i < 30 * 70 && f.phase >= 2 && !(f.phase === 3 && f.dropped >= 4); i++) g._simulate(1 / 30);
+  const cam = g.render.camera;
+  H.look(f.x - Math.sin(f.yaw) * 55 + Math.cos(f.yaw) * 40, f.y - 18, f.z - Math.cos(f.yaw) * 55 - Math.sin(f.yaw) * 40, f.x, f.y - 22, f.z);
+  g.playerCtl.viewRoot.visible = false; H.frame(2);
+  return { kind: f.kind, phase: f.phase, dropped: f.dropped, n: f.n, dz: dz && dz.name, canopies: g.soldiers.filter((s) => s.alive && s.parachute).length };
+});
+await shot('m2-7b-paratroop-wave');
+check('M2 staging: a mass paratroop wave jumps over an open DZ', wave.kind === 2 && wave.dropped >= 4 && wave.canopies >= 4, JSON.stringify(wave));
+const helo = await page.evaluate(() => {
+  const g = window.__game, H = window.__m2, St = g.staging, f = St.flights[1], base = g.map.bases[1];
+  St.flights[1].phase = 0; St.flights[1].n = 0;
+  let k = 0;
+  for (const s of g.soldiers) if (s.team === 1 && !s.isPlayer && s.cls < 5 && !s.reserve && k < 8) { k++; if (s.vehicle) s.vehicle.exit(s); s.alive = false; s.everSpawned = true; St.intercept(s, base); }
+  const dz = g.capture.flags.filter((fl) => !fl.base && St.contested(1, fl.x, fl.z) && Math.hypot(fl.x - base.x, fl.z - base.z) > 700)[0];
+  for (let i = 0; i < f.n; i++) { const s = g.soldiers[f.members[i]]; s.stageHold = 0; if (s.squad) s.squad.objective = dz; }
+  f.t0 = g.time - 30; St.update(1 / 30);
+  for (let i = 0; i < 30 * 90 && f.phase >= 2 && !(f.phase === 3 && f.dropped >= 3); i++) g._simulate(1 / 30);
+  H.look(f.x - Math.sin(f.yaw) * 32 + Math.cos(f.yaw) * 22, f.y - 8, f.z - Math.cos(f.yaw) * 32 - Math.sin(f.yaw) * 22, f.x, f.y - 12, f.z);
+  g.playerCtl.viewRoot.visible = false; H.frame(2);
+  return { kind: f.kind, dropped: f.dropped, dz: dz && dz.name, ropes: g.soldiers.filter((s) => s.alive && s.rappel).length };
+});
+await shot('m2-7c-helo-fastrope-wave');
+check('M2 staging: a SAM / SPAAG-contested DZ gets a helicopter fast-rope wave', helo.kind === 3 && helo.dropped >= 3 && helo.ropes >= 1, JSON.stringify(helo));
+await page.evaluate(() => { document.getElementById('hud').style.display = ''; window.__game.playerCtl.viewRoot.visible = true; });
 
 // Pause.
 await page.evaluate(() => window.__game.pause());

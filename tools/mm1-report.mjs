@@ -53,6 +53,12 @@ await page.evaluate((split) => {
   wrap(g.fires, 'update', 'systems/fires.js');
   wrap(g.explosions, 'update', 'systems/explosions.js');
   wrap(g.physics, 'step', 'systems/physics.js (Rapier)');
+  // M2 systems.
+  if (g.ragdoll) wrap(g.ragdoll, 'step', 'physics/active-ragdoll.ts');
+  if (g.recoil) wrap(g.recoil, 'update', 'weapons/recoil-solver.ts');
+  if (g.anatomy) wrap(g.anatomy, 'update', 'systems/anatomy.ts');
+  if (g.staging) wrap(g.staging, 'update', 'systems/respawn-staging.ts');
+  if (g.radioDialogue) wrap(g.radioDialogue, 'update', 'ai/radio-dialogue.ts (+ conversation.ts)');
   // Inside the AI step (MM1_SPLIT=1): perception, tactics, LoS, squads, vehicles, commanders, actuators.
   if (window.__split) {
     const ai = g.ai;

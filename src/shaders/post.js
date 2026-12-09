@@ -78,7 +78,9 @@ float h21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453
 // Image-intensifier look: phosphor green, gain, scintillation noise.
 vec3 nvgGrade(vec3 c, vec2 uv) {
   float l = dot(c, vec3(0.299, 0.587, 0.114));
-  l = pow(clamp(l * 1.55 + 0.03, 0.0, 1.0), 0.85);
+  // Tube gain, then automatic brightness control: highlights roll off instead of blooming the tube out in daylight.
+  l = l * 2.6 + 0.03;
+  l = pow(clamp(l / (1.0 + l * 1.2), 0.0, 1.0), 0.85);
   l += (h21(uv * vec2(1733.0, 947.0) + fract(uTime * 7.3)) - 0.5) * 0.14;
   return vec3(0.16, 1.0, 0.34) * clamp(l, 0.0, 1.0) + vec3(0.01, 0.05, 0.02);
 }

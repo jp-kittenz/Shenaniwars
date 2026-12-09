@@ -150,7 +150,7 @@ export class ActiveRagdoll {
       const act = P ? P.physicalAction[i] : 0;
       this.stiff[i] = !s.alive ? 0 : s.downed || act === 6 ? 0.05 : 1;
       if (this.promoted[i] > 0) this.promoted[i] -= dt;
-      if (!this.awake[i] || !s.alive) { if (!s.alive && this.awake[i]) this.clear(i); this.lod[i] = RagLod.SLEEP; asleep++; continue; }
+      if (!this.awake[i] || !s.alive) { if (!s.alive && this.awake[i]) { this.clear(i); this.stiff[i] = 0; } this.lod[i] = RagLod.SLEEP; asleep++; continue; }
       const d2 = (s.pos.x - cx) ** 2 + (s.pos.z - cz) ** 2;
       const triage = act === 5 || act === 17 || act === 18 || act === 4;
       const lod = d2 < full2 || this.promoted[i] > 0 || triage || (squad && s.squad === squad) ? RagLod.FULL : RagLod.PROXY;

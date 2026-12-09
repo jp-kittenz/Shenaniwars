@@ -58,6 +58,8 @@ The game also comes as an Android app (section 2.5).
 | Seat view (eyes of the occupant) | VIEW | V |
 | Doors / hatch over your seat | | G / H |
 | Flashlight or vehicle lights | | L |
+| Vehicle optics (sensor veil) / flip goggles down | | N (in a vehicle: OFF → NVG → THERMAL WHOT → BHOT) |
+| Helmet camera | | J |
 | Freecam (detach the camera) | CAM (top right) | B |
 | Clean Feed (hide the HUD) | ◐ (below CAM) | U |
 | Radio log / orders wheel | Tap the radio ticker, then ORDERS | |
@@ -1018,8 +1020,19 @@ a goggle tier as instance bits: NONE, MONO_1 (scouts, snipers, leaders), BINO_2 
 leaders and operators) or FUSION_COTI (SF recon and snipers). The shader shows only the matching NVG tubes and the
 company kit pieces.
 
-`src/entities/soldier-skeleton.ts` is the contract a future physics-driven ragdoll will use. No physics runs on it
-yet. It defines:
+**M2 silhouettes.** Each role reads at a glance:
+- the sniper wears a ghillie;
+- the medic carries a red-cross pack;
+- engineers and sappers wear breaching and demolition packs;
+- the mechanic wears a tool harness;
+- the breacher wears a heavy carrier, with a breaching charge, red det cord and a shotgun scabbard;
+- squad leaders carry a radio pack with a whip antenna, a map case and a rank tab;
+- crew, pilots, SF and contractors each have their own kit.
+
+Uniform colours come from each faction's `FactionManifest.uniformPaletteBits`. Goggles sit on the helmet mount and
+flip down when worn. A helmet camera on the side rail is fitted to any soldier with a goggle mount.
+
+`src/entities/soldier-skeleton.ts` is the contract the active ragdoll (8.17) drives. It defines:
 - 19 canonical joints and 16 ragdoll bodies, mapped onto the render bones;
 - the WEAPON_GRIP_R / L and HELMET_CAM_MOUNT sockets;
 - 1,000-slot typed arrays: `ragdollBoneQuats`, `ragdollImpulseVec`, `recoilKickState` and `semanticPoseFlags`. The
@@ -1041,6 +1054,119 @@ Highlights are marked automatically: PMC compromised, ammo-rack cook-off, MAYDAY
 - ◐ Clean Feed.
 
 Keys: P play, [ and ] highlights, H helmet, U Clean Feed, Esc exit. EXIT puts the live match back exactly as it was.
+
+
+### 8.17 Active ragdoll, recoil and physical actions (M2)
+
+`src/physics/active-ragdoll.ts` drives the 16 ragdoll bodies with PD servos. Each body's offset follows
+τ = Kp(θt − θ) − Kd·θ̇ at fixed 1/60 s substeps (at most 4 per frame). The offsets ride on top of the animated pose:
+- feet are placed on slopes, the pelvis drops to match, and the centre of mass counter-leans;
+- a bullet or blast puts an impulse into the struck limb (its parent and children feel part of it) and relaxes that
+  limb's Kp for 0.7 s;
+- a dead soldier goes fully limp (Kp 0); an unconscious one, or one playing dead, is nearly limp.
+
+Level of detail: soldiers within 90 m of the camera are fully articulated. So is anyone hit in the last 3 s, anyone
+being treated, dragged or given CPR, and the player's squad. Everyone else runs a 4-body proxy. Soldiers at rest sleep.
+
+Physical actions are posed on the rig:
+- BUDDY_DRAG: a crouched drag by the vest handle;
+- FAST_ROPE: hands wrapped on the rope;
+- CPR: 12 s of compressions, kneeling;
+- POW: hands behind the head;
+- PLAY_DEAD: face down, Kp 0 while alive.
+
+**Recoil** (`src/weapons/recoil-solver.ts`) works from each weapon's bullet mass, muzzle velocity and weight:
+- 70 % of the impulse goes into the shoulder and spine chain of the ragdoll;
+- 30 % goes to the wrist, as muzzle climb and dispersion bloom;
+- stance braces it, and arm wounds add sway;
+- both shares spring back within about a second.
+
+### 8.18 Anatomy and two-tier medicine (M2)
+
+`src/systems/anatomy.ts` resolves each point hit to one of seven zones: brain, thorax (heart and lungs), abdomen, and
+arterial or skeletal on each side of the limbs. The hit is tested against the soldier's helmet and plate class:
+- a stopped round still shocks;
+- a penetrating one opens a wound with a bleed rate;
+- thorax hits also compromise the airway.
+
+Effects of wounds:
+- one leg hit means a limp, both legs a crawl;
+- arm hits add weapon sway;
+- falls over 35 damage break a leg;
+- fragments find the limbs and abdomen.
+
+Each soldier tracks blood volume, bleed rate, shock, airway patency and a mobility penalty, updated at 2 Hz:
+- a conscious soldier puts a tourniquet on his own arterial wound after about 4 s;
+- below 30 % blood he goes down, and below 18 % his heart stops, which opens the 12 s CPR window.
+
+Medics treat in two tiers:
+- Tier 1: tourniquets, haemostatic dressings and airway management;
+- Tier 2: adds a transfusion.
+
+A critical patient (under 45 % blood, or an organ wound still bleeding) is flagged on LOG with COM telemetry and called
+for an ambulance or the Medical Tent. There, surgery restores him.
+
+### 8.19 Sensor veil and infantry optics (M2)
+
+**Vehicles.** Press N in a vehicle with optics to cycle OFF → NVG → THERMAL WHOT → BHOT (NVG-only optics: OFF ↔ NVG).
+The world around the hull is then seen through that vehicle's panes; between them is NORMAL VIEW. While the veil is on,
+the camera eases up 8–12° and pulls back about 15 % over 0.25 s. Hull types:
+- **Armour:** DRIVERS VIEW ahead, OPT 1–4 around the hull. The turret GUNNER pane follows the gun and MERGEs where it
+  overlaps a hull optic.
+- **Helicopters:** a HUD pane (LOCKED and TRACKED boxes, a red crosshair, MISSILE POD AIM and POD RELOAD rings) and a
+  thermal BOTTOM CAM.
+- **Jets:**
+  - a HUD pane with a red LOCK ZONE, TRACKED JET, LEAD, the pitch ladder and MISSILES circles;
+  - SIDE CAMs with RWR ⚠ WARNING boxes and edge arrows;
+  - a thermal BOMB CAM with the BOMB LEAD ellipse.
+- **Anti-aircraft:** a DRIVER pane plus an upward TURRET pane with the LOCK ZONE.
+
+Vehicles without optics have no panes. Damage to OPTICS / RADAR narrows the panes and tears the image; losing power
+flickers them; dead optics shut them until repaired.
+
+**Infantry** (`src/render/infantry-optics.ts`):
+- N flips the goggles down: 1, 2 or 4 tube circles for MONO / BINO / QUAD, and edge outlines on a FUSION_COTI.
+- J switches to the helmet camera: full-screen NVG (thermal on a COTI), canted for point-shooting, with the weapon's
+  IR aiming laser.
+- Replay's HELMET view shows the same feed.
+- Bots put their goggles down at night.
+
+### 8.20 Respawn staging and reinforcement waves (M2)
+
+`src/systems/respawn-staging.ts`: bot infantry respawning at their HQ no longer appear one by one. Each side forms a
+wave in the transport hangar's staging bay: files of four facing the doors, held at least 6 s for the loadout check.
+
+A wave launches at 8 men (at most 24), or 22 s after its first man arrived. Its drop zone (DZ) is the objective most
+of its squads are heading for, otherwise the side's front-line flag. Depending on the DZ:
+- **within 650 m of the base:** the wave walks out;
+- **farther, and open:** a mass paratroop wave. The faction's transport (Il-212 / PAN-27J) crosses the DZ at 300 m and
+  the stick jumps one man every 0.3 s.
+- **under an enemy SAM (800 m) or SPAAG (550 m) umbrella:** the base helicopter (Mi-17 / PHUT-60) runs in low, hovers
+  at 25 m and the men fast-rope down.
+
+Men aboard a transport are off the map: not casualties, no kill events. HQ announces each wave on the HQ channel.
+Players, crews and pilots respawn as before.
+
+### 8.21 Conversations (M2)
+
+`src/ai/conversation.ts` writes short call-and-answer exchanges into the radio rings. Every exchange comes from a
+real event:
+- a squadmate hit: the nearest mate calls it (his battle buddy first, in a personal voice) and the wounded man answers
+  that he is still in it, or calls for a medic;
+- reloading under suppression ("cover me" / "covering");
+- a breaching charge set;
+- SAVIOR: the man dragged out, revived or saved thanks the one who did it;
+- LIFE_DEBT, once that gratitude makes them sworn;
+- VENGEANCE for a buddy seen killed;
+- a squad leader calling to dig in on a flag just taken.
+
+Lines go on CREW (same vehicle), SPF (special forces), FLAG, SQUAD or INF.
+
+Rules that keep it from cluttering the radio:
+- only your side is heard, and only your squad or soldiers within 350 m of you (of the camera while you are dead);
+- one line per soldier per 18 s, and per squad per 6 s;
+- at most one pending answer per soldier;
+- a side-wide budget of 3 lines, one more every 4 s, which only the bond lines may overdraw.
 
 ---
 
@@ -1104,9 +1230,9 @@ Keys: P play, [ and ] highlights, H helmet, U Clean Feed, Esc exit. EXIT puts th
 npm install
 npm run dev        # dev server (open on a phone via the printed network URL)
 npm run build      # production bundle in dist/
-npm test           # map / navigation / physics checks + AI, M5 and MM1 unit tests + the floating-parts audit
+npm test           # map / navigation / physics checks + AI, M5, MM1 and M2 unit tests + the floating-parts audit
 npm run typecheck  # strict TypeScript check of the AI core (src/ai/*.ts)
-npm run e2e        # build + headless-browser gameplay run
+npm run e2e        # build + headless-browser gameplay run, including the seven M2 scenes (pass a folder to save shots)
 ```
 
 Android app (Capacitor, `android/`; needs JDK 21 and the Android SDK, platform 35):
@@ -1156,5 +1282,7 @@ equivalents (behaviour). Display names come from the naming registry.
 - Steel sheds (warehouses, hangars) are not breached: their walls do not voxelise.
 - Replays are kept in memory for the current match only; they are not saved or exported. The replay shows soldiers
   and vehicles, not shots, explosions or smoke.
-- The ragdoll contract (joints, sockets, pose buffers) is in place, but no physics drives it yet: deaths still use
-  the M1 ragdoll.
+- The active ragdoll offsets the animated pose; it is not a free rigid-body simulation. Death falls still use the
+  M1 corpse ragdoll, then go limp.
+- Reinforcement transports are flyover models: they cannot be shot down, and the wave is only re-routed when the DZ
+  is contested at launch.

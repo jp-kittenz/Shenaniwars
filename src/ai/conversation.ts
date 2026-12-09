@@ -38,7 +38,7 @@ export class Conversation {
   readonly stats = { exchanges: 0, lines: 0, answers: 0, throttled: 0, offAir: 0, byKind: new Uint32Array(8) };
   private readonly manT: Float32Array;
   private readonly squadT = new Float32Array(1024);
-  private tokens = BUDGET; private refill = 0; private pollT = 0;
+  private tokens = BUDGET; private refillT = 0; private pollT = 0;
   // Pending answers: due time, speaker, the man he answers, exchange kind, channel.
   private readonly pDue = new Float32Array(PENDING);
   private readonly pWho = new Int32Array(PENDING).fill(-1);
@@ -56,7 +56,7 @@ export class Conversation {
   }
 
   reset(): void {
-    this.manT.fill(-1e9); this.squadT.fill(-1e9); this.pWho.fill(-1); this.tokens = BUDGET;
+    this.manT.fill(-1e9); this.squadT.fill(-1e9); this.pWho.fill(-1); this.tokens = BUDGET; this.refillT = 0;
     this.stats.exchanges = this.stats.lines = this.stats.answers = this.stats.throttled = this.stats.offAir = 0; this.stats.byKind.fill(0);
   }
 
@@ -121,7 +121,6 @@ export class Conversation {
 
   update(dt: number): void {
     const g = this.game, time = g.time;
-    if ((this.refill += dt) >= REFILL) { this.refill = 0; if (this.tokens < BUDGET) this.tokens++; }
     // Answers that are due.
     for (let k = 0; k < PENDING; k++) {
       const w = this.pWho[k];
@@ -151,6 +150,8 @@ export class Conversation {
   private open(kind: number, s: any, mate: any, ch: number, delay: number, s0?: string): void {
     const g = this.game, time = g.time, q = s.squad, qk = q ? q.id & 1023 : -1;
     if (time - this.manT[s.id] < MAN_COOL || (qk >= 0 && time - this.squadT[qk] < SQUAD_COOL)) { this.stats.throttled++; return; }
+    // Side budget: one more line every REFILL seconds of game time, up to BUDGET.
+    if (time - this.refillT >= REFILL) { this.tokens = Math.min(BUDGET, this.tokens + Math.floor((time - this.refillT) / REFILL)); this.refillT = time; }
     if (this.tokens <= 0 && !BOND[kind]) { this.stats.throttled++; return; }
     if (this.tokens > 0) this.tokens--;
     this.manT[s.id] = time; if (qk >= 0) this.squadT[qk] = time;

@@ -192,7 +192,7 @@ export class RespawnStaging {
     }
     vis.root.position.set(f.x, f.y, f.z);
     vis.root.rotation.set(heli && f.phase === 2 ? 0.12 : 0, f.yaw, 0);
-    for (const r of vis.rotors) { const a = 40 * r.rate * r.dir * dt; if (r.axis === 'y') r.node.rotation.y += a; else if (r.axis === 'z') r.node.rotation.z += a; else r.node.rotation.x += a; }
+    for (let k = 0; k < vis.rotors.length; k++) { const r = vis.rotors[k], a = 40 * r.rate * r.dir * dt; if (r.axis === 'y') r.node.rotation.y += a; else if (r.axis === 'z') r.node.rotation.z += a; else r.node.rotation.x += a; }
   }
 
   /** Releases a held stick (ground waves): the loadout check is over, they move out. */
