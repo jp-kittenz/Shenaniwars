@@ -986,7 +986,7 @@ export class DynamicCoverGrid {
     this.stats.reads++;
     if (id < 0) return 0;
     const s = this.standing[id] / 255, c = this.crouch[id] / 255, p = this.prone[id] / 255;
-    return stance === 2 ? Math.max(p, c, s) : stance === 1 ? Math.max(c, s) : s;
+    return stance === 2 ? Math.max(p, c, s) : stance === 1 || stance === 3 ? Math.max(c, s) : s;
   }
 
   /** `localCoverIntegrity` for the Micro-MLP: the best of the dynamic cover here and the static cover estimate. */

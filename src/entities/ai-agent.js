@@ -15,10 +15,10 @@ const _eye = new THREE.Vector3();
 const _aim = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _cc = new Float32Array(2);
-/** Movement speed multiplier per stance (stand, crouch, prone crawl). */
-const STANCE_SPEED = [1, 0.55, 0.28];
+/** Movement speed multiplier per stance (stand, crouch, prone crawl, kneel: rises into a crouched walk). */
+const STANCE_SPEED = [1, 0.55, 0.28, 0.5];
 /** Weapon sway multiplier per stance. */
-const STANCE_SPREAD = [1, 0.8, 0.62];
+const STANCE_SPREAD = [1, 0.8, 0.62, 0.72];
 
 /**
  * Per-bot actuator. Decisions live in the AI director (src/ai/*.ts):
@@ -128,7 +128,7 @@ export class AIAgent {
     if (this.fireMode === 2 || !t) return out.set(this.lastSeenX, this.lastSeenY + 1.1, this.lastSeenZ);
     // MM1 module hunting (0.65 ≤ ρ < 1.05): running gear, rear deck or optics instead of the plate (ai/capability.ts).
     if (t.kind === 'vehicle' && MODULE_AIM[this.s.id] && !t.isAircraft) { moduleAimPoint(t, this.s.pos.x, this.s.pos.z, _map); return out.set(_map[0], _map[1], _map[2]); }
-    const h = t.kind === 'vehicle' ? 0.2 : t.stance === 2 ? 0.3 : t.stance === 1 ? 0.85 : 1.15;
+    const h = t.kind === 'vehicle' ? 0.2 : t.stance === 2 ? 0.3 : t.stance === 1 || t.stance === 3 ? 0.85 : 1.15;
     return out.set(t.pos.x, t.pos.y + h, t.pos.z);
   }
 

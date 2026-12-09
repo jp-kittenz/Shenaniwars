@@ -309,10 +309,10 @@ export class PerceptionAndUtilityEngine {
           if (q2 >= 64) { const qd = Math.sqrt(q2), qc = (qx * fx + qz * fz) / qd; if (qc <= periph) continue; }
         }
         if (e.vehicle && !e.vehicle.seatExposed(e.seat)) continue;
-        ty = e.pos.y + (e.stance === Stance.PRONE ? 0.35 : e.stance === Stance.CROUCH ? 1.0 : 1.35);
+        ty = e.pos.y + (e.stance === Stance.PRONE ? 0.35 : (e.stance === Stance.CROUCH || e.stance === Stance.KNEEL) ? 1.0 : 1.35);
         // Unified stealth model (intel.ts): stance, motion, foliage, ruins / buildings, light and weather, and
         // the signatures that give a man away (muzzle flash, a lit flashlight, a searchlight beam: `spotted`).
-        vis = concealment(e.stance === Stance.PRONE ? 2 : e.stance === Stance.CROUCH ? 1 : 0, e.speed, this.foliage.at(tx, tz),
+        vis = concealment(e.stance === Stance.PRONE ? 2 : (e.stance === Stance.CROUCH || e.stance === Stance.KNEEL) ? 1 : 0, e.speed, this.foliage.at(tx, tz),
           this.urban ? this.urban.at(tx, tz) : 0, e.spotted, thermal, atmo ? atmo.vis : 1, CONC);
         // Role kit (Milestone 4): the sniper's ghillie, the scout's veil, SF low-vis kit.
         vis = roleConcealment((e as any).role | 0, vis, CONC, e.spotted > 0);
@@ -502,9 +502,9 @@ export class PerceptionAndUtilityEngine {
       if (!e.alive) { mem.clearSlot(slot); continue; }
       budget--;
       this.stats.rays++;
-      const ay = s.pos.y + (s.vehicle ? 1.6 : s.stance === Stance.PRONE ? 0.35 : s.stance === Stance.CROUCH ? 1.1 : 1.6);
+      const ay = s.pos.y + (s.vehicle ? 1.6 : s.stance === Stance.PRONE ? 0.35 : (s.stance === Stance.CROUCH || s.stance === Stance.KNEEL) ? 1.1 : 1.6);
       let by: number;
-      if (e.kind === 'soldier') by = e.pos.y + (e.stance === Stance.PRONE ? 0.3 : e.stance === Stance.CROUCH ? 0.95 : 1.3);
+      if (e.kind === 'soldier') by = e.pos.y + (e.stance === Stance.PRONE ? 0.3 : (e.stance === Stance.CROUCH || e.stance === Stance.KNEEL) ? 0.95 : 1.3);
       else by = e.pos.y + 0.3;
       // Smoke screens (multispectral, incl. 81 mm vehicle smoke) blind every sight.
       let clear = !this.smoke.blocks(s.pos.x, ay, s.pos.z, e.pos.x, by, e.pos.z, time);
@@ -1594,7 +1594,10 @@ export class PerceptionAndUtilityEngine {
     if (!a.hasGoal && st.suppression[o] > 0.8 && act !== Action.ENGAGE) stance = Stance.PRONE;
     // Milestone 5: above 0.55 suppression the stance target is forced down (crouch, prone when still and pinned).
     if (st.suppression[o] > SUPPRESSION.heavy && stance === Stance.STAND && act !== Action.ADVANCE && act !== Action.RETREAT) stance = Stance.CROUCH;
-    s.stance = a.hasGoal && !this.arrivedAt(s, a.goalX, a.goalZ, 1.5) && stance === Stance.PRONE ? Stance.CROUCH : stance;
+    const moving = a.hasGoal && !this.arrivedAt(s, a.goalX, a.goalZ, 1.5);
+    // Holding still and shooting from a crouch: most take a knee (steadier), unless low cover needs the crouch.
+    if (!moving && stance === Stance.CROUCH && a.fireMode === 1 && (o % 3) !== 0) stance = Stance.KNEEL;
+    s.stance = moving && (stance === Stance.PRONE || stance === Stance.KNEEL) ? Stance.CROUCH : stance;
   }
 
   // ---------------------------------------------------------------- helpers

@@ -47,6 +47,8 @@ export class InputSystem {
     this._edges = {};
     /** @type {Record<string, boolean>} */
     this._keys = {};
+    /** Stance button press in progress (touch): pointer, start y, swipe already taken. */
+    this._stanceSwipe = null;
     this._mouseFire = false; this._mouseAds = false; this._touchFire = false; this._touchAds = false;
     this._move = { id: -1, ox: 0, oy: 0 };
     this._look = { id: -1, ox: 0, oy: 0, lx: 0, ly: 0 };
@@ -112,6 +114,7 @@ export class InputSystem {
     show(b.jump, c.onFoot);
     show(b.reload, c.onFoot);
     show(b.swap, c.canSwap);
+    if (b.stance) show(b.stance, c.onFoot);
   }
 
   /**
@@ -202,7 +205,7 @@ export class InputSystem {
     const defs = [
       ['fire', 'FIRE', 'hold'], ['ads', 'AIM', 'toggle'], ['jump', 'JUMP', 'edge'], ['reload', 'RELOAD', 'edge'],
       ['swap', 'SWAP', 'edge'], ['interact', 'ENTER', 'edge'], ['seat', 'SEAT', 'edge'], ['pause', 'II', 'edge'], ['view', 'VIEW', 'edge'],
-      ['freecam', 'CAM', 'edge'],
+      ['freecam', 'CAM', 'edge'], ['stance', 'STANCE', 'stance'],
     ];
     for (const [name, label, mode] of defs) {
       const el = document.createElement('button');
@@ -215,6 +218,7 @@ export class InputSystem {
         e.preventDefault(); e.stopPropagation();
         try { el.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
         el.classList.add('on');
+        if (mode === 'stance') { this._stanceSwipe = { id: e.pointerId, y: e.clientY, done: false }; return; }
         if (mode === 'hold') this._touchFire = true;
         else if (mode === 'toggle') { this._touchAds = !this._touchAds; el.classList.toggle('latched', this._touchAds); }
         else this._edges[name] = true;
@@ -223,6 +227,13 @@ export class InputSystem {
         this._buttonDrags.set(e.pointerId, { lx: e.clientX, ly: e.clientY });
       });
       el.addEventListener('pointermove', (e) => {
+        // Stance button: hold and swipe up to stand, down to go prone (once per press).
+        const sw = this._stanceSwipe;
+        if (mode === 'stance' && sw && sw.id === e.pointerId) {
+          const dy = e.clientY - sw.y;
+          if (!sw.done && Math.abs(dy) > 36) { sw.done = true; this._edges[dy < 0 ? 'stanceUp' : 'stanceDown'] = true; }
+          return;
+        }
         const d = this._buttonDrags.get(e.pointerId);
         if (!d) return;
         this.lookX += (e.clientX - d.lx) * TOUCH_LOOK; this.lookY += (e.clientY - d.ly) * TOUCH_LOOK;
@@ -230,6 +241,8 @@ export class InputSystem {
       });
       const up = (e) => {
         el.classList.remove('on');
+        // (a tap without a swipe steps through stand → crouch → kneel → prone)
+        if (mode === 'stance') { const sw = this._stanceSwipe; if (sw && sw.id === e.pointerId && !sw.done && e.type === 'pointerup') this._edges.stance = true; this._stanceSwipe = null; return; }
         if (mode === 'hold') this._touchFire = false;
         if (name === 'jump') this.jumpHeld = false;
         this._buttonDrags.delete(e.pointerId);
@@ -289,7 +302,7 @@ export class InputSystem {
   // --- Keyboard / mouse ---------------------------------------------------------
 
   _bindKeyboardMouse() {
-    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', KeyX: 'flares', KeyN: 'sensor', KeyJ: 'helmetcam', Escape: 'pause', KeyP: 'pause', Space: 'jump' };
+    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', KeyX: 'flares', KeyN: 'sensor', KeyJ: 'helmetcam', KeyC: 'stance', KeyZ: 'stanceDown', Escape: 'pause', KeyP: 'pause', Space: 'jump' };
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this._keys[e.code] = true;

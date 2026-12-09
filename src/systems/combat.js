@@ -51,7 +51,7 @@ function hitLayout(s) {
     _hs[9] = p.y + 0.3;
   } else {
     // Seated (open vehicle, riding on a hull) is about as tall as kneeling.
-    const k = s.vehicle ? 0.62 : s.stance === 1 ? 0.7 : 1;
+    const k = s.vehicle ? 0.62 : s.stance === 1 ? 0.7 : s.stance === 3 ? 0.66 : 1;
     _hs[0] = p.x; _hs[1] = p.y + 1.62 * k; _hs[2] = p.z;
     _hs[3] = p.x; _hs[4] = p.y + 1.12 * k; _hs[5] = p.z;
     _hs[6] = p.x; _hs[7] = p.y + 0.45 * k; _hs[8] = p.z;
@@ -150,7 +150,7 @@ export class CombatSystem {
     if (!shooter.vehicle && shooter.id !== undefined) {
       if (g.pose) g.pose.recoil(shooter.id, def.recoil || 0, (Math.random() - 0.5) * (def.recoil || 0), g.soldierRenderer ? g.soldierRenderer._time : 0);
       // M2-2 70-30 recoil: this shot's cone carries the bloom of the ones before it; then the new kick lands.
-      if (g.recoil) { bloom = g.recoil.spreadMul(shooter.id); g.recoil.fire(shooter.id, def, shooter.stance === 2 ? 0.55 : shooter.stance === 1 ? 0.8 : 1); }
+      if (g.recoil) { bloom = g.recoil.spreadMul(shooter.id); g.recoil.fire(shooter.id, def, shooter.stance === 2 ? 0.55 : shooter.stance === 3 ? 0.7 : shooter.stance === 1 ? 0.8 : 1); }
     }
     const spread = def.spread * spreadMul * bloom;
     _d.set(dir.x + (Math.random() - 0.5) * 2 * spread, dir.y + (Math.random() - 0.5) * 2 * spread, dir.z + (Math.random() - 0.5) * 2 * spread).normalize();

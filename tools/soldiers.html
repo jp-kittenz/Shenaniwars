@@ -67,9 +67,12 @@ for (let t = 0; t < 2 && !ROLES && !GUNS; t++) {
     const s = new Soldier(soldiers.length, t, false, [f.rifles[i % f.rifles.length], f.launcher]);
     s.alive = true; s.spawn((i - (poses.length - 1) / 2) * 1.6, 0, (t - 0.5) * +(qs.get('rows') || 3.2), yawView);
     s.alert = pose !== 'idle' && pose !== 'walk';
-    if (pose === 'walk') { s.speed = 4.5; s.moveX = Math.sin(s.yaw) * 4.5; s.moveZ = Math.cos(s.yaw) * 4.5; s.walkPhase = 1.2; }
-    if (pose === 'sprint') { s.speed = 7; s.sprinting = true; s.moveX = Math.sin(s.yaw) * 7; s.moveZ = Math.cos(s.yaw) * 7; s.walkPhase = 0.6; }
+    if (pose === 'walk') { s.speed = 4.5; s.moveX = Math.sin(s.yaw) * 4.5; s.moveZ = Math.cos(s.yaw) * 4.5; s.vx = s.moveX; s.vz = s.moveZ; s.walkPhase = 1.2; }
+    if (pose === 'sprint') { s.speed = 7; s.sprinting = true; s.moveX = Math.sin(s.yaw) * 7; s.moveZ = Math.cos(s.yaw) * 7; s.vx = s.moveX; s.vz = s.moveZ; s.walkPhase = 0.6; }
     if (pose === 'aim') s.pitch = 0.15;
+    if (pose === 'kneel') s.stance = 3;
+    if (pose === 'crouch') s.stance = 1;
+    if (pose === 'prone') s.stance = 2;
     const m = /reload(E?)(\d+)/.exec(pose);
     if (pose.startsWith('rpg')) s.weaponIdx = 1;
     if (m) {

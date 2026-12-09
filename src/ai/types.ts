@@ -67,7 +67,8 @@ export const ACTION_NAMES = [
 /** Minimum seconds an action stays selected before a normal-priority switch. */
 export const ACTION_COMMIT = new Float32Array([1.5, 1.5, 1.2, 1.5, 3, 2, 4, 4, 3, 2, 2, 1.5, 2, 2, 1.5, 2, 2, 2, 4, 3, 3, 4, 2]);
 
-export const Stance = { STAND: 0, CROUCH: 1, PRONE: 2 } as const;
+/** KNEEL (3): one knee down, steadier and a touch lower than the crouch; moving from it is a crouched walk. */
+export const Stance = { STAND: 0, CROUCH: 1, PRONE: 2, KNEEL: 3 } as const;
 export type Stance = (typeof Stance)[keyof typeof Stance];
 
 export const RadioType = {

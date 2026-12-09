@@ -184,7 +184,7 @@ export class BipedTier {
     this.cur = s;
     const model = s.weapon ? WEAPON_MODELS[s.weapon.id] : null;
     B.spawn(k, s.pos.x, s.pos.y, s.pos.z, s.yaw, model);
-    B.crouch[k] = s.stance === 1 ? 1 : 0;
+    B.crouch[k] = s.stance === 1 || s.stance === 3 ? 1 : 0;
     B.snap(k, s.pos.x, s.pos.y, s.pos.z, s.yaw, s.moveX || 0, 0, s.moveZ || 0);
     if (this.seed(k, s)) this.stats.seeded++;
     // (his intended path runs from where he stands at the commanded velocity, as in the lab; the capsule is not
@@ -414,7 +414,7 @@ export class BipedTier {
     const vc = Math.min(vl, TIER_VMAX);
     B.cmdV[o] = il > 1e-3 ? ix * vc / il : 0; B.cmdV[o + 1] = il > 1e-3 ? iz * vc / il : 0;
     B.cmdYaw[k] = s.yaw; B.aimYaw[k] = s.yaw; B.aimPitch[k] = s.pitch || 0;
-    B.crouch[k] = s.stance === 1 || this.flinch(s) ? 1 : 0;
+    B.crouch[k] = s.stance === 1 || s.stance === 3 || this.flinch(s) ? 1 : 0;
     B.sprint[k] = s.sprinting && s.speed > 5.4 ? 1 : 0;
     B.lowReady[k] = s.alert ? 0 : 1;
     const ws = s.weapon, model = ws ? WEAPON_MODELS[ws.id] : null;

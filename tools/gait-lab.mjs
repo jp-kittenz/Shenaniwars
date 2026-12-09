@@ -57,6 +57,7 @@ export function runGait(name, frame, hz = 60) {
     s.moveX = s.moveZ = 0;
     sc.cmd(s, t);
     s.speed = Math.hypot(s.moveX, s.moveZ);
+    s.vx = s.moveX; s.vz = s.moveZ;
     s.pos.x += s.moveX * dt; s.pos.z += s.moveZ * dt; s.pos.y = gnd(s.pos.x, s.pos.z);
     s.walkPhase += s.speed * dt * 2.1;
     poseSoldier(s, FACTION, t, bones, 0, joints);

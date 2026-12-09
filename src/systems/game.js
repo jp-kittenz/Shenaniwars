@@ -65,6 +65,7 @@ import { ReplaySystem, ReplayTheater } from './replay.ts';
 import { Hud } from '../ui/hud.js';
 import { WorldBundle, factionOf } from '../core/manifests.ts';
 import { RadioDialogue } from '../ai/radio-dialogue.ts';
+import { Crowd } from './crowd.js';
 
 const _v = new THREE.Vector3();
 const _qi = new THREE.Quaternion();
@@ -640,6 +641,9 @@ export class Game {
       s.respawnTimer -= dt;
       if (s.respawnTimer <= 0 && this.capture.tickets[s.team] > 0 && !this.capture.over) this.spawnSoldier(s);
     }
+    // soldiers do not overlap (separation pass)
+    if (!this.crowd || this.crowd.next.length < this.soldiers.length) this.crowd = new Crowd(Math.max(1024, this.soldiers.length));
+    this.crowd.update(this.soldiers);
     {
       const cp = this.render.camera.position;
       this.bipeds.update(dt, cp.x, cp.z);

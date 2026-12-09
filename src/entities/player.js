@@ -10,6 +10,10 @@ import { BONE, RIG, holdWeapon, ik, limbMatrix } from './soldier-rig.js';
 import { ballisticPitch } from './weapons.js';
 import { WeaponHandling, assistPick, ASSIST_CONE, ASSIST_CONE_ADS, ASSIST_RANGE, ASSIST_SHOT } from '../weapons/weapon-handling.ts';
 
+/** Stance tap order (stand 0 → crouch 1 → kneel 3 → prone 2 → stand) and walking speed per stance. */
+const STANCE_NEXT = [1, 3, 0, 2];
+const STANCE_SPEED_P = [1, 0.6, 0.3, 0.5];
+
 const S = CONFIG.soldier;
 const _look = { x: 0, y: 0 };
 const _eye = new THREE.Vector3();
@@ -143,6 +147,8 @@ export class PlayerController {
     /** Cursor flight (jets): aim direction (world yaw / pitch), whether it is live, its screen position (NDC). */
     this.aimOn = false; this.aimYaw = 0; this.aimPitch = 0; this.aimCursor = null; this._aimVeh = null; this._steer = 0;
     this._deathCam = new THREE.Vector3();
+    /** First-person eye offset from the feet, eased between stances. */
+    this._eyeOff = new THREE.Vector3(0, CONFIG.soldier.eyeHeight, 0);
     this._camPos = new THREE.Vector3();
     this._resupply = 0;
     /** Crate within reach (index into the logistics crates, -1 none). */
@@ -253,15 +259,22 @@ export class PlayerController {
 
     const ads = input.ads && !w.reloading;
     this.adsT = damp(this.adsT, ads ? 1 : 0, 14, dt);
-    const sprinting = input.sprint && !ads && !input.fire;
+    // Stance: a tap steps stand → crouch → kneel → prone → stand; hold and swipe up stands, down goes prone.
+    // Sprinting or jumping from low stands him up first.
+    if (input.take('stance')) s.stance = STANCE_NEXT[s.stance | 0];
+    if (input.take('stanceUp')) s.stance = 0;
+    if (input.take('stanceDown')) s.stance = 2;
+    if (input.sprint && s.stance !== 0 && Math.hypot(input.moveX, input.moveY) > 0.3) s.stance = 0;
+    const low = s.stance | 0;
+    const sprinting = input.sprint && !ads && !input.fire && low === 0;
     s.sprinting = sprinting;
     s.alert = true;
-    const speed = (sprinting ? S.sprintSpeed : S.walkSpeed) * (ads ? 0.55 : 1);
+    const speed = (sprinting ? S.sprintSpeed : S.walkSpeed) * (ads ? 0.55 : 1) * STANCE_SPEED_P[low];
     const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
     // forward = (sin, cos), right = (-cos, sin)
     s.moveX = (sy * input.moveY - cy * input.moveX) * speed;
     s.moveZ = (cy * input.moveY + sy * input.moveX) * speed;
-    if (input.take('jump')) s.jump();
+    if (input.take('jump')) { if (low === 0) s.jump(); else s.stance = low === 2 ? 1 : 0; }
     if (input.take('reload') && w.startReload()) g.bus.emit('sound', 'reload');
     if (input.take('swap') && s.weapons.length > 1) { s.weaponIdx = (s.weaponIdx + 1) % s.weapons.length; this.kick = 0.6; }
     input.take('seat');
@@ -374,6 +387,7 @@ export class PlayerController {
     const v = /** @type {import('./vehicle.js').Vehicle} */ (s.vehicle);
     const def = v.def, c = v.controls;
     this.nearVehicle = null;
+    s.stance = 0; input.take('stance'); input.take('stanceUp'); input.take('stanceDown');
     s.alert = true; s.sprinting = false;
     input.take('jump');
     const reload = input.take('reload');
@@ -621,7 +635,11 @@ export class PlayerController {
       this._deathCam.set(s.pos.x, s.pos.y + 1, s.pos.z);
       this.bob += s.speed * dt * (s.grounded ? 1.6 : 0);
       const bobY = Math.sin(this.bob * 2) * 0.035 * Math.min(1, s.speed / 4) * (1 - this.adsT);
-      cam.position.set(s.pos.x, s.pos.y + S.eyeHeight + bobY, s.pos.z);
+      // eye height eases between stances (stand / crouch / kneel / prone)
+      s.eye(_pos).sub(s.pos);
+      const ek = 1 - Math.exp(-9 * dt);
+      this._eyeOff.x += (_pos.x - this._eyeOff.x) * ek; this._eyeOff.y += (_pos.y - this._eyeOff.y) * ek; this._eyeOff.z += (_pos.z - this._eyeOff.z) * ek;
+      cam.position.set(s.pos.x + this._eyeOff.x, s.pos.y + this._eyeOff.y + bobY, s.pos.z + this._eyeOff.z);
       cam.rotation.set(s.pitch + this.recoil, s.yaw + Math.PI, 0, 'YXZ');
       const zoom = s.weapon.def.zoom || 50;
       fov += (zoom - fov) * this.adsT;

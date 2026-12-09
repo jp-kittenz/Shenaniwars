@@ -24,6 +24,8 @@ const _m = Array.from({ length: 12 }, () => new THREE.Matrix4());
 const [_root, _pelvis, _torso, _head, _aim, _w, _t1, _t2, _limb, _mag, _frame, _yawRoot] = _m;
 /** Crouch: pelvis drop and leg fold. Prone: body pitched forward about the feet. */
 const CROUCH_DROP = 0.28, PRONE_PITCH = 1.45;
+/** Kneeling: pelvis height (right knee on the ground under the hip). */
+const KNEEL_HIP = 0.49;
 const _v = Array.from({ length: 16 }, () => new THREE.Vector3());
 const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
@@ -221,7 +223,10 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   const pow = (act === ACT.SURRENDER || act === ACT.ESCORTED || s.pow) && !seated && s.grounded;
   const kneel = cpr || (pow && s.speed < 0.3);
   const drag = act === ACT.BUDDY_DRAG && s.grounded;
-  const stance = seated || chute || !s.grounded ? 0 : kneel ? 0 : s.stance | 0;
+  const st0 = seated || chute || !s.grounded ? 0 : kneel ? 0 : s.stance | 0;
+  // Kneeling (stance 3): one knee down while still; moving from it is a crouched walk.
+  const knee1 = st0 === 3 && s.speed < 0.8 && !drag;
+  const stance = st0 === 3 && !knee1 ? 1 : st0;
   const crouch = stance === 1 || drag, prone = (stance === 2 || limpDead) && !back;
   const amp = seated || chute ? 0 : Math.min(1, s.speed / 5) * (prone ? 0.5 : 1);
   const sprint = !seated && !stance && s.sprinting && s.speed > 5.4 && !ws.reloading ? 1 : 0;
@@ -249,10 +254,10 @@ export function poseSoldier(s, faction, time, out, off, joints) {
     rideSway = Math.sin(time * 1.3 + s.id * 0.7) * (0.02 + 0.03 * sp);
   } else _yawRoot.makeRotationY(s.yaw).setPosition(s.pos.x, s.pos.y, s.pos.z);
   // Procedural locomotion (gait.ts): planted feet, pelvis and torso motion, for anyone on his feet.
-  const gait = !seated && !prone && !back && !kneel && !limpDead && s.grounded && !chute && !rope && id >= 0 && id < GAIT_CAP && (C.ground || C.terrain);
+  const gait = !seated && !prone && !back && !kneel && !knee1 && !limpDead && s.grounded && !chute && !rope && id >= 0 && id < GAIT_CAP && (C.ground || C.terrain);
   const G = GaitOut;
   if (gait) {
-    _gi.id = id; _gi.x = s.pos.x; _gi.y = s.pos.y; _gi.z = s.pos.z; _gi.yaw = s.yaw; _gi.vx = s.moveX || 0; _gi.vz = s.moveZ || 0;
+    _gi.id = id; _gi.x = s.pos.x; _gi.y = s.pos.y; _gi.z = s.pos.z; _gi.yaw = s.yaw; _gi.vx = s.vx || 0; _gi.vz = s.vz || 0;
     _gi.crouch = crouch ? 1 : 0; _gi.sprint = !!s.sprinting;
     // a leg wound (anatomy): limp on it
     const w = C.wounds && id < C.wounds.length ? C.wounds[id] : 0, lL = w & 17, lR = w & 34;
@@ -267,7 +272,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   // downhill foot, the uphill knee folds, and the body leans into the slope.
   let footL = 0, footR = 0, pelvisDrop = 0, slopeLean = 0;
   const T = C.terrain;
-  if (T && !gait && !seated && !prone && !back && !kneel && s.grounded && !chute && !rope && s.camDist2 < 3600) {
+  if (T && !gait && !seated && !prone && !back && !kneel && !knee1 && s.grounded && !chute && !rope && s.camDist2 < 3600) {
     const cy = Math.cos(s.yaw), sy = Math.sin(s.yaw), px = s.pos.x, pz = s.pos.z;
     const g0 = T.height(px, pz);
     if (Math.abs(g0 - s.pos.y) < 0.08) {
@@ -280,7 +285,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
     }
   }
   // --- Hips & spine ----------------------------------------------------------------
-  const bob = gait ? G.dy + (crouch ? CROUCH_DROP : 0) : seated || prone || back ? 0 : -Math.abs(Math.sin(phase)) * 0.045 * amp;
+  const bob = gait ? G.dy + (crouch ? CROUCH_DROP : 0) : seated || prone || back || knee1 ? 0 : -Math.abs(Math.sin(phase)) * 0.045 * amp;
   // (slope lean, gait or not: the body leans into the hill)
   if (gait && T && s.camDist2 < 3600) {
     const cy = Math.cos(s.yaw), sy = Math.sin(s.yaw), px = s.pos.x, pz = s.pos.z;
@@ -290,11 +295,11 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   // CPR: 110 compressions a minute, the whole upper body driving down through straight arms.
   const comp = cpr ? 0.5 + 0.5 * Math.sin(time * 11.5 + id) : 0;
   const sway = rider ? rideSway : gait ? G.roll + Math.sin(time * 1.7 + s.id) * 0.006 : Math.sin(phase) * 0.06 * amp + Math.sin(time * 1.7 + s.id) * 0.01;
-  const lean = back ? 0 : prone ? -0.25 : rider ? (rPose === 2 ? 0.15 : 0.08) : cpr ? 0.75 + comp * 0.08 : pow ? -0.05 : drag ? 0.45 : gait ? G.leanF + (crouch ? 0.3 : 0) + slopeLean : amp * 0.1 + sprint * 0.2 + (crouch ? 0.3 : 0) + slopeLean;
+  const lean = back ? 0 : prone ? -0.25 : rider ? (rPose === 2 ? 0.15 : 0.08) : cpr ? 0.75 + comp * 0.08 : pow ? -0.05 : drag ? 0.45 : knee1 ? 0.12 + slopeLean : gait ? G.leanF + (crouch ? 0.3 : 0) + slopeLean : amp * 0.1 + sprint * 0.2 + (crouch ? 0.3 : 0) + slopeLean;
   const twist = rider ? look : fixedSeat || back || cpr || pow || drag || limpDead ? 0 : seated || chute ? 0 : (launcherInHands ? -0.25 : -0.5) * (1 - sprint) * (prone ? 0.3 : 1);
   const hipH = rider && rPose === 2 ? 0.5 : RIG.seatHip;
   _pelvis.copy(_root);
-  tr(_pelvis, gait ? G.dx : 0, seated ? hipH + rideBob : kneel ? 0.5 : RIG.hipY + bob - (crouch ? CROUCH_DROP : 0) - pelvisDrop, 0);
+  tr(_pelvis, gait ? G.dx : 0, seated ? hipH + rideBob : kneel ? 0.5 : knee1 ? KNEEL_HIP : RIG.hipY + bob - (crouch ? CROUCH_DROP : 0) - pelvisDrop, 0);
   // Riders stay seated (hips and legs fixed to the deck); the shoulders and head turn to look.
   rz(_pelvis, sway); ry(_pelvis, rider ? 0 : twist * 0.35 + (gait ? G.yaw : 0));
   if (th) { rx(_pelvis, th[tb]); ry(_pelvis, th[tb + 1]); rz(_pelvis, th[tb + 2]); }
@@ -314,7 +319,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   // --- Weapon ------------------------------------------------------------------------
   _aim.copy(_yawRoot);
   if (prone) tr(_aim, 0, 0.32, 0.55);
-  else tr(_aim, 0, seated ? hipH + rideBob + RIG.waist + RIG.shoulderY : RIG.aimY + bob - (crouch ? CROUCH_DROP + 0.05 : 0), 0);
+  else tr(_aim, 0, seated ? hipH + rideBob + RIG.waist + RIG.shoulderY : RIG.aimY + bob - (crouch ? CROUCH_DROP + 0.05 : knee1 ? RIG.hipY - KNEEL_HIP + 0.02 : 0), 0);
   if (rider) ry(_aim, look);
   if (gait) { ry(_aim, G.aimYaw); rz(_aim, G.leanS * 0.5); }
   rx(_aim, -pitch);
@@ -463,7 +468,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   let lx = 0, lz = 1;
   if (s.speed > 0.3) {
     const c = Math.cos(s.yaw), sn = Math.sin(s.yaw);
-    lx = s.moveX * c - s.moveZ * sn; lz = s.moveX * sn + s.moveZ * c;
+    lx = s.vx * c - s.vz * sn; lz = s.vx * sn + s.vz * c;
     const l = Math.hypot(lx, lz) || 1; lx /= l; lz /= l;
   }
   const swingAmp = 0.55 * amp + 0.25 * sprint;
@@ -495,6 +500,9 @@ export function poseSoldier(s, faction, time, out, off, joints) {
     } else if (kneel) {
       // Kneeling on both knees (CPR, a prisoner made to kneel): thighs upright, shins flat behind.
       rx(_t2, cpr ? -0.25 : -0.05); rz(_t2, side * 0.12); knee = 1.62;
+    } else if (knee1) {
+      // Taking a knee: the right knee down (shin flat behind), the left foot planted forward.
+      if (side > 0) { rx(_t2, -1.4); rz(_t2, 0.12); knee = 1.45; } else { rx(_t2, -0.12); rz(_t2, -0.1); knee = 1.6; }
     } else if (rope) {
       // Boots wrapped round the rope: knees up, feet crossed and clamping it.
       rx(_t2, -0.45); rz(_t2, -side * 0.1); knee = 0.75;

@@ -56,6 +56,8 @@ export class Soldier {
     this.pitch = 0;
     /** Desired planar velocity for this frame (m/s, world space). */
     this.moveX = 0;
+    /** Actual ground velocity (eases toward the commanded moveX / moveZ). */
+    this.vx = 0; this.vz = 0;
     this.moveZ = 0;
     this.speed = 0;
     this.walkPhase = 0;
@@ -104,7 +106,7 @@ export class Soldier {
     this.ai = null;
     /** Squad blackboard (src/ai/squad-convoy.ts). @type {any} */
     this.squad = null;
-    /** 0 stand, 1 crouch, 2 prone (bots; changes hitboxes, eye height and speed). */
+    /** 0 stand, 1 crouch, 2 prone, 3 kneel (changes hitboxes, eye height and speed). */
     this.stance = 0;
     /** Soldier class (src/ai/types.ts SoldierClass): drives loadout, seat affinity and squad role. */
     this.cls = 1;
@@ -142,7 +144,7 @@ export class Soldier {
   eye(out) {
     if (this.vehicle) return out.set(this.pos.x, this.pos.y + 0.9, this.pos.z);
     if (this.stance === 2) return out.set(this.pos.x + Math.sin(this.yaw) * 0.6, this.pos.y + 0.42, this.pos.z + Math.cos(this.yaw) * 0.6);
-    return out.set(this.pos.x, this.pos.y + (this.stance === 1 ? S.eyeHeight - 0.45 : S.eyeHeight), this.pos.z);
+    return out.set(this.pos.x, this.pos.y + (this.stance === 1 ? S.eyeHeight - 0.45 : this.stance === 3 ? S.eyeHeight - 0.5 : S.eyeHeight), this.pos.z);
   }
 
   /** Unit aim direction from yaw/pitch. @param {THREE.Vector3} out */
@@ -155,7 +157,7 @@ export class Soldier {
     this.woundCap = S.health;
     this.pos.set(x, y, z);
     this.velY = 0; this.yaw = yaw; this.pitch = 0;
-    this.moveX = this.moveZ = 0;
+    this.moveX = this.moveZ = 0; this.vx = this.vz = 0;
     this.health = S.health;
     this.alive = true;
     this.grounded = true;
@@ -213,7 +215,7 @@ export class Soldier {
         this.pos.lerpVectors(this.transFrom, _seat, e);
         this.pos.y += Math.sin(k * Math.PI) * 0.35;
       } else { this.transT = 0; this.transPath = null; this.pos.copy(_seat); }
-      this.speed = 0;
+      this.speed = 0; this.vx = this.vz = 0;
       this.grounded = true;
       this.parachute = false;
       return 0;
@@ -250,7 +252,18 @@ export class Soldier {
     // M2-3 anatomy: a leg wound limps (mobility), both legs (or a shattered femur) leave him crawling.
     wade *= this.mobility;
     if (this.crawl && this.grounded) this.stance = 2;
-    let nx = this.rappel ? pos.x : pos.x + this.moveX * dt * wade, nz = this.rappel ? pos.z : pos.z + this.moveZ * dt * wade;
+    // Acceleration: the body speeds up, slows down and turns over a few tenths of a second instead of snapping to
+    // the commanded velocity (walk → run, stop, about-turn); the human is quicker on his feet than the bots' ease-in.
+    {
+      const dvx = this.moveX - this.vx, dvz = this.moveZ - this.vz, dv = Math.hypot(dvx, dvz);
+      if (dv > 1e-4) {
+        const speeding = this.moveX * this.moveX + this.moveZ * this.moveZ > this.vx * this.vx + this.vz * this.vz;
+        const acc = (this.isPlayer ? (speeding ? 16 : 22) : (speeding ? 6.5 : 9)) * (this.stance === 2 ? 0.6 : 1);
+        const k = Math.min(1, acc * dt / dv);
+        this.vx += dvx * k; this.vz += dvz * k;
+      }
+    }
+    let nx = this.rappel ? pos.x : pos.x + this.vx * dt * wade, nz = this.rappel ? pos.z : pos.z + this.vz * dt * wade;
     const step = Math.hypot(nx - pos.x, nz - pos.z);
     if (step > 1e-5 && this.grounded) {
       const h1 = groundAt(terrain, st, nx, nz, pos.y);
@@ -292,7 +305,7 @@ export class Soldier {
       }
     } else pos.y = ground;
 
-    this.speed = Math.hypot(this.moveX, this.moveZ);
+    this.speed = Math.hypot(this.vx, this.vz);
     this.walkPhase += this.speed * dt * 2.1;
     return damage;
   }
@@ -315,7 +328,7 @@ export class Soldier {
       d -= sl;
     }
     this.speed = this.transDur > 0 ? len / this.transDur : 0;
-    this.moveX = Math.sin(this.yaw) * this.speed; this.moveZ = Math.cos(this.yaw) * this.speed;
+    this.moveX = this.vx = Math.sin(this.yaw) * this.speed; this.moveZ = this.vz = Math.cos(this.yaw) * this.speed;
     this.walkPhase += this.speed * dt * 2.1;
     this.grounded = true; this.velY = 0;
   }

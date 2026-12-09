@@ -128,6 +128,7 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 .tbtn-interact { right: calc(186px + var(--sr)); bottom: calc(54px + var(--sb)); width: 60px; height: 60px; font-size: 11px; border-color: #ffd35a; color: #ffd35a; }
 .tbtn-seat { right: calc(186px + var(--sr)); bottom: calc(124px + var(--sb)); width: 48px; height: 48px; }
 .tbtn-view { right: calc(252px + var(--sr)); bottom: calc(124px + var(--sb)); width: 48px; height: 48px; }
+.tbtn-stance { right: calc(20px + var(--sr)); bottom: calc(222px + var(--sb)); width: 56px; height: 56px; font-size: 10px; touch-action: none; }
 .tbtn-pause { right: calc(12px + var(--sr)); top: calc(8px + var(--st)); width: 34px; height: 34px; border-radius: 8px; font-size: 12px; }
 .tbtn-freecam { right: calc(54px + var(--sr)); top: calc(8px + var(--st)); width: 46px; height: 34px; border-radius: 8px; font-size: 11px; }
 /* Cursor flight (jets): aim circle, throttle slider, bank / steer buttons. */
