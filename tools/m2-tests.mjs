@@ -22,7 +22,7 @@ const B = 16;
 
 const soldier = (id, team = 0, x = 0, z = 0, o = {}) => ({
   id, team, kind: 'soldier', alive: true, downed: false, pow: 0, isPlayer: false, vehicle: null, squad: null, role: Role.SOLDIER, skin: 0,
-  pos: new THREE.Vector3(x, 0, z), yaw: 0, stance: 0, name: `T-${String(id).padStart(3, '0')}`, lastDamageTime: -100, mobility: 1, crawl: false,
+  pos: new THREE.Vector3(x, 0, z), yaw: 0, stance: 0, grounded: true, speed: 0, walkPhase: 0, moveX: 0, moveZ: 0, name: `T-${String(id).padStart(3, '0')}`, lastDamageTime: -100, mobility: 1, crawl: false,
   weapon: { reloading: false }, ai: { reset() {} }, everSpawned: true, reserve: false, cls: 0, stageHold: 0, staged: 0, respawnTimer: 0,
   spawn(px, py, pz, yaw) { this.pos.set(px, py, pz); this.yaw = yaw; this.alive = true; },
   ...o,
@@ -80,7 +80,7 @@ const game = (n = 8) => {
   check('ragdoll: a leg impulse swings the struck thigh, its Kp relaxed', peak > 0.02 && R.relax[0 * B + RagdollBody.THIGH_L] > 0.5, `θ peak ${peak.toFixed(3)} rad`);
   check('ragdoll: a hit promotes to FULL articulation; beyond 90 m otherwise PROXY', R.lod[0] === RagLod.FULL && R.lod[1] === RagLod.FULL);
   for (let k = 0; k < 60 * 4; k++) R.step(1 / 60, 0, 0, null);
-  check('ragdoll: the PD servo settles back onto the animation and sleeps', !R.awake[0] && R.theta[thighL] === 0, `awake ${R.awake[0]}`);
+  check('ragdoll: the PD servo settles back onto the animation — and stays awake, balancing', R.awake[0] === 1 && Math.abs(R.theta[thighL]) < 0.01 && R.stats.balancing === 3, `awake ${R.awake[0]} θ ${R.theta[thighL].toFixed(4)}`);
   R.hit(1, 0, 3, 0, 0, RagHit.TORSO); for (let k = 0; k < 60 * 3.5; k++) R.step(1 / 60, 0, 0, null);
   R.kickBody(1, RagdollBody.SPINE_UPPER, 0.5, 0, 0); R.step(1 / 60, 0, 0, null);
   check('ragdoll: a far soldier past his promotion runs the 4-body proxy', R.lod[1] === RagLod.PROXY, `lod ${R.lod[1]}`);
@@ -289,6 +289,55 @@ const game = (n = 8) => {
   const i = assistPick(0, 1.2, 0, 0, 0, 1, sol, 0, 0.06, 150, pk);
   check('handling: aim assist picks the live enemy near the crosshair (not friend, corpse, far or out of cone)', i === 1 && pk[3] < 0.05, `${i} ${pk[3].toFixed(3)}`);
   check('handling: no target outside the cone', assistPick(0, 1.2, 0, 1, 0, 0, sol, 0, 0.06, 150, pk) === -1);
+}
+
+// ---------------------------------------------------------------- continuous balance (every living soldier)
+{
+  const g = game(4); const R = new ActiveRagdoll(g); g.ragdoll = R;
+  const s = g.soldiers[0], dt = 1 / 60;
+  const run = (n, fn) => { for (let k = 0; k < n; k++) { if (fn) fn(k); g.time += dt; R.step(dt, 0, 0, null); } };
+  run(120);
+  let sway = 0, maxL = 0;
+  run(240, () => { sway = Math.max(sway, Math.abs(R.lean[0] - R.lean[2])); maxL = Math.max(maxL, Math.abs(R.lean[0]), Math.abs(R.lean[1])); });
+  check('balance: standing still he is never frozen (postural sway) and never off balance', R.awake[0] === 1 && maxL > 0.002 && maxL < 0.03 && R.stats.stumbles === 0, `max lean ${maxL.toFixed(4)}`);
+  // Sets off at a run (5 m/s, instantly, as the AI moves him): leans into it, arms and head lag, no stumble.
+  let fwd = 0, armLag = 0;
+  const armX = (0 * 16 + RagdollBody.FOREARM_R) * 3;
+  run(60, () => { s.pos.z += 5 * dt; s.speed = 5; s.walkPhase += 5 * dt * 2.1; fwd = Math.max(fwd, R.lean[0]); armLag = Math.min(armLag, R.theta[armX]); });
+  check('balance: setting off he leans into it, his arms lag behind', fwd > 0.03 && armLag < -0.02, `lean ${fwd.toFixed(3)} arm ${armLag.toFixed(3)}`);
+  check('balance: heel strikes jolt the chain as he runs', R.stats.footfalls >= 3, `${R.stats.footfalls}`);
+  let roll = 0;
+  run(40, (k) => { s.yaw += 1.2 * dt; s.pos.x += Math.sin(s.yaw) * 5 * dt; s.pos.z += Math.cos(s.yaw) * 5 * dt; s.walkPhase += 5 * dt * 2.1; roll = Math.max(roll, R.lean[1]); });
+  check('balance: running a left turn he leans into it', roll > 0.03, roll.toFixed(3));
+  let back = 0, head = 0;
+  const headX = (0 * 16 + RagdollBody.HEAD) * 3;
+  run(60, () => { s.speed = 0; back = Math.min(back, R.lean[0]); head = Math.max(head, R.theta[headX]); });
+  check('balance: stopping short he brakes back and the head pitches on over (inertia), no stumble', back < -0.02 && head > 0.01 && R.stats.stumbles === 0, `lean ${back.toFixed(3)} head ${head.toFixed(3)} stumbles ${R.stats.stumbles}`);
+  // A blast to his left side: knocked off balance — stumbles toward it, arms out, and recovers.
+  run(120);
+  R.hit(0, s.yaw, -Math.cos(s.yaw) * 15, 9, Math.sin(s.yaw) * 15, RagHit.BLAST);
+  let st = 0, rMin = 0, armOut = 0;
+  const uaL = (0 * 16 + RagdollBody.UPPER_ARM_L) * 3;
+  run(30, () => { st = Math.max(st, R.stumble[0]); rMin = Math.min(rMin, R.lean[1]); armOut = Math.min(armOut, R.theta[uaL + 2]); });
+  check('balance: a blast knocks him off balance — he stumbles away from it, arms out', st > 0 && R.stats.stumbles === 1 && rMin < -0.12 && armOut < -0.05, `stumble ${st.toFixed(2)} roll ${rMin.toFixed(3)} arm ${armOut.toFixed(3)}`);
+  const dir = R.stumbleDir[0] * -Math.cos(s.yaw) + R.stumbleDir[1] * Math.sin(s.yaw);
+  check('balance: the catch steps go the way he is falling (to his right)', dir > 0.8, dir.toFixed(2));
+  run(180);
+  check('balance: and he recovers his balance', Math.abs(R.lean[0]) < 0.03 && Math.abs(R.lean[1]) < 0.03 && R.stumble[0] === 0, `${R.lean[0].toFixed(3)} ${R.lean[1].toFixed(3)}`);
+  // A hard landing: the knees give.
+  const calf = (0 * 16 + RagdollBody.CALF_L) * 3;
+  s.grounded = false; run(30, () => { s.pos.y -= 7 * dt; });
+  let knee = 0; s.grounded = true;
+  run(20, (k) => { knee = Math.max(knee, R.theta[calf]); });
+  check('balance: landing from a drop the knees take it', R.stats.landings === 1 && knee > 0.03, `knee ${knee.toFixed(3)}`);
+  // Riders: a vehicle braking throws the seated torso forward.
+  const r = g.soldiers[1]; r.vehicle = {}; run(30, () => { r.pos.z += 10 * dt; });
+  let rf = 0; run(40, (k) => { r.pos.z += Math.max(0, 10 - k * 0.5) * dt; rf = Math.max(rf, R.lean[2]); });
+  check('balance: seated, a braking vehicle throws him forward and the hips catch him', R.mode[1] === 1 && rf > 0.03, rf.toFixed(3));
+  const p = g.soldiers[2]; p.stance = 2; run(90);
+  check('balance: prone / downed bodies lie flat (no lean)', R.mode[2] === 3 && Math.abs(R.lean[4]) < 1e-3);
+  g.soldiers[3].alive = false; run(2);
+  check('balance: the dead do not balance', R.awake[3] === 0 && R.stats.balancing === 3);
 }
 
 console.log(failures ? `\n${failures} M2 test(s) FAILED` : '\nall M2 tests passed');

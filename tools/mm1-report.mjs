@@ -106,7 +106,7 @@ const r = await page.evaluate(() => {
     t: g.time, steps: window.__N.steps, T: window.__T, aiMs: window.__aiMs, aiFrames: window.__aiFrames, stepMs: window.__stepMs,
     stats: ai.stats, active, reserves, committed, alive: [0, 1].map((t) => soldiers.filter((s) => s.team === t && s.alive).length),
     bnSide, bnStats: bn.stats, obsUsed, obsCap: B.cap ? B.cap / 2 : null, mlp: L ? { enabled: L.enabled, eligible: L.stats.eligible, modulated: L.stats.modulated } : null,
-    flags: g.capture.flags.filter((f) => !f.base).map((f) => f.owner), tickets: g.capture.tickets, cap: g.capability ? { ...g.capability } : null, sync: g.syncReport || null, nav: g.navStats || null, spawnDeferred: g.vehicles.spawnDeferred || 0,
+    flags: g.capture.flags.filter((f) => !f.base).map((f) => f.owner), tickets: g.capture.tickets, cap: g.capability ? { ...g.capability } : null, sync: g.syncReport || null, nav: g.navStats || null, spawnDeferred: g.vehicles.spawnDeferred || 0, rag: g.ragdoll ? { ...g.ragdoll.stats } : null,
     kills: [0, 1].map((t) => soldiers.filter((s) => s.team !== t && !s.alive).length),
   };
 });
@@ -123,5 +123,6 @@ console.log(`Micro-MLP: ${JSON.stringify(r.mlp)}; flags ${r.flags.map((o) => (o 
 if (r.cap) console.log(`destructive capability: ${JSON.stringify(r.cap)}`);
 if (r.sync) console.log(`startup geometry sync: ${JSON.stringify(r.sync)}`);
 console.log(`flow: bridge yields ${r.nav && r.nav.bridgeYields || 0} (timeouts ${r.nav && r.nav.bridgeYieldTimeouts || 0}), spawn deferrals ${r.spawnDeferred}`);
+if (r.rag) console.log(`active ragdoll: ${r.rag.balancing} balancing (${r.rag.full} full / ${r.rag.proxy} proxy), hits ${r.rag.hits}, stumbles ${r.rag.stumbles}, footfalls ${r.rag.footfalls}, landings ${r.rag.landings}`);
 console.log(errors.length ? `errors (${errors.length}): ${errors.slice(0, 3).join('\n')}` : 'no errors');
 await browser.close(); await server.close();

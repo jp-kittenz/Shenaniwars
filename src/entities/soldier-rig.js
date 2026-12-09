@@ -173,9 +173,11 @@ const _wbOut = [0, 0];
 /**
  * M2-2 pose context, set once by the soldier renderer: the active ragdoll's per-body offsets θ (soldier × 16 bodies ×
  * xyz) and awake flags, the recoil solver's muzzle climb, the director's physical action per soldier (PhysAct) and
- * the terrain (slope foot placement). poseSoldier reads them without allocating; null = M1 behaviour.
+ * the terrain (slope foot placement), and the balance layer's centre-of-mass lean per soldier (pitch, roll: the whole
+ * body tilts about the ankles, or about the hips when seated). poseSoldier reads them without allocating; null = M1
+ * behaviour.
  */
-export const PoseCtx = { theta: null, awake: null, muzzle: null, act: null, terrain: null };
+export const PoseCtx = { theta: null, awake: null, muzzle: null, act: null, terrain: null, lean: null };
 /** PhysAct values poseSoldier turns into postures (agent-state.ts). */
 const ACT = { BUDDY_DRAG: 4, CPR: 5, PLAY_DEAD: 6, SURRENDER: 7, FAST_ROPE: 9, ESCORTED: 21 };
 const LEG_LEN = RIG.thigh + RIG.shin;
@@ -241,6 +243,17 @@ export function poseSoldier(s, faction, time, out, off, joints) {
     rideBob = Math.sin(time * 9.3 + s.id * 1.7) * 0.012 * sp + Math.sin(time * 2.1 + s.id) * 0.004;
     rideSway = Math.sin(time * 1.3 + s.id * 0.7) * (0.02 + 0.03 * sp);
   } else _yawRoot.makeRotationY(s.yaw).setPosition(s.pos.x, s.pos.y, s.pos.z);
+  // Balance: the body leans as one about the ankles (the hips when seated) — the weapon, the hands and the gait with it.
+  const LN = C.lean;
+  if (LN && id >= 0 && id * 2 < LN.length && !chute && !rope) {
+    const lp = LN[id * 2], lr = LN[id * 2 + 1];
+    if (lp || lr) {
+      const ph = seated ? (rider && rPose === 2 ? 0.5 : RIG.seatHip) : 0;
+      if (ph) tr(_yawRoot, 0, ph, 0);
+      rx(_yawRoot, lp); rz(_yawRoot, -lr);
+      if (ph) tr(_yawRoot, 0, -ph, 0);
+    }
+  }
   _root.copy(_yawRoot);
   if (back) { tr(_root, 0, 0.16, 0.86); rx(_root, -PRONE_PITCH); }
   else if (prone) { tr(_root, 0, 0.2, -0.86); rx(_root, PRONE_PITCH); }
@@ -299,6 +312,12 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   // Riders keep their rifle in their hands (low ready unless they are shooting). Casualties, medics at CPR,
   // prisoners and draggers have their hands busy.
   const handsOnWeapon = (!seated || rider) && !chute && !rope && !back && !limpDead && !cpr && !pow && !drag;
+  // The loose arms carry the weapon with them: the right arm's swing (lagging a start, bouncing on a footfall, struck)
+  // moves the rifle, and the hands stay on it.
+  if (th && handsOnWeapon) {
+    const ao = tb + 21;
+    rx(_aim, (th[ao] + th[ao + 3] * 0.5) * 0.6); ry(_aim, (th[ao + 1] + th[ao + 4] * 0.5) * 0.6); rz(_aim, (th[ao + 2] + th[ao + 5] * 0.5) * 0.4);
+  }
   if (handsOnWeapon) {
     _hold.reloadT = ws.reloading ? ws.reloadProgress : -1;
     _hold.empty = ws.reloadEmpty;
@@ -404,8 +423,9 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   const down = V[5].set(0, -1, 0);
   for (let li = 0; li < 2; li++) {
     const side = li ? -1 : 1, sh = li ? shR : shL, hand = li ? rightHand : leftHand, ub = li ? BONE.UARM_R : BONE.UARM_L, fb = li ? BONE.FARM_R : BONE.FARM_L;
-    // Active ragdoll: the upper arm and forearm offsets swing the hand about the shoulder (torso axes).
-    if (th) {
+    // Active ragdoll: the upper arm and forearm offsets swing a free hand about the shoulder (torso axes); a hand on
+    // the weapon went with the weapon above.
+    if (th && !handsOnWeapon) {
       const ao = tb + (li ? 21 : 12);
       const ax = th[ao] + th[ao + 3] * 0.5, az = th[ao + 2] + th[ao + 5] * 0.5;
       if (ax || az) {

@@ -247,7 +247,7 @@ export class Game {
     this.ai = new AIDirector(/** @type {any} */ (this), (s) => /** @type {any} */ (new AIAgent(this, /** @type {Soldier} */ (s))),
       { seed: CONFIG.seed, waterLevel: CONFIG.world.waterLevel });
     // M2-2: what poseSoldier reads (active ragdoll offsets, muzzle climb, physical actions, terrain slope).
-    Object.assign(PoseCtx, { theta: this.ragdoll.theta, awake: this.ragdoll.awake, muzzle: this.recoil.muzzle, act: this.ai.physical ? this.ai.physical.physicalAction : null, terrain: this.map.terrain });
+    Object.assign(PoseCtx, { theta: this.ragdoll.theta, awake: this.ragdoll.awake, muzzle: this.recoil.muzzle, act: this.ai.physical ? this.ai.physical.physicalAction : null, terrain: this.map.terrain, lean: this.ragdoll.lean });
     /** Field operations: engineering, mines, mortars, special forces, morale, casualties, POWs, emergent tactics. */
     this.fieldOps = new FieldOps(this);
     /** Milestone 4: logistic operations (routine duty vs operational mission) read from what logistics is doing. */
@@ -617,6 +617,12 @@ export class Game {
       const s = this.soldiers[i];
       if (s.alive) {
         if (s.stageHold > this.time) s.moveX = s.moveZ = 0;
+        // Active ragdoll: a stumbling soldier's feet chase his falling centre of mass (catch steps); bots only.
+        if (!s.isPlayer && !s.vehicle && this.ragdoll.stumble[s.id] > 0) {
+          const R = this.ragdoll, o = s.id * 3, sev = R.stumbleDir[o + 2], k = Math.min(1, R.stumble[s.id] * 2.5);
+          s.moveX = s.moveX * (1 - 0.75 * k) + R.stumbleDir[o] * (1.5 + 2.5 * sev) * k;
+          s.moveZ = s.moveZ * (1 - 0.75 * k) + R.stumbleDir[o + 1] * (1.5 + 2.5 * sev) * k;
+        }
         const fall = s.update(dt, this.time, terrain, this.physics);
         if (fall > 0) this.combat.damageSoldier(s, fall, null, 0, -1, 0, false, 'FALL');
         continue;

@@ -1086,7 +1086,23 @@ Keys: P play, [ and ] highlights, H helmet, U Clean Feed, Esc exit. EXIT puts th
 - a dead soldier goes fully limp (Kp 0); an unconscious one, or one playing dead, is nearly limp.
 
 Level of detail: soldiers within 90 m of the camera are fully articulated. So is anyone hit in the last 3 s, anyone
-being treated, dragged or given CPR, and the player's squad. Everyone else runs a 4-body proxy. Soldiers at rest sleep.
+being treated, dragged or given CPR, and the player's squad. Everyone else runs a 4-body proxy. Only the dead sleep.
+
+**Continuous balance.** Every living soldier is a ragdoll holding himself up, all the time: standing, walking,
+running, crouching, crawling, riding and falling.
+- His centre of mass is an inverted pendulum over his feet. It pivots at the ankles, or at the hips when he is
+  seated. A balance controller holds it against gravity and his own acceleration, and the whole body (weapon and
+  hands included) leans with it.
+- He leans into a start and into a turn, and brakes back when he stops while his head and arms swing on.
+- His weight shifts from foot to foot as he walks, and he never stands perfectly still (postural sway).
+- Every body feels his acceleration as a pseudo-force: the head nods, the arms and the rifle lag and swing, and the
+  knees give on landing. Each heel strike jolts the chain.
+- The hips and head counter the lean, so his eyes stay level.
+- In a vehicle, the hips hold his torso against its surges and braking.
+- He rides out his own movement. An outside shove (a hit, a blast, a hard landing) that tips him more than about 7°
+  past the lean he means makes him stumble. His arms go out and catch steps follow his fall until his feet are back
+  under him; bots' movement follows those steps.
+- Cost: about 0.4 ms per step for 500 soldiers.
 
 Physical actions are posed on the rig:
 - BUDDY_DRAG: a crouched drag by the vest handle;
