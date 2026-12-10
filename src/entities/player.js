@@ -8,6 +8,7 @@ import { buildSoldierParts, mergeSkinned } from './models/soldier-model.js';
 import { merge } from './models/kit.js';
 import { BONE, RIG, holdWeapon, ik, limbMatrix } from './soldier-rig.js';
 import { ballisticPitch } from './weapons.js';
+import { ITEMS } from '../weapons/arsenal-data.js';
 import { GRIPS, ANGLES, CANTABLE, gripGroup, gripAllowed, bestGrip, bestAngle } from '../weapons/grips.ts';
 import { WeaponHandling, assistPick, ASSIST_CONE, ASSIST_CONE_ADS, ASSIST_RANGE, ASSIST_SHOT } from '../weapons/weapon-handling.ts';
 
@@ -150,6 +151,8 @@ export class PlayerController {
      */
     this.armAct = 0; this.armT = 0; this.armDur = 1; this._swapTo = -1;
     this.dropped = false; this.dropAmt = 0; this.viewDip = 0;
+    /** The body in reach he looks at (loot, inventory.js). */
+    this.lootTarget = null;
     this.shake = 0;
     this.adsT = 0;
     this.bob = 0;
@@ -275,6 +278,14 @@ export class PlayerController {
     if (!s.alive) { s.moveX = s.moveZ = 0; this.nearVehicle = null; this.lock = null; if (this.seatViewOn) this._setSeatView(false); return; }
     if (this.seatViewOn && !s.vehicle) { this._setSeatView(false); this._viewSeat = -1; }
     const adsScale = 1 - 0.55 * this.adsT;
+    // Flying an FPV drone (utilities.js): the soldier crouches where he is; the look input steers the drone.
+    const U = g.utilities;
+    if (U && U.piloting && !s.vehicle) {
+      this._droneLook = _look;
+      s.moveX = s.moveZ = 0; s.sprinting = false;
+      if (s.stance === 0) s.stance = 3;
+      return;
+    }
     if (s.vehicle) this._updateVehicle(dt, adsScale);
     else this._updateFoot(dt, adsScale);
   }
@@ -320,7 +331,8 @@ export class PlayerController {
       if (w.startReload()) g.bus.emit('sound', 'reload');
     }
     this._armActions(dt, w, input);
-    input.take('seat');
+    // Throwables, mines and drones (utilities.js): THROW (F) uses the selected one, V / long press picks the next.
+    this._throwing(input, w);
 
     // Contextual vehicle entry.
     this.nearVehicle = g.vehicles.nearestBoardable(s.pos, s.team, 7.5, (v) => !v.isAircraft || v.altitude < 2);
@@ -339,6 +351,10 @@ export class PlayerController {
     }
     const pressed = input.take('interact');
     const interact = pressed && nv;
+    // Looting: the body he looks at, within reach (no vehicle or crate at hand).
+    this.lootTarget = null;
+    if (!nv && g.inventory) { s.eye(_eye); s.aimDir(_dir); this.lootTarget = g.inventory.lootAt(_eye.x, _eye.y, _eye.z, _dir.x, _dir.y, _dir.z); }
+    if (pressed && !nv && this.lootTarget && g.kitUI) g.kitUI.openLoot(this.lootTarget);
     // Supply crates: within 4 m of a friendly crate (and no vehicle at hand), interact to rearm and patch up.
     const L = g.logistics;
     this.nearCrate = L && !nv ? L.nearestCrate(s.team, s.pos.x, s.pos.z, 4, null) : -1;
@@ -353,7 +369,7 @@ export class PlayerController {
 
     // A gun jammed against a wall cannot be brought to bear.
     if (input.fire && !sprinting && H.blocked() && !this._triggerHeld) { H.stats.blockedShots++; g.bus.emit('sound', 'clank'); }
-    if (input.fire && !sprinting && !H.blocked() && this.armAct === 0 && this.dropAmt < 0.2 && (w.def.auto || !this._triggerHeld)) {
+    if (input.fire && !sprinting && w.def.type !== 'tool' && !H.blocked() && this.armAct === 0 && this.dropAmt < 0.2 && (w.def.auto || !this._triggerHeld)) {
       s.eye(_eye);
       this._shotDir(_dir, ads);
       const moving = s.speed > 1 ? 1.8 : 1;
@@ -435,6 +451,27 @@ export class PlayerController {
 
   _showGrip(label) { this.gripLabel = label; this.gripShown = 1.8; }
 
+  _throwing(input, w) {
+    const g = this.game, s = this.s, U = g.utilities;
+    const next = input.take('throwLong') || input.take('view');
+    const go = input.take('seat') || input.take('throw');
+    if (!U || !s.kit) return;
+    const list = U.throwables(s.kit);
+    if (!list.length) { if (go) g.bus.emit('notice', 'NOTHING TO THROW'); return; }
+    let i = list.indexOf(this.throwSel);
+    if (i < 0) { i = 0; this.throwSel = list[0]; }
+    if (next) { this.throwSel = list[(i + 1) % list.length]; this._showGrip(`${ITEMS[this.throwSel].name} ×${s.kit.util[this.throwSel]}`); }
+    if (go && this.armAct === 0) {
+      s.aimDir(_dir);
+      const msg = U.use(s, this.throwSel, _dir.x, _dir.y, _dir.z, 1);
+      this.kick = 0.8;
+      if (msg) g.bus.emit('notice', msg);
+      if (!(s.kit.util[this.throwSel] > 0)) this.throwSel = '';
+    }
+    // a held tool: the shovel strikes on the trigger (the jammer / radar / detector work while held)
+    if (w.def.type === 'tool' && input.fire && !this._triggerHeld) U.toolFire(s, w);
+  }
+
   /**
    * Arm actions: inspect (long press GUN / I), ammo check (tap GUN / O), drop (swipe down on GUN / U: a strapped
    * gun hangs on its sling until fire or the button brings it back up; an unstrapped one is fumbled and picked back
@@ -489,9 +526,11 @@ export class PlayerController {
     const firing = g.time - this.lastShotT < 0.35;
     if (this.sore > 0.95 && firing) this.soreFull = Math.min(10, this.soreFull + dt);
     else if (this.sore < 0.6) this.soreFull = Math.max(0, this.soreFull - dt * 0.3);
-    if (!firing) this.sore = Math.max(0, this.sore - dt * 0.14 / (1 + this.soreFull * 0.6) * (1 + sup));
+    // (rations / water: a tiny boost to recovery; painkillers and a sling steady the arms a little)
+    const boost = this.s.boostT > g.time ? 1.2 : 1, eased = (this.s.painT > g.time ? 0.8 : 1) * (this.s.slingT > g.time ? 0.85 : 1);
+    if (!firing) this.sore = Math.max(0, this.sore - dt * 0.14 * boost / (1 + this.soreFull * 0.6) * (1 + sup));
     H.strength = (1 - 0.45 * this.sore) / gm.prec;
-    H.tremor(dt, (this.sore ** 1.6 * 0.9 * Math.sqrt(kg / 3.5) * (1 - 0.6 * sup) + 0.004) * gm.prec);
+    H.tremor(dt, (this.sore ** 1.6 * 0.9 * Math.sqrt(kg / 3.5) * (1 - 0.6 * sup) + 0.004) * gm.prec * eased);
     this.soreShown = firing && this.sore > 0.02 ? 2.5 : Math.max(0, this.soreShown - dt);
   }
 
@@ -792,7 +831,9 @@ export class PlayerController {
     this.kick = damp(this.kick, 0, 16, dt);
     this.shake = damp(this.shake, 0, 5, dt);
     let fov = g.render.baseFov;
-    const showVM = s.alive && !s.vehicle;
+    const U = g.utilities, drone = U && s.alive && !s.vehicle ? U.piloting : null;
+    if (U && U.binocular && (!s.alive || s.vehicle || s.speed > 2.5 || g.input.fire)) U.binocular = false;
+    const showVM = s.alive && !s.vehicle && !drone && !(U && U.binocular);
     this.viewRoot.visible = showVM;
     for (const k in this._kits) this._kits[k].root.visible = showVM && this._kits[k] === this.kit;
 
@@ -813,6 +854,13 @@ export class PlayerController {
       cam.rotation.set(s.pitch + this.recoil - this.viewDip, s.yaw + Math.PI, 0, 'YXZ');
       const zoom = s.weapon.def.zoom || 50;
       fov += (zoom - fov) * this.adsT;
+      if (U && U.binocular) fov = 9;
+      if (drone) {
+        // the drone's camera, a wide lens
+        cam.position.set(drone.x, drone.y, drone.z);
+        cam.rotation.set(drone.pitch, drone.yaw + Math.PI, 0, 'YXZ');
+        fov = 100;
+      }
     } else if (this.seatViewOn && s.vehicle === this._viewVeh) {
       // Seat view: from the occupant's eyes (turned out of the hatch for armour crews), easing between seats.
       const v = s.vehicle, def = v.def;

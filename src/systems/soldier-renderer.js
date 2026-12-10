@@ -13,6 +13,9 @@ import { factionById } from '../core/manifests.ts';
 
 const RAGDOLLS = 28;
 const RAGDOLL_LIFE = 10;
+/** Settled bodies kept per team (a frozen pose each: no simulation) until a blast disturbs them or they are recycled. */
+const KEPT = 48;
+const KEPT_DIST2 = 140 * 140;
 const LOD_DIST = 32;
 /** At most this many soldiers use the detailed body at once (nearest first). */
 const HI_MAX = 20;
@@ -182,7 +185,7 @@ export class SoldierRenderer {
       members.forEach((s, i) => { s.row = i; });
       const faction = FACTIONS[cfg.faction];
       const palette = PALETTE[(factionById(cfg.faction).uniformPaletteBits & 15) % PALETTE.length];
-      const capacity = members.length + RAGDOLLS;
+      const capacity = members.length + RAGDOLLS + KEPT;
       const data = new Float32Array(capacity * MAT_FLOATS);
       const tex = new THREE.DataTexture(data, BONE_COUNT * 4, capacity, THREE.RGBAFormat, THREE.FloatType);
       tex.minFilter = tex.magFilter = THREE.NearestFilter;
@@ -214,7 +217,8 @@ export class SoldierRenderer {
         render.scene.add(mesh);
         return { mesh, geo, slots, skins, weaps, count: 0, verts: base.attributes.position.count };
       });
-      return { faction, members, capacity, data, tex, lods };
+      const kept = Array.from({ length: KEPT }, () => ({ on: false, x: 0, y: 0, z: 0, skin: 0, weap: 0 }));
+      return { faction, members, capacity, data, tex, lods, kept, keptNext: 0 };
     });
     /** @type {Pool<Ragdoll>} */
     this.ragdolls = new Pool(RAGDOLLS * 2, (i) => ({
@@ -233,6 +237,24 @@ export class SoldierRenderer {
     this.pose = null;
     /** @type {import('../entities/soldier.js').Soldier[]} scratch list of visible soldiers */
     this._visible = [];
+  }
+
+  /**
+   * Keeps a settled body: copies its final pose from row `src` into the team's next kept row (the oldest is reused).
+   */
+  _keep(team, src, x, y, z, skin, weap) {
+    const T = this.teams[team], i = T.keptNext;
+    T.keptNext = (i + 1) % KEPT;
+    const row = T.members.length + RAGDOLLS + i;
+    T.data.copyWithin(row * MAT_FLOATS, src * MAT_FLOATS, src * MAT_FLOATS + MAT_FLOATS);
+    const k = T.kept[i];
+    k.on = true; k.x = x; k.y = y; k.z = z; k.skin = skin; k.weap = weap;
+  }
+
+  /** A blast within `r` disturbs the kept bodies there (they are gone). */
+  disturb(x, z, r) {
+    const r2 = r * r;
+    for (const T of this.teams) for (const k of T.kept) if (k.on && (k.x - x) ** 2 + (k.z - z) ** 2 < r2) k.on = false;
   }
 
   /** Vertex counts per soldier for each LOD (diagnostics). */
@@ -462,7 +484,9 @@ export class SoldierRenderer {
         const s = team.members[i];
         // M2 contract: semantic pose flags for every soldier (one byte; PoseFlag bits in soldier-skeleton.ts).
         if (pf && s.id < pf.length) pf[s.id] = !s.alive ? 128 : (s.vehicle ? 8 : s.stance === 2 ? 4 : s.stance === 1 ? 2 : 1) | (s.downed ? 16 : 0) | (s.parachute || s.rappel || !s.grounded ? 32 : 0) | (rk[s.id * 4 + 3] > 0 && this._time - rk[s.id * 4 + 3] < 1.5 ? 64 : 0);
-        if (!s.alive || (s === hidden && !(this.drawSelf && !s.vehicle))) continue;
+        if (!s.alive) continue;
+        s._kept = 0; // (alive: his next body may be kept again)
+        if (s === hidden && !(this.drawSelf && !s.vehicle)) continue;
         // Every occupant is drawn, whoever rides the vehicle (inside a closed hull the hull hides him; through
         // hatches, open benches, glazed cabs and cockpits he shows).
         _sphere.center.set(s.pos.x, s.pos.y + 1, s.pos.z);
@@ -516,6 +540,8 @@ export class SoldierRenderer {
         const team = this.teams[s.team];
         const wb = weaponBones(team.faction, s.weapon.id);
         T.writeBones(k, team.data, s.row * MAT_FLOATS, wb[0], wb[1]);
+        // about to age out: the settled body stays (frozen) as a kept body
+        if (T.corpse[k] < 0.3 && !s._kept) { s._kept = 1; this._keep(s.team, s.row, X[kp], X[kp + 1], X[kp + 2], (s.skin || 0) | s.gear, weapCode(s, team.faction)); }
         const d2 = (X[kp] - cx) ** 2 + (X[kp + 1] - cy) ** 2 + (X[kp + 2] - cz) ** 2;
         const l = team.lods[d2 < lod2 ? 0 : 1];
         l.skins.array[l.count] = (s.skin || 0) | s.gear;
@@ -527,7 +553,11 @@ export class SoldierRenderer {
     for (let i = pool.active - 1; i >= 0; i--) {
       const r = pool.items[i];
       r.life -= dt;
-      if (r.life <= 0) { pool.releaseAt(i); continue; }
+      if (r.life <= 0) {
+        // the body has settled: keep its last pose (its row was written last frame)
+        this._keep(r.team, this.teams[r.team].members.length + r.slot, r.p[0], r.p[1], r.p[2], r.skin || 0, r.weap);
+        pool.releaseAt(i); continue;
+      }
       this._stepRagdoll(r, Math.min(dt, 1 / 30));
       const team = this.teams[r.team];
       const row = team.members.length + r.slot;
@@ -537,6 +567,22 @@ export class SoldierRenderer {
       l.skins.array[l.count] = r.skin || 0;
       l.weaps.array[l.count] = r.weap;
       l.slots.array[l.count++] = row;
+    }
+    // kept bodies (frozen poses): only culling
+    for (const team of this.teams) {
+      const base = team.members.length + RAGDOLLS;
+      for (let i = 0; i < KEPT; i++) {
+        const k = team.kept[i];
+        if (!k.on) continue;
+        const d2 = (k.x - cx) ** 2 + (k.y - cy) ** 2 + (k.z - cz) ** 2;
+        if (d2 > KEPT_DIST2 || d2 > this.fogCull2) continue;
+        _sphere.center.set(k.x, k.y, k.z); _sphere.radius = 1.5;
+        if (!_frustum.intersectsSphere(_sphere)) continue;
+        const l = team.lods[d2 < lod2 ? 0 : 1];
+        l.skins.array[l.count] = k.skin;
+        l.weaps.array[l.count] = k.weap;
+        l.slots.array[l.count++] = base + i;
+      }
     }
     for (const team of this.teams) {
       for (const l of team.lods) {

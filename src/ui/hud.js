@@ -197,6 +197,15 @@ export class Hud {
   }
 
   /** @param {number} dt */
+  /** Flashbang: the screen whites out and fades back (strength 0..1). */
+  flash(k) {
+    const el = document.getElementById('flashbang');
+    if (!el) return;
+    el.style.transition = 'none'; el.style.opacity = String(Math.min(1, 0.4 + k));
+    void el.offsetWidth;
+    el.style.transition = `opacity ${(1.5 + 3 * k).toFixed(1)}s ease-out`; el.style.opacity = '0';
+  }
+
   update(dt) {
     const g = this.game, s = g.player, e = this.el, cap = g.capture;
     this.damageFlash = Math.max(0, this.damageFlash - dt * 1.4);
@@ -292,8 +301,10 @@ export class Hud {
     this._set('soh', e.sore, 'hidden', !s.alive || !!v || ctl.soreShown <= 0);
     if (ctl.soreShown > 0) { this._set('sob', e.soreBar, 'scale', ctl.sore.toFixed(2)); this._set('soo', e.sore, 'opacity', Math.min(1, ctl.soreShown).toFixed(2)); }
     const near = g.playerCtl.nearVehicle;
-    this._set('pr', e.prompt, 'hidden', !near || !s.alive);
+    const loot = !near && !v && g.playerCtl.lootTarget;
+    this._set('pr', e.prompt, 'hidden', (!near && !loot) || !s.alive);
     if (near) this._set('prt', e.prompt, 'text', `${g.input.isTouch ? 'ENTER' : '[E] ENTER'} ${near.def.label}${!g.input.isTouch && near.doorOpen.length ? ' · [G] DOORS' : ''}`);
+    else if (loot) this._set('prt', e.prompt, 'text', `${g.input.isTouch ? 'LOOT' : '[E] LOOT'} ${loot.team === s.team ? 'FRIENDLY' : 'ENEMY'} BODY`);
     this._set('rs', e.respawn, 'hidden', s.alive || cap.over || g.mode !== 'playing');
     if (!s.alive) this._set('rsn', e.respawnNum, 'text', Math.max(0, Math.ceil(s.respawnTimer)));
 

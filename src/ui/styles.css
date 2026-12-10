@@ -373,3 +373,41 @@ body.clean-feed #cleanfeed { opacity: 0.35; }
 body.clean-feed #replay .rp-bar, body.clean-feed #replay .rp-hl { visibility: hidden; }
 body.clean-feed #replay .rp-restore { display: block; }
 body.replay #touch > :not(.tbtn-jump):not(.stick) { visibility: hidden; }
+
+/* G2 / G3: loadout, bag and loot panels; the quick-use bar. */
+.kit-modal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(6, 8, 10, 0.55); touch-action: auto; pointer-events: auto; }
+.kit-modal.hidden { display: none; }
+.kit-box { width: min(960px, 96vw); max-height: 92vh; overflow: auto; padding: 10px 12px; background: rgba(18, 21, 24, 0.96); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 10px; color: #e8e6df; font: 12px/1.35 system-ui, sans-serif; -webkit-user-select: none; user-select: none; }
+.kit-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; letter-spacing: 0.08em; }
+.kit-box button { font: 600 11px system-ui, sans-serif; color: #e8e6df; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; padding: 4px 9px; cursor: pointer; }
+.kit-box button.primary { background: #ffd35a; color: #111; border-color: #ffd35a; }
+.kit-box button:disabled { opacity: 0.35; cursor: default; }
+.kit-body { display: grid; grid-template-columns: 1fr 1.25fr 1.25fr; gap: 12px; }
+.kit-col h4 { margin: 4px 0; font-size: 11px; letter-spacing: 0.08em; color: #ffd35a; }
+.kit-col h5 { margin: 6px 0 2px; font-size: 10px; letter-spacing: 0.08em; opacity: 0.6; }
+.kit-sel { width: 100%; margin-bottom: 6px; background: #1e2226; color: #e8e6df; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; padding: 4px; font-size: 11px; }
+.kit-row { display: grid; grid-template-columns: 20px 1fr 52px 26px 26px; gap: 4px; align-items: center; padding: 1px 0; }
+.kit-row button { padding: 1px 0; }
+.kit-n { text-align: right; font-weight: 700; }
+.kit-g { opacity: 0.55; font-size: 10px; text-align: right; }
+.kit-meter { height: 5px; background: rgba(255, 255, 255, 0.1); border-radius: 3px; overflow: hidden; margin-bottom: 4px; }
+.kit-meter i { display: block; height: 100%; transform-origin: left; background: #7fd08a; }
+.kit-meter.over i { background: #e2603c; }
+.kit-foot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 8px; }
+.kit-err { flex: 1; color: #ff8a6a; font-weight: 600; }
+.kit-sub { opacity: 0.7; margin: 4px 0; font-size: 11px; }
+.kit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; margin: 6px 0; }
+.kit-tile { display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 8px; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.16); text-align: left; touch-action: none; cursor: pointer; }
+.kit-tile b { font-size: 11px; }
+.kit-tile span { opacity: 0.65; font-size: 10px; }
+.kit-ghost { position: fixed; z-index: 80; width: 120px; pointer-events: none; opacity: 0.85; }
+.kit-qrow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
+.kit-qslot { padding: 8px 6px; border: 1px dashed rgba(255, 211, 90, 0.6); border-radius: 8px; font-size: 10px; text-align: center; min-height: 34px; }
+.kit-quick { position: absolute; left: 50%; bottom: calc(46px + var(--sb, 0px)); transform: translateX(-50%); display: flex; gap: 6px; pointer-events: auto; }
+.kit-quick.hidden { display: none; }
+.kit-q { min-width: 58px; height: 30px; padding: 0 6px; font: 600 9px system-ui, sans-serif; letter-spacing: 0.04em; color: #e8e6df; background: rgba(10, 12, 14, 0.55); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px; }
+.kit-q:disabled { opacity: 0.35; }
+.tbtn-bag { right: calc(240px + var(--sr)); bottom: calc(232px + var(--sb)); width: 46px; height: 40px; font-size: 9px; border-radius: 10px; }
+.tbtn-throw { right: calc(292px + var(--sr)); bottom: calc(232px + var(--sb)); width: 46px; height: 40px; font-size: 9px; border-radius: 10px; touch-action: none; }
+#flashbang { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity 2.5s ease-out; }
+body.bigmap #minimap { width: min(70vh, 70vw); height: min(70vh, 70vw); left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 20; }

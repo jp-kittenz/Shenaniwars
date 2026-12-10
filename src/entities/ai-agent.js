@@ -602,7 +602,7 @@ export class AIAgent {
       wantYaw = Math.atan2(dx, dz);
       wantPitch = Math.atan2(dy, flat);
       const canShoot = this.fireMode === 2 || (this.targetVisible && (t.kind !== 'vehicle' || def.vsVehicle[t.def.armor] > 0));
-      const firing = this.fireMode !== 0 && canShoot && dist < def.range && g.time >= this.acquireTime &&
+      const firing = this.fireMode !== 0 && canShoot && dist < def.range && g.time >= this.acquireTime && !(this.stunUntil > g.time) &&
         Math.abs(angleDelta(s.yaw, wantYaw)) < 0.09;
       if (firing) {
         if (this.burstPause > 0) this.burstPause -= dt;

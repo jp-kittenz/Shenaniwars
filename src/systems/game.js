@@ -49,6 +49,9 @@ import { CaptureSystem } from './capture.js';
 import { AudioSystem } from './audio.js';
 import { InputSystem } from './input.js';
 import { Soldier } from '../entities/soldier.js';
+import { Inventory, defaultKit } from './inventory.js';
+import { KitUI } from '../ui/kit-ui.js';
+import { Utilities } from './utilities.js';
 import { FACTIONS, loadoutFor, classFor, crewCounts, crewPlan, CLASS } from '../entities/factions.js';
 import { roleFor, roleWeapon, profileFor, profileSkin, callsign, Role, Profile, STRATEGIC_RESERVE_PER_SIDE } from '../ai/roles.ts';
 import { LogisticsSystem } from './logistics.js';
@@ -286,6 +289,27 @@ export class Game {
     this.optics = new InfantryOptics(this);
     this.staging = new RespawnStaging(this);
     this.hud = new Hud(this);
+    /** G2 / G3: kits, the bag and looting; the loadout / bag / loot panels. */
+    this.inventory = new Inventory(this);
+    this.kitUI = new KitUI(this);
+    /** G10: throwables, mines, FPV drones, anti-drone tools, flares, glow sticks. */
+    this.utilities = new Utilities(this);
+    this.bus.on('flashbang', (k) => this.hud.flash(k));
+    {
+      const kits = new Map();
+      const kitOf = (s) => { const k = `${s.cls}|${s.role}`; if (!kits.has(k)) kits.set(k, defaultKit(s.cls, s.role)); return kits.get(k); };
+      this.bus.on('spawn', (s) => {
+        if (!s || !s.weapons) return;
+        if (s.isPlayer) {
+          // the player's own loadout (menu), on every spawn
+          const L = this.kitUI.loadoutFor(s.team), ids = [L.primary, L.secondary, L.heavy].filter(Boolean);
+          if (ids.join() !== s.weapons.map((w) => w.id).join()) { s.setLoadout(ids); for (const w of s.weapons) w.refill(); }
+          this.inventory.equip(s, L.kit);
+        } else this.inventory.equip(s, kitOf(s));
+      });
+      for (const s of this.soldiers) if (!s.isPlayer) this.inventory.equip(s, kitOf(s));
+      this.bus.on('kill', (a, v) => this.inventory.onKill(v));
+    }
     for (const f of this.capture.flags) this.chunks.setFlagOwner(f.id, f.owner);
     this.bus.on('match:over', (winner) => this._onMatchOver(winner));
 
@@ -601,7 +625,9 @@ export class Game {
     // 1) Intent: human input, then bot brains.
     input.update();
     if (playing) {
-      if (input.take('pause')) { this.pause(); return; }
+      if (input.take('pause')) { if (this.kitUI.open) this.kitUI.close(); else { this.pause(); return; } }
+      if (input.take('bag')) { if (this.kitUI.open) this.kitUI.close(); else this.kitUI.openBag(); }
+      for (let q = 0; q < 4; q++) if (input.take(`q${q}`)) this.kitUI.useQuick(q);
       if (input.take('freecam')) this.freecam.toggle();
       if (this.freecam.on) this.freecam.update(dt); else this.playerCtl.update(dt);
     }
@@ -653,6 +679,8 @@ export class Game {
     // 4) Combat resolution and match rules.
     this.combat.update(dt);
     this.anatomy.update(dt);
+    this.inventory.update(dt);
+    this.utilities.update(dt);
     this.staging.update(dt);
     this.recoil.update(dt, this.soldiers.length);
     {
@@ -715,9 +743,10 @@ export class Game {
         hasWeapon: player.alive && (!v || this.playerCtl.mount >= 0), onFoot: player.alive && !v,
         canAim: player.alive && aimable && (!v || this.playerCtl.mount >= 0),
         canSwap: player.alive && (v ? !!seatMounts && seatMounts.length > 1 : player.weapons.length > 1),
-        canGrip: this.playerCtl.gripList.length > 1, canCant: this.playerCtl.canCant,
+        canGrip: this.playerCtl.gripList.length > 1, canCant: this.playerCtl.canCant, canLoot: !!this.playerCtl.lootTarget, canThrow: !!(player.kit && this.utilities.throwables(player.kit).length),
       });
       this.hud.update(dt);
+      this.kitUI.update();
     }
   }
 

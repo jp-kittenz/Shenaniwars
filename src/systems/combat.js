@@ -579,6 +579,8 @@ export class CombatSystem {
         }
       }
       p.life -= dt;
+      // a net (net gun) brings down any enemy drone it passes near
+      if (p.def.net && g.utilities) g.utilities.net(p.pos.x, p.pos.y, p.pos.z, team);
       if (p.proxHit) direct = p.proxHit;
       if (t >= 0 || p.life <= 0) {
         if (t >= 0) p.pos.addScaledVector(_d, Math.max(0, t - 0.15));
@@ -754,6 +756,8 @@ export class CombatSystem {
     this._lastDef = def;
     const g = this.game, radius = /** @type {number} */ (def.radius);
     const team = shooter ? shooter.team : -1;
+    // the bodies lying close are thrown about (gone, with their kit)
+    if (g.inventory && radius > 0) g.inventory.disturb(x, z, Math.min(6, radius * 0.6));
     // Milestone 5: a direct hit on armour is resolved as a penetration problem first (vehicle-damage.ts). Tank guns
     // fire APFSDS at armour (a dart: no blast) and HE-FRAG at anything soft.
     let dart = false;

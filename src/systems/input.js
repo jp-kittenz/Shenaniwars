@@ -104,8 +104,10 @@ export class InputSystem {
     if (b.freecam) b.freecam.classList.remove('latched');
     this.setJet(!!c.jetPilot, c.jetThrottle);
     if (b.jump.textContent !== 'JUMP') b.jump.textContent = 'JUMP';
-    show(b.interact, c.canEnter || c.inVehicle || c.canSupply);
-    const label = c.inVehicle ? 'EXIT' : c.canEnter ? 'ENTER' : 'SUPPLY';
+    show(b.interact, c.canEnter || c.inVehicle || c.canSupply || !!c.canLoot);
+    if (b.bag) show(b.bag, c.onFoot);
+    if (b.throw) show(b.throw, c.onFoot && !!c.canThrow);
+    const label = c.inVehicle ? 'EXIT' : c.canEnter ? 'ENTER' : c.canSupply ? 'SUPPLY' : 'LOOT';
     if (b.interact.textContent !== label) b.interact.textContent = label;
     show(b.seat, c.inVehicle && c.canSwitchSeat);
     if (b.view) show(b.view, c.inVehicle);
@@ -208,7 +210,7 @@ export class InputSystem {
     const defs = [
       ['fire', 'FIRE', 'hold'], ['ads', 'AIM', 'toggle'], ['jump', 'JUMP', 'edge'], ['reload', 'RELOAD', 'edge'],
       ['swap', 'SWAP', 'edge'], ['interact', 'ENTER', 'edge'], ['seat', 'SEAT', 'edge'], ['pause', 'II', 'edge'], ['view', 'VIEW', 'edge'],
-      ['freecam', 'CAM', 'edge'], ['stance', 'STANCE', 'stance'], ['grip', 'GRIP', 'long'], ['angle', 'ANGLE', 'long'], ['gun', 'GUN', 'long'],
+      ['freecam', 'CAM', 'edge'], ['stance', 'STANCE', 'stance'], ['grip', 'GRIP', 'long'], ['angle', 'ANGLE', 'long'], ['gun', 'GUN', 'long'], ['bag', 'BAG', 'edge'], ['throw', 'THROW', 'long'],
     ];
     for (const [name, label, mode] of defs) {
       const el = document.createElement('button');
@@ -313,12 +315,12 @@ export class InputSystem {
   // --- Keyboard / mouse ---------------------------------------------------------
 
   _bindKeyboardMouse() {
-    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', KeyX: 'flares', KeyN: 'sensor', KeyJ: 'helmetcam', KeyC: 'stance', KeyZ: 'stanceDown', KeyT: 'grip', KeyY: 'gripLong', KeyK: 'angle', KeyI: 'gunLong', KeyO: 'gun', KeyU: 'gunSwipe', Escape: 'pause', KeyP: 'pause', Space: 'jump' };
+    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', KeyX: 'flares', KeyN: 'sensor', KeyJ: 'helmetcam', KeyC: 'stance', KeyZ: 'stanceDown', KeyT: 'grip', KeyY: 'gripLong', KeyK: 'angle', KeyI: 'gunLong', KeyO: 'gun', KeyU: 'gunSwipe', Tab: 'bag', Digit3: 'q0', Digit4: 'q1', Digit5: 'q2', Digit6: 'q3', Escape: 'pause', KeyP: 'pause', Space: 'jump' };
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this._keys[e.code] = true;
       if (edgeKeys[e.code]) this._edges[edgeKeys[e.code]] = true;
-      if (this.enabled && (e.code === 'Space' || e.code.startsWith('Arrow'))) e.preventDefault();
+      if ((this.enabled && (e.code === 'Space' || e.code.startsWith('Arrow'))) || e.code === 'Tab') e.preventDefault();
     });
     window.addEventListener('keyup', (e) => { this._keys[e.code] = false; });
     window.addEventListener('blur', () => { this._keys = {}; this._mouseFire = this._mouseAds = false; });

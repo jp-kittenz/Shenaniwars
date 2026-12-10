@@ -153,6 +153,7 @@ async function boot() {
   setMenu(true, false);
 
   $('btn-deploy').addEventListener('click', () => { if (isTouch) enterImmersive(); game.deploy(); });
+  $('btn-loadout').addEventListener('click', () => game.kitUI.openLoadout(game.player.team));
   $('btn-resume').addEventListener('click', () => { if (isTouch) enterImmersive(); game.resume(); });
   $('btn-save').addEventListener('click', () => {
     $('btn-save').textContent = game.state.save() ? 'SAVED ✓' : 'SAVE FAILED';

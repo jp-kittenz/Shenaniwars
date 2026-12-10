@@ -56,6 +56,11 @@ The game also comes as an Android app (section 2.5).
 | Jump, reload, swap weapon | JUMP / RELOAD / SWAP | Space / R / Q (or 1, 2) |
 | Enter / exit a vehicle, change seat | ENTER·EXIT / SEAT (shown only when relevant) | E / F |
 | Seat view (eyes of the occupant) | VIEW | V |
+| Stance: tap steps stand → crouch → kneel → prone; hold and swipe up / down to stand / go prone | STANCE | C (Z prone) |
+| Grip (long press: automatic) / gun angle | GRIP / ANGLE | T (Y automatic) / K |
+| Ammo check · inspect · drop the gun | GUN tap · long press · swipe down | O · I · U |
+| Throw / lay / launch the selected throwable, mine or drone (long press or V: next) | THROW | F (on foot), V |
+| Bag · quick use · loot a body you look at | BAG · quick bar · LOOT | Tab · 3–6 · E |
 | Doors / hatch over your seat | | G / H |
 | Flashlight or vehicle lights | | L |
 | Vehicle optics (sensor veil) / flip goggles down | | N (in a vehicle: OFF → NVG → THERMAL WHOT → BHOT) |
@@ -584,12 +589,51 @@ The gun and your arms are physical things in the world (`src/weapons/weapon-hand
 - **Loose arms**: the hands stay on the grip and the handguard, so the hold, sprint, aim and reload animations play as
   authored. The elbows hang loose in the world: they sag, trail a swing and settle, without leaving their sockets.
 - **Smooth motion**: a gait loop (longer and lower when sprinting), breathing and eased stance changes ride on top.
-- **Shots go along the barrel**: a gun still swinging fires a little off the crosshair (60 % of the lag from the hip,
-  25 % aimed).
+- **Two crosshairs**: the *intention crosshair* (a dot between two short lines) is where you want to aim; the *gun
+  crosshair* (a small dot) is where the barrel really points. The arms work to bring the gun onto the intention.
+  Shots go exactly along the barrel.
+- **Your own body**: look down and you see your legs and torso; the torso turns a moment after the view.
+- **Recoil goes into the arms**: most of the kick climbs and shakes the gun; only a little moves the view.
+- **Soreness** (the bar under the crosshair, shown while you shoot): unsupported shots and holding a heavy gun up on
+  the aim build it; it shakes the gun and weakens the arms' pull back onto the aim. Crouching, kneeling and going prone
+  support the gun (a bipod most). It eases off when you stop, slower after a long stretch at full soreness. Rations and
+  water speed recovery a little; painkillers and a sling steady the arms.
+- **Grips and gun angles** (`src/weapons/grips.ts`): every weapon class has its holds (rifles: C-clamp, vertical /
+  angled foregrip with the attachment, handstop, Maxwell, under-handguard cradle, thumb-forward; snipers, marksman
+  rifles, SMGs, pistols, launchers and shotguns their own, some only kneeling, crouched or prone, the shotgun's
+  hip-level only from the hip). Each trades soreness, precision, accuracy, mobility and reload speed. The automatic
+  evaluator picks one for the moment (sustained fire, soreness, aiming range, moving, reloading) with hysteresis;
+  pick one by hand to turn it off, long press to hand it back. Rifles, marksman rifles, SMGs and shotguns can be
+  canted (close, fast work) the same way.
+- **Arm actions**: the support hand slides between grips; ammo check (tilt, magazine pulled a little, an estimate of
+  what is left), inspect, weapon switch (one lowered, the other raised), and dropping the gun: a primary (strapped)
+  swings down on its sling until fire or GUN brings it back; a pistol is fumbled and picked back up.
 - **Subtle aim assist**, against enemies within 150 m and about 3.5° (4.5° aimed) of the crosshair, in line of sight:
   - up to 30 % look friction;
   - a gentle pull toward the enemy's centre of mass, only while you are already turning or moving;
   - a shot within 1.2° of the enemy's centre of mass is bent toward it.
+
+### 7.8 Loadout, bag, looting and utilities
+
+- **Loadout** (LOADOUT on the main menu, saved per side; `src/ui/kit-ui.js`, `src/systems/inventory.js`): a primary,
+  a secondary and a heavy utility from your side's arsenal; the utility kit up to 6.5 kg (drones and the drone
+  carrier, mines and the mine belt, throwables, up to two mag / rocket straps, one vision device); and the bag (600 g)
+  of medical items, tools and rations. Straps add magazines; a vision device sets your goggles.
+- **Bag** (BAG / Tab): tap an item to use it on the friendly you face within 2.5 m, or yourself; drag it onto a quick
+  slot (the quick bar, 3–6). Tourniquets stop arterial bleeding, gauze packs a wound, bandages slow bleeding and patch
+  up a little, the chest seal and NPA restore the airway, TXA halves bleeding, morphine / painkillers ease shock and
+  steady the arms, the splint restores a leg, rations and water give a small boost; binoculars zoom, the map opens
+  large, the knife strikes, paracord drags a downed friendly, the flare gun lights the area, glow sticks mark a spot.
+- **Bodies and looting**: the dead stay where they fell (a frozen pose, no cost) until a blast throws them about; their
+  kit stays with them. Look at a body within reach and press LOOT. Bots treat themselves from their own bags, and when
+  calm and short of ammunition or dressings walk to a nearby body and take what they need.
+- **Utilities** (`src/systems/utilities.js`): grenades, blast charges, flashbangs (white-out and stun), incendiaries
+  and smoke bounce and go off on their fuse; mines are laid at your feet, arm after 3 s and go off under an enemy
+  (AP: a man, AT: a vehicle). FPV drones (with the carrier) are flown from their camera: suicide drones detonate,
+  bombers drop grenades, recon drones mark enemies, interceptors ram enemy drones; INTERACT hands control back. The
+  net gun's net and the jammer bring drones down, the radar tracker reports them, the metal detector shows enemy
+  mines within 4 m, the shovel strikes. Bots throw grenades at targets 10–32 m off, special forces and scouts send
+  drones, and sappers lay mines while holding ground.
 
 ## 8. The AI
 
@@ -1315,6 +1359,21 @@ kill near the camera falls as a physical corpse.
 **Limits.**
 - A wounded body runs at most 6.5 m/s (see above).
 - Dragging, CPR and seats switch to animation, with a visible change of pose.
+
+### 8.24 Organic movement
+
+- **Steering**: each soldier turns his heading toward the path at a human rate (slower sprinting) with a personal
+  weave, instead of snapping onto each leg; paths are string-pulled to the furthest visible node and nodes already
+  passed are skipped (no turning back for a missed corner).
+- **Pace**: walking speed follows what he is doing — strolling when calm, stalking toward a noise, creeping in an
+  ambush or flank, hurrying to regroup or resupply, running for cover — eased, with his own stride.
+- **No stop-and-go**: arrival has hysteresis, a soldier at a formation slot that moves with the leader walks along at
+  its pace, and a soldier keeps going while a new route is being planned.
+- **Upper body**: breathing, glances (calm) or quick scanning (alert), slouch, shoulder roll, head tilt and weapon
+  carry vary per soldier; gait cadence and foot clearance too, so no two walk alike. Posture changes (stand, crouch,
+  kneel, prone, going down) cross-fade.
+- **Stance**: soldiers crouch, kneel or go prone for a reason (contact, suppression, firing, cover); calm field duties
+  and posts stand or kneel.
 
 ### 8.23 Procedural gait
 
