@@ -1180,9 +1180,13 @@ The veil comes up when you take a seat in a vehicle with optics. VISION (N) cycl
 VISION (NVG-only optics: ON ↔ NIGHT VISION); a long press (M) turns the veil off and back on. The choice carries to the
 next vehicle. While it is up, the chase camera eases up about 10° and pulls back 15 %.
 
-- Hull panes (DRIVER, the side and commander optics) are fixed to the hull.
+- Hull panes (DRIVER, the side and commander optics) are fixed to the hull in one tidy band: one shared height, the
+  bottom edge at the hull's middle; a raised commander optic sits on top of the band. Sizes are a share of the screen
+  height (driver ≈ 34 %, gunner ≈ 40 %), not metres, so they stay usable at any camera distance.
 - Sight panes (GUNNER, the AA turret's sky pane, the HUD) sit on the camera's line to the reticle, so the reticle is
-  always inside them.
+  always inside them; they grow with their extra distance beyond the hull so they keep their size on screen.
+- No pane clips into the ground: every corner is lifted at least 0.35 m above the terrain or water; a camera pane
+  under a low aircraft folds away instead.
 - Camera panes on aircraft (SIDE, BOTTOM, BOMB, the recon sensor ball) are fixed to the nose; BOTTOM and BOMB are
   thermal where the optics can do it.
 - Overlapping panes MERGE into one region with one outer frame (the IFV's gunner sight over its commander optic).
@@ -1207,14 +1211,26 @@ Each type has its own set:
 | Attack jet | HUD and the BOMB CAM |
 | Transport plane | HUD and SIDE CAMs |
 
-The symbology is drawn only inside the panes and carries no text except LOCKING (under a target being locked) and MSL
+Every pane works: the DRIVER pane shows the predicted track from the steering, sight panes carry the weapon's
+reticle and ammunition rings, side and camera panes box what they see, and everything boxed in any pane is SPOTTED
+for the team (the minimap).
+
+LOCK ZONE (jets and AA, `src/weapons/lock-on.ts`). Whenever the seat carries an air-to-air missile, an enemy aircraft
+inside the ~29° frontal cone and in lock range makes the zone appear: a dashed red ring the size of the cone that
+shrinks onto the target over 2.2 s with LOCKING under it. Closed, it turns solid with a red box (LOCKED, a tone) and
+the missile can be fired; before that, firing reports NO LOCK. The held target stays locked while it stays in the cone.
+
+The symbology is drawn only inside the panes (the lock ring excepted) and carries no text except LOCKING (under a target being locked) and MSL
 (a red box on an incoming missile, with an arrow along its path). An RWR threat flashes a red warning triangle in the
 top corner of the side pane on its side. Vehicles without optics have no panes. Damage to OPTICS / RADAR shrinks the
 panes and tears the picture; losing power flickers them; dead optics shut them until repaired.
 
 **Infantry** (`src/render/infantry-optics.ts`):
-- N flips the goggles down: 1, 2 or 4 tube circles for MONO / BINO / QUAD, and edge outlines on a FUSION_COTI.
-- J switches to the helmet camera: full-screen NVG (thermal on a COTI), canted for point-shooting, with the weapon's
+- N (or the VISION button on touch: NVG / NVG ON) flips the goggles down: 1, 2 or 4 tube circles for MONO / BINO /
+  QUAD, and edge outlines on a FUSION_COTI. Every default kit carries a single-tube NVG (saved loadouts without a
+  vision item get one once). On the LOW tier (no post chain, most phones) the picture is a CSS filter with a tube
+  mask, under the HUD and the touch controls; its gain follows the darkness.
+- J (a long press on VISION) switches to the helmet camera: full-screen NVG (thermal on a COTI), canted for point-shooting, with the weapon's
   IR aiming laser.
 - Replay's HELMET view shows the same feed.
 - Bots put their goggles down at night.

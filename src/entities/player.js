@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LOCK_CONE, LOCK_TIME } from '../weapons/lock-on.ts';
 import { CONFIG } from '../core/config.js';
 import { clamp, damp, angleDelta } from '../core/math.js';
 import { MASK_LOS, MASK_SHOT } from '../systems/physics.js';
@@ -684,11 +685,13 @@ export class PlayerController {
       v.aimPitch[seatOf] = pitch;
     }
     // Missile lock: the enemy aircraft nearest the crosshair / boresight.
-    if (wdef.homing === 'air') this._updateLock(v, mount, dt); else this.lock = null;
+    // The lock zone runs whenever this seat carries an air-to-air missile (detection), not only while it is selected.
+    const aam = wdef.homing === 'air' ? mount : this._aamMount(v, mount);
+    if (aam >= 0) this._updateLock(v, aam, dt); else this.lock = null;
     if (m.turnRate === 0 && pilot) this._boresight(v, mount);
     if (input.fire && (wdef.auto || !this._triggerHeld)) {
       v.getMuzzle(mount, _pos, _v);
-      const lock = this.lock && this.lockTime > 0.8 ? this.lock : null;
+      const lock = this.lock && this.lockTime >= LOCK_TIME ? this.lock : null;
       if (g.combat.fire(s, w, _pos, _v, 1, { vehicle: v, mount, lock })) {
         this.shake = Math.max(this.shake, wdef.type === 'projectile' ? 0.35 : 0.06);
       } else if (wdef.homing === 'air' && !lock && !this._triggerHeld) g.bus.emit('notice', 'NO LOCK');
@@ -719,6 +722,13 @@ export class PlayerController {
     this._triggerHeld = input.fire;
   }
 
+  /** A mount operated from the same seat as `mount` that fires air-homing missiles, or -1. */
+  _aamMount(v, mount) {
+    const seat = v.operatorSeat(mount);
+    for (let i = 0; i < v.weapons.length; i++) if (v.weapons[i] && v.weapons[i].def.homing === 'air' && v.operatorSeat(i) === seat) return i;
+    return -1;
+  }
+
   _updateLock(v, mount, dt) {
     const g = this.game, def = v.weapons[mount].def, range = def.lockRange || def.range;
     const cam = g.render.camera;
@@ -726,17 +736,21 @@ export class PlayerController {
     const fixed = v.def.mounts[mount].turnRate === 0;
     if (fixed) v.forward(_fwd); else cam.getWorldDirection(_fwd);
     const origin = fixed ? v.pos : cam.position;
-    let best = null, bestDot = Math.cos(0.26);
-    for (const o of g.vehicles.list) {
-      if (!o.alive || !o.isAircraft || !o.occupied || o.team === this.s.team) continue;
+    // Frontal cone (lock-on.ts): the target held so far stays while it remains inside; otherwise the one nearest
+    // the boresight. The ring then closes on it over LOCK_TIME.
+    const cosCone = Math.cos(LOCK_CONE);
+    const valid = (o) => {
+      if (!o || !o.alive || !o.isAircraft || !o.occupied || o.team === this.s.team) return -2;
       _v.subVectors(o.pos, origin);
       const d = _v.length();
-      if (d > range || d < 30) continue;
-      const dot = _v.dot(_fwd) / d;
-      if (dot > bestDot) { bestDot = dot; best = o; }
-    }
+      if (d > range || d < 30) return -2;
+      return _v.dot(_fwd) / d;
+    };
+    let best = null, bestDot = cosCone;
+    if (valid(this.lock) > cosCone) best = this.lock;
+    else for (const o of g.vehicles.list) { const dot = valid(o); if (dot > bestDot) { bestDot = dot; best = o; } }
     if (best !== this.lock) { this.lock = best; this.lockTime = 0; if (best) g.bus.emit('sound', 'lock'); }
-    else if (best) this.lockTime += dt;
+    else if (best) { const was = this.lockTime; this.lockTime += dt; if (was < LOCK_TIME && this.lockTime >= LOCK_TIME) g.bus.emit('sound', 'locked'); }
   }
 
   /** Projects where a fixed weapon points onto the screen (aircraft gunsight). */

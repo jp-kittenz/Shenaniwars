@@ -206,6 +206,7 @@ export class AudioSystem {
       case 'missile': noise(1200, 'bandpass', 1.4, 0.7, 0.9, 3200); tone('sawtooth', 260, 520, 0.12, 0.6); break;
       case 'release': noise(400, 'lowpass', 0.6, 0.4, 0.25, 120); break;
       case 'lock': tone('square', 1320, 1320, 0.12, 0.08); break;
+      case 'locked': tone('square', 1760, 1760, 0.45, 0.09); break;
       case 'shotHeavy': noise(1100, 'bandpass', 0.7, 1.0, 0.16, 380); tone('square', 120, 42, 0.35, 0.1); break;
       case 'rocket': noise(700, 'bandpass', 1.2, 0.8, 0.55, 2400); break;
       case 'cannon': noise(900, 'lowpass', 0.5, 1.6, 0.7, 90); tone('sine', 95, 28, 1.2, 0.5); break;

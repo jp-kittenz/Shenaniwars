@@ -11,6 +11,7 @@
  */
 import * as THREE from 'three';
 import { GOGGLE_CIRCLES, GoggleTier, InstanceBit } from '../entities/soldier-skeleton.ts';
+import { underHud } from './diegetic-sensors.ts';
 
 export const OpticView = { NONE: 0, GOGGLES: 1, HELMET_CAM: 2 } as const;
 
@@ -25,6 +26,8 @@ export class InfantryOptics {
   private laserPos: Float32Array;
   private acc = 0;
   private css: HTMLDivElement | null = null;
+  private mask: HTMLCanvasElement | null = null;
+  private maskKey = '';
   stats = { botsDown: 0, frames: 0 };
 
   private readonly game: any;
@@ -37,10 +40,14 @@ export class InfantryOptics {
     this.laser.frustumCulled = false; this.laser.visible = false;
     game.render.scene.add(this.laser);
     if (!game.render.post && typeof document !== 'undefined') {
+      // LOW tier (no post chain): the intensified picture as a CSS backdrop filter, the tubes as a black mask.
       const d = document.createElement('div');
-      d.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:3;display:none;mix-blend-mode:multiply';
-      document.body.appendChild(d);
-      this.css = d;
+      d.style.cssText = 'position:fixed;inset:0;pointer-events:none;display:none';
+      const m = document.createElement('canvas');
+      m.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
+      d.appendChild(m);
+      underHud(d);
+      this.css = d; this.mask = m;
     }
   }
 
@@ -53,6 +60,13 @@ export class InfantryOptics {
     this.nvgDown = !this.nvgDown;
     if (!this.nvgDown) this.helmetCam = false;
     return this.nvgDown ? 'GOGGLES DOWN' : 'GOGGLES UP';
+  }
+
+  /** VISION button label on foot ('' without goggles). */
+  buttonLabel(): string {
+    const p = this.game.player;
+    if (!p || !p.goggle) return '';
+    return this.helmetCam ? 'CAM' : this.nvgDown ? 'NVG ON' : 'NVG';
   }
 
   /** Helmet camera key (needs the helmet mount: any goggle tier). */
@@ -97,7 +111,7 @@ export class InfantryOptics {
     if (view) this.stats.frames++;
     if (this.css) {
       this.css.style.display = view ? 'block' : 'none';
-      if (view) this.css.style.background = view === OpticView.HELMET_CAM ? 'rgb(90,255,120)' : 'radial-gradient(circle at 50% 50%, rgb(90,255,120) 38%, #000 40%)';
+      if (view) this.lowTier(view, tier, theater ? !!g.soldiers[g.theater.helmet].thermal : !!(p && p.thermal), A ? A.dark : 1);
     }
     // IR aiming laser: visible only through night vision (goggles / helmet camera).
     const shooter = theater ? g.soldiers[g.theater.helmet] : p;
@@ -112,5 +126,33 @@ export class InfantryOptics {
       L[3] = ox + fx * 250; L[4] = oy + fy * 250; L[5] = oz + fz * 250;
       (this.laser.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
+  }
+
+  /** LOW tier picture: thermal or intensified backdrop filter; goggles masked to their 1 / 2 / 4 tubes. */
+  private lowTier(view: number, tier: number, thermal: boolean, dark: number): void {
+    const d = this.css!, m = this.mask!;
+    const W = window.innerWidth, H = window.innerHeight, circles = GOGGLE_CIRCLES[tier] || 2;
+    // (intensifier gain follows the darkness, so daylight is not blown out; stepped so the filter is rarely rewritten)
+    const gain = Math.round((0.85 + 1.75 * Math.min(1, Math.max(0, dark))) * 10) / 10;
+    const key = `${view}|${circles}|${thermal ? 1 : 0}|${W}x${H}|${gain}`;
+    if (key === this.maskKey) return;
+    this.maskKey = key;
+    const f = thermal && view === OpticView.HELMET_CAM ? 'grayscale(1) contrast(1.9) brightness(1.25)'
+      : `grayscale(1) brightness(${gain}) contrast(1.2) sepia(1) hue-rotate(60deg) saturate(3.5)`;
+    (d.style as any).backdropFilter = f; (d.style as any).webkitBackdropFilter = f;
+    m.width = W; m.height = H;
+    const x = m.getContext('2d');
+    if (!x) return;
+    x.clearRect(0, 0, W, H);
+    if (view !== OpticView.GOGGLES) return;
+    // (the same tube layout as the composite shader: radii and centres in units of the screen height)
+    x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
+    x.globalCompositeOperation = 'destination-out';
+    const cx = W / 2, cy = H / 2;
+    const tube = (ox: number, oy: number, r: number) => { x.beginPath(); x.arc(cx + ox * H, cy - oy * H, r * H, 0, Math.PI * 2); x.fill(); };
+    if (circles < 1.5) tube(0, 0, 0.42);
+    else if (circles < 2.5) { tube(-0.2, 0, 0.38); tube(0.2, 0, 0.38); }
+    else { tube(-0.17, 0, 0.34); tube(0.17, 0, 0.34); tube(-0.55, 0.02, 0.34); tube(0.55, 0.02, 0.34); }
+    x.globalCompositeOperation = 'source-over';
   }
 }

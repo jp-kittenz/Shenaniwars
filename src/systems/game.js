@@ -709,7 +709,8 @@ export class Game {
       // M2-4 sensor key: in a vehicle cycles its optics (veil), on foot flips the goggles; J the helmet camera.
       // (VISION button: a tap cycles ON → THERMAL → NIGHT VISION, a long press / M turns the veil off and on)
       if (playing && this.input.take('sensor')) this.bus.emit('notice', player.vehicle ? this.sensors.cycle() : this.optics.toggleGoggles());
-      if (playing && this.input.take('sensorLong') && player.vehicle) this.bus.emit('notice', this.sensors.toggle());
+      // (on foot the same button flips the goggles; its long press runs the helmet camera)
+      if (playing && this.input.take('sensorLong')) this.bus.emit('notice', player.vehicle ? this.sensors.toggle() : this.optics.toggleHelmetCam());
       if (playing && this.input.take('helmetcam')) this.bus.emit('notice', this.optics.toggleHelmetCam());
       this.playerCtl.updateCamera(dt);
       // (after the camera: the sight panes sit on the camera's line to the reticle)
@@ -747,7 +748,7 @@ export class Game {
         canAim: player.alive && aimable && (!v || this.playerCtl.mount >= 0),
         canSwap: player.alive && (v ? !!seatMounts && seatMounts.length > 1 : player.weapons.length > 1),
         canGrip: this.playerCtl.gripList.length > 1, canCant: this.playerCtl.canCant, canLoot: !!this.playerCtl.lootTarget, canThrow: this.utilities.canThrow(player.kit),
-        optic: v && player.alive ? this.sensors.buttonLabel() : '',
+        optic: !player.alive ? '' : v ? this.sensors.buttonLabel() : this.optics.buttonLabel(),
       });
       this.hud.update(dt);
       this.kitUI.update();

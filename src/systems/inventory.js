@@ -89,6 +89,8 @@ export function defaultKit(cls, role = 0) {
   else if (role === Role.SCOUT) { k.util.droneCarrier = 1; k.util.fpvRecon = 1; k.bag.binoculars = 1; }
   else if (role === Role.SF) { k.util.nvg4 = 1; k.util.flashbang = 1; k.util.droneCarrier = 1; k.util.fpvSuicide = 1; }
   else if (role === Role.SNIPER || role === Role.MARKSMAN) { k.util.thermal2 = 1; k.bag.binoculars = 1; }
+  // Everyone is issued night vision (a 1-lens tube) unless the role carries a better device.
+  if (!Object.keys(k.util).some((id) => ITEMS[id] && ITEMS[id].group === 'vision')) k.util.nvg1 = 1;
   // (trim whatever does not fit the bag)
   while (kitError(k).startsWith('BAG')) { const ids = Object.keys(k.bag); const id = ids[ids.length - 1]; k.bag[id] -= packUses(id); if (k.bag[id] <= 0) delete k.bag[id]; }
   return k;

@@ -5,6 +5,7 @@ import { CAP_PHASE_NAMES } from '../systems/capture-rate.js';
 import { CONFIG } from '../core/config.js';
 import { clamp } from '../core/math.js';
 import { mawsThreat } from '../ai/maws.js';
+import { LOCK_TIME } from '../weapons/lock-on.ts';
 /** The player's missile warning: no AI reaction delay beyond the system's own (0.6 s). */
 const MAWS_PILOT = { skill: 1.25 };
 import { SIEGE_DELAY, SIEGE_MARGIN } from '../systems/capture.js';
@@ -227,7 +228,7 @@ export class Hud {
     const nWeapons = v ? v.mountList(s.seat).length : s.weapons.length;
     this._set('wn', e.weapon, 'text', w ? `${w.def.name}${nWeapons > 1 ? '  ⇄' : ''}` : v ? v.def.seats[s.seat].role.toUpperCase() : '');
     let ammo = !w ? '—' : w.reloading ? 'RELOADING' : w.def.mag === Infinity ? (w.cooldown > 0.4 ? 'LOADING' : 'READY') : `${w.ammo} / ${w.reserve === Infinity ? '∞' : w.reserve}`;
-    if (w && w.def.homing === 'air' && !w.reloading) ammo = ctl.lock ? (ctl.lockTime > 0.8 ? 'LOCKED' : 'LOCKING…') : 'NO LOCK';
+    if (w && w.def.homing === 'air' && !w.reloading) ammo = ctl.lock ? (ctl.lockTime >= LOCK_TIME ? 'LOCKED' : 'LOCKING…') : 'NO LOCK';
     this._set('am', e.ammo, 'text', ammo);
     // Flight / artillery readout.
     let flight = '';

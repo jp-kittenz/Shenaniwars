@@ -23,6 +23,13 @@ export function loadSaved() {
 }
 function save(all) { try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage full / private mode */ } }
 
+/** Loadouts saved before night vision was issued get a 1-lens tube once (if it fits); removing it later sticks. */
+function issueNvg(L) {
+  const k = L.kit;
+  if (L.nvIssued || Object.keys(k.util).some((id) => ITEMS[id] && ITEMS[id].group === 'vision') || !canAdd(k, 'nvg1')) return k;
+  return { util: { ...k.util, nvg1: 1 }, bag: k.bag, quick: k.quick };
+}
+
 export class KitUI {
   /** @param {any} game */
   constructor(game) {
@@ -77,7 +84,8 @@ export class KitUI {
       primary: L && ok('primary', L.primary) ? L.primary : f.arsenal.primary[0],
       secondary: L && ok('secondary', L.secondary) ? L.secondary : f.arsenal.secondary[0],
       heavy: L && (L.heavy === '' || ok('heavy', L.heavy)) ? L.heavy : '',
-      kit: L && L.kit && !kitError(L.kit) ? L.kit : defaultKit(1, 0),
+      kit: L && L.kit && !kitError(L.kit) ? issueNvg(L) : defaultKit(1, 0),
+      nvIssued: 1,
     };
   }
 

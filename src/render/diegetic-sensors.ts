@@ -2,56 +2,72 @@
  * Diegetic sensor veil (local player only, one draw call per occupied vehicle).
  *
  * The vehicle's optics (naming-registry DiegeticSensorRig: opticCapability, veilRadiusScale, opticPanes) are shown as
- * augmented-reality screens: flat, hard-cornered panes floating around the hull at R = R_hull · veilRadiusScale + 0.6,
- * each facing the vehicle. Whatever is seen through a pane is the optic's picture (plain, THERMAL or NIGHT VISION);
- * outside the panes is the normal view. Each pane has a crisp frame with a soft glow on its edges.
+ * augmented-reality screens: flat, hard-cornered panes around the hull, each with a crisp frame and a soft glow on its
+ * edges. Whatever is seen through a pane is the optic's picture (plain, THERMAL or NIGHT VISION); outside the panes is
+ * the normal view.
  *
- *  - Hull panes (DRIVER, OPT 1–4) are fixed to the hull.
- *  - Sight panes (GUNNER, TURRET, AA turret, HUD) sit where the camera looks along the gun / the nose, so the
- *    reticle is always inside them.
- *  - Airframe panes (SIDE CAMs, BOTTOM CAM, BOMB CAM, sensor ball) are fixed to the nose.
- * Which panes a vehicle has comes from the registry, so a fighter, a bomber, a gunship and a transport differ.
+ * Layout (tidy, after the sketches):
+ *  - Hull panes (DRIVER, side and commander optics) stand on one ring around the hull, upright, facing it, all on the
+ *    same band; aircraft side cameras flank the HUD on the nose's ring.
+ *  - The sight pane (GUNNER, TURRET, the AA sky pane, the HUD) sits on the camera's line to the reticle, so the
+ *    reticle is always inside it.
+ *  - Under-panes (BOTTOM / BOMB CAM, the recon sensor ball) hang below the airframe, tilted toward the camera.
+ *  - Panes are sized from the camera's distance (a set share of the screen height), so every vehicle's panes are big
+ *    enough to use; they are lifted clear of the ground (under-panes fold away when too low); a pane between the
+ *    camera and the hull folds away.
+ *
+ * Every pane works: enemies seen through any pane are boxed and SPOTTED for the team (minimap); the DRIVER pane draws
+ * the predicted track; the GUNNER pane the tank sight; the sky pane / HUD the LOCK ZONE (it appears when an enemy
+ * aircraft enters the frontal cone and closes onto it over LOCK_TIME, then the missile can go); SIDE cams the RWR
+ * warnings and incoming-missile boxes; the BOMB CAM the bomb lead; BOTTOM cams track ground targets.
  *
  * Post path: the panes are drawn with the scene camera into a mask target (MAX blending: overlapping panes MERGE into
- * one region with one outer frame), tested against the scene depth so the hull in front of a pane stays visible.
- * LOW tier (no post chain): the panes are drawn in the scene as tinted glass with the same frame and glow.
- * The symbology (reticles, tracked boxes, leads, missiles, warnings, the bomb lead) is a 2D overlay clipped to the
- * panes: augmented reality, no text labels except LOCKING and MSL.
- *
- * The sensor key / VISION button cycles ON → THERMAL → NIGHT VISION (NVG-only optics: ON ↔ NIGHT VISION); a long
- * press (M on a keyboard) turns the veil off and on. No per-frame allocation.
+ * one region with one frame), tested against the scene depth so the hull in front of a pane stays visible.
+ * LOW tier (no post chain): the panes are tinted glass in the scene, and the picture modes are CSS backdrop filters
+ * clipped to each pane. No per-frame allocation in the 3D path.
  */
 import * as THREE from 'three';
 import { sensorRig, type OpticPane } from '../data/naming-registry.ts';
 import { Mod } from '../entities/vehicle-damage.ts';
 import { mawsThreat } from '../ai/maws.js';
+import { LOCK_CONE, lockProgress } from '../weapons/lock-on.ts';
+
+/** Puts an overlay over the 3D view but under the HUD and the touch controls (before #hud in #app). */
+export function underHud(el: HTMLElement): void {
+  const hud = document.getElementById('hud');
+  if (hud && hud.parentNode) hud.parentNode.insertBefore(el, hud); else document.body.appendChild(el);
+}
 
 export const MAX_PANES = 6;
 /** Picture modes: 1 plain (ON), 2 thermal, 3 night vision. */
 export const SensorMode = { OFF: 0, ON: 1, THERMAL: 2, NVG: 3 } as const;
 export const SENSOR_MODE_NAMES = ['VISION OFF', 'VISION ON', 'THERMAL', 'NIGHT VISION'];
 const BUTTON_NAMES = ['VIS OFF', 'VIS ON', 'THERM', 'NV'];
-const Lock = { HULL: 0, SIGHT: 1, NOSE: 2 } as const;
-/** Pane layout: direction (azimuth, + left of forward; elevation) about the vehicle centre, half size in units of R. */
-interface PaneLayout { az: number; el: number; hw: number; hh: number; lock: number; kind: string; thermal: boolean }
-const L = (az: number, el: number, hw: number, hh: number, lock: number, kind: string, thermal = false): PaneLayout => ({ az, el, hw, hh, lock, kind, thermal });
+const Place = { RING: 0, SIGHT: 1, UNDER: 2 } as const;
+/**
+ * Pane layout. RING: azimuth (+ left of the hull's / nose's forward) and a band row (0 on the band, 1 raised a row);
+ * SIGHT: on the reticle line; UNDER: below the airframe. Size: half height as a share of the screen height (f) and
+ * width / height (wf).
+ */
+interface PaneLayout { place: number; az: number; row: number; f: number; wf: number; nose: boolean; kind: string; thermal: boolean }
+const P = (place: number, az: number, row: number, f: number, wf: number, nose: boolean, kind: string, thermal = false): PaneLayout => ({ place, az, row, f, wf, nose, kind, thermal });
 const LAYOUT: Record<OpticPane, PaneLayout> = {
-  DRIVER: L(0.55, 0.04, 0.6, 0.32, Lock.HULL, 'DRIVER'),
-  OPT1: L(-1.3, 0.06, 0.4, 0.3, Lock.HULL, 'OPT'),
-  OPT2: L(1.55, 0.05, 0.32, 0.25, Lock.HULL, 'OPT'),
-  OPT3: L(-0.4, 0.6, 0.3, 0.2, Lock.HULL, 'OPT'),
-  OPT4: L(2.15, 0.05, 0.26, 0.22, Lock.HULL, 'OPT'),
-  GUNNER: L(0, 0.22, 0.5, 0.32, Lock.SIGHT, 'GUNNER'),
-  TURRET: L(0, 0.2, 0.4, 0.26, Lock.SIGHT, 'GUNNER'),
-  AA_TURRET: L(0, 0.55, 0.55, 0.4, Lock.SIGHT, 'SKY'),
-  HUD: L(0, 0.06, 0.62, 0.36, Lock.SIGHT, 'HUD'),
-  SIDE_CAM: L(0.95, -0.05, 0.36, 0.32, Lock.NOSE, 'SIDE'),
-  BOMB_CAM: L(0, -0.52, 0.42, 0.3, Lock.NOSE, 'BOMB', true),
-  BOTTOM_CAM: L(0, -0.72, 0.46, 0.32, Lock.NOSE, 'BOTTOM', true),
-  SENSOR_BALL: L(0, -0.62, 0.62, 0.42, Lock.NOSE, 'BOTTOM', true),
+  DRIVER: P(Place.RING, 0.62, 0, 0.17, 1.75, false, 'DRIVER'),
+  OPT1: P(Place.RING, -1.4, 0, 0.15, 1.35, false, 'OPT'),
+  OPT2: P(Place.RING, 1.95, 0, 0.14, 1.3, false, 'OPT'),
+  OPT3: P(Place.RING, -0.62, 1, 0.13, 1.3, false, 'OPT'),
+  OPT4: P(Place.RING, -2.1, 0, 0.13, 1.3, false, 'OPT'),
+  GUNNER: P(Place.SIGHT, 0, 0, 0.2, 1.6, false, 'GUNNER'),
+  TURRET: P(Place.SIGHT, 0, 0, 0.18, 1.55, false, 'GUNNER'),
+  AA_TURRET: P(Place.SIGHT, 0, 0, 0.21, 1.4, false, 'SKY'),
+  HUD: P(Place.SIGHT, 0, 0, 0.17, 1.75, true, 'HUD'),
+  SIDE_CAM: P(Place.RING, 1.0, 0, 0.13, 1.2, true, 'SIDE'),
+  BOMB_CAM: P(Place.UNDER, 0, 0, 0.12, 1.45, true, 'BOMB', true),
+  BOTTOM_CAM: P(Place.UNDER, 0, 0, 0.13, 1.55, true, 'BOTTOM', true),
+  SENSOR_BALL: P(Place.UNDER, 0, 0, 0.16, 1.5, true, 'BOTTOM', true),
 };
 /** Jets with SIDE CAMs get one on each side; the right one mirrors the registry's entry. */
-const SIDE_R = L(-0.95, -0.05, 0.36, 0.32, Lock.NOSE, 'SIDE');
+const SIDE_R = P(Place.RING, -1.0, 0, 0.13, 1.2, true, 'SIDE');
 
 // One quad per pane slot: position = (corner x, corner y, pane index). The vertex shader places it from the uniforms.
 const VERT = /* glsl */ `
@@ -110,18 +126,19 @@ void main() {
   vec3 ar = vec3(0.42, 1.0, 0.62);
   if (px < 0.0) {
     float edge = 1.0 - smoothstep(1.2, 2.2, -px);
-    float tint = vI.x > 2.5 ? 0.3 : vI.x > 1.5 ? 0.22 : 0.08;
-    vec3 c = vI.x > 1.5 && vI.x < 2.5 ? vec3(0.85) : ar;
-    gl_FragColor = vec4(mix(c, ar * 1.1, edge), max(tint, edge * 0.95) + exp(px / 3.0) * 0.2);
+    gl_FragColor = vec4(ar * mix(1.0, 1.1, edge), max(0.06, edge * 0.95) + exp(px / 3.0) * 0.2);
   } else {
     float gl = exp(-px / uGlowPx) * 0.45;
     if (gl < 0.01) discard;
     gl_FragColor = vec4(ar, gl);
   }
 }`;
+/** LOW tier picture modes (CSS backdrop filters clipped to the panes). */
+const CSS_FILTER = ['', 'contrast(1.08) saturate(0.85)', 'grayscale(1) contrast(1.9) brightness(1.25)', 'grayscale(1) brightness(2.4) contrast(1.2) sepia(1) hue-rotate(60deg) saturate(3.5)'];
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _n = new THREE.Vector3(), _cc = new THREE.Color();
 const AR = '#62ff9a', RED = '#ff3b30', WHITE = '#eafff0';
+const MAWS = { skill: 1.25 };
 
 export class DiegeticSensors {
   /** Picture mode (0 off); the last chosen one is kept for the next vehicle. */
@@ -132,11 +149,12 @@ export class DiegeticSensors {
   /** Chase-camera blend 0..1 (0.25 s ease; player.js: +10° pitch, 15 % pull-back). */
   camK = 0;
   active = false;
-  /** Pane i: centre direction n, right r, up u (unit), distance d, half width / height (m), kind, mode, damage. */
-  readonly nx = new Float32Array(MAX_PANES); readonly ny = new Float32Array(MAX_PANES); readonly nz = new Float32Array(MAX_PANES);
-  readonly rx = new Float32Array(MAX_PANES); readonly rz = new Float32Array(MAX_PANES);
+  /** Pane i: centre p (world), right r, up u, outward normal n (unit), half width / height (m), kind, mode, damage. */
+  readonly px = new Float32Array(MAX_PANES); readonly py = new Float32Array(MAX_PANES); readonly pz = new Float32Array(MAX_PANES);
+  readonly rx = new Float32Array(MAX_PANES); readonly ry = new Float32Array(MAX_PANES); readonly rz = new Float32Array(MAX_PANES);
   readonly ux = new Float32Array(MAX_PANES); readonly uy = new Float32Array(MAX_PANES); readonly uz = new Float32Array(MAX_PANES);
-  readonly dist = new Float32Array(MAX_PANES); readonly hw = new Float32Array(MAX_PANES); readonly hh = new Float32Array(MAX_PANES);
+  readonly nx = new Float32Array(MAX_PANES); readonly ny = new Float32Array(MAX_PANES); readonly nz = new Float32Array(MAX_PANES);
+  readonly hw = new Float32Array(MAX_PANES); readonly hh = new Float32Array(MAX_PANES);
   readonly pmode = new Float32Array(MAX_PANES); readonly pdmg = new Float32Array(MAX_PANES);
   readonly shown = new Uint8Array(MAX_PANES);
   readonly kinds: string[] = ['', '', '', '', '', ''];
@@ -147,7 +165,7 @@ export class DiegeticSensors {
   n = 0;
   radius = 1;
   readonly center = new THREE.Vector3();
-  stats = { frames: 0, panes: 0, merged: 0, boxes: 0 };
+  stats = { frames: 0, panes: 0, merged: 0, boxes: 0, spotted: 0, lifted: 0 };
   private uC = Array.from({ length: MAX_PANES }, () => new THREE.Vector4());
   private uRt = Array.from({ length: MAX_PANES }, () => new THREE.Vector4());
   private uUp = Array.from({ length: MAX_PANES }, () => new THREE.Vector4());
@@ -157,6 +175,8 @@ export class DiegeticSensors {
   private direct: boolean;
   private canvas: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
+  private cssPanes: HTMLDivElement[] = [];
+  private cssKey: string[] = [];
   private drawn = false;
   private vehicle: any = null;
   private kind = '';
@@ -194,9 +214,15 @@ export class DiegeticSensors {
     if (typeof document !== 'undefined') {
       const c = document.createElement('canvas');
       c.id = 'sensor-hud';
-      c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:4';
-      document.body.appendChild(c);
+      c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none';
+      underHud(c);
       this.canvas = c; this.ctx = c.getContext('2d');
+      if (this.direct) for (let i = 0; i < MAX_PANES; i++) {
+        const d = document.createElement('div');
+        d.style.cssText = 'position:fixed;inset:0;pointer-events:none;display:none';
+        underHud(d);
+        this.cssPanes.push(d); this.cssKey.push('');
+      }
     }
     game.render.veil = this;
   }
@@ -254,16 +280,26 @@ export class DiegeticSensors {
     if (Math.abs(this.camK - (on ? 1 : 0)) < 0.01) this.camK = on ? 1 : 0;
     this.mesh.visible = on && this.direct;
     if (on) { this.stats.frames++; this.stats.panes = this.n; this.symbology(v); } else this.clearOverlay();
+    this.cssUpdate(on);
   }
 
   /** Builds the panes of v into the arrays and uniforms; true when any is up. */
   build(v: any, rig: any): boolean {
     const def = v.def, h = def.half;
-    const R = this.radius = Math.hypot(h[0], h[1], h[2]) * rig.veilRadiusScale + 0.6;
     this.center.copy(v.pos);
+    const C = this.center;
     this.kind = def.kind === 'jet' ? 'jet' : def.kind === 'heli' ? 'heli' : def.role === 'aa' ? 'aa' : 'ground';
+    const air = this.kind === 'jet' || this.kind === 'heli';
+    // Ring radius: just outside the hull (aircraft: around the nose).
+    const Rr = this.radius = air ? h[2] * 0.95 + 2.5 : Math.hypot(h[0], h[2]) * Math.max(0.9, rig.veilRadiusScale * 0.8) + 0.9;
+    // Size unit: the view's half height at the vehicle's distance from the camera.
+    const cam = this.game.render && this.game.render.camera;
+    const hasCam = !!(cam && cam.position && cam.fov);
+    const tanF = hasCam ? Math.tan(cam.fov * Math.PI / 360) : 0.6;
+    const dC = hasCam ? Math.max(Rr * 1.3, cam.position.distanceTo(C)) : Rr * 2.4;
+    const unit = dC * tanF;
     v.forward(_f);
-    const noseAz = Math.atan2(_f.x, _f.z), noseEl = Math.asin(Math.max(-1, Math.min(1, _f.y)));
+    const noseAz = Math.atan2(_f.x, _f.z);
     // Damage: OPTICS_RADAR integrity shrinks the panes; power (ENGINE) loss flickers them.
     const S = v.dmgState;
     const integ = S ? S.worst(Mod.OPTICS_RADAR) : 1, power = S ? S.worst(Mod.ENGINE) : 1;
@@ -271,12 +307,16 @@ export class DiegeticSensors {
     const dmg = Math.min(1, (1 - Math.min(1, integ)) * 0.8 + (power <= 0 ? 0.6 : 0));
     const thermalCap = rig.opticCapability === 'NVG_THERMAL';
     const panes = rig.opticPanes;
+    // The band: every ring pane shares one height (the largest band pane's), its bottom at the hull's middle.
+    let bandH = 0;
+    for (let k = 0; k < panes.length; k++) { const L = LAYOUT[panes[k] as OpticPane]; if (L && L.place === Place.RING && L.row === 0) bandH = Math.max(bandH, L.f); }
+    const bandHH = bandH * unit * shrink;
     let n = 0;
     for (let k = 0; k < panes.length && n < MAX_PANES; k++) {
-      const name = panes[k] as OpticPane, P = LAYOUT[name];
-      if (!P) continue;
-      n = this.pane(n, P, v, R, noseAz, noseEl, shrink, dmg, thermalCap);
-      if (name === 'SIDE_CAM' && this.kind === 'jet' && n < MAX_PANES) n = this.pane(n, SIDE_R, v, R, noseAz, noseEl, shrink, dmg, thermalCap);
+      const name = panes[k] as OpticPane, L = LAYOUT[name];
+      if (!L) continue;
+      n = this.pane(n, L, v, Rr, unit, bandHH, noseAz, shrink, dmg, thermalCap);
+      if (name === 'SIDE_CAM' && this.kind === 'jet' && n < MAX_PANES) n = this.pane(n, SIDE_R, v, Rr, unit, bandHH, noseAz, shrink, dmg, thermalCap);
     }
     this.n = n;
     this.uploadAndProject(n);
@@ -297,53 +337,100 @@ export class DiegeticSensors {
     return _v.multiplyScalar(600).add(this.center);
   }
 
-  private pane(n: number, P: PaneLayout, v: any, R: number, noseAz: number, noseEl: number, shrink: number, dmg: number, thermalCap: boolean): number {
-    let az: number, el: number;
+  private pane(n: number, L: PaneLayout, v: any, Rr: number, unit: number, bandHH: number, noseAz: number, shrink: number, dmg: number, thermalCap: boolean): number {
+    const C = this.center, h = v.def.half;
     const cam = this.game.render && this.game.render.camera;
-    if (P.lock === Lock.SIGHT) {
-      // Where the camera's line to the sight's far point leaves the sphere R: the reticle sits inside the pane.
+    let hh = (L.place === Place.RING && L.row === 0 ? bandHH : L.f * unit * shrink), hw = hh * L.wf;
+    let cx: number, cy: number, cz: number;
+    if (L.place === Place.SIGHT) {
+      // On the camera's line to the sight's far point, where it leaves the sphere around the hull.
       this.sightPoint(v);
+      const Rs = Rr * 1.15;
       let ok = false;
+      cx = C.x; cy = C.y; cz = C.z;
       if (cam && cam.position) {
         const o = cam.position, dx = _v.x - o.x, dy = _v.y - o.y, dz = _v.z - o.z, l = Math.hypot(dx, dy, dz) || 1;
-        const ux = dx / l, uy = dy / l, uz = dz / l, ox = o.x - this.center.x, oy = o.y - this.center.y, oz = o.z - this.center.z;
-        const b = ox * ux + oy * uy + oz * uz, c = ox * ox + oy * oy + oz * oz - R * R, disc = b * b - c;
-        if (disc > 0) {
-          const t = -b + Math.sqrt(disc);
-          if (t > 0) { const px = ox + ux * t, py = oy + uy * t, pz = oz + uz * t; az = Math.atan2(px, pz); el = Math.asin(Math.max(-1, Math.min(1, py / R))) + P.el * 0.25; ok = true; }
-        }
+        const ux = dx / l, uy = dy / l, uz = dz / l, ox = o.x - C.x, oy = o.y - C.y, oz = o.z - C.z;
+        const b = ox * ux + oy * uy + oz * uz, c = ox * ox + oy * oy + oz * oz - Rs * Rs, disc = b * b - c;
+        if (disc > 0) { const t = -b + Math.sqrt(disc); if (t > 0) { cx = o.x + ux * t; cy = o.y + uy * t; cz = o.z + uz * t; ok = true; } }
       }
-      if (!ok) {
-        _n.copy(_v).sub(this.center).normalize();
-        az = Math.atan2(_n.x, _n.z); el = Math.asin(Math.max(-1, Math.min(1, _n.y))) + P.el;
+      if (!ok) { _n.copy(_v).sub(C).normalize(); cx = C.x + _n.x * Rs; cy = C.y + _n.y * Rs + hh * 0.6; cz = C.z + _n.z * Rs; }
+      // The sight stands beyond the hull: grow it by its extra distance so it keeps its share of the screen.
+      if (cam && cam.position) {
+        const o = cam.position, dc = Math.max(Rr * 1.3, Math.hypot(o.x - C.x, o.y - C.y, o.z - C.z));
+        const k = Math.min(2.2, Math.max(1, Math.hypot(cx - o.x, cy - o.y, cz - o.z) / dc));
+        hh *= k; hw *= k;
       }
-    } else if (P.lock === Lock.NOSE) { az = noseAz + P.az; el = Math.max(-1.4, Math.min(1.4, noseEl + P.el)); }
-    else { az = v.yaw + P.az; el = P.el; }
-    el = Math.max(-1.45, Math.min(1.45, el!));
-    const ce = Math.cos(el!), se = Math.sin(el!), sa = Math.sin(az!), ca = Math.cos(az!);
-    this.nx[n] = sa * ce; this.ny[n] = se; this.nz[n] = ca * ce;
-    this.rx[n] = -ca; this.rz[n] = sa;
-    this.ux[n] = -se * sa; this.uy[n] = ce; this.uz[n] = -se * ca;
-    this.dist[n] = R;
-    this.hw[n] = P.hw * R * shrink; this.hh[n] = P.hh * R * shrink;
+      // Facing the hull: normal from the centre, right horizontal, up from the two.
+      let nx = cx - C.x, ny = cy - C.y, nz = cz - C.z; const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+      const az = Math.atan2(nx, nz);
+      this.setBasis(n, -Math.cos(az), 0, Math.sin(az), nx, ny, nz);
+    } else if (L.place === Place.UNDER) {
+      // Below the airframe, a little forward, tilted up toward the chase camera.
+      const fx = Math.sin(noseAz), fz = Math.cos(noseAz);
+      const drop = h[1] + hh * 0.75 + 1.2;
+      cx = C.x + fx * Rr * 0.3; cy = C.y - drop; cz = C.z + fz * Rr * 0.3;
+      const t = 0.75; // tilt (rad) from horizontal
+      const ux = fx * Math.cos(t), uy = Math.sin(t), uz = fz * Math.cos(t);
+      const rx = -fz, rz = fx;
+      // normal = r × u, pointing away from the centre (downward-ish)
+      let nx = 0 * uz - rz * uy, ny = rz * ux - rx * uz, nz = rx * uy - 0 * ux;
+      if (nx * (cx - C.x) + ny * (cy - C.y) + nz * (cz - C.z) < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      this.rx[n] = rx; this.ry[n] = 0; this.rz[n] = rz; this.ux[n] = ux; this.uy[n] = uy; this.uz[n] = uz; this.nx[n] = nx; this.ny[n] = ny; this.nz[n] = nz;
+    } else {
+      // On the ring, upright, facing the hull; the band's bottom at the hull's middle (a raised row sits on top of it).
+      const base = L.nose ? noseAz : v.yaw, az = base + L.az;
+      const sa = Math.sin(az), ca = Math.cos(az);
+      cx = C.x + sa * Rr; cz = C.z + ca * Rr;
+      cy = C.y + (L.nose ? hh * 0.15 : hh * 0.8) + L.row * (bandHH * 2 + hh * 0.1);
+      this.setBasis(n, -ca, 0, sa, sa, 0, ca);
+    }
+    this.hw[n] = hw; this.hh[n] = hh;
+    let show = 1;
+    // Clear of the ground: lift until every corner stands 0.35 m above the terrain (or the water); under-panes too
+    // low under the airframe fold away instead.
+    const T = this.game.map && this.game.map.terrain;
+    if (T) {
+      let need = 0;
+      for (let k = 0; k < 4; k++) {
+        const sxk = k === 0 || k === 3 ? -1 : 1, syk = k < 2 ? 1 : -1;
+        const x = cx + this.rx[n] * hw * sxk + this.ux[n] * hh * syk, y = cy + this.ry[n] * hw * sxk + this.uy[n] * hh * syk, z = cz + this.rz[n] * hw * sxk + this.uz[n] * hh * syk;
+        const gy = Math.max(T.height(x, z), 0) + 0.35;
+        if (gy - y > need) need = gy - y;
+      }
+      if (need > 0) {
+        if (L.place === Place.UNDER && need > hh * 0.6) show = 0;
+        else { cy += need; this.stats.lifted++; }
+      }
+    }
+    this.px[n] = cx; this.py[n] = cy; this.pz[n] = cz;
     let mode = this.mode;
-    if (P.thermal && thermalCap && mode !== SensorMode.NVG) mode = SensorMode.THERMAL;
+    if (L.thermal && thermalCap && mode !== SensorMode.NVG) mode = SensorMode.THERMAL;
     if (!thermalCap && mode === SensorMode.THERMAL) mode = SensorMode.ON;
     this.pmode[n] = mode; this.pdmg[n] = dmg;
-    this.kinds[n] = P.kind;
+    this.kinds[n] = L.kind;
     // A pane between the camera and the hull would hide the vehicle: it folds away.
-    let show = 1;
-    if (cam && cam.position) {
-      _w.copy(cam.position).sub(this.center);
+    if (cam && cam.position && L.place === Place.RING) {
+      _w.copy(cam.position).sub(C);
       const dc = _w.length() || 1;
-      if ((this.nx[n] * _w.x + this.ny[n] * _w.y + this.nz[n] * _w.z) / dc > 0.62 && dc > R * 0.8) show = 0;
+      const ox = cx - C.x, oz = cz - C.z, ol = Math.hypot(ox, oz) || 1;
+      if ((ox * _w.x + oz * _w.z) / (ol * dc) > 0.6 && dc > Rr * 0.8) show = 0;
     }
     this.shown[n] = show;
     return n + 1;
   }
 
+  private setBasis(i: number, rx: number, ry: number, rz: number, nx: number, ny: number, nz: number): void {
+    this.rx[i] = rx; this.ry[i] = ry; this.rz[i] = rz; this.nx[i] = nx; this.ny[i] = ny; this.nz[i] = nz;
+    // up = n × r (points up for a pane facing the centre)
+    let ux = ny * rz - nz * ry, uy = nz * rx - nx * rz, uz = nx * ry - ny * rx;
+    if (uy < 0) { ux = -ux; uy = -uy; uz = -uz; }
+    const l = Math.hypot(ux, uy, uz) || 1;
+    this.ux[i] = ux / l; this.uy[i] = uy / l; this.uz[i] = uz / l;
+  }
+
   private uploadAndProject(n: number): void {
-    const g = this.game, cam = g.render && g.render.camera, C = this.center;
+    const g = this.game, cam = g.render && g.render.camera;
     const H = this.canvas ? this.canvas.clientHeight || 720 : 720, W = this.canvas ? this.canvas.clientWidth || 1280 : 1280;
     const post = g.render && g.render.post;
     const ph = post && post.maskRT ? post.maskRT.height : H;
@@ -352,22 +439,21 @@ export class DiegeticSensors {
     if (cam && cam.updateMatrixWorld) { cam.updateMatrixWorld(); if (cam.matrixWorldInverse) cam.matrixWorldInverse.copy(cam.matrixWorld).invert(); }
     for (let i = 0; i < MAX_PANES; i++) {
       if (i >= n) { this.uI[i].w = 0; this.onScreen[i] = 0; continue; }
-      const d = this.dist[i];
-      const cx = C.x + this.nx[i] * d, cy = C.y + this.ny[i] * d, cz = C.z + this.nz[i] * d;
+      const cx = this.px[i], cy = this.py[i], cz = this.pz[i];
       // Margin for the glow: ~4 glow widths in world metres at the pane's distance from the camera.
       const dc = cam && cam.position ? Math.hypot(cx - cam.position.x, cy - cam.position.y, cz - cam.position.z) : 20;
       const m = this.glowPx * 4 * (2 * dc * tanF / Math.max(1, ph));
       this.uC[i].set(cx, cy, cz, m);
-      this.uRt[i].set(this.rx[i], 0, this.rz[i], this.hw[i]);
+      this.uRt[i].set(this.rx[i], this.ry[i], this.rz[i], this.hw[i]);
       this.uUp[i].set(this.ux[i], this.uy[i], this.uz[i], this.hh[i]);
       this.uI[i].set(this.pmode[i], this.pdmg[i], 0, this.shown[i]);
-      // Screen quad (for the symbology clip and hit tests).
+      // Screen quad (symbology clip, hit tests, the LOW tier's CSS panes).
       this.onScreen[i] = 0;
       if (!this.shown[i] || !cam || !cam.projectionMatrix) continue;
       let ok = 1;
       for (let k = 0; k < 4; k++) {
         const sxk = k === 0 || k === 3 ? -1 : 1, syk = k < 2 ? 1 : -1;
-        _w.set(cx + this.rx[i] * this.hw[i] * sxk + this.ux[i] * this.hh[i] * syk, cy + this.uy[i] * this.hh[i] * syk, cz + this.rz[i] * this.hw[i] * sxk + this.uz[i] * this.hh[i] * syk);
+        _w.set(cx + this.rx[i] * this.hw[i] * sxk + this.ux[i] * this.hh[i] * syk, cy + this.ry[i] * this.hw[i] * sxk + this.uy[i] * this.hh[i] * syk, cz + this.rz[i] * this.hw[i] * sxk + this.uz[i] * this.hh[i] * syk);
         _w.project(cam);
         if (_w.z > 1 || _w.z < -1) { ok = 0; break; }
         this.sx[i * 4 + k] = (_w.x * 0.5 + 0.5) * W; this.sy[i * 4 + k] = (0.5 - _w.y * 0.5) * H;
@@ -378,19 +464,72 @@ export class DiegeticSensors {
     u.uGlowPx.value = this.glowPx;
   }
 
+  /** LOW tier: each pane's picture mode as a CSS backdrop filter clipped to its screen quad. */
+  private cssUpdate(on: boolean): void {
+    for (let i = 0; i < this.cssPanes.length; i++) {
+      const d = this.cssPanes[i];
+      const use = on && i < this.n && this.onScreen[i] && this.pmode[i] > 1;
+      if (!use) { if (this.cssKey[i] !== '') { d.style.display = 'none'; this.cssKey[i] = ''; } continue; }
+      const b = i * 4;
+      // (rounded to whole pixels; rewritten only when it moved)
+      const key = `${this.pmode[i]}|${this.sx[b] | 0},${this.sy[b] | 0},${this.sx[b + 1] | 0},${this.sy[b + 1] | 0},${this.sx[b + 2] | 0},${this.sy[b + 2] | 0},${this.sx[b + 3] | 0},${this.sy[b + 3] | 0}`;
+      if (key === this.cssKey[i]) continue;
+      this.cssKey[i] = key;
+      const f = CSS_FILTER[this.pmode[i]];
+      d.style.display = 'block';
+      (d.style as any).backdropFilter = f; (d.style as any).webkitBackdropFilter = f;
+      d.style.clipPath = `polygon(${this.sx[b] | 0}px ${this.sy[b] | 0}px, ${this.sx[b + 1] | 0}px ${this.sy[b + 1] | 0}px, ${this.sx[b + 2] | 0}px ${this.sy[b + 2] | 0}px, ${this.sx[b + 3] | 0}px ${this.sy[b + 3] | 0}px)`;
+    }
+  }
+
   /** Which pane a ray from the vehicle centre along (dx, dy, dz) passes through (as seen from inside), or -1. */
   paneAt(dx: number, dy: number, dz: number): number {
-    const l = Math.hypot(dx, dy, dz) || 1, x = dx / l, y = dy / l, z = dz / l;
     let best = -1, bd = 1e9;
-    for (let i = 0; i < this.n; i++) {
-      const dn = x * this.nx[i] + y * this.ny[i] + z * this.nz[i];
-      if (dn <= 0.05) continue;
-      const t = this.dist[i] / dn;
-      const hx = x * t - this.nx[i] * this.dist[i], hy = y * t - this.ny[i] * this.dist[i], hz = z * t - this.nz[i] * this.dist[i];
-      const lx = hx * this.rx[i] + hz * this.rz[i], ly = hx * this.ux[i] + hy * this.uy[i] + hz * this.uz[i];
-      if (Math.abs(lx) <= this.hw[i] && Math.abs(ly) <= this.hh[i] && t < bd) { bd = t; best = i; }
-    }
+    for (let i = 0; i < this.n; i++) { const t = this.rayT(i, dx, dy, dz); if (t > 0 && t < bd) { bd = t; best = i; } }
     return best;
+  }
+
+  /** Whether a ray from the centre along (dx, dy, dz) passes through pane i. */
+  paneAtOnly(i: number, dx: number, dy: number, dz: number): boolean { return this.rayT(i, dx, dy, dz) > 0; }
+
+  private rayT(i: number, dx: number, dy: number, dz: number): number {
+    const C = this.center, l = Math.hypot(dx, dy, dz) || 1, x = dx / l, y = dy / l, z = dz / l;
+    // plane normal (r × u), oriented away from the centre
+    let nx = this.ry[i] * this.uz[i] - this.rz[i] * this.uy[i], ny = this.rz[i] * this.ux[i] - this.rx[i] * this.uz[i], nz = this.rx[i] * this.uy[i] - this.ry[i] * this.ux[i];
+    const ox = this.px[i] - C.x, oy = this.py[i] - C.y, oz = this.pz[i] - C.z;
+    let dist = ox * nx + oy * ny + oz * nz;
+    if (dist < 0) { nx = -nx; ny = -ny; nz = -nz; dist = -dist; }
+    const dn = x * nx + y * ny + z * nz;
+    if (dn <= 0.05) return -1;
+    const t = dist / dn;
+    const hx = x * t - ox, hy = y * t - oy, hz = z * t - oz;
+    const lx = hx * this.rx[i] + hy * this.ry[i] + hz * this.rz[i], ly = hx * this.ux[i] + hy * this.uy[i] + hz * this.uz[i];
+    return Math.abs(lx) <= this.hw[i] && Math.abs(ly) <= this.hh[i] ? t : -1;
+  }
+
+  /** Corner (or centre) of pane a relative to the vehicle centre, scaled f, into _n. */
+  corner(a: number, sxk: number, syk: number): THREE.Vector3 {
+    const C = this.center;
+    return _n.set(this.px[a] - C.x + this.rx[a] * this.hw[a] * sxk + this.ux[a] * this.hh[a] * syk,
+      this.py[a] - C.y + this.ry[a] * this.hw[a] * sxk + this.uy[a] * this.hh[a] * syk,
+      this.pz[a] - C.z + this.rz[a] * this.hw[a] * sxk + this.uz[a] * this.hh[a] * syk);
+  }
+
+  /** Number of pane pairs that overlap (MERGE): a corner of one seen through the other from the centre. */
+  overlaps(): number {
+    let m = 0;
+    for (let i = 0; i < this.n; i++) for (let j = i + 1; j < this.n; j++) {
+      let hit = false;
+      for (let s = 0; s < 2 && !hit; s++) {
+        const a = s ? j : i, b = s ? i : j;
+        for (let k = 0; k < 5 && !hit; k++) {
+          const c = this.corner(a, k === 4 ? 0 : k === 0 || k === 3 ? -0.98 : 0.98, k === 4 ? 0 : k < 2 ? 0.98 : -0.98);
+          hit = this.paneAtOnly(b, c.x, c.y, c.z);
+        }
+      }
+      if (hit) m++;
+    }
+    return (this.stats.merged = m);
   }
 
   /** Which shown pane screen point (x, y) (pixels) falls in, or -1. */
@@ -406,35 +545,6 @@ export class DiegeticSensors {
       if (!pos || !neg) return i;
     }
     return -1;
-  }
-
-  /** Number of pane pairs that overlap (MERGE): a corner of one seen through the other from the centre. */
-  overlaps(): number {
-    let m = 0;
-    for (let i = 0; i < this.n; i++) for (let j = i + 1; j < this.n; j++) {
-      let hit = false;
-      for (let s = 0; s < 2 && !hit; s++) {
-        const a = s ? j : i, b = s ? i : j, d = this.dist[a];
-        for (let k = 0; k < 5 && !hit; k++) {
-          const sxk = k === 4 ? 0 : k === 0 || k === 3 ? -0.98 : 0.98, syk = k === 4 ? 0 : k < 2 ? 0.98 : -0.98;
-          const px = this.nx[a] * d + this.rx[a] * this.hw[a] * sxk + this.ux[a] * this.hh[a] * syk;
-          const py = this.ny[a] * d + this.uy[a] * this.hh[a] * syk;
-          const pz = this.nz[a] * d + this.rz[a] * this.hw[a] * sxk + this.uz[a] * this.hh[a] * syk;
-          hit = this.paneAtOnly(b, px, py, pz);
-        }
-      }
-      if (hit) m++;
-    }
-    return (this.stats.merged = m);
-  }
-
-  private paneAtOnly(i: number, dx: number, dy: number, dz: number): boolean {
-    const l = Math.hypot(dx, dy, dz) || 1, x = dx / l, y = dy / l, z = dz / l;
-    const dn = x * this.nx[i] + y * this.ny[i] + z * this.nz[i];
-    if (dn <= 0.05) return false;
-    const t = this.dist[i] / dn;
-    const hx = x * t - this.nx[i] * this.dist[i], hy = y * t - this.ny[i] * this.dist[i], hz = z * t - this.nz[i] * this.dist[i];
-    return Math.abs(hx * this.rx[i] + hz * this.rz[i]) <= this.hw[i] && Math.abs(hx * this.ux[i] + hy * this.uy[i] + hz * this.uz[i]) <= this.hh[i];
   }
 
   /** Renderer hook (post chain): the pane mask, one draw call. Returns whether the veil is on this frame. */
@@ -495,22 +605,22 @@ export class DiegeticSensors {
     this.drawn = true;
     this.overlaps();
     const g = this.game, cam = g.render.camera, me = v.team, C = this.center, kind = this.kind;
-    const ctl = g.playerCtl, lock = ctl ? ctl.lock : null, locked = !!lock && ctl.lockTime > 0.8;
+    const ctl = g.playerCtl, lock = ctl && ctl.lock && ctl.lock.alive ? ctl.lock : null;
+    const lk = lock ? lockProgress(ctl.lockTime) : 0;
     x.save();
     x.lineWidth = 1.6; x.font = '700 10px monospace'; x.textAlign = 'center'; x.shadowBlur = 5;
     // Boresight: the gun (ground) or the nose (aircraft), on screen.
     this.sightPoint(v);
     const hasSight = this.screen(_v.x, _v.y, _v.z, W, H), cx = _w.x, cy = _w.y;
     const sight = kind === 'jet' || kind === 'heli' ? 'HUD' : kind === 'aa' ? 'SKY' : 'GUNNER';
-    // Symbology scales with the sight pane on screen (its height hp, width wp); the LOCK ZONE is the 0.12 rad seeker
-    // cone, kept inside the pane.
+    // Symbology scales with the sight pane on screen (its height hp, width wp).
     let hp = 120, wp = 200;
     for (let i = 0; i < this.n; i++) if (this.onScreen[i] && this.kinds[i] === sight) {
       hp = Math.hypot(this.sx[i * 4 + 3] - this.sx[i * 4], this.sy[i * 4 + 3] - this.sy[i * 4]);
       wp = Math.hypot(this.sx[i * 4 + 1] - this.sx[i * 4], this.sy[i * 4 + 1] - this.sy[i * 4]);
       break;
     }
-    const ppr = H / (2 * Math.tan(((cam as any).fov || 60) * Math.PI / 360)), zr = Math.min(0.12 * ppr, hp * 0.36);
+    const ppr = H / (2 * Math.tan(((cam as any).fov || 60) * Math.PI / 360));
     // ---- sight pane symbology (clipped to the sight pane)
     if (hasSight) {
       x.save();
@@ -526,12 +636,8 @@ export class DiegeticSensors {
           }
           x.stroke();
         } else if (kind === 'aa') {
-          // LOCK ZONE ring with a centre cross and four ticks.
-          x.strokeStyle = RED; x.shadowColor = RED;
-          x.beginPath(); x.arc(cx, cy, zr, 0, Math.PI * 2);
-          x.moveTo(cx - 7, cy); x.lineTo(cx + 7, cy); x.moveTo(cx, cy - 7); x.lineTo(cx, cy + 7);
-          for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2; x.moveTo(cx + Math.cos(a) * zr, cy + Math.sin(a) * zr); x.lineTo(cx + Math.cos(a) * (zr - 8), cy + Math.sin(a) * (zr - 8)); }
-          x.stroke();
+          x.strokeStyle = WHITE; x.shadowColor = AR;
+          x.beginPath(); x.moveTo(cx - 8, cy); x.lineTo(cx + 8, cy); x.moveTo(cx, cy - 8); x.lineTo(cx, cy + 8); x.stroke();
         } else {
           // HUD: the cross (red on a helicopter), the pitch ladder, and the weapons.
           x.strokeStyle = kind === 'heli' ? RED : AR; x.shadowColor = x.strokeStyle;
@@ -546,14 +652,13 @@ export class DiegeticSensors {
           }
           x.stroke();
           if (kind === 'jet') {
-            // LOCK ZONE and the air-to-air missiles: two rings each side (dim once fired).
-            x.strokeStyle = RED; x.shadowColor = RED; x.beginPath(); x.arc(cx, cy, zr, 0, Math.PI * 2); x.stroke();
+            // The air-to-air missiles: two rings each side (dim once fired).
             let aam = 0;
             for (const w of v.weapons) if (w.def.homing === 'air') aam += w.ammo;
             for (let k = 0; k < 4; k++) {
-              const side = k < 2 ? -1 : 1, px = cx + side * (zr + 12 + (k & 1) * 15);
+              const side = k < 2 ? -1 : 1, px = cx + side * (Math.max(48, wp * 0.22) + (k & 1) * 15);
               x.globalAlpha = k < Math.min(4, aam) ? 1 : 0.25;
-              x.strokeStyle = AR; x.shadowColor = AR; x.beginPath(); x.arc(px, cy + 8, 6, 0, Math.PI * 2); x.stroke();
+              x.beginPath(); x.arc(px, cy + 8, 6, 0, Math.PI * 2); x.stroke();
             }
             x.globalAlpha = 1;
           } else {
@@ -574,17 +679,38 @@ export class DiegeticSensors {
       }
       x.restore();
     }
-    // ---- targets (clipped to every pane): tracked / locking / locked boxes, leads, warnings.
+    // ---- DRIVER pane: the predicted track (where the hull goes in the next ~15 m at this steering).
+    if (kind === 'ground' || kind === 'aa') {
+      x.save();
+      if (this.clip(x, 'DRIVER')) {
+        const st = v.controls ? v.controls.steer || 0 : 0, rev = (v.speed || 0) < -0.5 ? -1 : 1, half = v.def.half;
+        x.strokeStyle = AR; x.shadowColor = AR; x.globalAlpha = 0.85;
+        for (let side = -1; side <= 1; side += 2) {
+          let hx = v.pos.x, hz = v.pos.z, yaw = v.yaw, first = true;
+          const off = half[0] * 0.85 * side;
+          x.beginPath();
+          for (let k = 0; k <= 10; k++) {
+            const px = hx - Math.cos(yaw) * off + Math.sin(yaw) * half[2] * rev, pz = hz + Math.sin(yaw) * off + Math.cos(yaw) * half[2] * rev;
+            const gy = g.map ? Math.max(g.map.terrain.height(px, pz), 0) + 0.1 : v.pos.y;
+            if (this.screen(px, gy, pz, W, H)) { if (first) x.moveTo(_w.x, _w.y); else x.lineTo(_w.x, _w.y); first = false; }
+            hx += Math.sin(yaw) * 1.5 * rev; hz += Math.cos(yaw) * 1.5 * rev; yaw += st * 0.06 * rev;
+          }
+          x.stroke();
+        }
+        x.globalAlpha = 1;
+      }
+      x.restore();
+    }
+    // ---- targets (clipped to every pane): boxes, leads, the lock zone, warnings. Everything boxed is SPOTTED.
     x.save();
     const anyPane = this.clip(x, '');
-    let boxes = 0, threatSide = 0;
+    let boxes = 0, spotted = 0, threatSide = 0;
     const air = kind === 'jet' || kind === 'aa' || kind === 'heli';
     if (anyPane) {
       for (const t of g.vehicles.list) {
         if (!t.alive || t === v || t.team === me || t.team < 0) continue;
         const dx = t.pos.x - C.x, dy = t.pos.y - C.y, dz = t.pos.z - C.z, d = Math.hypot(dx, dy, dz);
         if (d > (t.isAircraft ? 6000 : 2500)) continue;
-        if (t.isAircraft && !air && kind !== 'ground') continue;
         const threat = t.isAircraft && kind === 'jet' && this.rwr(t, v);
         if (threat) threatSide = Math.sign(this.sideOf(v, t.pos)) || 1;
         if (!this.screen(t.pos.x, t.pos.y, t.pos.z, W, H)) continue;
@@ -593,9 +719,9 @@ export class DiegeticSensors {
         if (t.isAircraft && this.kinds[k] === 'BOMB') continue;
         const s = Math.max(9, Math.min(46, 700 / d * (t.def.half ? t.def.half[2] : 3)));
         const isLock = t === lock;
-        this.box(x, tx, ty, s, isLock || threat ? RED : AR);
-        if (isLock && !locked) { x.fillStyle = RED; x.fillText('LOCKING', tx, ty + s * 0.7 + 12); }
+        this.box(x, tx, ty, s, (isLock && lk >= 1) || threat ? RED : AR);
         boxes++;
+        if (t.seats) for (const o of t.seats) if (o && o.spotted !== undefined) { o.spotted = Math.max(o.spotted, 1.5); spotted++; }
         // LEAD: where a 1,000 m/s round meets it, joined to the box.
         if (t.isAircraft && air && t.vel) {
           const tof = d / 1000, lx = t.pos.x + t.vel.x * tof, ly = t.pos.y + t.vel.y * tof, lz = t.pos.z + t.vel.z * tof;
@@ -607,20 +733,21 @@ export class DiegeticSensors {
           }
         }
       }
-      // Ground targets in the cameras (BOTTOM / SIDE / BOMB): soldiers in the open.
-      if (kind === 'heli' || kind === 'jet') {
-        for (const s of g.soldiers) {
-          if (!s.alive || s.team === me || s.vehicle || boxes > 40) continue;
-          const dx = s.pos.x - C.x, dz = s.pos.z - C.z;
-          if (dx * dx + dz * dz > 900 * 900) continue;
-          if (!this.screen(s.pos.x, s.pos.y + 1, s.pos.z, W, H)) continue;
-          const k = this.paneAtScreen(_w.x, _w.y);
-          if (k < 0 || this.kinds[k] === 'HUD') continue;
-          x.strokeStyle = AR; x.shadowColor = AR; x.strokeRect(_w.x - 6, _w.y - 8, 12, 16); boxes++;
-        }
+      // Soldiers in the open, in any pane but the HUD.
+      const R2 = air ? 900 * 900 : 700 * 700;
+      for (const s of g.soldiers) {
+        if (!s.alive || s.team === me || s.vehicle || boxes > 48) continue;
+        const dx = s.pos.x - C.x, dz = s.pos.z - C.z;
+        if (dx * dx + dz * dz > R2) continue;
+        if (!this.screen(s.pos.x, s.pos.y + 1, s.pos.z, W, H)) continue;
+        const k = this.paneAtScreen(_w.x, _w.y);
+        if (k < 0 || this.kinds[k] === 'HUD') continue;
+        const sz = Math.max(4, Math.min(14, 260 / Math.sqrt(dx * dx + dz * dz)));
+        x.strokeStyle = AR; x.shadowColor = AR; x.strokeRect(_w.x - sz * 0.75, _w.y - sz, sz * 1.5, sz * 2); boxes++;
+        s.spotted = Math.max(s.spotted || 0, 1.5); spotted++;
       }
       // Incoming missile: a red MSL box with an arrow along its flight path.
-      if (v.isAircraft && kind !== 'aa') {
+      if (v.isAircraft) {
         const T = mawsThreat(MAWS, v, g);
         if (T) {
           const p = T.p;
@@ -638,7 +765,7 @@ export class DiegeticSensors {
           }
         }
       }
-      // BOMB CAM: where a bomb released now would land (fall time from height and sink rate), as an ellipse with a cross.
+      // BOMB CAM: where a bomb released now would land (fall time from height and sink rate), an ellipse with a cross.
       if (kind === 'jet') {
         const vel = v.vel || _f.set(0, 0, 0), hgt = Math.max(1, v.altitude || 1), gr = 9.81;
         const t = (vel.y + Math.sqrt(vel.y * vel.y + 2 * gr * hgt)) / gr;
@@ -653,15 +780,28 @@ export class DiegeticSensors {
         }
       }
     }
+    // LOCK ZONE (jets and AA): appears when an enemy aircraft enters the frontal cone, then the ring closes from the
+    // whole cone onto the target over LOCK_TIME; closed = LOCKED (missile ready).
+    if ((kind === 'jet' || kind === 'aa') && lock && hasSight && this.screen(lock.pos.x, lock.pos.y, lock.pos.z, W, H)) {
+      const tx = _w.x, ty = _w.y, d = Math.max(30, lock.pos.distanceTo(C));
+      const e = 1 - (1 - lk) * (1 - lk);
+      const r0 = Math.min(ppr * Math.tan(LOCK_CONE), H * 0.42), r1 = Math.max(12, Math.min(46, 700 / d * (lock.def.half ? lock.def.half[2] : 3)) + 7);
+      const rx = cx + (tx - cx) * e, ry = cy + (ty - cy) * e, rr = r0 + (r1 - r0) * e;
+      x.restore(); x.save(); // (the ring is never clipped: it shows the whole cone)
+      x.lineWidth = lk >= 1 ? 2.4 : 1.8;
+      x.strokeStyle = RED; x.shadowColor = RED;
+      if (lk < 1) x.setLineDash([10, 6]);
+      x.beginPath(); x.arc(rx, ry, rr, 0, Math.PI * 2); x.stroke();
+      x.setLineDash([]);
+      if (lk < 1) { x.fillStyle = RED; x.fillText('LOCKING', rx, ry + rr + 13); }
+      else { this.box(x, tx, ty, r1 - 7, RED); }
+    }
     x.restore();
-    this.stats.boxes = boxes;
+    this.stats.boxes = boxes; this.stats.spotted = spotted;
     // ---- warning triangle in the top corner of the pane on the threat's side (or the HUD).
     if (threatSide) {
       let best = -1;
-      for (let i = 0; i < this.n; i++) {
-        if (!this.onScreen[i]) continue;
-        if (this.kinds[i] === 'SIDE' && Math.sign(this.sideOfPane(i, v)) === threatSide) best = i;
-      }
+      for (let i = 0; i < this.n; i++) if (this.onScreen[i] && this.kinds[i] === 'SIDE' && Math.sign(this.sideOfPane(i, v)) === threatSide) best = i;
       if (best < 0) for (let i = 0; i < this.n; i++) if (this.onScreen[i] && this.kinds[i] === 'HUD') best = i;
       if (best >= 0 && ((g.time * 3) | 0) % 2 === 0) {
         // (the outer top corner: the right one for a pane on the right of the screen)
@@ -684,7 +824,7 @@ export class DiegeticSensors {
 
   private sideOfPane(i: number, v: any): number {
     v.forward(_n);
-    return _n.z * this.nx[i] - _n.x * this.nz[i];
+    return _n.z * (this.px[i] - v.pos.x) - _n.x * (this.pz[i] - v.pos.z);
   }
 
   /** RWR: an enemy aircraft within 3 km pointing its nose at us (±15°). */
@@ -695,4 +835,3 @@ export class DiegeticSensors {
     return (_f.x * dx + _f.y * dy + _f.z * dz) / d > 0.966;
   }
 }
-const MAWS = { skill: 1.25 };
