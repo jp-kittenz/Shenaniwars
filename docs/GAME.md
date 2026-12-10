@@ -1181,14 +1181,14 @@ VISION (NVG-only optics: ON ↔ NIGHT VISION); a long press (M) turns the veil o
 next vehicle. The camera never changes for the veil, and the panes never move or resize with the camera: each one is
 fixed to the vehicle and sized from the vehicle alone.
 
-- Ground vehicles: the common ring (after the sketch). Up to five flat, hard-cornered panes on a ring well clear of
-  the hull (about 1.25 × the hull's half diagonal + 1.4 m out), symmetric: front, front-left / front-right (±49°) and
+- Ground vehicles: the common ring (after the sketch). Up to five flat, hard-cornered panes on a ring with about
+  4.5 m of clear air between the hull and the front pane (more at the sides), symmetric: front, front-left / front-right (±49°) and
   rear-left / rear-right (±115°); the rear stays open. Every pane's bottom sits on one line just above the ground and
   each leans back ~10° toward the hull. The front pane is the tallest (2.6 × the hull's height): the DRIVER's lower
   section (the predicted track) and the GUNNER's section above it (the gun sight); ticks on its edges mark the
   sections. The AA's front pane is taller still (the sky section).
 - Aircraft: the HUD stands well ahead of and above the nose (on the chase camera's resting line to the boresight),
-  fixed to the airframe in yaw and pitch; SIDE CAMs on a ring beside the nose; BOTTOM / BOMB CAMs (the recon sensor
+  fixed to the airframe in yaw and pitch; SIDE CAMs (large, about as tall as the HUD on screen) ~4.5 m off the airframe beside the nose; BOTTOM / BOMB CAMs (the recon sensor
   ball) below the airframe, tilted up. BOTTOM and BOMB are thermal where the optics can do it. The HUD symbology is
   small in the chase view (sized to the HUD on screen).
 - AIM in a jet (right mouse / the AIM button) is a gentle zoom onto the HUD, still the chase view: the camera turns
@@ -1227,10 +1227,11 @@ inside the ~29° frontal cone and in lock range makes the zone appear: a dashed 
 shrinks onto the target over 2.2 s with LOCKING under it. Closed, it turns solid with a red box (LOCKED, a tone) and
 the missile can be fired; before that, firing reports NO LOCK. The held target stays locked while it stays in the cone.
 
-The symbology is drawn only inside the panes (the lock ring excepted) and carries no text except LOCKING (under a
+The symbology, the lock ring included, is drawn only inside the panes and carries no text except LOCKING (under a
 target being locked) and MSL
-(a red box on an incoming missile, with an arrow along its path). An RWR threat flashes a red warning triangle in the
-top corner of the side pane on its side. Vehicles without optics have no panes. Damage to OPTICS / RADAR shrinks the
+(a red box on an incoming missile, with an arrow along its path). Only an inbound missile flashes the red warning
+triangle, in the top corner of the pane facing it: the HUD for a shot from the front ±35°, else the SIDE CAM on its
+side (the HUD when there is none). Vehicles without optics have no panes. Damage to OPTICS / RADAR shrinks the
 panes and tears the picture; losing power flickers them; dead optics shut them until repaired.
 
 **Infantry** (`src/render/infantry-optics.ts`):

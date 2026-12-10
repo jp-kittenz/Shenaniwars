@@ -127,6 +127,8 @@ const game = (n = 8) => {
   const O = idx('OPT'), botY = (i) => V.surf(i, 0, -1, P).y;
   check('veil: ground panes stand well clear of the hull and are large (≥ 1.5 × the hull\'s half diagonal away, front ≥ 2.5 × its height tall)',
     V.radius >= 1.5 * Math.hypot(th[0], th[2]) && height >= 2.5 * vh && V.hh[O] * 2 >= 2 * vh, `R ${V.radius.toFixed(1)} m, ${height.toFixed(1)} m tall`);
+  const gapF = V.surf(D, 0, -1, P).z - th[2], gapS = Math.min(...[...Array(V.n).keys()].filter((i) => i !== D).map((i) => { V.surf(i, 0, -1, P); return Math.max(Math.abs(P.x) - th[0], Math.abs(P.z) - th[2]); }));
+  check('veil: the panes stand about 4–5 m clear of the hull', gapF > 4 && gapF < 5.2 && gapS > 4, `front ${gapF.toFixed(1)} m, sides ≥ ${gapS.toFixed(1)} m`);
   const rIn = (t) => { V.surf(D, 0, t, P); return Math.hypot(P.x - V.center.x, P.z - V.center.z); };
   check('veil: tidy ring — every pane\'s bottom on one line, each leaning back a little toward the hull (top in)', [...Array(V.n).keys()].every((i) => Math.abs(botY(i) - botY(0)) < 1e-6) && rIn(1) < rIn(-1) - 0.3 && rIn(1) > rIn(-1) - 1.5);
   check('veil: the front pane carries the GUNNER section (driver below, gunner above)', V.section === 'GUNNER');
@@ -150,6 +152,8 @@ const game = (n = 8) => {
   build(veh(jet));
   const sides = V.kinds.slice(0, V.n).map((k, i) => k === 'SIDE' ? az(i) : null).filter((a) => a !== null);
   const hud = idx('HUD');
+  const si = idx('SIDE'), sGap = Math.hypot(V.px[si] - V.center.x, V.pz[si] - V.center.z) - Math.max(jet.half[0], jet.half[2]);
+  check('veil: jet SIDE CAMs are big (≥ 0.4 × the HUD\'s height) and stand ~4.5 m off the airframe', V.hh[si] >= 0.4 * V.hh[hud] && sGap > 4 && sGap < 5, `SIDE ${(2 * V.hh[si]).toFixed(1)} m tall, HUD ${(2 * V.hh[hud]).toFixed(1)} m, ${sGap.toFixed(1)} m off`);
   check('veil (jet sketches): strike jet — HUD, a SIDE CAM each side and the BOMB CAM below', hud >= 0 && sides.length === 2 && sides[0] * sides[1] < 0 && idx('BOMB') >= 0 && self(), kinds());
   check('veil: the HUD stands well ahead of the nose, fixed to the airframe', V.pz[hud] - V.center.z > jet.half[2] + 7, `${(V.pz[hud] - V.center.z).toFixed(1)} m ahead`);
   const look = new THREE.Vector3(), jv = veh(jet), chase = new THREE.Vector3(0, 1 + jet.camHeight, -jet.camDist);

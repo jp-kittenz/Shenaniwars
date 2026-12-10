@@ -56,6 +56,8 @@ const RING: Partial<Record<OpticPane, RingSlot>> = {
 };
 /** Ring panes lean back toward the hull by this much (rad), top in. */
 const RING_TILT = 0.17;
+/** Clear air between the hull and its veil panes, metres. */
+const RING_GAP = 4.5;
 /** Pane names that add a section to the front pane instead of a pane of their own. */
 const SECTION: Partial<Record<OpticPane, string>> = { GUNNER: 'GUNNER', TURRET: 'GUNNER', AA_TURRET: 'SKY' };
 /**
@@ -66,7 +68,7 @@ interface AirPane { place: number; f: number; wf: number; kind: string; thermal:
 const AirPlace = { HUD: 0, SIDE: 1, UNDER: 2 } as const;
 const AIR: Partial<Record<OpticPane, AirPane>> = {
   HUD: { place: AirPlace.HUD, f: 0.2, wf: 1.75, kind: 'HUD', thermal: false },
-  SIDE_CAM: { place: AirPlace.SIDE, f: 0.17, wf: 1.25, kind: 'SIDE', thermal: false },
+  SIDE_CAM: { place: AirPlace.SIDE, f: 0.25, wf: 1.4, kind: 'SIDE', thermal: false },
   BOMB_CAM: { place: AirPlace.UNDER, f: 0.15, wf: 1.45, kind: 'BOMB', thermal: true },
   BOTTOM_CAM: { place: AirPlace.UNDER, f: 0.2, wf: 1.55, kind: 'BOTTOM', thermal: true },
   SENSOR_BALL: { place: AirPlace.UNDER, f: 0.22, wf: 1.5, kind: 'BOTTOM', thermal: true },
@@ -169,7 +171,7 @@ export class DiegeticSensors {
   n = 0;
   radius = 1;
   readonly center = new THREE.Vector3();
-  stats = { frames: 0, panes: 0, merged: 0, boxes: 0, spotted: 0, lifted: 0, rays: 0, hidden: 0 };
+  stats = { frames: 0, panes: 0, merged: 0, boxes: 0, spotted: 0, lifted: 0, rays: 0, hidden: 0, warn: -1 };
   private uA = Array.from({ length: MAX_PANES }, () => new THREE.Vector4());
   private uB = Array.from({ length: MAX_PANES }, () => new THREE.Vector4());
   private uQ = Array.from({ length: MAX_PANES }, () => new THREE.Vector4());
@@ -344,7 +346,8 @@ export class DiegeticSensors {
   /** Ground ring radius (m) of vehicle v: well clear of the hull. */
   private ringRadius(v: any, rig: any): number {
     const h = v.def.half;
-    return Math.hypot(h[0], h[2]) * (0.75 + 0.4 * (rig.veilRadiusScale || 1.2)) + 1.4;
+    // the front pane's middle stands RING_GAP clear of the hull's widest half-extent (the sides stand further off)
+    return (Math.max(h[0], h[2]) + RING_GAP) / Math.cos(RING.DRIVER.half);
   }
 
   /** A flat ring pane: its corners on the ring, upright but leaning back a little, its bottom just above the ground. */
@@ -419,7 +422,7 @@ export class DiegeticSensors {
       this.setBasis(n, -Math.cos(noseAz), 0, Math.sin(noseAz), _f.x, _f.y, _f.z);
     } else if (L.place === AirPlace.SIDE) {
       // On a ring beside the nose, upright, facing the airframe.
-      const Rs = Math.max(h[0], h[2]) * 1.05 + 4, az = noseAz + SIDE_AZ * side;
+      const Rs = Math.max(h[0], h[2]) + RING_GAP, az = noseAz + SIDE_AZ * side;
       hh = L.f * Math.hypot(cd + Rs * 0.5, Rs * 0.87) * tan * shrink;
       const sa = Math.sin(az), ca = Math.cos(az);
       cx = C.x + sa * Rs; cy = C.y + hh * 0.1; cz = C.z + ca * Rs;
@@ -428,7 +431,7 @@ export class DiegeticSensors {
       // Below the airframe, a little forward, tilted up toward the chase camera.
       hh = L.f * (cd + h[2] * 0.3) * tan * shrink;
       const fx = Math.sin(noseAz), fz = Math.cos(noseAz);
-      const drop = h[1] + hh * 0.85 + 2.5;
+      const drop = h[1] + hh * 0.85 + 4;
       cx = C.x + fx * h[2] * 0.3; cy = C.y - drop; cz = C.z + fz * h[2] * 0.3;
       const t = 0.75; // tilt (rad) from horizontal
       const ux = fx * Math.cos(t), uy = Math.sin(t), uz = fz * Math.cos(t);
@@ -857,7 +860,6 @@ export class DiegeticSensors {
         if (!t.alive || t === v || t.team === me || t.team < 0) continue;
         const dx = t.pos.x - C.x, dy = t.pos.y - C.y, dz = t.pos.z - C.z, d = Math.hypot(dx, dy, dz);
         const threat = t.isAircraft && kind === 'jet' && this.rwr(t, v);
-        if (threat) threatSide = Math.sign(this.sideOf(v, t.pos)) || 1;
         if (vb >= 12 || d > (t.isAircraft ? 6000 : kind === 'jet' ? 3500 : 1800)) continue;
         // a jet's panes: aircraft in any pane but the BOMB CAM, ground vehicles only in the BOMB CAM
         if (!this.screen(t.pos.x, t.pos.y, t.pos.z, W, H)) continue;
@@ -906,7 +908,10 @@ export class DiegeticSensors {
         const T = mawsThreat(MAWS, v, g);
         if (T) {
           const p = T.p;
-          threatSide = Math.sign(this.sideOf(v, p.pos)) || 1;
+          // which pane faces it: the HUD for the frontal ±35°, else the SIDE pane on its side
+          v.forward(_n);
+          const mx0 = p.pos.x - C.x, mz0 = p.pos.z - C.z, fwd = (_n.x * mx0 + _n.z * mz0) / (Math.hypot(mx0, mz0) * Math.hypot(_n.x, _n.z) || 1);
+          threatSide = fwd > 0.82 ? 2 : (Math.sign(this.sideOf(v, p.pos)) || 1);
           if (this.screen(p.pos.x, p.pos.y, p.pos.z, W, H) && this.paneAtScreen(_w.x, _w.y) >= 0) {
             const mx = _w.x, my = _w.y;
             x.strokeStyle = RED; x.shadowColor = RED; x.strokeRect(mx - 14, my - 7, 28, 14);
@@ -942,7 +947,6 @@ export class DiegeticSensors {
       const e = 1 - (1 - lk) * (1 - lk);
       const r0 = Math.min(ppr * Math.tan(LOCK_CONE), H * 0.42), r1 = Math.max(10, Math.min(30, 520 / d * (lock.def.half ? lock.def.half[2] : 3)) + 6);
       const rx = cx + (tx - cx) * e, ry = cy + (ty - cy) * e, rr = r0 + (r1 - r0) * e;
-      x.restore(); x.save(); // (the ring is never clipped: it shows the whole cone)
       x.shadowBlur = 4; x.font = '700 10px monospace'; x.textAlign = 'center';
       x.lineWidth = lk >= 1 ? 2 : 1.5;
       x.strokeStyle = RED; x.shadowColor = RED;
@@ -954,11 +958,14 @@ export class DiegeticSensors {
     }
     x.restore();
     this.stats.boxes = boxes; this.stats.spotted = spotted; this.stats.hidden = hidden;
-    // ---- warning triangle in the top outer corner of the SIDE pane on the threat's side (or the HUD).
+    // ---- warning triangle, only while a missile is inbound, in the top outer corner of the pane facing it
+    // (the HUD for a frontal shot, else the SIDE pane on its side; the HUD when there is no such pane).
+    this.stats.warn = -1;
     if (threatSide) {
       let best = -1;
-      for (let i = 0; i < this.n; i++) if (this.onScreen[i] && this.kinds[i] === 'SIDE' && Math.sign(this.sideOfPane(i, v)) === threatSide) best = i;
+      if (threatSide !== 2) for (let i = 0; i < this.n; i++) if (this.onScreen[i] && this.kinds[i] === 'SIDE' && Math.sign(this.sideOfPane(i, v)) === threatSide) best = i;
       if (best < 0) for (let i = 0; i < this.n; i++) if (this.onScreen[i] && this.kinds[i] === 'HUD') best = i;
+      this.stats.warn = best;
       if (best >= 0 && ((g.time * 3) | 0) % 2 === 0) {
         const b = best * OUT, tr = b + 2, tl = b + 3;
         const right = this.sx[tl] + this.sx[tr] > W;
