@@ -52,6 +52,7 @@ import { Soldier } from '../entities/soldier.js';
 import { Inventory, defaultKit } from './inventory.js';
 import { KitUI } from '../ui/kit-ui.js';
 import { Utilities } from './utilities.js';
+import { DroneControl } from './drone-control.js';
 import { FACTIONS, loadoutFor, classFor, crewCounts, crewPlan, CLASS } from '../entities/factions.js';
 import { roleFor, roleWeapon, profileFor, profileSkin, callsign, Role, Profile, STRATEGIC_RESERVE_PER_SIDE } from '../ai/roles.ts';
 import { LogisticsSystem } from './logistics.js';
@@ -294,6 +295,8 @@ export class Game {
     this.kitUI = new KitUI(this);
     /** G10: throwables, mines, FPV drones, anti-drone tools, flares, glow sticks. */
     this.utilities = new Utilities(this);
+    /** The player's FPV drone: controls, camera, OSD, video link. */
+    this.droneCtl = new DroneControl(this);
     this.bus.on('flashbang', (k) => this.hud.flash(k));
     {
       const kits = new Map();
@@ -708,7 +711,7 @@ export class Game {
     else if (playing || this.mode === 'over') {
       // M2-4 sensor key: in a vehicle cycles its optics (veil), on foot flips the goggles; J the helmet camera.
       // (VISION button: a tap cycles ON → THERMAL → NIGHT VISION, a long press / M turns the veil off and on)
-      if (playing && this.input.take('sensor')) this.bus.emit('notice', player.vehicle ? this.sensors.cycle() : this.optics.toggleGoggles());
+      if (playing && this.input.take('sensor')) this.bus.emit('notice', this.utilities.piloting ? this.droneCtl.cycleVision() : player.vehicle ? this.sensors.cycle() : this.optics.toggleGoggles());
       // (on foot the same button flips the goggles; its long press runs the helmet camera)
       if (playing && this.input.take('sensorLong')) this.bus.emit('notice', player.vehicle ? this.sensors.toggle() : this.optics.toggleHelmetCam());
       if (playing && this.input.take('helmetcam')) this.bus.emit('notice', this.optics.toggleHelmetCam());
@@ -738,6 +741,10 @@ export class Game {
         if (kind === 'heli') this.audio.setEngine(0.5 + v.rotorSpeed * 0.5, 38 + v.rotorSpeed * 30, true);
         else if (kind === 'jet') this.audio.setEngine(0.45 + v.rotorSpeed * 0.55, 70 + v.rotorSpeed * 90 + v.airspeed * 0.6, false);
         else this.audio.setEngine(0.55 + Math.min(0.45, Math.abs(v.speed) / 30), 48 + Math.abs(v.speed) * 5, false);
+      } else if (this.utilities.piloting) {
+        // the drone's motors, heard through the pilot's goggles' feed
+        const f = this.utilities.piloting.f, k = f.thrust / (f.spec.tw * f.spec.kg * 9.81);
+        this.audio.setEngine(0.25 + 0.3 * k, 140 + 260 * k, false);
       } else this.audio.setEngine(0, 60);
       const seatMounts = v ? v.mountList(player.seat) : null;
       const aimable = v ? this.playerCtl.mount >= 0 && v.def.mounts[this.playerCtl.mount].turnRate > 0 : true;
@@ -749,10 +756,18 @@ export class Game {
         canSwap: player.alive && (v ? !!seatMounts && seatMounts.length > 1 : player.weapons.length > 1),
         canGrip: this.playerCtl.gripList.length > 1, canCant: this.playerCtl.canCant, canLoot: !!this.playerCtl.lootTarget, canThrow: this.utilities.canThrow(player.kit),
         optic: !player.alive ? '' : v ? this.sensors.buttonLabel() : this.optics.buttonLabel(),
+        drone: this.utilities.piloting ? this._droneCtx(this.utilities.piloting) : null,
       });
       this.hud.update(dt);
       this.kitUI.update();
     }
+  }
+
+  /** Touch-control context of the drone flown (reused object). */
+  _droneCtx(d) {
+    const c = this._dc || (this._dc = { kind: '', acro: false, rec: false, camDown: false, lock: false, vision: '' });
+    c.kind = d.kind; c.acro = d.f.acro; c.rec = d.rec; c.camDown = d.camDown; c.lock = !!d.lock; c.vision = ['TV', 'THERMAL', 'NIGHT'][d.vision];
+    return c;
   }
 
   /** Slow orbit over the central flag while the menu is up (the battle already rages). */

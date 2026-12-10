@@ -72,28 +72,42 @@ uniform float uVeil;
 uniform vec4 uOptic;
 uniform float uAspect;
 uniform float uTime;
+// FPV video link: x static 0..1, y no image 0..1.
+uniform vec2 uLink;
 varying vec2 vUv;
 
 float h21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-// Image-intensifier look: phosphor green, gain, scintillation noise.
+// Image-intensifier look: the scene's display brightness amplified by the tube (night vision brightens, it never
+// darkens the day), automatic brightness control rolling the highlights off, phosphor green, scintillation.
 vec3 nvgGrade(vec3 c, vec2 uv) {
-  float l = dot(c, vec3(0.299, 0.587, 0.114));
-  // Tube gain, then automatic brightness control: highlights roll off instead of blooming the tube out in daylight.
-  l = l * 2.6 + 0.03;
-  l = pow(clamp(l / (1.0 + l * 1.2), 0.0, 1.0), 0.85);
-  l += (h21(uv * vec2(1733.0, 947.0) + fract(uTime * 7.3)) - 0.5) * 0.14;
-  return vec3(0.16, 1.0, 0.34) * clamp(l, 0.0, 1.0) + vec3(0.01, 0.05, 0.02);
+  float l = pow(max(dot(c, vec3(0.299, 0.587, 0.114)), 0.0), 1.0 / 2.2);
+  l = l * 2.2 + 0.08;
+  l = l / (1.0 + l * 0.32);
+  l += (h21(uv * vec2(1733.0, 947.0) + fract(uTime * 7.3)) - 0.5) * 0.09;
+  l = clamp(l, 0.0, 1.0);
+  return vec3(0.42, 1.0, 0.5) * l + vec3(0.03, 0.07, 0.035);
 }
-// Thermal from the heat in the scene alpha; the sky (far depth) is cold, the ground a little warm.
+// Thermal from the heat in the scene alpha; the sky (far depth) is cold, the ground a little warm. Fire, explosions,
+// muzzle flashes and tracers glow far above the sunlit world (the bright pass, tBloom) and the flame sprites in the
+// half-resolution layer are emissive (brighter than their own coverage): both read as the hottest things in view.
+// (Smoke is near transparent to long-wave infrared: it is left out.)
 float heatAt(vec2 uv) {
   float a = texture2D(tScene, uv).a, sky = texture2D(tDepth, uv).x >= 0.99999 ? 1.0 : 0.0;
   return clamp((1.0 - a) * 1.35 + (1.0 - sky) * 0.1, 0.0, 1.0);
 }
+float fireHeat(vec2 uv) {
+  vec3 b = texture2D(tBloom, uv).rgb;
+  vec4 f = texture2D(tFx, uv);
+  float fl = dot(f.rgb, vec3(0.299, 0.587, 0.114));
+  float flame = max(0.0, fl - f.a * 0.62) * 2.2 + max(0.0, f.r - f.b - 0.05) * 1.4;
+  return clamp(dot(b, vec3(0.3, 0.5, 0.2)) * 1.6 + flame, 0.0, 1.0);
+}
 vec3 thermalGrade(vec3 c, vec2 uv, float bhot) {
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   float sky = texture2D(tDepth, uv).x >= 0.99999 ? 1.0 : 0.0;
-  // Hot bodies and engines bright, sun-warmed ground in the mid greys, the sky cold.
-  float t = clamp(heatAt(uv) + (1.0 - sky) * l * 0.3, 0.0, 1.0);
+  // Hot bodies and engines bright, sun-warmed ground in the mid greys, the sky cold, fire white hot.
+  float t = clamp(heatAt(uv) + (1.0 - sky) * (0.1 + l * 0.45), 0.0, 1.0);
+  t = max(t, fireHeat(uv));
   t += (h21(uv * vec2(911.0, 577.0) + fract(uTime * 3.1)) - 0.5) * 0.05;
   if (bhot > 0.5) t = 1.0 - t;
   return vec3(clamp(t, 0.0, 1.0));
@@ -109,7 +123,13 @@ vec3 aces(vec3 x) {
 }
 
 void main() {
-  vec3 col = texture2D(tScene, vUv).rgb;
+  // FPV video breaking up: lines torn sideways in bands
+  vec2 suv = vUv;
+  if (uLink.x > 0.001) {
+    float bandOn = step(1.0 - uLink.x * 0.6, h21(vec2(floor(vUv.y * 22.0), floor(uTime * 9.0))));
+    suv.x += (h21(vec2(floor(vUv.y * 240.0), floor(uTime * 40.0))) - 0.5) * 0.05 * uLink.x * bandOn;
+  }
+  vec3 col = texture2D(tScene, suv).rgb;
 
 #ifdef USE_SSAO
   float d0 = linDepth(vUv);
@@ -181,7 +201,9 @@ void main() {
       g = mix(g, vec3(1.0, 0.98, 0.85), smoothstep(0.12, 0.3, e));
     }
     float inside = 1.0;
-    if (uOptic.x < 1.5) {
+    if (uOptic.x > 2.5) {
+      // (a drone's camera: full frame, nothing over it)
+    } else if (uOptic.x < 1.5) {
       vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
       float n = uOptic.y, d;
       if (n < 1.5) d = length(p) - 0.42;
@@ -196,6 +218,15 @@ void main() {
     col = pow(g, vec3(2.2)) * inside;
   }
 
+  // FPV analog link: snow, rolling bars and chroma noise rising with the distance; gone, a grey wash
+  if (uLink.x > 0.001 || uLink.y > 0.001) {
+    float n = h21(floor(gl_FragCoord.xy * 0.5) + fract(uTime * 61.0) * vec2(97.0, 41.0));
+    float roll = 0.75 + 0.25 * sin(vUv.y * 9.0 - uTime * 7.0);
+    vec3 snow = vec3(n) * vec3(0.95 + 0.1 * h21(gl_FragCoord.yx + uTime), 1.0, 0.95 + 0.1 * h21(gl_FragCoord.xy * 1.7 - uTime));
+    col = mix(col, snow * snow * 0.8 + col * 0.25, clamp(uLink.x * 0.62 * roll, 0.0, 0.85));
+    float grey = dot(col, vec3(0.3, 0.5, 0.2));
+    col = mix(col, vec3(0.26 + grey * 0.25 + (n - 0.5) * 0.05), uLink.y * 0.88);
+  }
   vec2 q = vUv - 0.5;
   float vig = dot(q, q);
   col *= 1.0 - vig * 0.55;

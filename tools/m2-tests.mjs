@@ -15,6 +15,8 @@ import { Conversation, Talk } from '../src/ai/conversation.ts';
 import { Role } from '../src/ai/roles.ts';
 import { WeaponHandling, assistPick } from '../src/weapons/weapon-handling.ts';
 import { GunBody } from '../src/weapons/gun-body.ts';
+import { GaitSway } from '../src/weapons/gait-sway.ts';
+import { DroneFlight, DRONE_SPEC, LINK_FLOOR } from '../src/systems/drone-flight.ts';
 import { Brass } from '../src/render/brass.js';
 
 let failures = 0;
@@ -361,6 +363,66 @@ const game = (n = 8) => {
   check('gun body: pushed against a wall the muzzle stays out of it (contact)', mw[2] < wz + 0.025, `${((mw[2] - wz) * 1000).toFixed(0)} mm into the wall`);
   const c556 = Brass.caseFor(4, 910), c9 = Brass.caseFor(8, 360), c50 = Brass.caseFor(42, 890);
   check('brass: cases sized to the round (5.56 45 mm, 9 mm 19.5 mm, .50 99 mm)', c556[0] === 0.045 && c9[0] === 0.0195 && c50[0] === 0.099);
+}
+
+// ── Procedural walking with a gun: cadence from speed, direction / stance / look change the walk, footfalls ────
+{
+  const dt = 1 / 60;
+  const walk = (vF, vL, opt = {}) => {
+    const G = new GaitSway(); let ys = [], xs = [], rolls = [], pitches = [], strikes = 0, ks = new Set();
+    for (let i = 0; i < 360; i++) {
+      G.update(dt, vF, vL, 0, true, opt.stance || 0, opt.look || 0, opt.ads || 0, 0);
+      if (i > 60) { ys.push(G.y); xs.push(G.x); rolls.push(G.roll); pitches.push(G.pitch); }
+      if (G.strike > 0) { strikes++; ks.add(G.stepK.toFixed(3)); }
+    }
+    const amp = (a) => (Math.max(...a) - Math.min(...a)) / 2;
+    return { y: amp(ys), x: amp(xs), roll: amp(rolls), pitch: amp(pitches), steps: strikes / 6, varied: ks.size };
+  };
+  const still = new GaitSway(); for (let i = 0; i < 120; i++) still.update(dt, 0, 0, 0, true, 0, 0, 0, 0);
+  check('gait: standing still, no sway and no footfalls', Math.abs(still.y) < 1e-6 && Math.abs(still.x) < 1e-6 && still.steps === 0);
+  const fw = walk(1.4, 0), run = walk(4.5, 0), st = walk(0, 1.4), bk = walk(-1.4, 0), cr = walk(1.4, 0, { stance: 1 }), ad = walk(1.4, 0, { ads: 1 }), dn = walk(1.4, 0, { look: -0.8 });
+  check('gait: walking ~1.8 steps/s, running faster; every step its own length (no loop)', fw.steps > 1.5 && fw.steps < 2.2 && run.steps > fw.steps + 0.4 && fw.varied > 5,
+    `${fw.steps.toFixed(2)} / ${run.steps.toFixed(2)} steps/s, ${fw.varied} different steps`);
+  check('gait: the torso bobs 1–2 cm walking, more running', fw.y > 0.008 && fw.y < 0.025 && run.y > fw.y * 1.5, `${(fw.y * 1000).toFixed(1)} / ${(run.y * 1000).toFixed(1)} mm`);
+  check('gait: strafing rocks the gun sideways more than walking forward', st.x > fw.x * 1.5 && st.roll > fw.roll * 1.3, `lateral ${(st.x * 1000).toFixed(1)} vs ${(fw.x * 1000).toFixed(1)} mm`);
+  check('gait: walking backwards nods more; crouched is smoother; aiming braces it', bk.pitch > fw.pitch && cr.y < fw.y * 0.7 && ad.y < fw.y * 0.5,
+    `nod ${(bk.pitch * 57.3).toFixed(2)}° vs ${(fw.pitch * 57.3).toFixed(2)}°, crouch ${(cr.y * 1000).toFixed(1)} mm, ADS ${(ad.y * 1000).toFixed(1)} mm`);
+  check('gait: looking down (gun at the chest) it rides the bounce more', dn.y > fw.y * 1.2, `${(dn.y * 1000).toFixed(1)} vs ${(fw.y * 1000).toFixed(1)} mm`);
+  const land = new GaitSway(); land.update(dt, 0, 0, -6, false, 0, 0, 0, 0); land.update(dt, 0, 0, -6, true, 0, 0, 0, 0);
+  check('gait: landing a jump is a hard footfall', land.strike > 0.3, `${land.strike.toFixed(2)} m/s`);
+}
+
+// ── FPV drones: a quadcopter's physics, flight modes, battery and video link ────
+{
+  const dt = 1 / 60;
+  const d = new DroneFlight('suicide'); d.place(0, 50, 0, 0); d.throttle = d.hoverThrottle; d.thrust = d.hoverThrottle * d.spec.tw * d.mass * 9.81;
+  for (let i = 0; i < 120; i++) d.step(dt);
+  check('drone: hover throttle ~33 % holds height (thrust = weight)', Math.abs(d.p[1] - 50) < 0.15 && Math.abs(d.v[1]) < 0.1 && d.hoverThrottle > 0.3 && d.hoverThrottle < 0.45, `${(d.p[1] - 50).toFixed(2)} m, ${(d.hoverThrottle * 100).toFixed(0)} %`);
+  d.sp = 1; for (let i = 0; i < 300; i++) d.step(dt);
+  const pitch = d.pitchAngle, vz = d.v[2];
+  check('drone: forward stick (ANGLE) tilts it nose down and it flies forward (drag limits the speed)', pitch < -0.8 && vz > 18 && vz < 45, `${(pitch * 57.3).toFixed(0)}°, ${vz.toFixed(1)} m/s`);
+  d.sp = 0; for (let i = 0; i < 60; i++) d.step(dt);
+  check('drone: stick released in ANGLE, it levels itself', Math.abs(d.pitchAngle) < 0.05 && Math.abs(d.rollAngle) < 0.05, `${(d.pitchAngle * 57.3).toFixed(1)}°`);
+  const a = new DroneFlight('suicide'); a.place(0, 80, 0, 0); a.acro = true; a.throttle = 0.4; a.sp = 1;
+  let minUp = 1; for (let i = 0; i < 45; i++) { a.step(dt); minUp = Math.min(minUp, a.R[4]); }
+  a.sp = 0; for (let i = 0; i < 10; i++) a.step(dt); const held = a.R.slice(); for (let i = 0; i < 30; i++) a.step(dt);
+  check('drone: ACRO — the stick is a rotation rate (it flips), released it holds its attitude', minUp < -0.9 && Math.abs(a.R[4] - held[4]) < 0.02, `up·y min ${minUp.toFixed(2)}`);
+  const y0 = new DroneFlight('recon'); y0.place(0, 30, 0, 0); y0.throttle = y0.hoverThrottle; y0.sy = 1; for (let i = 0; i < 30; i++) y0.step(dt);
+  check('drone: yaw stick turns it (left positive)', y0.heading > 0.5, `${(y0.heading * 57.3).toFixed(0)}° in 0.5 s`);
+  const b = new DroneFlight('suicide'); b.place(0, 30, 0, 0); b.throttle = 0.9; for (let i = 0; i < 600; i++) b.step(dt);
+  const vS = b.packV;
+  check('drone: the battery: current under load, mAh used, voltage sag', b.current > 50 && b.mahUsed > 50 && b.cellV < 4.0, `${b.current.toFixed(0)} A, ${b.mahUsed.toFixed(0)} mAh, ${vS.toFixed(1)} V`);
+  const L = new DroneFlight('suicide');
+  const q = (dist, blocked = false, jam = 0) => { L.link = 1; L.lostT = 0; L.armed = true; for (let i = 0; i < 240; i++) L.updateLink(dt, dist, blocked, jam); return L.link; };
+  const q1 = q(200), q2 = q(550), q3 = q(550, true), q4 = q(200, false, 1);
+  check('drone: the video link fades with distance, a hill or building between, and jamming', q1 > 0.95 && q2 < 0.6 && q2 > 0.15 && q3 < q2 && q4 < LINK_FLOOR, `${q1.toFixed(2)} / ${q2.toFixed(2)} / ${q3.toFixed(2)} / ${q4.toFixed(2)}`);
+  L.link = 0.5; const f50 = L.videoFps(); L.link = 1; const f100 = L.videoFps(); L.link = 0.07; const f0 = L.videoFps();
+  check('drone: frame rate 60 clear, dropping as the link weakens', f100 === 60 && f50 < 50 && f50 > 20 && f0 <= 12, `${f100} / ${f50} / ${f0} fps`);
+  q(900);
+  check('drone: lost link → the failsafe disarms it (it falls)', !L.armed);
+  check('drone: recon has the longest link, the bomber is the slowest', DRONE_SPEC.recon.range > DRONE_SPEC.suicide.range * 2 && DRONE_SPEC.bomber.cd > DRONE_SPEC.suicide.cd);
+  const ap = new DroneFlight('suicide'); ap.place(0, 30, 0, 0); for (let i = 0; i < 600; i++) { ap.autopilot(12, 0, 0, Math.PI / 2); ap.step(dt); }
+  check('drone: the bots\' autopilot flies the same physics to a velocity and heading', ap.v[0] > 9 && Math.abs(ap.v[1]) < 0.5 && Math.abs(ap.heading - Math.PI / 2) < 0.1, `${ap.v[0].toFixed(1)} m/s, ${(ap.heading * 57.3).toFixed(0)}°`);
 }
 
 // ── Weapon handling: inertia, collision, loose arms, aim assist ─────────────────────────────────────────────────

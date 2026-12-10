@@ -92,9 +92,53 @@ export class RenderSystem {
     this.veil = null;
     /** @type {THREE.Vector4|null} */
     this.optic = null;
+    /**
+     * FPV video link (drone-control.js) or null: static 0..1, no image 0..1, and the video frame rate. Below 60 the
+     * picture is held between video frames (only the composite runs, so the static keeps moving over it).
+     * @type {{stat:number, noImage:number, fps:number}|null}
+     */
+    this.link = null;
+    this._vAcc = 0;
+
+    // First-person view model (the gun and arms in hand): its own little scene and camera, near plane 1 cm, drawn
+    // over the world in a sliver of the depth range. Nothing in hand is ever cut open by the near plane (the stock
+    // at the cheek, the gun hugged to the chest looking down, tucked at a wall), and the world's depth (fog, smoke,
+    // thermal sky, ambient occlusion) is left as it was. Lit by copies of the sky and the sun.
+    this.vmScene = new THREE.Scene();
+    this.vmCamera = new THREE.PerspectiveCamera(72, 16 / 9, 0.01, 40);
+    this.vmScene.add(this.vmCamera);
+    this.vmHemi = new THREE.HemisphereLight(0xcfe4ff, 0x6b6248, 1.15);
+    this.vmSun = new THREE.DirectionalLight(0xfff1d6, 2.6);
+    this.vmSunDir = SUN_DIR.clone();
+    this.vmScene.add(this.vmHemi, this.vmSun, this.vmSun.target);
+    /** Set by the player controller each frame: whether anything is in hand to draw. */
+    this.vmVisible = false;
 
     this._initPost();
     this.resize();
+  }
+
+  /** Puts the view-model camera where the world camera is (call after the camera is placed, before posing). */
+  syncViewModelCamera() {
+    const c = this.camera, v = this.vmCamera;
+    c.updateMatrixWorld(true);
+    v.position.copy(c.position); v.quaternion.copy(c.quaternion);
+    if (v.fov !== c.fov || v.aspect !== c.aspect) { v.fov = c.fov; v.aspect = c.aspect; v.updateProjectionMatrix(); }
+    v.updateMatrixWorld(true);
+    this.vmSun.position.copy(c.position).addScaledVector(this.vmSunDir, 10);
+    this.vmSun.target.position.copy(c.position);
+    this.vmSun.target.updateMatrixWorld();
+  }
+
+  /** Draws the view model over what is in the current target (no clear; its depth in [0, 1e-5]). */
+  _drawViewModel() {
+    if (!this.vmVisible) return;
+    const r = this.renderer, gl = r.getContext(), ac = r.autoClear;
+    r.autoClear = false;
+    gl.depthRange(0, 0.00001);
+    r.render(this.vmScene, this.vmCamera);
+    gl.depthRange(0, 1);
+    r.autoClear = ac;
   }
 
   /**
@@ -173,6 +217,7 @@ gl_FragColor.a = HEAT_A;`);
         texel: { value: new THREE.Vector2() }, near: { value: 0.1 }, far: { value: 100 },
         bloomStrength: { value: 0.55 }, aoStrength: { value: 0.85 }, damage: { value: 0 }, exposure: { value: 0.92 },
         tMask: { value: null }, uVeil: { value: 0 }, uOptic: { value: new THREE.Vector4() }, uAspect: { value: 1 }, uTime: { value: 0 },
+        uLink: { value: new THREE.Vector2() },
       }, q.ssao ? { USE_SSAO: '' } : {}),
       /** M2-4 sensor-veil mask (same size as the scene, no depth: the veil tests the scene depth itself). */
       maskRT: new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false }),
@@ -193,6 +238,8 @@ gl_FragColor.a = HEAT_A;`);
     const fog = /** @type {THREE.Fog} */ (this.scene.fog);
     fog.color.copy(L.fog); fog.near = L.fogNear; fog.far = L.fogFar;
     this.hemi.color.copy(L.hemiSky); this.hemi.groundColor.copy(L.hemiGround); this.hemi.intensity = L.hemiIntensity;
+    this.vmHemi.color.copy(L.hemiSky); this.vmHemi.groundColor.copy(L.hemiGround); this.vmHemi.intensity = L.hemiIntensity;
+    this.vmSun.color.copy(L.sunColor); this.vmSun.intensity = L.sunIntensity * (this.csm ? this.csm.lights.length : 1); this.vmSunDir.copy(L.sunDir);
     // (rim: the sky's colour at the hemisphere's strength — bright edges by day, faint by night)
     this.rimColor.value.copy(L.hemiSky).multiplyScalar(Math.min(1, L.hemiIntensity / 1.15) * 0.9);
     if (this.csm) {
@@ -275,14 +322,33 @@ gl_FragColor.a = HEAT_A;`);
       const f = this._shadowFrame = (this._shadowFrame || 0) + 1;
       this.csm.lights.forEach((l, i) => { l.shadow.autoUpdate = false; l.shadow.needsUpdate = i === 0 || f % (i + 1) === 0; });
     }
+    // FPV video below 60 frames a second: hold the picture between its frames
+    const L = this.link;
+    let hold = false;
+    if (L && L.fps < 59) {
+      this._vAcc += dt;
+      if (this._vAcc < 1 / L.fps) hold = true; else this._vAcc %= 1 / L.fps;
+    } else this._vAcc = 0;
     if (!this.post) {
+      if (hold) return;
       r.setRenderTarget(null);
       r.render(this.scene, cam);
+      this._drawViewModel();
       return;
     }
     const p = this.post;
+    if (hold) {
+      const cu = p.compositeMat.uniforms;
+      cu.uTime.value = (cu.uTime.value + dt) % 1000;
+      cu.uLink.value.set(L.stat, L.noImage);
+      p.quad.material = p.compositeMat;
+      r.setRenderTarget(null);
+      r.render(p.quad, p.camera);
+      return;
+    }
     r.setRenderTarget(p.sceneRT);
     r.render(this.scene, cam);
+    this._drawViewModel();
     // M2-4: the diegetic sensor veil writes its pane mask (one draw call) against the scene's depth.
     const cu0 = p.compositeMat.uniforms;
     cu0.uVeil.value = this.veil && this.veil.renderMask(r, p, cam) ? 1 : 0;
@@ -315,6 +381,7 @@ gl_FragColor.a = HEAT_A;`);
     cu.tBloom.value = p.blurB.texture;
     cu.near.value = cam.near; cu.far.value = cam.far;
     cu.damage.value = this.damage;
+    if (L) cu.uLink.value.set(L.stat, L.noImage); else cu.uLink.value.set(0, 0);
     pass(p.compositeMat, null);
   }
 

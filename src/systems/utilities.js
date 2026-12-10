@@ -4,17 +4,25 @@
  *  - Throwables (frag, flashbang, incendiary, smoke, blast) bounce and go off on their fuse. THROW (F on foot) throws
  *    the selected one; a long press (or Shift+F) picks the next. Mines are "thrown" at your feet: the sapper kneels
  *    and lays it; it arms after 3 s and goes off under an enemy (AP: a man, AT: a vehicle).
- *  - FPV drones (need the drone carrier): THROW with a drone selected launches it and the view goes to its camera.
- *    Stick flies, look turns and pitches, JUMP / STANCE climb and sink, FIRE: suicide drones dive and detonate,
- *    bombers drop a grenade, recon drones mark every enemy in view, interceptors ram enemy drones. INTERACT returns.
- *    Bots (special forces and scouts) send suicide and recon drones too.
- *  - Anti-drone: the net gun's net brings down a drone it passes near; the jammer, held up, drops enemy drones in a
- *    30° cone out to 400 m; the radar tracker shows drones within 600 m; the metal detector shows mines within 4 m.
+ *  - FPV drones (need the drone carrier): THROW with a drone selected launches it from the hand and the view goes to
+ *    its camera. Each is a real quadcopter (drone-flight.ts: thrust, tilt, drag, battery, link), flown with its own
+ *    controls and OSD (drone-control.js, ui/drone-osd.js): the stick tilts it (ANGLE) or rotates it (ACRO), the right
+ *    thumb yaws, UP / DOWN set the throttle. Suicide drones go off on impact (or FIRE), bombers release a grenade
+ *    and can pan their camera straight down, recon drones have a gimbal camera (REC: look, zoom, lock, thermal,
+ *    night vision) and mark what they see, interceptors ram enemy drones. The video link fades with distance and
+ *    obstacles (lower frame rate, static, then no image and the failsafe). INTERACT hands control back.
+ *    Bots (special forces and scouts) fly suicide and recon drones on the same physics (an autopilot).
+ *  - Anti-drone: the net gun's net brings down a drone it passes near; the jammer, held up, jams enemy drones in a
+ *    30° cone out to 400 m (their link drops, the failsafe brings them down); the radar tracker shows drones within
+ *    600 m; the metal detector shows mines within 4 m.
  *  - Bag tools: binoculars (zoom view), map (large minimap), knife (melee), paracord (drag a downed friendly),
  *    flare gun (a parachute flare that lights the area), glow sticks (a marker on the ground).
  */
 import * as THREE from 'three';
 import { ITEMS } from '../weapons/arsenal-data.js';
+import { DroneFlight } from './drone-flight.ts';
+import { buildDrone } from '../entities/models/drone-models.js';
+import { MASK_LOS, MASK_SHOT } from './physics.js';
 
 const MINES = 128, GLOWS = 32, DRONES = 24;
 const THROW = {
@@ -25,14 +33,18 @@ const THROW = {
   smoke: { radius: 0, damage: 0, fuse: 1.8, kind: 'smoke' },
 };
 const THROW_ORDER = ['grenade', 'blast', 'flashbang', 'incendiary', 'smoke', 'landmine', 'atMine', 'fpvSuicide', 'fpvBomber', 'fpvRecon', 'fpvInterceptor'];
+/** Payloads (warhead: blast radius, damage) and bot cruise speeds; the airframes are in drone-flight.ts. */
 const DRONE = {
-  suicide: { speed: 26, battery: 90, warhead: [5, 220] },
-  bomber: { speed: 18, battery: 110, bombs: 2 },
-  recon: { speed: 22, battery: 160 },
-  interceptor: { speed: 34, battery: 70, warhead: [2, 40] },
+  suicide: { speed: 22, warhead: [5, 220] },
+  bomber: { speed: 14, bombs: 2 },
+  recon: { speed: 15 },
+  interceptor: { speed: 30, warhead: [2, 40] },
 };
-const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _s = new THREE.Vector3(), _p = new THREE.Vector3();
+const DRONE_KINDS = ['suicide', 'bomber', 'recon', 'interceptor'];
+const def = (d) => DRONE[d.kind];
+const _m = new THREE.Matrix4();
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
+const _rm = new THREE.Matrix4();
 
 export class Utilities {
   /** @param {any} game */
@@ -69,8 +81,16 @@ export class Utilities {
     };
     this.mineMesh = mk(new THREE.CylinderGeometry(0.16, 0.16, 0.07, 10), 0x3a4030, MINES);
     this.glowMesh = mk(new THREE.CylinderGeometry(0.015, 0.015, 0.16, 6), 0x55ff77, GLOWS, 0x33ff55);
-    const dg = new THREE.BoxGeometry(0.34, 0.07, 0.34);
-    this.droneMesh = mk(dg, 0x23262a, DRONES);
+    // drones: one airframe mesh and one translucent prop-disc mesh per kind
+    this.droneMesh = {}; this.propMesh = {};
+    for (const k of DRONE_KINDS) {
+      const geo = buildDrone(k);
+      const m = new THREE.InstancedMesh(geo.body, new THREE.MeshLambertMaterial({ vertexColors: true }), DRONES);
+      m.frustumCulled = false; m.count = 0; scene.add(m);
+      const pm = new THREE.InstancedMesh(geo.props, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.35, depthWrite: false }), DRONES);
+      pm.frustumCulled = false; pm.count = 0; scene.add(pm);
+      this.droneMesh[k] = m; this.propMesh[k] = pm;
+    }
     this.thrownMesh = mk(new THREE.SphereGeometry(0.05, 6, 5), 0x3c4232, 64);
     // one parachute flare at a time: a light and a bright dot
     this.flareLight = new THREE.PointLight(0xffe7b0, 0, 140, 1.4);
@@ -123,14 +143,25 @@ export class Utilities {
     return '';
   }
 
-  /** Launches a drone of `kind` from soldier s. */
+  /** Launches a drone of `kind` from soldier s: tossed up from the hand, motors at hover. */
   launch(s, kind, target = null) {
     const g = this.game;
-    const d = { x: s.pos.x, y: s.pos.y + 1.8, z: s.pos.z, vx: 0, vy: 2, vz: 0, yaw: s.yaw, pitch: 0, kind, team: s.team, owner: s, bat: DRONE[kind].battery, on: true, target, bombs: DRONE[kind].bombs || 0, link: 1, t0: g.time };
+    const f = new DroneFlight(kind);
+    const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
+    f.place(s.pos.x + sy * 0.7, s.pos.y + (s.stance === 2 ? 0.5 : 1.5), s.pos.z + cy * 0.7, s.yaw);
+    f.v[0] = sy * 1.2; f.v[1] = 1.3; f.v[2] = cy * 1.2;
+    f.throttle = f.hoverThrottle; f.thrust = f.hoverThrottle * f.spec.tw * f.spec.kg * 9.81;
+    const d = {
+      x: f.p[0], y: f.p[1], z: f.p[2], vx: 0, vy: 0, vz: 0, yaw: s.yaw, pitch: 0, kind, team: s.team, owner: s, on: true, target,
+      bombs: DRONE[kind].bombs || 0, link: 1, t0: g.time, f, alt0: f.p[1],
+      // camera: mount pitch (the bomber pans to straight down), recon gimbal, zoom, lock, vision 0 TV / 1 thermal / 2 NVG
+      cam: f.spec.camTilt, camDown: false, rec: false, gy: 0, gp: -0.25, fov: f.spec.fov, zoom: 1, lock: null, vision: 0,
+      jamUntil: 0, blocked: false, losT: 0, sn: String(600000000 + Math.floor(Math.random() * 99999999)), crashed: false,
+    };
     this.drones.push(d);
     if (this.drones.length > DRONES) { const old = this.drones.shift(); if (old === this.piloting) this.piloting = null; }
     this.stats.drones++;
-    if (s.isPlayer) { this.piloting = d; return `${kind.toUpperCase()} DRONE UP · INTERACT TO RETURN`; }
+    if (s.isPlayer) { this.piloting = d; if (g.droneCtl) g.droneCtl.begin(d); return `${kind.toUpperCase()} DRONE UP · UP / DOWN THROTTLE · INTERACT TO RETURN`; }
     return '';
   }
 
@@ -308,83 +339,160 @@ export class Utilities {
   }
 
   _droneStep(dt) {
-    const g = this.game, input = g.input, T = g.map.terrain;
+    const g = this.game, T = g.map.terrain, P = g.physics, time = g.time;
     for (let i = this.drones.length - 1; i >= 0; i--) {
-      const d = this.drones[i], def = DRONE[d.kind];
-      if (!d.on) { // falling
-        d.vy -= 9.8 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
-        if (d.y <= T.height(d.x, d.z)) { this.drones.splice(i, 1); if (this.piloting === d) this.piloting = null; }
-        continue;
+      const d = this.drones[i], f = d.f, owner = d.owner;
+      if (d.gone) { this.drones.splice(i, 1); continue; }
+      // ---- controls: the player's (drone-control.js sets the sticks), or the autopilot
+      if (d.on && f.armed) {
+        if (d === this.piloting) { if (g.droneCtl) g.droneCtl.fly(d, dt); }
+        else if (!this._botFly(d)) { f.armed = false; }
+        if (d.gone) { this.drones.splice(i, 1); continue; }
       }
-      d.bat -= dt;
-      const owner = d.owner;
-      if (d.bat <= 0 || !owner.alive || Math.hypot(d.x - owner.pos.x, d.z - owner.pos.z) > 600) { this._lose(d); continue; }
-      let ax = 0, ay = 0, az = 0;
-      if (d === this.piloting) {
-        // the player flies it: look turns / pitches, the stick drives, jump / stance climb and sink
-        const L = g.playerCtl._droneLook || { x: 0, y: 0 };
-        d.yaw -= L.x; d.pitch = Math.max(-1.2, Math.min(0.6, d.pitch - L.y));
-        const sy = Math.sin(d.yaw), cy = Math.cos(d.yaw);
-        const fwd = input.moveY, right = input.moveX;
-        ax = (sy * fwd - cy * right) * def.speed; az = (cy * fwd + sy * right) * def.speed;
-        ay = (input.jumpHeld || input._keys.Space ? 6 : 0) - (input._keys.KeyC || input._keys.ControlLeft ? 6 : 0) + Math.sin(d.pitch) * fwd * def.speed;
-        if (input.take('interact')) { this._lose(d, true); continue; }
-        if (input.fire && !this._firedHeld) this._droneAction(d);
-        this._firedHeld = input.fire;
-      } else {
-        // a bot's drone: straight at its target, diving the last 40 m
-        const t = d.target;
-        if (!t || !t.alive) { this._lose(d); continue; }
-        const dx = t.pos.x - d.x, dz = t.pos.z - d.z, h = Math.hypot(dx, dz) || 1;
-        const alt = h > 40 ? 25 : 0.8;
-        ax = dx / h * def.speed; az = dz / h * def.speed; ay = (T.height(d.x, d.z) + alt + (t.pos.y - T.height(t.pos.x, t.pos.z)) - d.y) * 1.5;
-        d.yaw = Math.atan2(dx, dz);
-        if (d.kind === 'recon') { if (h < 90) { this._mark(d); if (d.bat > 20) d.bat = 20; } }
-        else if (h < 2.5 && Math.abs(t.pos.y + 1 - d.y) < 2.5) { this._droneAction(d); continue; }
+      if (!owner.alive && f.armed) f.armed = false;
+      // ---- the link: distance to the pilot's antenna, what is in between, jamming
+      d.losT -= dt;
+      if (d.losT <= 0) {
+        d.losT = 0.25;
+        const ax = owner.pos.x, ay = owner.pos.y + 1.6, az = owner.pos.z, dx = f.p[0] - ax, dy = f.p[1] - ay, dz = f.p[2] - az, L = Math.hypot(dx, dy, dz) || 1;
+        d.blocked = L > 3 && P.castRay(ax, ay, az, dx / L, dy / L, dz / L, L - 1, MASK_LOS, null).hit;
       }
-      const k = 1 - Math.exp(-dt * 2.2);
-      d.vx += (ax - d.vx) * k; d.vy += (ay - d.vy) * k; d.vz += (az - d.vz) * k;
-      d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
-      const gy = T.height(d.x, d.z) + 0.3;
-      if (d.y < gy) { if (Math.hypot(d.vx, d.vz) > 12 && d.kind === 'suicide') { this._droneAction(d); continue; } d.y = gy; d.vy = Math.max(0, d.vy); }
-      if (d.kind === 'interceptor') {
-        for (const e of this.drones) if (e !== d && e.on && e.team !== d.team && (e.x - d.x) ** 2 + (e.y - d.y) ** 2 + (e.z - d.z) ** 2 < 4) { e.on = false; d.on = false; this.stats.droneKills++; g.particles.explosion(d.x, d.y, d.z, 1); break; }
+      f.updateLink(dt, Math.hypot(f.p[0] - owner.pos.x, f.p[1] - owner.pos.y, f.p[2] - owner.pos.z), d.blocked, time < d.jamUntil ? 1 : 0);
+      d.link = f.link;
+      // ---- physics, and what it runs into
+      const ox = f.p[0], oy = f.p[1], oz = f.p[2];
+      f.step(dt);
+      const mx = f.p[0] - ox, my = f.p[1] - oy, mz = f.p[2] - oz, ml = Math.hypot(mx, my, mz);
+      const sp = Math.hypot(f.v[0], f.v[1], f.v[2]);
+      let hit = false, hx = 0, hy = 0, hz = 0, nx = 0, ny = 1, nz = 0, veh = null;
+      if (ml > 1e-4) {
+        const r = P.castRay(ox, oy, oz, mx / ml, my / ml, mz / ml, ml + 0.2, MASK_SHOT, null);
+        if (r.hit) {
+          hit = true; const t = Math.max(0, r.toi - 0.2);
+          hx = ox + mx / ml * t; hy = oy + my / ml * t; hz = oz + mz / ml * t; nx = r.nx; ny = r.ny; nz = r.nz;
+          if (r.target && r.target.kind === 'vehicle') veh = r.target.ref;
+        }
+      }
+      const gy = T.height(f.p[0], f.p[2]) + 0.12;
+      if (!hit && f.p[1] < gy) { hit = true; hx = f.p[0]; hy = gy; hz = f.p[2]; nx = 0; ny = 1; nz = 0; }
+      if (hit) {
+        const vn = f.v[0] * nx + f.v[1] * ny + f.v[2] * nz;
+        // impact fuse (suicide / interceptor), or a crash too hard for the airframe
+        if (d.on && def(d).warhead && sp > 4) { f.p[0] = hx; f.p[1] = hy; f.p[2] = hz; this._sync(d); this._droneAction(d, veh); this.drones.splice(i, 1); continue; }
+        if (sp > 9 || !d.on || !f.armed) {
+          if (sp > 9 && d.on) { d.on = false; d.crashed = true; f.armed = false; g.particles.explosion(hx, hy, hz, 0.25); if (d === this.piloting) this._lose(d, 'CRASHED'); }
+          if (!d.on || !f.armed) { if (sp < 2 || !d.on) { this._remove(i, d); continue; } }
+        }
+        // a touch: slide along it, a little bounce
+        f.p[0] = hx + nx * 0.03; f.p[1] = hy + ny * 0.03; f.p[2] = hz + nz * 0.03;
+        if (vn < 0) { f.v[0] -= nx * vn * 1.3; f.v[1] -= ny * vn * 1.3; f.v[2] -= nz * vn * 1.3; }
+        f.v[0] *= 0.7; f.v[2] *= 0.7; f.w[0] *= 0.5; f.w[2] *= 0.5;
+      }
+      // failsafe / empty battery: it falls; the pilot loses the picture
+      if (d.on && (!f.armed || f.soc <= 0)) { d.on = false; if (d === this.piloting) this._lose(d, f.soc <= 0 ? 'BATTERY' : 'SIGNAL LOST'); }
+      if (f.p[1] < T.height(f.p[0], f.p[2]) - 2 || time - d.t0 > 1800) { this._remove(i, d); continue; }
+      this._sync(d);
+      if (d.kind === 'interceptor' && d.on) {
+        for (const e of this.drones) if (e !== d && e.on && e.team !== d.team && (e.x - d.x) ** 2 + (e.y - d.y) ** 2 + (e.z - d.z) ** 2 < 4) { e.on = false; e.f.armed = false; if (e === this.piloting) this._lose(e, 'HIT'); this.stats.droneKills++; this._droneAction(d); break; }
+        if (d.gone) this.drones.splice(i, 1);
       }
     }
   }
 
-  /** The drone's payload: detonate (suicide / interceptor), drop a grenade (bomber), mark (recon). */
-  _droneAction(d) {
-    const g = this.game, def = DRONE[d.kind];
+  /** Mirrors the flight state onto the drone record (other systems read x / y / z, velocity and yaw). */
+  _sync(d) {
+    const f = d.f;
+    d.x = f.p[0]; d.y = f.p[1]; d.z = f.p[2]; d.vx = f.v[0]; d.vy = f.v[1]; d.vz = f.v[2];
+    d.yaw = f.heading; d.pitch = f.pitchAngle;
+  }
+
+  _remove(i, d) {
+    this.drones.splice(i, 1);
+    d.on = false;
+    if (this.piloting === d) this._lose(d, d.crashed ? 'CRASHED' : 'SIGNAL LOST');
+  }
+
+  /**
+   * A bot's drone on the autopilot: out at 25 m above the ground toward its target, then (suicide) a dive onto him;
+   * a recon drone holds off at ~80 m and marks. False when it has nothing left to do.
+   */
+  _botFly(d) {
+    const f = d.f, t = d.target, T = this.game.map.terrain;
+    if (!t || !t.alive) {
+      // back toward the pilot and down
+      const o = d.owner, dx = o.pos.x - f.p[0], dz = o.pos.z - f.p[2], h = Math.hypot(dx, dz) || 1;
+      if (h < 6) return false;
+      f.autopilot(dx / h * 10, (T.height(f.p[0], f.p[2]) + 15 - f.p[1]) * 0.8, dz / h * 10, Math.atan2(dx, dz));
+      return true;
+    }
+    const D = DRONE[d.kind], dx = t.pos.x - f.p[0], dz = t.pos.z - f.p[2], h = Math.hypot(dx, dz) || 1;
+    const ground = T.height(f.p[0], f.p[2]);
+    if (d.kind === 'recon') {
+      const want = h - 80, sp = Math.max(-6, Math.min(D.speed, want * 0.4));
+      f.autopilot(dx / h * sp, (ground + 45 - f.p[1]) * 0.8, dz / h * sp, Math.atan2(dx, dz));
+      if (h < 120) { this._mark(d); if (this.game.time - d.t0 > 60) d.target = null; }
+      return true;
+    }
+    // cruise high, then dive straight at him (the last 40 m)
+    const ty = t.pos.y + 0.9;
+    if (h > 40) f.autopilot(dx / h * D.speed, (Math.max(ground + 25, ty + 10) - f.p[1]) * 0.8, dz / h * D.speed, Math.atan2(dx, dz));
+    else {
+      const dy = ty - f.p[1], L = Math.hypot(dx, dy, dz) || 1;
+      f.autopilot(dx / L * D.speed, dy / L * D.speed, dz / L * D.speed, Math.atan2(dx, dz));
+      if (L < 2.2) this._droneAction(d);
+    }
+    return true;
+  }
+
+  /** The drone's payload: detonate (suicide / interceptor; into a vehicle, a shaped charge), release a grenade (bomber), mark (recon). */
+  _droneAction(d, veh = null) {
+    const g = this.game, D = def(d);
+    if (!d.on) return;
     if (d.kind === 'bomber') {
-      if (d.bombs > 0) { d.bombs--; this.thrown.push({ x: d.x, y: d.y - 0.2, z: d.z, vx: d.vx, vy: d.vy, vz: d.vz, t: 2.5, item: 'grenade', team: d.team, owner: d.owner }); }
+      if (d.bombs > 0) {
+        d.bombs--;
+        this.thrown.push({ x: d.x, y: d.y - 0.12, z: d.z, vx: d.vx, vy: d.vy, vz: d.vz, t: 2.5, item: 'grenade', team: d.team, owner: d.owner });
+        if (d === this.piloting) g.bus.emit('notice', d.bombs ? `RELEASED · ${d.bombs} LEFT` : 'RELEASED · EMPTY');
+      }
       return;
     }
     if (d.kind === 'recon') { this._mark(d); return; }
-    if (def.warhead) {
-      g.combat.blast(d.x, d.y, d.z, def.warhead[0], def.warhead[1], d.owner, `FPV ${d.kind.toUpperCase()}`, true);
-      // a suicide drone into a vehicle: a shaped charge
-      for (const v of g.vehicles.list) if (v.alive && (v.pos.x - d.x) ** 2 + (v.pos.z - d.z) ** 2 < 16 && d.kind === 'suicide') { v.damage(450, d.owner); break; }
-      d.on = false; d.bat = 0;
-      const i = this.drones.indexOf(d);
-      if (i >= 0) this.drones.splice(i, 1);
-      if (this.piloting === d) this.piloting = null;
+    if (D.warhead) {
+      g.combat.blast(d.x, d.y, d.z, D.warhead[0], D.warhead[1], d.owner, `FPV ${d.kind.toUpperCase()}`, true);
+      if (d.kind === 'suicide') {
+        const v = veh || g.vehicles.list.find((o) => o.alive && (o.pos.x - d.x) ** 2 + (o.pos.z - d.z) ** 2 < 16);
+        if (v && v.alive) v.damage(450, d.owner);
+      }
+      // (taken out of the list by the flight loop)
+      d.on = false; d.f.armed = false; d.gone = true;
+      if (this.piloting === d) this._lose(d, 'IMPACT');
     }
   }
 
-  /** Recon: every enemy within 90 m of the drone is spotted for his side. */
+  /**
+   * Recon: the enemies the drone can see are spotted for its side. The player's: those in its camera's view (the
+   * zoom reaches further); a bot's: everyone within 90 m.
+   */
   _mark(d) {
     let n = 0;
-    for (const s of this.game.soldiers) {
+    const g = this.game, C = g.droneCtl, mine = d === this.piloting && C;
+    for (const s of g.soldiers) {
       if (!s.alive || s.team === d.team) continue;
-      if ((s.pos.x - d.x) ** 2 + (s.pos.z - d.z) ** 2 < 8100) { s.spotted = 12; n++; }
+      const dx = s.pos.x - d.x, dy = s.pos.y + 1 - d.y, dz = s.pos.z - d.z;
+      if (mine) { if (!C.inView(dx, dy, dz)) continue; }
+      else if (dx * dx + dz * dz > 8100) continue;
+      s.spotted = 12; n++;
     }
-    if (d === this.piloting && n) this.game.bus.emit('notice', `${n} MARKED`);
+    if (mine) g.bus.emit('notice', n ? `${n} MARKED` : 'NOTHING MARKED');
   }
 
-  _lose(d, back = false) {
-    d.on = false;
-    if (this.piloting === d) { this.piloting = null; this.game.bus.emit('notice', back ? 'DRONE RELEASED' : 'DRONE LOST'); }
+  /** The player loses the drone (or hands it back): the picture goes, control returns after a moment. */
+  _lose(d, why = '') {
+    if (this.piloting !== d) return;
+    this.piloting = null;
+    const g = this.game;
+    if (g.droneCtl) g.droneCtl.end(d, why);
+    g.bus.emit('notice', why === 'RELEASED' ? 'DRONE RELEASED' : `DRONE LOST${why ? ' · ' + why : ''}`);
   }
 
   /** Jammer (held, aimed): drops enemy drones in a 30° cone to 400 m. Net hits come from combat (net gun). */
@@ -397,14 +505,18 @@ export class Utilities {
       for (const d of this.drones) {
         if (!d.on || d.team === s.team) continue;
         const dx = d.x - s.pos.x, dz = d.z - s.pos.z, h = Math.hypot(dx, dz);
-        if (h < 400 && (dx * sy + dz * cy) / (h || 1) > 0.966) { d.on = false; this.stats.jammed++; if (d === this.piloting) this.piloting = null; }
+        if (h < 400 && (dx * sy + dz * cy) / (h || 1) > 0.966) { if (g.time >= d.jamUntil) this.stats.jammed++; d.jamUntil = g.time + 0.3; }
       }
     }
   }
 
   /** A net (net gun) passing (x,y,z): any enemy drone within 2.5 m is caught and falls. */
   net(x, y, z, team) {
-    for (const d of this.drones) if (d.on && d.team !== team && (d.x - x) ** 2 + (d.y - y) ** 2 + (d.z - z) ** 2 < 6.25) { d.on = false; d.vx *= 0.2; d.vz *= 0.2; this.stats.netted++; }
+    for (const d of this.drones) if (d.on && d.team !== team && (d.x - x) ** 2 + (d.y - y) ** 2 + (d.z - z) ** 2 < 6.25) {
+      // wrapped up: props stop
+      d.on = false; d.f.armed = false; d.f.v[0] *= 0.2; d.f.v[2] *= 0.2; this.stats.netted++;
+      if (d === this.piloting) this._lose(d, 'NETTED');
+    }
   }
 
   /** Drones within `r` of (x, z) (radar tracker / HUD). */
@@ -470,14 +582,16 @@ export class Utilities {
     n = 0;
     for (const o of this.glows) { _m.makeRotationZ(1.57).setPosition(o.x, o.y, o.z); this.glowMesh.setMatrixAt(n++, _m); }
     this.glowMesh.count = n; this.glowMesh.instanceMatrix.needsUpdate = true;
-    n = 0;
+    for (const k of DRONE_KINDS) { this.droneMesh[k].count = 0; this.propMesh[k].count = 0; }
     for (const d of this.drones) {
-      if (d === this.piloting) continue;
-      _q.setFromEuler(_e.set(0, d.yaw, 0));
-      _m.compose(_p.set(d.x, d.y, d.z), _q, _s.set(1, 1, 1));
-      this.droneMesh.setMatrixAt(n++, _m);
+      if (d === this.piloting || d.gone) continue;
+      const R = d.f.R, dm = this.droneMesh[d.kind], pm = this.propMesh[d.kind];
+      _rm.set(R[0], R[1], R[2], d.x, R[3], R[4], R[5], d.y, R[6], R[7], R[8], d.z, 0, 0, 0, 1);
+      dm.setMatrixAt(dm.count++, _rm);
+      // (stopped props are not a blur)
+      if (d.f.thrust > 1) pm.setMatrixAt(pm.count++, _rm);
     }
-    this.droneMesh.count = n; this.droneMesh.instanceMatrix.needsUpdate = true;
+    for (const k of DRONE_KINDS) { this.droneMesh[k].instanceMatrix.needsUpdate = true; this.propMesh[k].instanceMatrix.needsUpdate = true; }
     n = 0;
     for (const o of this.thrown) { if (n >= 64) break; _m.makeTranslation(o.x, o.y, o.z); this.thrownMesh.setMatrixAt(n++, _m); }
     this.thrownMesh.count = n; this.thrownMesh.instanceMatrix.needsUpdate = true;

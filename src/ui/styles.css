@@ -421,3 +421,52 @@ body.replay #touch > :not(.tbtn-jump):not(.stick) { visibility: hidden; }
 .tbtn-throw { right: calc(292px + var(--sr)); bottom: calc(232px + var(--sb)); width: 46px; height: 40px; font-size: 9px; border-radius: 10px; touch-action: none; }
 #flashbang { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity 2.5s ease-out; }
 body.bigmap #minimap { width: min(70vh, 70vw); height: min(70vh, 70vw); left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 20; }
+
+/* ---- FPV drone OSD (src/ui/drone-osd.js) ---- */
+body.droneview #hud { visibility: hidden; }
+body.droneview #hud #notice { visibility: visible; top: 30%; }
+#dosd { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden;
+  font-family: 'Courier New', Courier, monospace; font-weight: 700; color: #fff; font-size: 3.3vh; line-height: 1; letter-spacing: 0.02em;
+  text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 0 0 2px #000; }
+#dosd.hidden { display: none; }
+#dosd .o { position: absolute; white-space: pre; }
+#dosd .mode { left: 1.5%; top: 2%; }
+#dosd .timer { left: 1.5%; top: 6.6%; }
+#dosd .alt { left: 1.5%; top: 11.2%; }
+#dosd .volt { left: 42%; top: 2%; }
+#dosd .link { left: 1.5%; top: 61%; }
+#dosd .rx { left: 1.5%; top: 69.5%; }
+#dosd .tx { left: 1.5%; top: 74%; }
+#dosd .fw { left: 1.5%; bottom: 6.5%; }
+#dosd .fps { left: 43%; bottom: 6.5%; }
+#dosd .sn { right: 1.5%; bottom: 6.5%; }
+#dosd .amp { right: 9%; top: 55%; }
+#dosd .mah { right: 1.5%; top: 59.5%; }
+#dosd .pct { right: 8%; top: 64%; }
+#dosd .thr { right: 1.5%; top: 76.5%; }
+#dosd .pitch { right: 1.5%; top: 81%; }
+#dosd .extra { right: 1.5%; top: 13%; }
+#dosd .extra2 { right: 1.5%; top: 17.5%; }
+#dosd .noimg { left: 50%; top: 40%; transform: translate(-50%, -50%); font-size: 5.6vh; font-weight: 400; color: #f2f2f2; letter-spacing: 0.08em; display: none; }
+#dosd .strip { position: absolute; left: 0.6%; bottom: 0.4%; font-family: Arial, sans-serif; font-weight: 400; font-size: 2.1vh; color: #59c76a; letter-spacing: 0.02em; text-shadow: 0 0 2px #000; white-space: nowrap; }
+#dosd .hz { position: absolute; left: 50%; top: 50%; width: 56vw; height: 1vh; display: flex; justify-content: space-between; align-items: center; }
+#dosd .hz .run { display: flex; justify-content: space-between; width: 38%; }
+#dosd .hz i { width: 0.75vh; height: 0.75vh; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px #000; }
+#dosd .cross { position: absolute; left: 50%; top: 50%; width: 4.2vh; height: 4.2vh; transform: translate(-50%, -50%); }
+#dosd .cross::before, #dosd .cross::after { content: ''; position: absolute; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8); }
+#dosd .cross::before { left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px; }
+#dosd .cross::after { top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; }
+#dosd .lockbox { position: absolute; left: 0; top: 0; width: 44px; height: 44px; display: none; border: 2px solid #fff; box-shadow: 0 0 0 1px #000; }
+#dosd .recdot { position: absolute; right: 1.6%; top: 2.2%; width: 2.2vh; height: 2.2vh; border-radius: 50%; background: #e0261b; box-shadow: 0 0 0 1px #000; display: none; }
+#dosd .noise { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; opacity: 0; }
+#dosd .wash { position: absolute; inset: 0; background: #8a8a8a; opacity: 0; }
+/* drone touch controls */
+.tbtn-dUp, .tbtn-dDown { left: calc(18px + var(--sl)); width: 64px; height: 56px; font-size: 13px; font-weight: 800; }
+.tbtn-dUp { bottom: calc(222px + var(--sb)); }
+.tbtn-dDown { bottom: calc(160px + var(--sb)); }
+.tbtn-dMode { right: calc(20px + var(--sr)); bottom: calc(222px + var(--sb)); width: 56px; height: 40px; font-size: 10px; border-radius: 8px; }
+.tbtn-dCam, .tbtn-dRec { right: calc(84px + var(--sr)); bottom: calc(232px + var(--sb)); width: 50px; height: 40px; font-size: 10px; border-radius: 8px; }
+.tbtn-dZin, .tbtn-dZout { width: 44px; height: 44px; font-size: 20px; }
+.tbtn-dZin { right: calc(118px + var(--sr)); bottom: calc(160px + var(--sb)); }
+.tbtn-dZout { right: calc(118px + var(--sr)); bottom: calc(108px + var(--sb)); }
+.tbtn-dLock { right: calc(146px + var(--sr)); bottom: calc(232px + var(--sb)); width: 50px; height: 40px; font-size: 10px; border-radius: 8px; }

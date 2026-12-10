@@ -13,6 +13,7 @@ import { ITEMS } from '../weapons/arsenal-data.js';
 import { GRIPS, ANGLES, CANTABLE, gripGroup, gripAllowed, bestGrip, bestAngle } from '../weapons/grips.ts';
 import { WeaponHandling, assistPick, ASSIST_CONE, ASSIST_CONE_ADS, ASSIST_RANGE, ASSIST_SHOT } from '../weapons/weapon-handling.ts';
 import { GunBody } from '../weapons/gun-body.ts';
+import { GaitSway } from '../weapons/gait-sway.ts';
 import { RecoilStats } from '../weapons/recoil-solver.ts';
 import { Brass } from '../render/brass.js';
 
@@ -223,6 +224,9 @@ export class PlayerController {
     this.handling = new WeaponHandling();
     /** The gun itself: a rigid body carried by the arms (gun-body.ts). */
     this.gun = new GunBody();
+    /** Procedural walking: the torso's sway under the gun, the head's bob, footfall jolts. */
+    this.gaitSway = new GaitSway();
+    this._gLast = new THREE.Vector3(); this._gHas = false;
     this._gunId = '';
     /** The barrel against the world: how far the gun would be pushed into something (m), for the tuck. */
     this._jam = 0;
@@ -239,7 +243,8 @@ export class PlayerController {
 
     this.viewRoot = new THREE.Group();
     this.viewRoot.rotation.y = Math.PI;
-    game.render.camera.add(this.viewRoot);
+    // (in the renderer's view-model scene, on its camera: drawn over the world, never cut by the near plane)
+    game.render.vmCamera.add(this.viewRoot);
     this.flash = new THREE.Mesh(starGeometry(6, 0.2, 0.045),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.35, 0.8), transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide }));
     this.flash.visible = false;
@@ -268,7 +273,8 @@ export class PlayerController {
     this.kit = this._kits[factionId];
     if (this.handling) this.handling.reset();
     if (this.gun) this.gun.reset();
-    this._hasLast = false;
+    if (this.gaitSway) this.gaitSway.reset();
+    this._hasLast = false; this._gHas = false;
   }
 
   /** Arms (sleeves + gloves) and the faction's weapons as separate meshes for the view model. */
@@ -335,7 +341,7 @@ export class PlayerController {
     const adsScale = 1 - 0.55 * this.adsT;
     // Flying an FPV drone (utilities.js): the soldier crouches where he is; the look input steers the drone.
     const U = g.utilities;
-    if (U && U.piloting && !s.vehicle) {
+    if (U && g.droneCtl && g.droneCtl.active && !s.vehicle) {
       this._droneLook = _look;
       s.moveX = s.moveZ = 0; s.sprinting = false;
       if (s.stance === 0) s.stance = 3;
@@ -864,7 +870,7 @@ export class PlayerController {
     _hold0.lhx = _hold.lhx; _hold0.lhy = _hold.lhy; _hold0.lhz = _hold.lhz; _hold0.loaded = _hold.loaded;
     holdWeapon(model, _hold0, _W0, _MAG0, _rh0, _lh0);
     _D.copy(_W0).invert().multiply(_W);
-    cam.updateMatrixWorld(true);
+    g.render.syncViewModelCamera();
     this.viewRoot.updateMatrixWorld(true);
     const VR = this.viewRoot.matrixWorld, E = cam.position;
     _vl.setFromMatrixColumn(VR, 0); _vu.setFromMatrixColumn(VR, 1); _vf.setFromMatrixColumn(VR, 2);
@@ -905,7 +911,11 @@ export class PlayerController {
       _tgt.copy(_gy).multiplyScalar(c).addScaledVector(_gx, -sn);
       _gx.multiplyScalar(c).addScaledVector(_gy, sn); _gy.copy(_tgt);
     }
+    // the walking torso under it (procedural: direction, speed, stance, look angle, this step's own scatter)
+    const GS = this.gaitSway;
+    _go.addScaledVector(_bl, GS.x).addScaledVector(_bf, GS.z); _go.y += GS.y;
     _Bw.makeBasis(_gx, _gy, _gz).setPosition(_go);
+    _Bw.multiply(_K.makeRotationFromEuler(_eul.set(GS.pitch, GS.yaw, GS.roll, 'YXZ')));
     _Bw.multiply(_D);
     // jammed against something: the arms tuck it back, muzzle up
     const tk = H.tuck * H.tuck * (3 - 2 * H.tuck);
@@ -968,6 +978,8 @@ export class PlayerController {
     this._jam = jam;
     _Rd[0] = e[0]; _Rd[1] = e[4]; _Rd[2] = e[8]; _Rd[3] = e[1]; _Rd[4] = e[5]; _Rd[5] = e[9]; _Rd[6] = e[2]; _Rd[7] = e[6]; _Rd[8] = e[10];
     _od[0] = e[12]; _od[1] = e[13]; _od[2] = e[14];
+    // a footfall: the jolt comes up through the body into the gun (its mass and the arms decide the shudder)
+    if (GS.strike > 0) B.impulse(B.support, _bl.x * GS.strikeLat * B.m, -GS.strike * B.m, _bl.z * GS.strikeLat * B.m);
     B.step(dt, _Rd, _od);
     B.matrix(_Gm.elements);
     B.local(_gl, _g3); s._muzzle.set(_g3[0], _g3[1], _g3[2]);
@@ -1019,10 +1031,12 @@ export class PlayerController {
     this.kick = damp(this.kick, 0, 16, dt);
     this.shake = damp(this.shake, 0, 5, dt);
     let fov = g.render.baseFov;
-    const U = g.utilities, drone = U && s.alive && !s.vehicle ? U.piloting : null;
+    const U = g.utilities, drone = s.alive && !s.vehicle && g.droneCtl && g.droneCtl.active;
     if (U && U.binocular && (!s.alive || s.vehicle || s.speed > 2.5 || g.input.fire)) U.binocular = false;
     const showVM = s.alive && !s.vehicle && !drone && !(U && U.binocular);
     this.viewRoot.visible = showVM;
+    g.render.vmVisible = showVM;
+    if (!drone && g.droneCtl) g.droneCtl.idle();
     for (const k in this._kits) this._kits[k].root.visible = showVM && this._kits[k] === this.kit;
 
     if (!s.alive) {
@@ -1032,8 +1046,15 @@ export class PlayerController {
       cam.lookAt(this._deathCam.x, this._deathCam.y - 4, this._deathCam.z);
     } else if (!s.vehicle) {
       this._deathCam.set(s.pos.x, s.pos.y + 1, s.pos.z);
-      this.bob += s.speed * dt * (s.grounded ? 1.6 : 0);
-      const bobY = Math.sin(this.bob * 2) * 0.035 * Math.min(1, s.speed / 4) * (1 - this.adsT);
+      // procedural walking (the soldier's real travel against his body: direction, speed, stance, look, aim)
+      let gvx = 0, gvy = 0, gvz = 0;
+      if (this._gHas && dt > 0) { gvx = (s.pos.x - this._gLast.x) / dt; gvy = (s.pos.y - this._gLast.y) / dt; gvz = (s.pos.z - this._gLast.z) / dt; }
+      if (gvx * gvx + gvy * gvy + gvz * gvz > 400) gvx = gvy = gvz = 0;
+      this._gLast.copy(s.pos); this._gHas = true;
+      const gby = s.bodyYaw !== undefined && !Number.isNaN(s.bodyYaw) ? s.bodyYaw : s.yaw;
+      const sgy = Math.sin(gby), cgy = Math.cos(gby);
+      this.gaitSway.update(dt, gvx * sgy + gvz * cgy, gvx * cgy - gvz * sgy, gvy, !!s.grounded, s.stance | 0, s.pitch, this.adsT, this.handling.sprintT);
+      const bobY = this.gaitSway.head;
       // eye height eases between stances (stand / crouch / kneel / prone)
       s.eye(_pos).sub(s.pos);
       const ek = 1 - Math.exp(-9 * dt);
@@ -1044,10 +1065,9 @@ export class PlayerController {
       fov += (zoom - fov) * this.adsT;
       if (U && U.binocular) fov = 9;
       if (drone) {
-        // the drone's camera, a wide lens
-        cam.position.set(drone.x, drone.y, drone.z);
-        cam.rotation.set(drone.pitch, drone.yaw + Math.PI, 0, 'YXZ');
-        fov = 100;
+        // the drone's camera (drone-control.js): FPV nose camera or the recon's gimbal, its lens, its video link
+        const df = g.droneCtl.camera(dt, cam);
+        if (df) fov = df;
       }
     } else if (this.seatViewOn && s.vehicle === this._viewVeh) {
       // Seat view: from the occupant's eyes (turned out of the hatch for armour crews), easing between seats.

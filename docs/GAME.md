@@ -71,6 +71,7 @@ The game also comes as an Android app (section 2.5).
 | Pause | | Esc or P |
 | Drive | Left thumb = throttle and steer, right thumb aims the turret, JUMP = brake, SWAP = next weapon | WASD, mouse, Space, Q |
 | Helicopter | Left thumb = cyclic (pitch / roll), right thumb = yaw and climb | WASD, ← / →, Space / C, X flares |
+| FPV drone | Left thumb = pitch / roll (ANGLE: tilt, self-levelling; ACRO: rotation rate), right thumb = yaw (recon with REC: the gimbal), UP ▲ / DOWN ▼ = throttle (it stays where you set it; hover ≈ 35 %), MODE = ANGLE / ACRO, FIRE = DET / DROP / MARK, CAM (bomber) = camera to the ground and back, REC + / − LOCK and VISION (recon), EXIT | WASD, mouse, Space or Shift / C or Ctrl, Q mode, V cam / REC, = / − zoom, L lock, N vision, E exit |
 | Jet | Cursor flight: drag anywhere to move the aim circle and the jet flies its nose onto it (in the air only; turns are level and banked, dives go where you point, including into the ground). Throttle slider on the left holds where you set it; ◀ ▶ bank in the air and steer the nose wheel on the ground. The nose comes up by itself at take-off speed. FLARE throws a flare / chaff salvo | Mouse = cursor, W / S throttle, A / D bank / steer, X flares |
 
 Weapon handling notes:
@@ -598,6 +599,14 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
   chest stops the stock, the arms bring it back. An AK kicks about 3 cm and climbs about 4.5°, a 5.56 carbine about
   2 cm and 3°, a pistol flips about 10°. The view itself barely moves. Brass cases sized to the round fly out to the
   right, bounce and lie on the ground for a moment; the star-shaped flash and the tracer start at the muzzle.
+- **Walking is procedural**, not a loop: the cadence follows speed (about 1.8 steps/s walking, 3 sprinting) and each
+  step has its own length and scatter. The torso rises over the standing leg and drops at heel strike, sways toward
+  the standing foot, twists and rocks; strafing lurches and rocks the gun sideways (crossover steps), walking
+  backwards takes short choppy steps with more nod, crouched steps are low and smooth, prone is a crawl. Looking down
+  the gun rides the torso's bounce at the chest; looking up the arms swing it more. Each heel strike (and a landing)
+  is a jolt the gun body takes as an impulse, so its weight decides how it shudders (`src/weapons/gait-sway.ts`).
+- **Never cut by the camera**: the gun and arms are drawn in their own pass with a 1 cm near plane, over the world,
+  so the stock at the cheek or the gun hugged to the chest never opens into a cut-away.
 - **Collision**: the barrel is swept against walls, terrain and vehicles, and they push back on the gun body where it
   touches (a contact with friction). Pushed into something, the gun is shoved and turned, then tucks back with the
   muzzle up and will not fire (a clank). Swing it into a wall and it bounces off.
@@ -643,11 +652,35 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
   calm and short of ammunition or dressings walk to a nearby body and take what they need.
 - **Utilities** (`src/systems/utilities.js`): grenades, blast charges, flashbangs (white-out and stun), incendiaries
   and smoke bounce and go off on their fuse; mines are laid at your feet, arm after 3 s and go off under an enemy
-  (AP: a man, AT: a vehicle). FPV drones (with the carrier) are flown from their camera: suicide drones detonate,
-  bombers drop grenades, recon drones mark enemies, interceptors ram enemy drones; INTERACT hands control back. The
-  net gun's net and the jammer bring drones down, the radar tracker reports them, the metal detector shows enemy
-  mines within 4 m, the shovel strikes. Bots throw grenades at targets 10–32 m off, special forces and scouts send
-  drones, and sappers lay mines while holding ground.
+  (AP: a man, AT: a vehicle). FPV drones: see below. The net gun's net wraps a drone up, the jammer jams them (their
+  link drops, the failsafe brings them down), the radar tracker reports them, the metal detector shows enemy mines
+  within 4 m, the shovel strikes. Bots throw grenades at targets 10–32 m off, special forces and scouts send drones,
+  and sappers lay mines while holding ground.
+- **FPV drones** (with the carrier; `src/systems/drone-flight.ts`, `drone-control.js`, `src/ui/drone-osd.js`,
+  models in `src/entities/models/drone-models.js`). THROW launches one from the hand and the view goes to its camera.
+  - *Real quadcopters, not a free camera*: four motors give one thrust along the drone's up axis. To move it tilts,
+    and tilted it loses lift unless the throttle comes up; drag sets its top speed (suicide ~100 km/h, interceptor
+    faster, the heavy bomber slow). The throttle (UP / DOWN) stays where you put it: about 33–40 % hovers. Two flight
+    modes like Betaflight's: ANGLE (the stick tilts it, it levels itself when let go, throttle tilt-compensated) and
+    ACRO (the stick is a rotation rate; it holds whatever attitude it has, flips included). The right thumb yaws.
+    It hits what it flies into: a hard knock crashes it; a suicide or interceptor drone goes off on impact.
+  - *Kinds*: **suicide** (7", an RPG warhead reaching forward under it — its nose is at the bottom of the picture;
+    impact fused, a shaped charge into vehicles), **bomber** (10" on legs, two grenades on a release: DROP; CAM pans
+    the camera smoothly from the nose down to straight at the ground and back), **recon** (folding camera quad, a
+    stabilised gimbal under the nose, the longest link: REC frees the gimbal to look anywhere but up into the
+    airframe, + / − zoom up to 20×, LOCK holds the camera on what is under the cross — a vehicle or a person is
+    followed as they move, else the spot — VISION: TV → THERMAL → NIGHT, MARK spots the enemies in view),
+    **interceptor** (5" racer that rams enemy drones).
+  - *The OSD* (Betaflight style): flight mode and timer, altitude, pack and cell voltage, the dotted artificial horizon
+    and centre cross, link state and RX / TX gain, firmware, video frame rate, serial, current, mAh used, battery %,
+    throttle (газ) and pitch; along the bottom the recorder's strip `INANIS MICROELECTRONICS — date time`. The battery
+    is simulated (current from the throttle, voltage sag; empty, the motors stop).
+  - *The video link* fades with distance from your antenna (sooner with a hill or a building in between, or a
+    jammer): the frame rate drops (the picture is held between frames), analog static rises over it, and past the
+    edge it is NO IMAGE; without control for a second the flight controller's failsafe disarms and it falls. Range:
+    suicide ~750 m, bomber ~1 km, recon ~1.8 km.
+  - Bots' drones fly the same physics on an autopilot: out at 25 m, then a dive (suicide), or a stand-off orbit that
+    marks (recon).
 
 ## 8. The AI
 
@@ -695,6 +728,8 @@ committed assault for distant fire.
 
 - Detection builds up over time from the view cone, stance, movement, muzzle flash, foliage, buildings, light and
   thermal sights. Prone, still and concealed, a soldier can be picked out only at 16 % of normal range.
+- Thermal pictures show fire, explosions, muzzle flashes and tracers white hot (smoke stays near transparent, as in
+  long-wave infrared); night vision amplifies the scene (brighter, never darker than the naked eye).
 - Darkness, rain and fog shorten sight; thermal sights ignore the dark (on equipped vehicles, while their optics
   survive).
 - Memory keeps decaying last-known positions, with knowledge levels: in sight, own last sighting, reported by a

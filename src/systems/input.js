@@ -47,6 +47,8 @@ export class InputSystem {
     this._edges = {};
     /** @type {Record<string, boolean>} */
     this._keys = {};
+    /** Buttons held down right now (drone throttle UP / DOWN, zoom + / −). @type {Record<string, boolean>} */
+    this.held = {};
     /** Stance button press in progress (touch): pointer, start y, swipe already taken. */
     this._stanceSwipe = null;
     this._mouseFire = false; this._mouseAds = false; this._touchFire = false; this._touchAds = false;
@@ -79,7 +81,7 @@ export class InputSystem {
     this.fire = this.ads = this.sprint = this.jumpHeld = false;
     this.bankL = this.bankR = false;
     this._mouseFire = this._mouseAds = this._touchFire = this._touchAds = false;
-    this._keys = {}; this._edges = {};
+    this._keys = {}; this._edges = {}; this.held = {};
     this._move.id = -1; this._look.id = -1;
     this._buttonDrags.clear();
     if (this.stickEl) this.stickEl.style.display = 'none';
@@ -102,6 +104,23 @@ export class InputSystem {
       return;
     }
     if (b.freecam) b.freecam.classList.remove('latched');
+    // FPV drone: its own controls (stick = pitch / roll, right thumb = yaw or gimbal, UP / DOWN throttle)
+    const dr = c.drone;
+    for (const k of ['dUp', 'dDown', 'dMode', 'dCam', 'dRec', 'dZin', 'dZout', 'dLock']) if (b[k]) show(b[k], !!dr && (k === 'dUp' || k === 'dDown' || k === 'dMode' || (k === 'dCam' && dr.kind === 'bomber') || (k === 'dRec' && dr.kind === 'recon') || ((k === 'dZin' || k === 'dZout' || k === 'dLock') && dr.kind === 'recon' && dr.rec)));
+    if (dr) {
+      this.setJet(false);
+      for (const k of ['ads', 'jump', 'reload', 'swap', 'seat', 'view', 'stance', 'grip', 'angle', 'gun', 'bag', 'throw']) if (b[k]) show(b[k], false);
+      show(b.fire, true); show(b.interact, true);
+      const fl = dr.kind === 'bomber' ? 'DROP' : dr.kind === 'recon' ? 'MARK' : 'DET';
+      if (b.fire.textContent !== fl) b.fire.textContent = fl;
+      if (b.interact.textContent !== 'EXIT') b.interact.textContent = 'EXIT';
+      const ml = dr.acro ? 'ACRO' : 'ANGLE';
+      if (b.dMode.textContent !== ml) b.dMode.textContent = ml;
+      b.dCam.classList.toggle('latched', !!dr.camDown); b.dRec.classList.toggle('latched', !!dr.rec); b.dLock.classList.toggle('latched', !!dr.lock);
+      if (b.sensor) { show(b.sensor, dr.kind === 'recon'); if (dr.kind === 'recon' && b.sensor.textContent !== dr.vision) b.sensor.textContent = dr.vision; }
+      return;
+    }
+    if (b.fire.textContent !== 'FIRE') b.fire.textContent = 'FIRE';
     this.setJet(!!c.jetPilot, c.jetThrottle);
     if (b.jump.textContent !== 'JUMP') b.jump.textContent = 'JUMP';
     show(b.interact, c.canEnter || c.inVehicle || c.canSupply || !!c.canLoot);
@@ -213,6 +232,9 @@ export class InputSystem {
       ['fire', 'FIRE', 'hold'], ['ads', 'AIM', 'toggle'], ['jump', 'JUMP', 'edge'], ['reload', 'RELOAD', 'edge'],
       ['swap', 'SWAP', 'edge'], ['interact', 'ENTER', 'edge'], ['seat', 'SEAT', 'edge'], ['pause', 'II', 'edge'], ['view', 'VIEW', 'edge'],
       ['freecam', 'CAM', 'edge'], ['stance', 'STANCE', 'stance'], ['grip', 'GRIP', 'long'], ['angle', 'ANGLE', 'long'], ['gun', 'GUN', 'long'], ['bag', 'BAG', 'edge'], ['throw', 'THROW', 'long'], ['sensor', 'VISION', 'long'],
+      // FPV drone
+      ['dUp', 'UP ▲', 'held'], ['dDown', 'DOWN ▼', 'held'], ['dMode', 'ANGLE', 'edge'], ['dCam', 'CAM', 'edge'], ['dRec', 'REC', 'edge'],
+      ['dZin', '+', 'held'], ['dZout', '−', 'held'], ['dLock', 'LOCK', 'edge'],
     ];
     for (const [name, label, mode] of defs) {
       const el = document.createElement('button');
@@ -227,6 +249,7 @@ export class InputSystem {
         el.classList.add('on');
         if (mode === 'stance') { this._stanceSwipe = { id: e.pointerId, y: e.clientY, done: false }; return; }
         if (mode === 'long') { el._downT = performance.now(); el._downY = e.clientY; el._swiped = false; return; }
+        if (mode === 'held') { this.held[name] = true; return; }
         if (mode === 'hold') this._touchFire = true;
         else if (mode === 'toggle') { this._touchAds = !this._touchAds; el.classList.toggle('latched', this._touchAds); }
         else this._edges[name] = true;
@@ -251,6 +274,7 @@ export class InputSystem {
       });
       const up = (e) => {
         el.classList.remove('on');
+        if (mode === 'held') { this.held[name] = false; return; }
         // (a tap without a swipe steps through stand → crouch → kneel → prone)
         if (mode === 'stance') { const sw = this._stanceSwipe; if (sw && sw.id === e.pointerId && !sw.done && e.type === 'pointerup') this._edges.stance = true; this._stanceSwipe = null; return; }
         // (grip / angle: a tap picks the next hold by hand, a long press hands it back to the automatic evaluator)
@@ -266,6 +290,7 @@ export class InputSystem {
       el.addEventListener('pointercancel', up);
     }
     if (!this.isTouch) for (const k in this.buttons) if (k !== 'pause' && k !== 'freecam') this.buttons[k].style.visibility = 'hidden';
+    for (const k of ['dUp', 'dDown', 'dMode', 'dCam', 'dRec', 'dZin', 'dZout', 'dLock']) this.buttons[k].style.display = 'none';
 
     layer.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' || !this.enabled) return;
@@ -325,7 +350,7 @@ export class InputSystem {
       if ((this.enabled && (e.code === 'Space' || e.code.startsWith('Arrow'))) || e.code === 'Tab') e.preventDefault();
     });
     window.addEventListener('keyup', (e) => { this._keys[e.code] = false; });
-    window.addEventListener('blur', () => { this._keys = {}; this._mouseFire = this._mouseAds = false; });
+    window.addEventListener('blur', () => { this._keys = {}; this.held = {}; this._mouseFire = this._mouseAds = false; });
     const canvasLayer = this.layer;
     canvasLayer.addEventListener('mousedown', (e) => {
       if (!this.enabled || this.isTouch) return;

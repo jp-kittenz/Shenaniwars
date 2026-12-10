@@ -108,14 +108,19 @@ export class InfantryOptics {
     const coti = tier === GoggleTier.FUSION_COTI;
     this.optic.set(view, GOGGLE_CIRCLES[tier] || 2, view === OpticView.HELMET_CAM && coti ? 1 : 0, coti && view === OpticView.GOGGLES ? 1 : 0);
     g.render.optic = view ? this.optic : null;
+    // a recon drone's camera in thermal (white hot) or night vision: full frame (kind 3)
+    const dr = g.droneCtl && g.droneCtl.active ? g.droneCtl.d : null;
+    if (dr && dr.vision) { this.optic.set(3, 0, dr.vision === 1 ? 1 : 0, 0); g.render.optic = this.optic; view = 3; }
+    else if (dr) { g.render.optic = null; view = 0; }
     if (view) this.stats.frames++;
     if (this.css) {
       this.css.style.display = view ? 'block' : 'none';
-      if (view) this.lowTier(view, tier, theater ? !!g.soldiers[g.theater.helmet].thermal : !!(p && p.thermal), A ? A.dark : 1);
+      if (view === 3) this.lowTier(OpticView.HELMET_CAM, tier, dr.vision === 1, A ? A.dark : 1);
+      else if (view) this.lowTier(view, tier, theater ? !!g.soldiers[g.theater.helmet].thermal : !!(p && p.thermal), A ? A.dark : 1);
     }
     // IR aiming laser: visible only through night vision (goggles / helmet camera).
     const shooter = theater ? g.soldiers[g.theater.helmet] : p;
-    const on = view > 0 && shooter && shooter.alive && !shooter.vehicle;
+    const on = view > 0 && view < 3 && shooter && shooter.alive && !shooter.vehicle;
     this.laser.visible = !!on;
     if (on) {
       const cam = g.render.camera, L = this.laserPos;
