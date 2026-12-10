@@ -745,7 +745,7 @@ export class Game {
         jetPilot: !!v && v.def.kind === 'jet' && player.seat === 0 && player.alive, jetThrottle: v ? v.controls.throttle : 0,
         freecam: this.freecam.on, inVehicle: !!v, canEnter: this.playerCtl.nearVehicle !== null, canSupply: this.playerCtl.nearCrate >= 0, canSwitchSeat: !!v && v.hasFreeSeat(),
         hasWeapon: player.alive && (!v || this.playerCtl.mount >= 0), onFoot: player.alive && !v,
-        canAim: player.alive && aimable && (!v || this.playerCtl.mount >= 0),
+        canAim: player.alive && ((!!v && v.def.kind === 'jet' && player.seat === 0) || (aimable && (!v || this.playerCtl.mount >= 0))),
         canSwap: player.alive && (v ? !!seatMounts && seatMounts.length > 1 : player.weapons.length > 1),
         canGrip: this.playerCtl.gripList.length > 1, canCant: this.playerCtl.canCant, canLoot: !!this.playerCtl.lootTarget, canThrow: this.utilities.canThrow(player.kit),
         optic: !player.alive ? '' : v ? this.sensors.buttonLabel() : this.optics.buttonLabel(),

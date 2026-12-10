@@ -1172,38 +1172,41 @@ for an ambulance or the Medical Tent. There, surgery restores him.
 
 ### 8.19 Sensor veil and infantry optics (M2)
 
-**Vehicles** (`src/render/diegetic-sensors.ts`). The optics are augmented-reality screens: flat, hard-cornered panes
-floating around the hull and facing it, each with a crisp frame and a soft glow on its edges. What is seen through a
-pane is that optic's picture; outside the panes is the normal view. The hull in front of a pane stays visible.
+**Vehicles** (`src/render/diegetic-sensors.ts`). The optics are augmented-reality screens around the vehicle,
+hard-cornered, each with a crisp frame and a soft glow on its edges. What is seen through a pane is that optic's
+picture; outside the panes is the normal view. The hull in front of a pane stays visible.
 
 The veil comes up when you take a seat in a vehicle with optics. VISION (N) cycles the picture ON → THERMAL → NIGHT
 VISION (NVG-only optics: ON ↔ NIGHT VISION); a long press (M) turns the veil off and back on. The choice carries to the
-next vehicle. While it is up, the chase camera eases up about 10° and pulls back 15 %.
+next vehicle. The camera never changes for the veil, and the panes never move or resize with the camera: each one is
+fixed to the vehicle and sized from the vehicle alone.
 
-- Hull panes (DRIVER, the side and commander optics) are fixed to the hull in one tidy band: one shared height, the
-  bottom edge at the hull's middle; a raised commander optic sits on top of the band. Sizes are a share of the screen
-  height (driver ≈ 34 %, gunner ≈ 40 %), not metres, so they stay usable at any camera distance.
-- Sight panes (GUNNER, the AA turret's sky pane, the HUD) sit on the camera's line to the reticle, so the reticle is
-  always inside them; they grow with their extra distance beyond the hull so they keep their size on screen.
-- No pane clips into the ground: every corner is lifted at least 0.35 m above the terrain or water; a camera pane
-  under a low aircraft folds away instead.
-- Camera panes on aircraft (SIDE, BOTTOM, BOMB, the recon sensor ball) are fixed to the nose; BOTTOM and BOMB are
-  thermal where the optics can do it.
-- Overlapping panes MERGE into one region with one outer frame (the IFV's gunner sight over its commander optic).
-- A pane that would sit between the camera and the hull folds away.
+- Ground vehicles: the common ring (after the sketch). Up to five tall curved panes on a ring well clear of the hull
+  (about 1.4 × the hull's half diagonal + 1.5 m out), upright from the ground for 2.4 × the hull's height and then
+  curving in toward the hull at the top; the rear stays open. The front pane is the DRIVER's (lower section, with the
+  predicted track) and the GUNNER's (middle section, the gun sight); ticks on its edges mark the sections. The AA's
+  front pane curves further up and over (the sky section). The other ring panes sit front-right, left, rear-right
+  and rear-left.
+- Aircraft: the HUD stands well ahead of and above the nose (on the chase camera's resting line to the boresight),
+  fixed to the airframe in yaw and pitch; SIDE CAMs on a ring beside the nose; BOTTOM / BOMB CAMs (the recon sensor
+  ball) below the airframe, tilted up. BOTTOM and BOMB are thermal where the optics can do it. The HUD symbology is
+  small in the chase view (sized to the HUD on screen).
+- AIM in a jet (right mouse / the AIM button) eases the view into the HUD pane: it fills ~90 % of the screen and the
+  symbology reads large. Release to return to the chase view.
+- No pane clips into the ground: ring panes stand 0.3 m above the highest ground under their bottom edge, aircraft
+  panes 0.35 m; a camera pane under a low aircraft folds away instead.
 
 Each type has its own set:
 
 | Type | Panes |
 |---|---|
-| Main battle tank | DRIVER, GUNNER (tank sight), right side optic |
-| IFV | DRIVER, GUNNER, commander optic (merges with the gunner), right side optic |
-| APC | DRIVER, remote turret, both side optics |
-| Recon / light tank | DRIVER, turret, commander optic |
-| Artillery | DRIVER, GUNNER |
-| Trucks and cars with optics | DRIVER |
-| Anti-aircraft | DRIVER, a sky pane on the gun with the red LOCK ZONE ring |
-| Attack helicopter | HUD (red cross, ladder, pod rings red while reloading, LOCKED / TRACKED boxes) and a thermal BOTTOM CAM |
+| Main battle tank, IFV | the full ring: front (DRIVER + GUNNER) and four optics |
+| APC | front (DRIVER + turret), front-right, left and rear-right optics |
+| Recon / light tank | front (DRIVER + turret), front-right and left optics |
+| Artillery | front (DRIVER + GUNNER) and the left optic |
+| Trucks and cars with optics | the front pane |
+| Anti-aircraft | the full ring, the front pane with the sky section and the red LOCK ZONE ring |
+| Attack helicopter | HUD (red cross, ladder, pod rings red while reloading) and a thermal BOTTOM CAM |
 | Recon helicopter | HUD and a large thermal sensor ball |
 | Transport helicopter | HUD |
 | Fighter | HUD (LOCK ZONE, ladder, four missile rings, tracked jets with a LEAD square) and a SIDE CAM each side |
@@ -1211,16 +1214,19 @@ Each type has its own set:
 | Attack jet | HUD and the BOMB CAM |
 | Transport plane | HUD and SIDE CAMs |
 
-Every pane works: the DRIVER pane shows the predicted track from the steering, sight panes carry the weapon's
-reticle and ammunition rings, side and camera panes box what they see, and everything boxed in any pane is SPOTTED
-for the team (the minimap).
+Every pane works: enemies seen through a pane get light corner brackets and are SPOTTED for the team (the minimap).
+Only targets in the optics' line of sight are bracketed: nothing static (walls, buildings, terrain) may stand in
+between, checked with throttled rays (each target every 0.35 s, at most 10 new rays a frame). Brackets are capped
+(12 vehicles, 10 soldiers); a jet brackets aircraft in its HUD and SIDE CAMs and ground vehicles only in its BOMB CAM,
+and never soldiers.
 
 LOCK ZONE (jets and AA, `src/weapons/lock-on.ts`). Whenever the seat carries an air-to-air missile, an enemy aircraft
 inside the ~29° frontal cone and in lock range makes the zone appear: a dashed red ring the size of the cone that
 shrinks onto the target over 2.2 s with LOCKING under it. Closed, it turns solid with a red box (LOCKED, a tone) and
 the missile can be fired; before that, firing reports NO LOCK. The held target stays locked while it stays in the cone.
 
-The symbology is drawn only inside the panes (the lock ring excepted) and carries no text except LOCKING (under a target being locked) and MSL
+The symbology is drawn only inside the panes (the lock ring excepted) and carries no text except LOCKING (under a
+target being locked) and MSL
 (a red box on an incoming missile, with an arrow along its path). An RWR threat flashes a red warning triangle in the
 top corner of the side pane on its side. Vehicles without optics have no panes. Damage to OPTICS / RADAR shrinks the
 panes and tears the picture; losing power flickers them; dead optics shut them until repaired.

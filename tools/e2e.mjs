@@ -207,7 +207,7 @@ await page.evaluate(() => {
     g.sensors.mode = mode;
     H.frame(24, true);
     const S = g.sensors;
-    return { key, entered: p.vehicle === v, n: S.n, labels: S.kinds.slice(0, S.n), merged: S.overlaps(), boxes: S.stats.boxes, camK: +S.camK.toFixed(2) };
+    return { key, entered: p.vehicle === v, n: S.n, labels: S.kinds.slice(0, S.n), section: S.section, active: S.active, boxes: S.stats.boxes };
   };
   H.unveil = () => { const p = g.player, v = p.vehicle; if (v) { v.exit(p); v.reset(); g.ai.orchestrator.lock(v, false); } g.sensors.mode = 0; H.frame(1); };
 });
@@ -261,16 +261,17 @@ const rag = await page.evaluate(() => {
 await shot('m2-2-ragdoll-recoil-drag');
 check('M2 ragdoll / recoil / drag scene', rag.theta > 0.05 && rag.climb > 0 && rag.bloom > 0 && rag.drag === 4, JSON.stringify(rag));
 
-// 3-5. Diegetic sensor veil: armour DRIVER + TURRET MERGE, heli HUD + BOTTOM CAM, jet HUD + SIDE + BOMB CAM, AA sky pane.
-const veils = [['m2-3-armour-merge', 'pim2a4', 2, 0, 0, 0], ['m2-4a-heli-hud-bottomcam', 'pha64', 2, 120, 0, 0],
+// 3-5. Diegetic sensor veil: the ground ring (front pane DRIVER + GUNNER section), heli HUD + BOTTOM CAM, jet HUD + SIDE + BOMB CAM, AA sky section.
+const veils = [['m2-3-armour-ring', 'pim2a4', 2, 0, 0, 0], ['m2-4a-heli-hud-bottomcam', 'pha64', 2, 120, 0, 0],
   ['m2-4b-jet-hud-side-bomb', 'fp35', 3, 600, 0, 0], ['m2-5-aa-turret-sky', 'pimshoraa', 1, 0, 0, 0.5], ['m2-5b-tank-sight', 'pim1a2', 1, 0, 0, 0]];
 for (const [name, key, mode, alt, turret, pitch] of veils) {
   const r = await page.evaluate(([key, mode, alt, turret, pitch]) => window.__m2.veil(key, mode, alt, turret, pitch), [key, mode, alt, turret, pitch]);
   await shot(name);
   const L = (r.labels || []).join(' ');
-  const ok = r.entered && r.n > 0 && r.camK > 0.9 && (key === 'pim2a4' ? r.merged > 0 && /DRIVER/.test(L) && /GUNNER/.test(L)
+  const ring = r.n === 5 && /DRIVER/.test(L) && (L.match(/OPT/g) || []).length === 4;
+  const ok = r.entered && r.active && (key === 'pim2a4' || key === 'pim1a2' ? ring && r.section === 'GUNNER'
     : key === 'pha64' ? /HUD/.test(L) && /BOTTOM/.test(L) : key === 'fp35' ? /HUD/.test(L) && /SIDE/.test(L) && /BOMB/.test(L)
-    : key === 'pim1a2' ? /DRIVER/.test(L) && /GUNNER/.test(L) : /SKY/.test(L));
+    : ring && r.section === 'SKY');
   check(`M2 veil ${name}`, ok, JSON.stringify(r));
   await page.evaluate(() => window.__m2.unveil());
 }

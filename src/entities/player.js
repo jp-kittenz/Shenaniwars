@@ -36,6 +36,7 @@ const _hold = { reloadT: -1, empty: false, loaded: true, sprint: 0, low: 0, kick
 const _sit = { stance: 0, ads: 0, firing: false, auto: false, sore: 0, moving: 0, reloading: false, range: 100, att: {} };
 const NO_GRIPS = [];
 const _proj = new THREE.Vector3();
+const _hudEye = new THREE.Vector3(), _hudLook = new THREE.Vector3();
 const _jf = new THREE.Vector3(), _ju = new THREE.Vector3(), _jl = new THREE.Vector3();
 const _pick = new Float64Array(4), _elOut = new Float64Array(3);
 const _ws = new THREE.Vector3(), _wh = new THREE.Vector3(), _wp = new THREE.Vector3(), _mz = new THREE.Vector3();
@@ -617,7 +618,8 @@ export class PlayerController {
     }
     let mount = v.seatMount(s.seat);
     const pilot = s.seat === 0 && def.kind !== 'ground';
-    const canAim = mount >= 0 && def.mounts[mount].turnRate > 0;
+    // (a jet pilot's AIM zooms the view into the HUD pane)
+    const canAim = (mount >= 0 && def.mounts[mount].turnRate > 0) || (pilot && def.kind === 'jet');
     this.adsT = damp(this.adsT, canAim && input.ads ? 1 : 0, 10, dt);
 
     // Flares / chaff (X, or the FLARE button in a jet).
@@ -915,17 +917,20 @@ export class PlayerController {
       } else this.camYaw = yaw;
       const cp = Math.cos(pitch);
       _fwd.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
-      // M2-4: sensors on — the chase camera rises ~10° and pulls back 15 % over 0.25 s to frame the veil.
-      const sk = g.sensors ? g.sensors.camK : 0;
-      if (sk > 0 && !pilot) pitch -= 0.175 * sk;
-      const dist = def.camDist * (1 - this.adsT * 0.35) * (1 + 0.15 * sk);
+      const jetAim = pilot && def.kind === 'jet';
+      const dist = def.camDist * (1 - (jetAim ? 0 : this.adsT) * 0.35);
       _pos.copy(v.pos).addScaledVector(_fwd, -dist);
       _pos.y += def.camHeight;
       const floor = Math.max(terrain.height(_pos.x, _pos.z), 0) + 0.8;
       if (_pos.y < floor) _pos.y = floor;
-      cam.position.copy(_pos);
       _v.copy(v.pos).addScaledVector(_fwd, 30);
       _v.y += def.camHeight * 0.55;
+      // Jet AIM: the view eases into the HUD pane (it fills the screen; the symbology reads large).
+      if (jetAim && this.adsT > 0.001 && g.sensors && g.sensors.hudEye(v, _hudEye, _hudLook)) {
+        const k = this.adsT * this.adsT * (3 - 2 * this.adsT);
+        _pos.lerp(_hudEye, k); _v.lerp(_hudLook, k);
+      }
+      cam.position.copy(_pos);
       cam.lookAt(_v);
       if (pilot && def.kind === 'jet' && this.aimOn) {
         // The aim cursor on the screen: where the instructor is flying the nose to.
@@ -934,7 +939,7 @@ export class PlayerController {
         _proj.set(v.pos.x + Math.sin(this.aimYaw) * ac * 600, v.pos.y + Math.sin(this.aimPitch) * 600, v.pos.z + Math.cos(this.aimYaw) * ac * 600).project(cam);
         this.aimCursor = _proj.z < 1 ? { x: _proj.x, y: _proj.y } : null;
       }
-      fov -= 34 * this.adsT;
+      if (!jetAim) fov -= 34 * this.adsT;
     }
     if (this.shake > 0.01) {
       cam.rotation.x += (Math.random() - 0.5) * 0.035 * this.shake;

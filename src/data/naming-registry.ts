@@ -209,14 +209,16 @@ export interface DiegeticSensorRig { opticCapability: OpticCapability; veilRadiu
 /** Per-vehicle physical facts the radio and recovery read: the rig and the vehicle's tow weight class (tonnes). */
 export interface VehicleMeta { rig: DiegeticSensorRig; towWeightClassTons: number }
 
-// Each class (and within air, each type) has its own set of AR panes.
-const P_MBT: readonly OpticPane[] = ['DRIVER', 'GUNNER', 'OPT1'];
-const P_IFV: readonly OpticPane[] = ['DRIVER', 'GUNNER', 'OPT3', 'OPT1'];
-const P_APC: readonly OpticPane[] = ['DRIVER', 'TURRET', 'OPT1', 'OPT2'];
-const P_RCN: readonly OpticPane[] = ['DRIVER', 'TURRET', 'OPT3'];
+// Each class (and within air, each type) has its own set of AR panes. Ground: the common ring of curved panes around
+// the hull (DRIVER = the front pane; GUNNER / TURRET / AA_TURRET add their section to it; OPT1..4 the other ring
+// panes: front-right, rear-right, left, rear-left).
+const P_MBT: readonly OpticPane[] = ['DRIVER', 'GUNNER', 'OPT1', 'OPT3', 'OPT2', 'OPT4'];
+const P_IFV: readonly OpticPane[] = ['DRIVER', 'GUNNER', 'OPT1', 'OPT3', 'OPT2', 'OPT4'];
+const P_APC: readonly OpticPane[] = ['DRIVER', 'TURRET', 'OPT1', 'OPT3', 'OPT2'];
+const P_RCN: readonly OpticPane[] = ['DRIVER', 'TURRET', 'OPT1', 'OPT3'];
 const P_CAB: readonly OpticPane[] = ['DRIVER'];
-const P_ART: readonly OpticPane[] = ['DRIVER', 'GUNNER'];
-const P_AA: readonly OpticPane[] = ['DRIVER', 'AA_TURRET'];
+const P_ART: readonly OpticPane[] = ['DRIVER', 'GUNNER', 'OPT3'];
+const P_AA: readonly OpticPane[] = ['DRIVER', 'AA_TURRET', 'OPT1', 'OPT3', 'OPT2', 'OPT4'];
 const P_ROT: readonly OpticPane[] = ['HUD', 'BOTTOM_CAM'];
 const P_ROT_RCN: readonly OpticPane[] = ['HUD', 'SENSOR_BALL'];
 const P_ROT_LIFT: readonly OpticPane[] = ['HUD'];
