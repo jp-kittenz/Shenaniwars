@@ -12,6 +12,9 @@ import { ballisticPitch } from './weapons.js';
 import { ITEMS } from '../weapons/arsenal-data.js';
 import { GRIPS, ANGLES, CANTABLE, gripGroup, gripAllowed, bestGrip, bestAngle } from '../weapons/grips.ts';
 import { WeaponHandling, assistPick, ASSIST_CONE, ASSIST_CONE_ADS, ASSIST_RANGE, ASSIST_SHOT } from '../weapons/weapon-handling.ts';
+import { GunBody } from '../weapons/gun-body.ts';
+import { RecoilStats } from '../weapons/recoil-solver.ts';
+import { Brass } from '../render/brass.js';
 
 /** Stance tap order (stand 0 → crouch 1 → kneel 3 → prone 2 → stand) and walking speed per stance. */
 const STANCE_NEXT = [1, 3, 0, 2];
@@ -29,8 +32,6 @@ const _rh = new THREE.Vector3(), _lh = new THREE.Vector3(), _el = new THREE.Vect
 const _pole = new THREE.Vector3();
 const _W = new THREE.Matrix4(), _MAG = new THREE.Matrix4(), _T = new THREE.Matrix4();
 const FP_FWD = new THREE.Vector3(0, 0, 1);
-// First-person shoulders sit low and wide so only forearms and gloves enter the frame.
-const SH_R = new THREE.Vector3(-0.21, -0.36, -0.06), SH_L = new THREE.Vector3(0.24, -0.38, 0.02);
 const _hold = { reloadT: -1, empty: false, loaded: true, sprint: 0, low: 0, kick: 0, ads: 0, fp: true, lhx: 0, lhy: 0, lhz: 0, cant: 0, act: 0, actT: 0, drop: 0 };
 /** Grip evaluator input (reused). */
 const _sit = { stance: 0, ads: 0, firing: false, auto: false, sore: 0, moving: 0, reloading: false, range: 100, att: {} };
@@ -39,8 +40,37 @@ const _proj = new THREE.Vector3();
 const _hudLook = new THREE.Vector3();
 const _jf = new THREE.Vector3(), _ju = new THREE.Vector3(), _jl = new THREE.Vector3();
 const _pick = new Float64Array(4), _elOut = new Float64Array(3);
-const _ws = new THREE.Vector3(), _wh = new THREE.Vector3(), _wp = new THREE.Vector3(), _mz = new THREE.Vector3();
+const _wh = new THREE.Vector3(), _wp = new THREE.Vector3();
 const _R = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _eul = new THREE.Euler();
+// Body-held gun (gun-body.ts): neutral hold, animation delta, desired / simulated world poses, view-frame mapping.
+const _hold0 = { reloadT: -1, empty: false, loaded: true, sprint: 0, low: 0, kick: 0, ads: 0, fp: true, lhx: 0, lhy: 0, lhz: 0, cant: 0, act: 0, actT: 0, drop: 0 };
+const _W0 = new THREE.Matrix4(), _MAG0 = new THREE.Matrix4(), _D = new THREE.Matrix4(), _Bw = new THREE.Matrix4(), _Gm = new THREE.Matrix4(), _K = new THREE.Matrix4();
+const _rh0 = new THREE.Vector3(), _lh0 = new THREE.Vector3();
+const _hf = new THREE.Vector3(), _hl = new THREE.Vector3(), _hu = new THREE.Vector3(), _vf = new THREE.Vector3(), _vl = new THREE.Vector3(), _vu = new THREE.Vector3();
+const _bf = new THREE.Vector3(), _bl = new THREE.Vector3(), _go = new THREE.Vector3(), _gx = new THREE.Vector3(), _gy = new THREE.Vector3(), _gz = new THREE.Vector3();
+const _ao = new THREE.Vector3(), _ax = new THREE.Vector3(), _ay = new THREE.Vector3(), _az = new THREE.Vector3(), _aim = new THREE.Vector3();
+const _shW = [new THREE.Vector3(), new THREE.Vector3()], _tgt = new THREE.Vector3(), _hl2 = new THREE.Vector3();
+const _Rd = new Float64Array(9), _od = new Float64Array(3), _g3 = new Float64Array(3), _g3b = new Float64Array(3), _gl = new Float64Array(3);
+const _sup3 = new Float64Array(3), _butt3 = new Float64Array(3), _com3 = new Float64Array(3);
+/** Shoulders in the torso frame (x left, y up, z forward; from the eye): the support shoulder rolls forward a little. */
+const SHW_R = [-0.17, -0.25, -0.05], SHW_L = [0.16, -0.25, 0.0];
+/** Arm reach (m): upper arm + forearm, a little short of locked straight. */
+const REACH = 0.58;
+
+/** A flat star (muzzle flash): `n` spikes of radius r0 between notches of radius r1, facing +Z. */
+function starGeometry(n, r0, r1) {
+  const pos = [];
+  for (let i = 0; i < n; i++) {
+    const a0 = (i / n) * Math.PI * 2, a1 = ((i + 0.5) / n) * Math.PI * 2, a2 = ((i + 1) / n) * Math.PI * 2;
+    // (spikes of uneven length read as a flash, not a badge)
+    const r = r0 * (i % 2 ? 0.7 : 1);
+    pos.push(0, 0, 0, Math.cos(a0) * r1, Math.sin(a0) * r1, 0, Math.cos(a1) * r, Math.sin(a1) * r, 0);
+    pos.push(0, 0, 0, Math.cos(a1) * r, Math.sin(a1) * r, 0, Math.cos(a2) * r1, Math.sin(a2) * r1, 0);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return g;
+}
 
 /**
  * Cursor flight instructor (War Thunder Mobile style): flies the jet so its nose comes onto the aim direction
@@ -191,6 +221,18 @@ export class PlayerController {
     this._triggerHeld = false;
     /** The gun and arms as physical things: inertia, collision, loose elbows, aim assist (weapon-handling.ts). */
     this.handling = new WeaponHandling();
+    /** The gun itself: a rigid body carried by the arms (gun-body.ts). */
+    this.gun = new GunBody();
+    this._gunId = '';
+    /** The barrel against the world: how far the gun would be pushed into something (m), for the tuck. */
+    this._jam = 0;
+    /** Spent cases thrown from the gun (first person). */
+    this.brass = new Brass(game.render.scene);
+    this._ground = (x, z) => {
+      const T = game.map.terrain, p = this.s.pos, dx = x - p.x, dz = z - p.z;
+      // (near the soldier the floor he stands on, which may be a building's)
+      return Math.max(T.height(x, z), dx * dx + dz * dz < 36 ? p.y : -1e9);
+    };
     /** Aim-assist target (soldier index, -1 none), its chest point and angle off the crosshair. */
     this.assist = -1;
     this._lastPos = new THREE.Vector3(); this._hasLast = false;
@@ -198,8 +240,8 @@ export class PlayerController {
     this.viewRoot = new THREE.Group();
     this.viewRoot.rotation.y = Math.PI;
     game.render.camera.add(this.viewRoot);
-    this.flash = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 3.6, 1.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide }));
+    this.flash = new THREE.Mesh(starGeometry(6, 0.2, 0.045),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.35, 0.8), transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide }));
     this.flash.visible = false;
     this.flash.matrixAutoUpdate = false;
     this.viewRoot.add(this.flash);
@@ -218,11 +260,14 @@ export class PlayerController {
   /** Switches control to another soldier (team change) and rebuilds the view model. */
   setSoldier(s) {
     this.s = s;
+    /** Where the muzzle of his gun is (world), for the tracer to leave from. */
+    if (!s._muzzle) s._muzzle = new THREE.Vector3();
     const factionId = CONFIG.teams[s.team].faction;
     for (const k in this._kits) this._kits[k].root.visible = false;
     if (!this._kits[factionId]) this._kits[factionId] = this._buildKit(factionId, s.team);
     this.kit = this._kits[factionId];
     if (this.handling) this.handling.reset();
+    if (this.gun) this.gun.reset();
     this._hasLast = false;
   }
 
@@ -231,9 +276,12 @@ export class PlayerController {
     const root = new THREE.Group();
     this.viewRoot.add(root);
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    // The gun in hand, a foot from the eye, reads as a flat black cut-out under the world's light: its own material
+    // lifts the dark finishes so the shapes and the steel / polymer / wood read (shading kept).
+    const gunMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: new THREE.Color(1.9, 1.9, 1.9), emissive: new THREE.Color(0.035, 0.037, 0.04) });
     const bones = buildSoldierParts(factionId, team, 0);
-    const mk = (geo) => {
-      const m = new THREE.Mesh(geo, mat);
+    const mk = (geo, m0 = mat) => {
+      const m = new THREE.Mesh(geo, m0);
       m.matrixAutoUpdate = false;
       m.frustumCulled = false;
       root.add(m);
@@ -241,16 +289,21 @@ export class PlayerController {
     };
     const arms = {};
     for (const b of [BONE.UARM_L, BONE.FARM_L, BONE.UARM_R, BONE.FARM_R]) arms[b] = mk(mergeSkinned([bones[b]]));
-    // Upper arms would fill the lower screen right in front of the camera; the forearms tell the story.
-    arms[BONE.UARM_L].visible = false;
-    arms[BONE.UARM_R].visible = false;
+    // (the whole arms: the shoulders sit outside the view, so the upper arms show only when looking down, as they would)
     // (the rest of the body parts are not used here)
     bones.forEach((list, b) => { if (!arms[b]) for (const g of list) g.dispose(); });
     // View-model weapons are built on first use (the loadout can hold any gun of the arsenal).
     const weapons = {};
     const weapon = (id) => {
       let e = weapons[id];
-      if (!e) { const g = WEAPON_MODELS[id].build(0); e = weapons[id] = { body: mk(merge(g.body, 0, false)), mag: mk(merge(g.mag, 0, false)) }; }
+      if (!e) {
+        const g = WEAPON_MODELS[id].build(0);
+        e = weapons[id] = { body: mk(merge(g.body, 0, false), gunMat), mag: mk(merge(g.mag, 0, false), gunMat), buttZ: -0.3, len: 0.8 };
+        // the gun's extent along the bore (its butt and length, for the gun body)
+        e.body.geometry.computeBoundingBox();
+        const bb = e.body.geometry.boundingBox;
+        e.buttZ = bb.min.z; e.len = Math.max(0.15, bb.max.z - bb.min.z);
+      }
       return e;
     };
     return { root, arms, weapons, weapon };
@@ -378,11 +431,26 @@ export class PlayerController {
       if (g.combat.fire(s, w, _eye, _dir, (ads ? 0.35 : 1.6) * moving * (s.grounded ? 1 : 2.5) * this.gripMod.acc)) {
         const heavy = w.def.type === 'projectile';
         const rec = w.def.recoil || 0.0065;
-        // Recoil goes into the arms (the gun climbs and shakes, the muscles haul it back) more than into the view.
-        H.fired((heavy ? 1.6 : Math.min(1.6, rec / 0.0065 * 0.6)) * (1 + this.sore * 0.6), Math.random());
-        this.recoil += rec * (heavy ? 0.6 : 0.7);
-        s.pitch = Math.min(1.45, s.pitch + rec * 0.35);
-        s.yaw += (Math.random() - 0.5) * rec * 0.4;
+        // Recoil is the gun's: the momentum of the bullet and the powder gas, straight back along the bore, into the
+        // gun body (gun-body.ts) — it kicks back into the chest and the muzzle climbs, the arms haul it back. The view
+        // only gives a little (the head rides the shoulders).
+        const st = RecoilStats[w.id], wm = WEAPON_MODELS[w.id];
+        // (muzzle flip by build: high bore over the hand on pistols, shotguns' drop stocks; straight-line rifles less)
+        const cat = w.def.cat || '', flip = cat === 'pistol' ? 0.18 : cat === 'shotgun' ? 0.16 : cat === 'sniper' ? 0.1 : 0.12;
+        if (heavy) this.gun.shot(60, 100, wm.muzzle[1], wm.magWell[2], wm.muzzle[2], Math.random() - 0.5, Math.random() - 0.5, 1, 0.05);
+        else {
+          this.gun.shot(st ? st[0] : 4, st ? st[1] : 900, wm.muzzle[1], wm.magWell[2], wm.muzzle[2], Math.random() - 0.5, Math.random() - 0.5, 1 + this.sore * 0.3, flip);
+          // the spent case out of the ejection port: right, a little up and back, with the gun's own motion
+          const B = this.gun, R = B.R, cs = Brass.caseFor(st ? st[0] : 4, st ? st[1] : 900), sp = 3.2 + Math.random() * 1.4;
+          _gl[0] = -0.026; _gl[1] = wm.muzzle[1] + 0.008; _gl[2] = wm.magWell[2] + 0.035;
+          B.local(_gl, _g3b);
+          const ex = -1, ey = 0.5 + Math.random() * 0.25, ez = -0.12 - Math.random() * 0.15;
+          this.brass.eject(_g3b[0], _g3b[1], _g3b[2], B.v[0] + (R[0] * ex + R[1] * ey + R[2] * ez) * sp, B.v[1] + (R[3] * ex + R[4] * ey + R[5] * ez) * sp,
+            B.v[2] + (R[6] * ex + R[7] * ey + R[8] * ez) * sp, cs[0], cs[1], s.yaw);
+        }
+        this.recoil += rec * (heavy ? 0.5 : 0.22);
+        s.pitch = Math.min(1.45, s.pitch + rec * 0.12);
+        s.yaw += (Math.random() - 0.5) * rec * 0.15;
         // soreness from an unsupported gun: less kneeling or prone, least on a bipod
         const sup = this._support(w);
         this.sore = Math.min(1, this.sore + Math.min(0.06, rec * 1.6 + (heavy ? 0.05 : 0)) * (1 - sup) * Math.sqrt(this.handling.kg / 3.5) * this.gripMod.sore);
@@ -764,72 +832,176 @@ export class PlayerController {
   }
 
   /**
-   * Poses the first-person arms and weapon. The hand-authored hold (and its reload / sprint / ADS animation) is the
-   * target; weapon-handling.ts makes the gun a mass that trails the view, gets shoved by the body, tucks against
-   * walls and bounces off them, and hangs the elbows loose in the world. Call with the camera's final transform.
+   * Poses the first-person arms and weapon (after the reference recordings): the gun is a rigid body in the world
+   * (gun-body.ts), carried by the arms. The body wants it in a centre-chest hold below the eye that turns with the
+   * torso (which trails the view) and pivots about the shoulders with the head's pitch, its bore running to what the
+   * eye looks at; aiming brings the sight to the eye. The hand-authored animations (reload, inspect, ammo check,
+   * weapon switch, sling drop, sprint carry) ride on top of that hold. The hands' muscles, the butt against the chest
+   * and the wrists then haul the real gun toward it: it trails a swing, cants, overshoots and settles, kicks on a
+   * shot and climbs, sags when the arms are tired, and is pushed back by walls. The arms reach from the shoulders to
+   * wherever the hands are on it, elbows hanging loose. Call with the camera's final transform.
    */
   _poseViewModel(dt) {
-    const g = this.game, s = this.s, w = s.weapon, kit = this.kit, H = this.handling, cam = g.render.camera;
+    const g = this.game, s = this.s, w = s.weapon, kit = this.kit, H = this.handling, cam = g.render.camera, B = this.gun;
     const model = WEAPON_MODELS[w.id];
-    // Body motion for the gun's inertia (from the soldier's actual travel this frame).
+    // Body motion (the soldier's actual travel this frame).
     let vx = 0, vy = 0, vz = 0;
     if (this._hasLast && dt > 0) { vx = (s.pos.x - this._lastPos.x) / dt; vy = (s.pos.y - this._lastPos.y) / dt; vz = (s.pos.z - this._lastPos.z) / dt; }
+    if (vx * vx + vy * vy + vz * vz > 400) vx = vy = vz = 0; // (a teleport)
     this._lastPos.copy(s.pos); this._hasLast = true;
     H.setWeapon(w.id);
     H.step(dt, s.yaw, s.pitch + this.recoil, vx, vy, vz, s.speed, s.grounded, this.adsT, s.sprinting && s.speed > 3);
+    // ---- the animated hold relative to the neutral one: a gun-local delta to put on top of the body's hold
     _hold.reloadT = w.reloading ? w.reloadProgress : -1;
     _hold.empty = w.reloadEmpty;
     _hold.loaded = w.ammo > 0;
     _hold.sprint = H.sprintT;
-    _hold.low = 0;
-    _hold.kick = Math.min(1, this.kick);
-    _hold.ads = this.adsT;
+    _hold.low = 0; _hold.kick = 0; _hold.ads = 0; _hold.cant = 0;
     const arc = Math.sin(Math.PI * this._gripSw);
     _hold.lhx = this._lh[0] + 0.03 * arc; _hold.lhy = this._lh[1] - 0.07 * arc; _hold.lhz = this._lh[2] - 0.04 * arc;
-    _hold.cant = this._cant;
     _hold.act = this.armAct; _hold.actT = this.armT; _hold.drop = this.dropAmt;
     holdWeapon(model, _hold, _W, _MAG, _rh, _lh);
-    // The barrel against the world: from the eye along where the gun really points, out to the muzzle.
+    _hold0.lhx = _hold.lhx; _hold0.lhy = _hold.lhy; _hold0.lhz = _hold.lhz; _hold0.loaded = _hold.loaded;
+    holdWeapon(model, _hold0, _W0, _MAG0, _rh0, _lh0);
+    _D.copy(_W0).invert().multiply(_W);
     cam.updateMatrixWorld(true);
     this.viewRoot.updateMatrixWorld(true);
-    _mz.set(model.muzzle[0], model.muzzle[1], model.muzzle[2]).applyMatrix4(_W);
-    const reach = _mz.length() + 0.08;
-    _eul.set(-(H.pitch + H.breathPitch), H.yaw, 0, 'YXZ');
-    _wp.set(0, 0, 1).applyEuler(_eul).transformDirection(this.viewRoot.matrixWorld);
-    const hit = g.physics.castRay(cam.position.x, cam.position.y, cam.position.z, _wp.x, _wp.y, _wp.z, reach, MASK_SHOT, null);
-    H.collide(dt, hit.hit ? hit.toi : reach, reach);
-    // The gun's offset from the hold, pivoting on the firing hand: lag / overshoot, cant, shove, gait, breathing,
-    // and the tuck (back, down and muzzle up) when it is jammed against something.
+    const VR = this.viewRoot.matrixWorld, E = cam.position;
+    _vl.setFromMatrixColumn(VR, 0); _vu.setFromMatrixColumn(VR, 1); _vf.setFromMatrixColumn(VR, 2);
+    // ---- where the body wants the gun
+    const by = s.bodyYaw !== undefined && !Number.isNaN(s.bodyYaw) ? s.bodyYaw : s.yaw;
+    // (the arms raise the gun with the view; looking down they keep it up at the chest, aimed down from there)
+    const vp = s.pitch + this.recoil, hy = by + 0.5 * angleDelta(by, s.yaw), hp = (vp > 0 ? 0.6 : 0.3) * vp, ch = Math.cos(hp);
+    const tuckIn = vp < 0 ? Math.min(0.16, -vp * 0.14) : 0;
+    _bf.set(Math.sin(by), 0, Math.cos(by)); _bl.set(Math.cos(by), 0, -Math.sin(by));
+    _hf.set(Math.sin(hy) * ch, Math.sin(hp), Math.cos(hy) * ch); _hl.set(Math.cos(hy), 0, -Math.sin(hy)); _hu.crossVectors(_hf, _hl);
+    const hfp = model.holdFP, launcher = model.kind === 'launcher', ent = kit.weapon(w.id);
+    const range = clamp(this._range || 60, 6, 250);
+    if (!launcher) {
+      // centre-chest hold: from a pivot between the shoulders, a little right of centre, the bore under the eye
+      _go.copy(E).addScaledVector(_bf, -0.06); _go.y -= 0.24;
+      _go.addScaledVector(_hl, hfp[0] * 0.42).addScaledVector(_hu, hfp[1] + 0.17 + tuckIn * 0.4).addScaledVector(_hf, hfp[2] + 0.12 - tuckIn);
+      // aimed: the bore line (above the grip) runs to the aim point; breathing lifts it a hair
+      _aim.copy(E).addScaledVector(_vf, range); _aim.y += H.breathPitch * range;
+      _gz.copy(_aim).sub(_tgt.copy(_go).addScaledVector(_hu, model.muzzle[1])).normalize();
+      _gy.copy(_hu).addScaledVector(_gz, -_hu.dot(_gz)).normalize();
+      _gx.crossVectors(_gy, _gz);
+    } else {
+      // a launcher rides on the shoulder, along the view
+      _go.copy(E).addScaledVector(_vl, hfp[0]).addScaledVector(_vu, hfp[1]).addScaledVector(_vf, hfp[2]);
+      _gx.copy(_vl); _gy.copy(_vu); _gz.copy(_vf);
+    }
+    const ads = this.adsT;
+    if (ads > 0.001) {
+      // aiming down the sights: the sight comes up to the eye, the bore along the view
+      _ao.copy(E).addScaledVector(_vl, -model.sight[0]).addScaledVector(_vu, -model.sight[1]).addScaledVector(_vf, 0.22);
+      const k = ads * ads * (3 - 2 * ads);
+      _go.lerp(_ao, k); _gx.lerp(_vl, k); _gy.lerp(_vu, k); _gz.lerp(_vf, k);
+      _gz.normalize(); _gy.addScaledVector(_gz, -_gy.dot(_gz)).normalize(); _gx.crossVectors(_gy, _gz);
+    }
+    if (this._cant) {
+      // gun angle (cant) about the bore
+      const c = Math.cos(this._cant), sn = Math.sin(this._cant);
+      _tgt.copy(_gy).multiplyScalar(c).addScaledVector(_gx, -sn);
+      _gx.multiplyScalar(c).addScaledVector(_gy, sn); _gy.copy(_tgt);
+    }
+    _Bw.makeBasis(_gx, _gy, _gz).setPosition(_go);
+    _Bw.multiply(_D);
+    // jammed against something: the arms tuck it back, muzzle up
     const tk = H.tuck * H.tuck * (3 - 2 * H.tuck);
-    _eul.set(-(H.pitch + H.breathPitch + tk * 0.75), H.yaw + tk * 0.15, H.roll - tk * 0.25, 'YXZ');
-    _R.makeRotationFromEuler(_eul);
-    _T.makeTranslation(-_rh.x, -_rh.y, -_rh.z);
-    _R.multiply(_T);
-    // (the whole gun drifts with the lag too, not only the muzzle: it reads as weight)
-    _T.makeTranslation(_rh.x + H.x + H.bobX + H.yaw * 0.14 + tk * 0.03, _rh.y + H.y + H.bobY + H.pitch * 0.1 - tk * 0.05, _rh.z + H.z - tk * 0.22);
-    _R.premultiply(_T);
-    _W.premultiply(_R); _MAG.premultiply(_R); _rh.applyMatrix4(_R); _lh.applyMatrix4(_R);
+    if (tk > 0.001) _Bw.multiply(_R.makeTranslation(0, -0.05 * tk, -0.2 * tk)).multiply(_K.makeRotationX(-0.7 * tk));
+    // the arms reach only so far: the hold comes in toward the shoulders
+    _shW[0].copy(E).addScaledVector(_bl, SHW_L[0]).addScaledVector(_bf, SHW_L[2]); _shW[0].y += SHW_L[1];
+    _shW[1].copy(E).addScaledVector(_bl, SHW_R[0]).addScaledVector(_bf, SHW_R[2]); _shW[1].y += SHW_R[1];
+    if (_hold.reloadT < 0 && !this.armAct && this.dropAmt < 0.1) {
+      for (let a = 0; a < 2; a++) {
+        if (a === 0) _hl2.set(model.support[0] + _hold.lhx, model.support[1] + _hold.lhy, model.support[2] + _hold.lhz);
+        else _hl2.set(model.grip[0], model.grip[1], model.grip[2]);
+        _tgt.copy(_hl2).applyMatrix4(_Bw);
+        const d = _tgt.distanceTo(_shW[a]);
+        if (d > REACH) {
+          _tgt.sub(_shW[a]).multiplyScalar((d - REACH) / d);
+          _Bw.elements[12] -= _tgt.x; _Bw.elements[13] -= _tgt.y; _Bw.elements[14] -= _tgt.z;
+        }
+      }
+    }
+    // ---- the gun body
+    if (this._gunId !== w.id) {
+      this._gunId = w.id;
+      _com3[0] = 0; _com3[1] = model.muzzle[1] * 0.5 - 0.03; _com3[2] = model.magWell[2];
+      _butt3[0] = 0; _butt3[1] = model.grip[1] * 0.3; _butt3[2] = ent.buttZ;
+      B.setGun(H.kg, ent.len, model.grip, model.support, _butt3, _com3);
+    }
+    B.support[0] = model.support[0] + _hold.lhx; B.support[1] = model.support[1] + _hold.lhy; B.support[2] = model.support[2] + _hold.lhz;
+    B.strength = H.strength;
+    B.ff = 0.22 + 0.5 * ads;
+    B.buttOn = model.kind === 'rifle' && _hold.reloadT < 0 && !this.armAct ? 1 - 0.6 * H.sprintT : 0.15;
+    B.handsOn = 1 - 0.85 * this.dropAmt;
+    B.fv[0] = vx; B.fv[1] = vy; B.fv[2] = vz;
+    // tired arms shake it (tremor as torque about the up and the side axes)
+    const ti = H.kg * ent.len * ent.len / 12 * 0.8 * 30;
+    B.extraT[0] = (_hu.x * H.trY + _hl.x * -H.trP) * ti; B.extraT[1] = (_hu.y * H.trY + _hl.y * -H.trP) * ti; B.extraT[2] = (_hu.z * H.trY + _hl.z * -H.trP) * ti;
+    // the barrel against the world: along the wanted bore from the butt, and from the eye to where the muzzle is
+    const e = _Bw.elements;
+    _gz.set(e[8], e[9], e[10]);
+    _tgt.set(0, model.muzzle[1], ent.buttZ).applyMatrix4(_Bw);
+    const reach = model.muzzle[2] - ent.buttZ + 0.05;
+    _gl[0] = 0; _gl[1] = model.muzzle[1]; _gl[2] = model.muzzle[2];
+    let jam = 0;
+    let hit = g.physics.castRay(_tgt.x, _tgt.y, _tgt.z, _gz.x, _gz.y, _gz.z, reach, MASK_SHOT, s.body || null);
+    if (hit.hit) {
+      jam = reach - hit.toi;
+      B.contact(_gl, _tgt.x + _gz.x * hit.toi, _tgt.y + _gz.y * hit.toi, _tgt.z + _gz.z * hit.toi, hit.nx, hit.ny, hit.nz);
+    }
+    B.local(_gl, _g3);
+    let mx = _g3[0] - E.x, my = _g3[1] - E.y, mz = _g3[2] - E.z;
+    const ml = Math.hypot(mx, my, mz) || 1;
+    hit = g.physics.castRay(E.x, E.y, E.z, mx / ml, my / ml, mz / ml, ml + 0.03, MASK_SHOT, s.body || null);
+    if (hit.hit) {
+      jam = Math.max(jam, ml + 0.03 - hit.toi);
+      B.contact(_gl, E.x + mx / ml * hit.toi, E.y + my / ml * hit.toi, E.z + mz / ml * hit.toi, hit.nx, hit.ny, hit.nz);
+    }
+    const tT = clamp(jam / 0.35, 0, 1);
+    if (tT > H.tuck + 0.15 && B.w[0] * B.w[0] + B.w[1] * B.w[1] + B.w[2] * B.w[2] > 4) H.stats.bumps++;
+    H.tuck += (tT - H.tuck) * (1 - Math.exp(-(tT > H.tuck ? 22 : 7) * dt));
+    if (H.tuck > 0.05) H.stats.tuckedFrames++;
+    this._jam = jam;
+    _Rd[0] = e[0]; _Rd[1] = e[4]; _Rd[2] = e[8]; _Rd[3] = e[1]; _Rd[4] = e[5]; _Rd[5] = e[9]; _Rd[6] = e[2]; _Rd[7] = e[6]; _Rd[8] = e[10];
+    _od[0] = e[12]; _od[1] = e[13]; _od[2] = e[14];
+    B.step(dt, _Rd, _od);
+    B.matrix(_Gm.elements);
+    B.local(_gl, _g3); s._muzzle.set(_g3[0], _g3[1], _g3[2]);
+    // ---- where the barrel really points (the shot and the gun crosshair): its line out to the aim distance, from the eye
+    B.local(_gl, _g3);
+    const R = B.R;
+    mx = _g3[0] + R[2] * range - E.x; my = _g3[1] + R[5] * range - E.y; mz = _g3[2] + R[8] * range - E.z;
+    const pl = Math.hypot(mx, my, mz) || 1;
+    H.yaw = angleDelta(s.yaw, Math.atan2(mx, mz));
+    H.pitch = Math.asin(clamp(my / pl, -1, 1)) - (s.pitch + this.recoil);
+    H.breathPitch = 0;
+    // ---- draw: the animated gun, magazine and hands carried over onto the simulated gun (view frame)
+    _inv.copy(VR).invert();
+    _K.copy(_inv).multiply(_Gm).multiply(_R.copy(_W).invert());
+    _W.premultiply(_K); _MAG.premultiply(_K); _rh.applyMatrix4(_K); _lh.applyMatrix4(_K);
     const magState = _hold.reloadT >= 0
       ? (model.kind === 'launcher' ? (_hold.reloadT < 0.24 ? 'hidden' : 'shown') : (_hold.reloadT >= 0.36 && _hold.reloadT < 0.42 ? 'hidden' : 'shown'))
       : (model.kind === 'launcher' && w.ammo <= 0 ? 'hidden' : 'shown');
-    kit.weapon(w.id);
     for (const id in kit.weapons) {
-      const e = kit.weapons[id], on = id === w.id;
-      e.body.visible = on; e.mag.visible = on && magState === 'shown';
-      if (on) { e.body.matrix.copy(_W); e.mag.matrix.copy(_MAG); }
+      const we = kit.weapons[id], on = id === w.id;
+      we.body.visible = on; we.mag.visible = on && magState === 'shown';
+      if (on) { we.body.matrix.copy(_W); we.mag.matrix.copy(_MAG); }
     }
-    // Arms: hands stay on the grip and the handguard; the elbows hang loose in the world (they trail a swing, sag,
-    // settle) and are pulled softly toward the natural elbow.
-    const M = this.viewRoot.matrixWorld;
-    _inv.copy(M).invert();
+    // Arms: from the shoulders (torso frame) to the hands on the gun; the elbows hang loose in the world (they trail a
+    // swing, sag, settle), pulled softly toward the natural elbow (down and out).
     for (let a = 0; a < 2; a++) {
-      const sh = a ? SH_R : SH_L, hand = a ? _rh : _lh, ub = a ? BONE.UARM_R : BONE.UARM_L, fb = a ? BONE.FARM_R : BONE.FARM_L, side = a ? -1 : 1;
-      _pole.copy(sh).add(_v.set(side * 0.35, -0.5, -0.1));
-      ik(sh, hand, RIG.upperArm, RIG.foreArm, _pole, _el, _hd);
-      _ws.copy(sh).applyMatrix4(M); _wh.copy(_hd).applyMatrix4(M); _wp.copy(_el).applyMatrix4(M);
-      H.elbowStep(a, _ws.x, _ws.y, _ws.z, _wh.x, _wh.y, _wh.z, _wp.x, _wp.y, _wp.z, RIG.upperArm, RIG.foreArm, dt, _elOut);
+      const shw = _shW[a], hand = a ? _rh : _lh, ub = a ? BONE.UARM_R : BONE.UARM_L, fb = a ? BONE.FARM_R : BONE.FARM_L, side = a ? -1 : 1;
+      _ao.copy(shw).applyMatrix4(_inv);
+      _tgt.copy(shw).addScaledVector(_bl, side * 0.3).addScaledVector(_bf, -0.05); _tgt.y -= 0.5; _tgt.applyMatrix4(_inv);
+      ik(_ao, hand, RIG.upperArm, RIG.foreArm, _tgt, _el, _hd);
+      _wh.copy(_hd).applyMatrix4(VR); _wp.copy(_el).applyMatrix4(VR);
+      H.elbowStep(a, shw.x, shw.y, shw.z, _wh.x, _wh.y, _wh.z, _wp.x, _wp.y, _wp.z, RIG.upperArm, RIG.foreArm, dt, _elOut);
       _el.set(_elOut[0], _elOut[1], _elOut[2]).applyMatrix4(_inv);
-      limbMatrix(sh, _el, FP_FWD, kit.arms[ub].matrix);
+      limbMatrix(_ao, _el, FP_FWD, kit.arms[ub].matrix);
       limbMatrix(_el, _hd, FP_FWD, kit.arms[fb].matrix);
     }
     if (this._flashT > 0) {
@@ -956,8 +1128,9 @@ export class PlayerController {
     g.render.setFov(fov);
     this._camPos.copy(cam.position);
     // The view model last, against the camera's final transform (shake and helmet cam included).
+    this.brass.update(dt, this._ground);
     if (showVM) this._poseViewModel(dt);
-    else { this.handling.resetArms(); this._hasLast = false; }
+    else { this.handling.resetArms(); this.gun.reset(); this._hasLast = false; }
     this._gunCross(cam, showVM);
   }
 

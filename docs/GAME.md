@@ -579,13 +579,28 @@ deep sea, soil, mud, concrete, building, forest, armour) and what charge (HE, HE
 
 ### 7.7 Weapon handling (first person)
 
-The gun and your arms are physical things in the world (`src/weapons/weapon-handling.ts`, posed in
-`PlayerController._poseViewModel`).
-- **Inertia**: the gun is a mass on a spring hanging from your hands. Turn quickly and it trails behind the view, cants
-  into the turn, overshoots a little and settles. Starting, stopping, sidestepping, jumping and landing shove it too.
-  Heavier weapons swing slower and further; aiming down the sights braces it. Each shot kicks it up and back.
-- **Collision**: the barrel is swept against walls, terrain and vehicles. Pushed into something, the gun tucks back
-  with the muzzle up and will not fire (a clank). Swing it into a wall and it bounces off.
+The gun and your arms are physical things in the world. The gun is a rigid body (`src/weapons/gun-body.ts`) with
+its real mass, centre of mass and inertia, held by the arms' muscles (`src/weapons/weapon-handling.ts` adds gait,
+breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
+- **The hold**: a rifle sits low in the middle of the chest, the butt in the pocket and your eye above the bore, the
+  barrel pointing at what you look at (so it rises from the bottom of the screen toward the crosshair). Looking up
+  drops it lower on the screen; looking down pulls it in to the chest, and you see your vest, legs and the support
+  arm reaching to the handguard. Aiming down the sights brings the sight to the eye.
+- **Muscles, not animation**: the grip hand and the support hand pull their points of the gun toward the hold (a
+  spring with damping and a force cap: they tire, and saturate on a hard swing); the butt is soft in its place and
+  hard when driven back into the chest; the wrists turn it toward the aim with limited torque. The arms carry the
+  gun's weight while fresh; tired arms (soreness) let a heavy gun sag. The body's own motion is carried in full,
+  so walking never makes the gun lag; turning does.
+- **Inertia**: turn quickly and the gun trails the view (about 13° on a 1.5 rad flick in a quarter second), cants
+  into the turn, overshoots a little and settles in about 0.4 s. Heavier and longer guns swing further.
+- **Recoil is an impulse**: each shot pushes the gun back along the bore by the momentum of the bullet and gas
+  (bullet mass × muzzle velocity × 1.7), and the shooter pushing from below the bore flips the muzzle up. The
+  chest stops the stock, the arms bring it back. An AK kicks about 3 cm and climbs about 4.5°, a 5.56 carbine about
+  2 cm and 3°, a pistol flips about 10°. The view itself barely moves. Brass cases sized to the round fly out to the
+  right, bounce and lie on the ground for a moment; the star-shaped flash and the tracer start at the muzzle.
+- **Collision**: the barrel is swept against walls, terrain and vehicles, and they push back on the gun body where it
+  touches (a contact with friction). Pushed into something, the gun is shoved and turned, then tucks back with the
+  muzzle up and will not fire (a clank). Swing it into a wall and it bounces off.
 - **Loose arms**: the hands stay on the grip and the handguard, so the hold, sprint, aim and reload animations play as
   authored. The elbows hang loose in the world: they sag, trail a swing and settle, without leaving their sockets.
 - **Smooth motion**: a gait loop (longer and lower when sprinting), breathing and eased stance changes ride on top.
@@ -593,7 +608,6 @@ The gun and your arms are physical things in the world (`src/weapons/weapon-hand
   crosshair* (a small dot) is where the barrel really points. The arms work to bring the gun onto the intention.
   Shots go exactly along the barrel.
 - **Your own body**: look down and you see your legs and torso; the torso turns a moment after the view.
-- **Recoil goes into the arms**: most of the kick climbs and shakes the gun; only a little moves the view.
 - **Soreness** (the bar under the crosshair, shown while you shoot): unsupported shots and holding a heavy gun up on
   the aim build it; it shakes the gun and weakens the arms' pull back onto the aim. Crouching, kneeling and going prone
   support the gun (a bipod most). It eases off when you stop, slower after a long stretch at full soreness. Rations and

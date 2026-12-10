@@ -14,6 +14,8 @@ import { RadioDialogue, Ph, RCh } from '../src/ai/radio-dialogue.ts';
 import { Conversation, Talk } from '../src/ai/conversation.ts';
 import { Role } from '../src/ai/roles.ts';
 import { WeaponHandling, assistPick } from '../src/weapons/weapon-handling.ts';
+import { GunBody } from '../src/weapons/gun-body.ts';
+import { Brass } from '../src/render/brass.js';
 
 let failures = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${info}`); if (!ok) failures++; };
@@ -309,6 +311,56 @@ const game = (n = 8) => {
   g.time += 20; T.breach(g.soldiers[4]);
   check('talk: an SF breach goes out on SPF', last().ph === Ph.BREACH && last().ch === RCh.SPF, last().text);
   check('talk: every exchange kind is wired', [Talk.MATE_HIT, Talk.BUDDY_HIT, Talk.RELOAD, Talk.BREACH, Talk.THANKS, Talk.LIFE_DEBT, Talk.VENGE].every((k) => T.stats.byKind[k] > 0), Array.from(T.stats.byKind).join(','));
+}
+
+// ── The gun body (first person, after the reference recordings): a rigid body carried by the arms' muscles ────
+{
+  const dt = 1 / 60, deg = (x) => (x * 180 / Math.PI).toFixed(1);
+  const rotY = (a) => [Math.cos(a), 0, Math.sin(a), 0, 1, 0, -Math.sin(a), 0, Math.cos(a)];
+  const od = (a, x = 0) => [Math.sin(a) * 0.36 + x, 1.3, Math.cos(a) * 0.36];
+  const make = (kg = 3.9, len = 0.9, sup = 0.27) => { const g = new GunBody(); g.setGun(kg, len, [0, -0.06, -0.025], [0, -0.02, sup], [0, -0.02, -0.4], [0, 0, 0.08]); g.place(rotY(0), od(0)); return g; };
+  const g = make();
+  for (let i = 0; i < 60; i++) g.step(dt, rotY(0), od(0));
+  check('gun body: rested arms hold it on the aim (carry its weight, no sag)', g.boreError() < 0.004 && Math.abs(g.p[1] - 1.3) < 0.01, `${deg(g.boreError())}°`);
+  // a hard swing: 1.5 rad in 0.25 s
+  let a = 0, peak = 0;
+  for (let i = 0; i < 15; i++) { a += 0.1; g.step(dt, rotY(a), od(a)); peak = Math.max(peak, g.boreError()); }
+  let roll = 0;
+  for (let i = 0; i < 6; i++) { g.step(dt, rotY(a), od(a)); roll = Math.max(roll, Math.abs(g.R[1] * Math.cos(a) - g.R[7] * Math.sin(a))); }
+  for (let i = 0; i < 30; i++) g.step(dt, rotY(a), od(a));
+  check('gun body: a hard swing — the gun trails it (the wrists give), cants, then settles on the aim', peak > 0.12 && peak < 0.4 && roll > 0.08 && g.boreError() < 0.01,
+    `trail ${deg(peak)}°, cant ${deg(Math.asin(Math.min(1, roll)))}°, after 0.6 s ${deg(g.boreError())}°, saturated ${g.stats.saturated}`);
+  // the body walking at 5 m/s: carried by the shoulders (no lag)
+  const gw = make(); gw.fv[0] = 5;
+  let x = 0; for (let i = 0; i < 60; i++) { x += 5 * dt; gw.step(dt, rotY(0), od(0, x)); }
+  const ow = [0, 0, 0]; gw.origin(ow);
+  check('gun body: walking carries it along (the body\'s motion is anticipated in full)', Math.abs(ow[0] - x) < 0.01, `${((ow[0] - x) * 1000).toFixed(1)} mm behind`);
+  // a shot: momentum of bullet + gas back along the bore; the muzzle climbs, the chest stops it, it comes back
+  const kick = (kg, bg, mv, flip, len = 0.9, sup = 0.27) => {
+    const k = make(kg, len, sup); for (let i = 0; i < 30; i++) k.step(dt, rotY(0), od(0));
+    const o0 = [0, 0, 0]; k.origin(o0); const J = k.shot(bg, mv, 0.035, 0.1, 0.5, 0, 0, 1, flip);
+    let back = 0, rise = 0;
+    for (let i = 0; i < 30; i++) { k.step(dt, rotY(0), od(0)); const o = [0, 0, 0]; k.origin(o); back = Math.max(back, Math.hypot(o[0] - o0[0], o[1] - o0[1], o[2] - o0[2])); rise = Math.max(rise, k.boreError()); }
+    for (let i = 0; i < 30; i++) k.step(dt, rotY(0), od(0));
+    return { J, back, rise, end: k.boreError() };
+  };
+  const ak = kick(3.9, 7.9, 715, 0.12), m4 = kick(3.4, 4, 910, 0.12), pis = kick(0.9, 8, 360, 0.18, 0.2, 0);
+  check('gun body: an AK shot — 7.62×39 momentum ×1.7 gas, ~2–4 cm back, ~3–6° muzzle climb, back on the aim in 1 s',
+    Math.abs(ak.J - 9.6) < 0.1 && ak.back > 0.015 && ak.back < 0.045 && ak.rise > 0.05 && ak.rise < 0.11 && ak.end < 0.005, `J ${ak.J.toFixed(1)} N·s, ${(ak.back * 1000).toFixed(0)} mm, ${deg(ak.rise)}°`);
+  check('gun body: a 5.56 carbine kicks less; a 9 mm pistol flips most', m4.rise < ak.rise && m4.back < ak.back && pis.rise > ak.rise * 1.5,
+    `M4 ${deg(m4.rise)}°, pistol ${deg(pis.rise)}°`);
+  // weak arms (soreness) let a heavy gun droop
+  const gs = make(6, 1.2); gs.strength = 0.3;
+  for (let i = 0; i < 120; i++) gs.step(dt, rotY(0), od(0));
+  check('gun body: tired arms let a heavy gun sag', gs.p[1] < 1.3 - 0.005, `${((1.3 - gs.p[1]) * 1000).toFixed(0)} mm`);
+  // a wall 10 cm short of the muzzle: the contact keeps the muzzle out of it
+  const gc = make(); for (let i = 0; i < 20; i++) gc.step(dt, rotY(0), od(0));
+  const mz = [0, 0.035, 0.53], wz = 0.36 + 0.53 - 0.1, mw = [0, 0, 0];
+  for (let i = 0; i < 60; i++) { gc.contact(mz, 0, 1.3, wz, 0, 0, -1); gc.step(dt, rotY(0), od(0)); }
+  gc.local(mz, mw);
+  check('gun body: pushed against a wall the muzzle stays out of it (contact)', mw[2] < wz + 0.025, `${((mw[2] - wz) * 1000).toFixed(0)} mm into the wall`);
+  const c556 = Brass.caseFor(4, 910), c9 = Brass.caseFor(8, 360), c50 = Brass.caseFor(42, 890);
+  check('brass: cases sized to the round (5.56 45 mm, 9 mm 19.5 mm, .50 99 mm)', c556[0] === 0.045 && c9[0] === 0.0195 && c50[0] === 0.099);
 }
 
 // ── Weapon handling: inertia, collision, loose arms, aim assist ─────────────────────────────────────────────────

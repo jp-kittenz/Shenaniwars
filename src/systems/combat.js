@@ -326,7 +326,11 @@ export class CombatSystem {
       // Tracer every fifth round of an automatic weapon (belts and magazines loaded 1-in-5); single-shot rifles fire
       // ball (the player's own shots always streak, as aiming feedback). Offset so the player's own tracers do not
       // start inside the camera.
-      if (seg === 0 && (shooter.isPlayer || (def.auto && weapon && ((weapon.shot | 0) % 5) === 0))) g.particles.tracer(ox + dx * 1.2, oy + dy * 1.2 - (shooter.isPlayer && !shooter.vehicle ? 0.12 : 0), oz + dz * 1.2, dx, dy, dz, best - 1.2);
+      if (seg === 0 && shooter.isPlayer && !shooter.vehicle && shooter._muzzle && best > 2) {
+        // the player's own: out of the real muzzle of the gun in his hands, to where the round goes
+        const m = shooter._muzzle, ex = hx - m.x, ey = hy - m.y, ez = hz - m.z, el = Math.hypot(ex, ey, ez) || 1;
+        g.particles.tracer(m.x, m.y, m.z, ex / el, ey / el, ez / el, el, 1);
+      } else if (seg === 0 && (shooter.isPlayer || (def.auto && weapon && ((weapon.shot | 0) % 5) === 0))) g.particles.tracer(ox + dx * 1.2, oy + dy * 1.2 - (shooter.isPlayer && !shooter.vehicle ? 0.12 : 0), oz + dz * 1.2, dx, dy, dz, best - 1.2);
       flown += best;
       const leth = energy * waterLethality(A, water);
       if (victim) {

@@ -49,7 +49,8 @@ export class WeaponHandling {
   /** Arm strength 0..1 (soreness wears it down: the hands haul the gun back onto the aim more slowly). */
   strength = 1;
   /** Tremor state (low-passed noise driving the gun, rad/s). */
-  private trY = 0; private trP = 0; private trSeed = 1;
+  /** Tremor (low-passed noise, rad/s): read by the gun body as torque. */
+  trY = 0; trP = 0; private trSeed = 1;
   /** Elbow particles, world space: per arm x, y, z, previous x, y, z. */
   readonly elbow = new Float64Array(12);
   private readonly elbowLive = [false, false];
