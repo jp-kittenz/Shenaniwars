@@ -121,13 +121,14 @@ const game = (n = 8) => {
   const tank = def('pim1a2'), th = tank.half;
   build(veh(tank));
   const azs = V.kinds.slice(0, V.n).map((k, i) => az(i));
-  check('veil (ground sketch): the common ring — five curved panes around the hull, the front one the DRIVER\'s, the rear open',
-    V.n === 5 && idx('DRIVER') >= 0 && Math.abs(az(idx('DRIVER'))) < 0.3 && azs.filter((a) => a > 0.5).length === 2 && azs.filter((a) => a < -0.5).length === 2 && V.paneAt(0, 0.2, -1) < 0 && self(), kinds());
+  check('veil (ground sketch): the common ring — five flat panes around the hull, the front one the DRIVER\'s, symmetric, the rear open',
+    V.n === 5 && idx('DRIVER') >= 0 && Math.abs(az(idx('DRIVER'))) < 1e-6 && Math.abs(azs.reduce((a, b) => a + b, 0)) < 1e-4 && azs.filter((a) => a > 0.5).length === 2 && azs.filter((a) => a < -0.5).length === 2 && V.paneAt(0, 0.2, -1) < 0 && self(), kinds());
   const D = idx('DRIVER'), height = V.surf(D, 0, 1, P).y - V.surf(D, 0, -1, P).y, vh = 2 * th[1] + 1;
-  check('veil: ground panes stand well clear of the hull and are large (≥ 1.5 × the hull\'s half diagonal away, ≥ 2.6 × its height tall)',
-    V.radius >= 1.5 * Math.hypot(th[0], th[2]) && height >= 2.6 * vh, `R ${V.radius.toFixed(1)} m, ${height.toFixed(1)} m tall`);
+  const O = idx('OPT'), botY = (i) => V.surf(i, 0, -1, P).y;
+  check('veil: ground panes stand well clear of the hull and are large (≥ 1.5 × the hull\'s half diagonal away, front ≥ 2.5 × its height tall)',
+    V.radius >= 1.5 * Math.hypot(th[0], th[2]) && height >= 2.5 * vh && V.hh[O] * 2 >= 2 * vh, `R ${V.radius.toFixed(1)} m, ${height.toFixed(1)} m tall`);
   const rIn = (t) => { V.surf(D, 0, t, P); return Math.hypot(P.x - V.center.x, P.z - V.center.z); };
-  check('veil: ring panes are upright at the bottom and curve in toward the hull at the top (as in the side sketch)', Math.abs(rIn(-1) - rIn(-0.2)) < 1e-6 && rIn(1) < rIn(-1) - 0.5);
+  check('veil: tidy ring — every pane\'s bottom on one line, each leaning back a little toward the hull (top in)', [...Array(V.n).keys()].every((i) => Math.abs(botY(i) - botY(0)) < 1e-6) && rIn(1) < rIn(-1) - 0.3 && rIn(1) > rIn(-1) - 1.5);
   check('veil: the front pane carries the GUNNER section (driver below, gunner above)', V.section === 'GUNNER');
   const snap = () => [...V.px.slice(0, V.n), ...V.hh.slice(0, V.n), ...V.hw.slice(0, V.n)].map((x) => x.toFixed(4)).join();
   const s0 = snap(); cam.position.set(30, 40, 50); cam.fov = 40; build(veh(tank)); const s1 = snap(); cam.position.set(0, 6, -14); cam.fov = 72;
@@ -137,7 +138,7 @@ const game = (n = 8) => {
   build(veh(def('pimshoraa'), 0, 0.5));
   const aD = idx('DRIVER'), aTop = V.surf(aD, 0, 1, P).y;
   build(veh(tank)); const tTop = V.surf(idx('DRIVER'), 0, 1, P).y;
-  check('veil (AA): the front pane\'s sky section curves further up and over', (build(veh(def('pimshoraa'))), V.section === 'SKY') && aTop > tTop, `${aTop.toFixed(1)} vs ${tTop.toFixed(1)} m`);
+  check('veil (AA): the front pane carries the taller sky section', (build(veh(def('pimshoraa'))), V.section === 'SKY') && aTop > tTop, `${aTop.toFixed(1)} vs ${tTop.toFixed(1)} m`);
   build(veh(def('pim1087')));
   check('veil: a truck with optics has only the front pane', kinds() === 'DRIVER', kinds());
   build(veh(def('pha64')));
@@ -151,11 +152,11 @@ const game = (n = 8) => {
   const hud = idx('HUD');
   check('veil (jet sketches): strike jet — HUD, a SIDE CAM each side and the BOMB CAM below', hud >= 0 && sides.length === 2 && sides[0] * sides[1] < 0 && idx('BOMB') >= 0 && self(), kinds());
   check('veil: the HUD stands well ahead of the nose, fixed to the airframe', V.pz[hud] - V.center.z > jet.half[2] + 7, `${(V.pz[hud] - V.center.z).toFixed(1)} m ahead`);
-  const eye = new THREE.Vector3(), look = new THREE.Vector3(), jv = veh(jet);
-  const ok = V.hudEye(jv, eye, look), hc = new THREE.Vector3(), hhh = V.hudCenter(jv, hc);
-  const fill = hhh / ((hc.z - eye.z) * Math.tan(36 * Math.PI / 180));
-  check('veil: AIM in a jet looks through the HUD pane, filling ~90 % of the view', ok && eye.z < hc.z && look.z > hc.z && Math.abs(fill - 0.9) < 0.02, `${(fill * 100).toFixed(0)} %`);
-  check('veil: no HUD zoom outside a jet', !V.hudEye(veh(tank), eye, look));
+  const look = new THREE.Vector3(), jv = veh(jet), chase = new THREE.Vector3(0, 1 + jet.camHeight, -jet.camDist);
+  const zf = V.hudZoom(jv, chase, look), hc = new THREE.Vector3(), hhh = V.hudCenter(jv, hc);
+  const fill = hhh / (hc.distanceTo(chase) * Math.tan(zf * Math.PI / 360));
+  check('veil: AIM in a jet is a gentle zoom onto the HUD from the chase camera (not a cockpit view)', zf > 35 && zf < 72 && look.distanceTo(hc) < 1e-6 && Math.abs(fill - 0.4) < 0.02, `${zf.toFixed(0)}° FOV, HUD ${(fill * 100).toFixed(0)} % of the height`);
+  check('veil: no HUD zoom outside a jet', V.hudZoom(veh(tank), chase, look) === 0);
   build(veh(def('fp22')));
   check('veil: an air-superiority fighter has no BOMB CAM', !/BOMB/.test(kinds()) && /SIDE/.test(kinds()), kinds());
   build(veh(def('pan10')));

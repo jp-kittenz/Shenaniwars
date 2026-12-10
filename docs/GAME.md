@@ -1181,20 +1181,22 @@ VISION (NVG-only optics: ON ↔ NIGHT VISION); a long press (M) turns the veil o
 next vehicle. The camera never changes for the veil, and the panes never move or resize with the camera: each one is
 fixed to the vehicle and sized from the vehicle alone.
 
-- Ground vehicles: the common ring (after the sketch). Up to five tall curved panes on a ring well clear of the hull
-  (about 1.4 × the hull's half diagonal + 1.5 m out), upright from the ground for 2.4 × the hull's height and then
-  curving in toward the hull at the top; the rear stays open. The front pane is the DRIVER's (lower section, with the
-  predicted track) and the GUNNER's (middle section, the gun sight); ticks on its edges mark the sections. The AA's
-  front pane curves further up and over (the sky section). The other ring panes sit front-right, left, rear-right
-  and rear-left.
+- Ground vehicles: the common ring (after the sketch). Up to five flat, hard-cornered panes on a ring well clear of
+  the hull (about 1.25 × the hull's half diagonal + 1.4 m out), symmetric: front, front-left / front-right (±49°) and
+  rear-left / rear-right (±115°); the rear stays open. Every pane's bottom sits on one line just above the ground and
+  each leans back ~10° toward the hull. The front pane is the tallest (2.6 × the hull's height): the DRIVER's lower
+  section (the predicted track) and the GUNNER's section above it (the gun sight); ticks on its edges mark the
+  sections. The AA's front pane is taller still (the sky section).
 - Aircraft: the HUD stands well ahead of and above the nose (on the chase camera's resting line to the boresight),
   fixed to the airframe in yaw and pitch; SIDE CAMs on a ring beside the nose; BOTTOM / BOMB CAMs (the recon sensor
   ball) below the airframe, tilted up. BOTTOM and BOMB are thermal where the optics can do it. The HUD symbology is
   small in the chase view (sized to the HUD on screen).
-- AIM in a jet (right mouse / the AIM button) eases the view into the HUD pane: it fills ~90 % of the screen and the
-  symbology reads large. Release to return to the chase view.
+- AIM in a jet (right mouse / the AIM button) is a gentle zoom onto the HUD, still the chase view: the camera turns
+  to the HUD and narrows until it fills ~40 % of the screen height (from ~20 %), so what lies ahead reads better.
 - No pane clips into the ground: ring panes stand 0.3 m above the highest ground under their bottom edge, aircraft
   panes 0.35 m; a camera pane under a low aircraft folds away instead.
+- The picture never covers the vehicle: on the post tiers a depth test keeps the hull in front of a pane normal; on
+  the LOW tier each pane's CSS picture has the hull's screen outline cut out of it.
 
 Each type has its own set:
 

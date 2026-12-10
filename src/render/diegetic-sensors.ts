@@ -42,15 +42,20 @@ export const SensorMode = { OFF: 0, ON: 1, THERMAL: 2, NVG: 3 } as const;
 export const SENSOR_MODE_NAMES = ['VISION OFF', 'VISION ON', 'THERMAL', 'NIGHT VISION'];
 const BUTTON_NAMES = ['VIS OFF', 'VIS ON', 'THERM', 'NV'];
 
-/** Ground ring slots (azimuth from the hull's forward, + left; half arc in radians). The rear stays open. */
-interface RingSlot { az: number; half: number; kind: string }
+/**
+ * Ground ring slots: azimuth from the hull's forward (+ left), the half arc the flat pane spans on the ring (rad), and
+ * its height in hull heights. Symmetric; the rear stays open.
+ */
+interface RingSlot { az: number; half: number; tall: number; kind: string }
 const RING: Partial<Record<OpticPane, RingSlot>> = {
-  DRIVER: { az: 0.15, half: 0.42, kind: 'DRIVER' },
-  OPT1: { az: -0.7, half: 0.34, kind: 'OPT' },
-  OPT3: { az: 1.03, half: 0.32, kind: 'OPT' },
-  OPT2: { az: -1.95, half: 0.4, kind: 'OPT' },
-  OPT4: { az: 2.3, half: 0.36, kind: 'OPT' },
+  DRIVER: { az: 0, half: 0.45, tall: 2.6, kind: 'DRIVER' },
+  OPT1: { az: -0.86, half: 0.32, tall: 2.1, kind: 'OPT' },
+  OPT3: { az: 0.86, half: 0.32, tall: 2.1, kind: 'OPT' },
+  OPT2: { az: -2.0, half: 0.32, tall: 2.1, kind: 'OPT' },
+  OPT4: { az: 2.0, half: 0.32, tall: 2.1, kind: 'OPT' },
 };
+/** Ring panes lean back toward the hull by this much (rad), top in. */
+const RING_TILT = 0.17;
 /** Pane names that add a section to the front pane instead of a pane of their own. */
 const SECTION: Partial<Record<OpticPane, string>> = { GUNNER: 'GUNNER', TURRET: 'GUNNER', AA_TURRET: 'SKY' };
 /**
@@ -68,22 +73,9 @@ const AIR: Partial<Record<OpticPane, AirPane>> = {
 };
 const SIDE_AZ = 1.05;
 
-// Each pane slot is a grid of (s, t) in [-EXT, EXT]² (the part outside ±1 carries the glow). The vertex shader
-// places it: flat panes from a centre, right·hw and up·hh; ring panes on a surface of revolution around the hull
-// (upright for Hs metres, then curving in on a radius Rc through Φ).
-const GS = 12, GT = 10, EXT = 1.3, OUT = 24;
-const SURF = /* glsl */ `
-vec3 paneSurf(vec4 A, vec4 B, vec4 Q, float ring, vec2 st) {
-  if (ring > 0.5) {
-    float az = A.w + st.x * B.x;
-    float L = B.z + B.w * Q.x;
-    float l = (st.y * 0.5 + 0.5) * L;
-    float r = B.y, y = l;
-    if (l > B.z) { float ph = (l - B.z) / B.w; r = B.y - B.w * (1.0 - cos(ph)); y = B.z + B.w * sin(ph); }
-    return vec3(A.x + sin(az) * r, A.y + y, A.z + cos(az) * r);
-  }
-  return A.xyz + B.xyz * st.x + Q.xyz * st.y;
-}`;
+// Each pane slot is a quad of (s, t) in [-EXT, EXT]² (the part outside ±1 carries the glow); the vertex shader places
+// it from the pane's centre, right·hw and up·hh. Flat panes, hard corners.
+const GS = 1, GT = 1, EXT = 1.3, OUT = 4;
 const VERT = /* glsl */ `
 uniform vec4 uA[${MAX_PANES}];
 uniform vec4 uB[${MAX_PANES}];
@@ -91,11 +83,10 @@ uniform vec4 uQ[${MAX_PANES}];
 uniform vec4 uI[${MAX_PANES}];
 varying vec2 vS;
 varying vec3 vI;
-${SURF}
 void main() {
   int i = int(position.z + 0.5);
   vec4 I = uI[i];
-  vec3 w = paneSurf(uA[i], uB[i], uQ[i], I.z, position.xy);
+  vec3 w = uA[i].xyz + uB[i].xyz * position.x + uQ[i].xyz * position.y;
   vS = position.xy; vI = I.xyz;
   gl_Position = I.w > 0.5 ? projectionMatrix * viewMatrix * vec4(w, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
@@ -168,7 +159,6 @@ export class DiegeticSensors {
   readonly hw = new Float32Array(MAX_PANES); readonly hh = new Float32Array(MAX_PANES);
   readonly pmode = new Float32Array(MAX_PANES); readonly pdmg = new Float32Array(MAX_PANES);
   readonly shown = new Uint8Array(MAX_PANES);
-  readonly ring = new Uint8Array(MAX_PANES);
   readonly kinds: string[] = ['', '', '', '', '', ''];
   /** Sections of the front pane: 'GUNNER' / 'SKY' (or ''). */
   section = '';
@@ -197,6 +187,11 @@ export class DiegeticSensors {
   private glowPx = 7;
   /** Line of sight per target: +time of the check when clear, −time when blocked. */
   private los = new Map<any, number>();
+  /** LOW tier: the hull's outline on screen (a hole in every CSS pane, so the picture never covers the vehicle). */
+  private holeX = new Float32Array(8); private holeY = new Float32Array(8); private holeN = 0;
+  private cx8 = new Float32Array(8); private cy8 = new Float32Array(8);
+  /** The hull outline clipped to one pane (Sutherland–Hodgman scratch, ping-pong). */
+  private clipX = [new Float32Array(16), new Float32Array(16)]; private clipY = [new Float32Array(16), new Float32Array(16)];
   private rays = 0;
 
   private readonly game: any;
@@ -346,44 +341,46 @@ export class DiegeticSensors {
     return n > 0;
   }
 
-  /** Ground ring: radius (m), straight height, curve radius and sweep of vehicle v. */
-  private ringShape(v: any, rig: any): { R: number; Hs: number; Rc: number; ph: number } {
+  /** Ground ring radius (m) of vehicle v: well clear of the hull. */
+  private ringRadius(v: any, rig: any): number {
     const h = v.def.half;
-    const R = Math.hypot(h[0], h[2]) * (0.9 + 0.4 * (rig.veilRadiusScale || 1.2)) + 1.5;
-    const Hv = 2 * h[1] + 1;
-    const sky = this.section === 'SKY';
-    return { R, Hs: 2.4 * Hv, Rc: (sky ? 0.45 : 0.35) * R, ph: sky ? 1.25 : 0.9 };
+    return Math.hypot(h[0], h[2]) * (0.75 + 0.4 * (rig.veilRadiusScale || 1.2)) + 1.4;
   }
 
+  /** A flat ring pane: its corners on the ring, upright but leaning back a little, its bottom just above the ground. */
   private ringPane(n: number, slot: RingSlot, v: any, rig: any, shrink: number, dmg: number, thermalCap: boolean): number {
     const C = this.center, h = v.def.half;
-    const sh = this.ringShape(v, rig);
-    const R = this.radius = sh.R, Hs = sh.Hs * shrink, Rc = sh.Rc * shrink, half = slot.half * shrink;
-    const az0 = v.yaw + slot.az;
+    const R = this.radius = this.ringRadius(v, rig);
+    const az = v.yaw + slot.az, sa = Math.sin(az), ca = Math.cos(az);
+    const Hv = 2 * h[1] + 1;
+    const hw = R * Math.sin(slot.half) * shrink;
+    const hh = slot.tall * (slot.kind === 'DRIVER' && this.section === 'SKY' ? 1.2 : 1) * Hv * 0.5 * shrink;
+    const Rm = R * Math.cos(slot.half);
+    // basis: right along the ring, up leaning in by RING_TILT, normal outward
+    const st = Math.sin(RING_TILT), ct = Math.cos(RING_TILT);
+    this.rx[n] = -ca; this.ry[n] = 0; this.rz[n] = sa;
+    this.ux[n] = -sa * st; this.uy[n] = ct; this.uz[n] = -ca * st;
+    this.nx[n] = sa * ct; this.ny[n] = st; this.nz[n] = ca * ct;
     // Bottom at the hull's floor, lifted so the whole bottom edge stands 0.3 m above the ground (or the water).
+    const bx = C.x + sa * Rm, bz = C.z + ca * Rm;
     let y0 = C.y - h[1] - 0.2;
     const T = this.game.map && this.game.map.terrain;
     if (T) {
       let top = -1e9;
-      for (let k = -2; k <= 2; k++) { const a = az0 + half * k / 2; top = Math.max(top, Math.max(T.height(C.x + Math.sin(a) * R, C.z + Math.cos(a) * R), 0) + 0.3); }
+      for (let k = -2; k <= 2; k++) { const f = k / 2; top = Math.max(top, Math.max(T.height(bx - ca * hw * f, bz + sa * hw * f), 0) + 0.3); }
       if (top > y0) { y0 = top; this.stats.lifted++; }
     }
-    this.uA[n].set(C.x, y0, C.z, az0);
-    this.uB[n].set(half, R, Hs, Math.max(0.5, Rc));
-    this.uQ[n].set(sh.ph, 0, 0, 0);
-    this.ring[n] = 1;
-    const L = Hs + Math.max(0.5, Rc) * sh.ph;
-    this.hw[n] = half * R; this.hh[n] = L / 2;
-    this.surf(n, 0, 0, _p);
-    this.px[n] = _p.x; this.py[n] = _p.y; this.pz[n] = _p.z;
-    const sa = Math.sin(az0), ca = Math.cos(az0);
-    this.setBasis(n, -ca, 0, sa, sa, 0, ca);
+    const cx = bx + this.ux[n] * hh, cy = y0 + this.uy[n] * hh, cz = bz + this.uz[n] * hh;
+    this.px[n] = cx; this.py[n] = cy; this.pz[n] = cz; this.hw[n] = hw; this.hh[n] = hh;
+    this.uA[n].set(cx, cy, cz, 0);
+    this.uB[n].set(this.rx[n] * hw, 0, this.rz[n] * hw, 0);
+    this.uQ[n].set(this.ux[n] * hh, this.uy[n] * hh, this.uz[n] * hh, 0);
     let mode = this.mode;
     if (!thermalCap && mode === SensorMode.THERMAL) mode = SensorMode.ON;
     this.pmode[n] = mode; this.pdmg[n] = dmg;
     this.kinds[n] = slot.kind;
     this.shown[n] = 1;
-    this.uI[n].set(mode, dmg, 1, 1);
+    this.uI[n].set(mode, dmg, 0, 1);
     return n + 1;
   }
 
@@ -398,15 +395,16 @@ export class DiegeticSensors {
     return (AIR.HUD as AirPane).f * (cd + Dh) * this.tanBase();
   }
 
-  /** AIM in a jet: where the camera looks through the HUD (eye and a far look point); false without one. */
-  hudEye(v: any, eye: THREE.Vector3, look: THREE.Vector3): boolean {
-    if (!v || v.def.kind !== 'jet') return false;
-    const hh = this.hudCenter(v, eye);
-    v.forward(_f);
-    look.copy(eye).addScaledVector(_f, 400);
-    // back from the pane until it fills ~90 % of the view height
-    eye.addScaledVector(_f, -hh / (this.tanBase() * 0.9));
-    return true;
+  /**
+   * AIM in a jet: a gentle zoom onto the HUD from the chase camera at camPos (not a cockpit view). Writes the HUD's
+   * centre (the new look point) into look; returns the vertical FOV (degrees) at which the HUD fills ~40 % of the view
+   * height, or 0 without a HUD.
+   */
+  hudZoom(v: any, camPos: THREE.Vector3, look: THREE.Vector3): number {
+    if (!v || v.def.kind !== 'jet') return 0;
+    const hh = this.hudCenter(v, look);
+    const d = Math.max(1, camPos.distanceTo(look));
+    return Math.max(30, 2 * Math.atan(hh / (0.4 * d)) * 180 / Math.PI);
   }
 
   private airPane(n: number, L: AirPane, v: any, side: number, shrink: number, dmg: number, thermalCap: boolean): number {
@@ -461,7 +459,6 @@ export class DiegeticSensors {
     this.uA[n].set(cx, cy, cz, 0);
     this.uB[n].set(this.rx[n] * hw, this.ry[n] * hw, this.rz[n] * hw, 0);
     this.uQ[n].set(this.ux[n] * hh, this.uy[n] * hh, this.uz[n] * hh, 0);
-    this.ring[n] = 0;
     let mode = this.mode;
     if (L.thermal && thermalCap && mode !== SensorMode.NVG) mode = SensorMode.THERMAL;
     if (!thermalCap && mode === SensorMode.THERMAL) mode = SensorMode.ON;
@@ -481,22 +478,15 @@ export class DiegeticSensors {
     this.ux[i] = ux / l; this.uy[i] = uy / l; this.uz[i] = uz / l;
   }
 
-  /** World point at (s, t) on pane i (the vertex shader's surface) into out. */
+  /** World point at (s, t) on pane i (corners at ±1) into out. */
   surf(i: number, s: number, t: number, out: THREE.Vector3): THREE.Vector3 {
     const A = this.uA[i], B = this.uB[i], Q = this.uQ[i];
-    if (this.ring[i]) {
-      const az = A.w + s * B.x, L = B.z + B.w * Q.x, l = (t * 0.5 + 0.5) * L;
-      let r = B.y, y = l;
-      if (l > B.z) { const ph = (l - B.z) / B.w; r = B.y - B.w * (1 - Math.cos(ph)); y = B.z + B.w * Math.sin(ph); }
-      return out.set(A.x + Math.sin(az) * r, A.y + y, A.z + Math.cos(az) * r);
-    }
     return out.set(A.x + B.x * s + Q.x * t, A.y + B.y * s + Q.y * t, A.z + B.z * s + Q.z * t);
   }
 
-  /** (s, t) of outline point k: bottom edge, right edge, top edge, left edge (6 each). */
+  /** (s, t) of outline corner k: bottom-left, bottom-right, top-right, top-left. */
   private static outlineST(k: number): [number, number] {
-    const e = (k / 6) | 0, f = (k % 6) / 6 * 2 - 1;
-    return e === 0 ? [f, -1] : e === 1 ? [1, f] : e === 2 ? [-f, 1] : [-1, -f];
+    return k === 0 ? [-1, -1] : k === 1 ? [1, -1] : k === 2 ? [1, 1] : [-1, 1];
   }
 
   private uploadAndProject(n: number): void {
@@ -523,22 +513,83 @@ export class DiegeticSensors {
     u.uGlowPx.value = this.glowPx;
   }
 
-  /** LOW tier: each pane's picture mode as a CSS backdrop filter clipped to its screen outline. */
+  /** The hull box (turret included) projected, its convex outline into holeX / holeY (gift wrapping, no allocation). */
+  private hullOutline(v: any): void {
+    this.holeN = 0;
+    const g = this.game, cam = g.render && g.render.camera, c = this.canvas;
+    if (!v || !v.quat || !cam || !c) return;
+    const W = c.clientWidth || 1, H = c.clientHeight || 1, h = v.def.half;
+    let m = 0;
+    for (let k = 0; k < 8; k++) {
+      _p.set(k & 1 ? h[0] : -h[0], k & 2 ? h[1] + 1.0 : -h[1], k & 4 ? h[2] : -h[2]).applyQuaternion(v.quat).add(v.pos).project(cam);
+      if (_p.z > 1 || _p.z < -1) return;
+      this.cx8[m] = (_p.x * 0.5 + 0.5) * W; this.cy8[m] = (0.5 - _p.y * 0.5) * H; m++;
+    }
+    let start = 0;
+    for (let k = 1; k < m; k++) if (this.cx8[k] < this.cx8[start]) start = k;
+    let p = start;
+    do {
+      this.holeX[this.holeN] = this.cx8[p]; this.holeY[this.holeN] = this.cy8[p]; this.holeN++;
+      let q = (p + 1) % m;
+      for (let r = 0; r < m; r++) {
+        const cr = (this.cx8[q] - this.cx8[p]) * (this.cy8[r] - this.cy8[p]) - (this.cy8[q] - this.cy8[p]) * (this.cx8[r] - this.cx8[p]);
+        if (cr < 0) q = r;
+      }
+      p = q;
+    } while (p !== start && this.holeN < 8);
+  }
+
+  /**
+   * The hull outline clipped to pane i's screen quad (both convex) into clipX[r] / clipY[r]; returns [r, count].
+   * Even-odd with the pane then cuts exactly pane − hull.
+   */
+  private holeIn(i: number): number {
+    let src = 0, n = this.holeN;
+    for (let k = 0; k < n; k++) { this.clipX[0][k] = this.holeX[k]; this.clipY[0][k] = this.holeY[k]; }
+    const b = i * OUT;
+    // (quad winding: the sign of its area decides which side of each edge is inside)
+    let area = 0;
+    for (let k = 0; k < OUT; k++) { const j = (k + 1) % OUT; area += this.sx[b + k] * this.sy[b + j] - this.sx[b + j] * this.sy[b + k]; }
+    const sg = area > 0 ? 1 : -1;
+    for (let e = 0; e < OUT && n > 0; e++) {
+      const ax = this.sx[b + e], ay = this.sy[b + e], bx = this.sx[b + (e + 1) % OUT], by = this.sy[b + (e + 1) % OUT];
+      const X = this.clipX[src], Y = this.clipY[src], dX = this.clipX[1 - src], dY = this.clipY[1 - src];
+      let m = 0;
+      for (let k = 0; k < n; k++) {
+        const px = X[k], py = Y[k], qx = X[(k + 1) % n], qy = Y[(k + 1) % n];
+        const sp = sg * ((bx - ax) * (py - ay) - (by - ay) * (px - ax)), sq = sg * ((bx - ax) * (qy - ay) - (by - ay) * (qx - ax));
+        if (sp >= 0 && m < 16) { dX[m] = px; dY[m] = py; m++; }
+        if ((sp >= 0) !== (sq >= 0) && m < 16) { const t = sp / (sp - sq); dX[m] = px + (qx - px) * t; dY[m] = py + (qy - py) * t; m++; }
+      }
+      src = 1 - src; n = m;
+    }
+    this.holeSrc = src;
+    return n;
+  }
+
+  private holeSrc = 0;
+
+  /** LOW tier: each pane's picture mode as a CSS backdrop filter clipped to its screen outline, minus the hull. */
   private cssUpdate(on: boolean): void {
+    if (on && this.cssPanes.length) this.hullOutline(this.vehicle);
     for (let i = 0; i < this.cssPanes.length; i++) {
       const d = this.cssPanes[i];
       const use = on && i < this.n && this.onScreen[i] && this.pmode[i] > 1;
       if (!use) { if (this.cssKey[i] !== '') { d.style.display = 'none'; this.cssKey[i] = ''; } continue; }
       // (whole pixels; rewritten only when it moved)
+      const hn = this.holeN > 2 ? this.holeIn(i) : 0, HX = this.clipX[this.holeSrc], HY = this.clipY[this.holeSrc];
       let key = `${this.pmode[i]}|`;
-      for (let k = 0; k < OUT; k += 2) key += `${this.sx[i * OUT + k] | 0},${this.sy[i * OUT + k] | 0} `;
+      for (let k = 0; k < OUT; k++) key += `${this.sx[i * OUT + k] | 0},${this.sy[i * OUT + k] | 0} `;
+      for (let k = 0; k < hn; k++) key += `${HX[k] | 0},${HY[k] | 0} `;
       if (key === this.cssKey[i]) continue;
       this.cssKey[i] = key;
       const f = CSS_FILTER[this.pmode[i]];
       d.style.display = 'block';
       (d.style as any).backdropFilter = f; (d.style as any).webkitBackdropFilter = f;
-      let poly = 'polygon(';
-      for (let k = 0; k < OUT; k++) poly += `${k ? ',' : ''}${this.sx[i * OUT + k] | 0}px ${this.sy[i * OUT + k] | 0}px`;
+      // (even-odd: the pane, back to its first corner, then the hull outline as a hole)
+      let poly = 'polygon(evenodd';
+      for (let k = 0; k <= OUT; k++) poly += `,${this.sx[i * OUT + (k % OUT)] | 0}px ${this.sy[i * OUT + (k % OUT)] | 0}px`;
+      for (let k = 0; k <= hn && hn > 2; k++) poly += `,${HX[k % hn] | 0}px ${HY[k % hn] | 0}px`;
       d.style.clipPath = poly + ')';
     }
   }
@@ -555,22 +606,6 @@ export class DiegeticSensors {
 
   private rayT(i: number, dx: number, dy: number, dz: number): number {
     const C = this.center, l = Math.hypot(dx, dy, dz) || 1, x = dx / l, y = dy / l, z = dz / l;
-    if (this.ring[i]) {
-      // Ring: the surface point at the ray's elevation (monotonic along the profile), then the azimuth.
-      const A = this.uA[i], B = this.uB[i];
-      const hz = Math.hypot(x, z);
-      if (hz < 1e-6) return -1;
-      const e = Math.atan2(y, hz);
-      const el = (t: number) => { this.surf(i, 0, t, _n); return Math.atan2(_n.y - C.y, Math.hypot(_n.x - A.x, _n.z - A.z)); };
-      if (e < el(-1) || e > el(1)) return -1;
-      let lo = -1, hi = 1;
-      for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (el(m) < e) lo = m; else hi = m; }
-      this.surf(i, 0, lo, _n);
-      const r = Math.hypot(_n.x - A.x, _n.z - A.z);
-      let da = Math.atan2(x, z) - A.w;
-      da = Math.atan2(Math.sin(da), Math.cos(da));
-      return Math.abs(da) <= B.x ? r / hz : -1;
-    }
     // Flat: plane normal (r × u), oriented away from the centre.
     let nx = this.ry[i] * this.uz[i] - this.rz[i] * this.uy[i], ny = this.rz[i] * this.ux[i] - this.rx[i] * this.uz[i], nz = this.rx[i] * this.uy[i] - this.ry[i] * this.ux[i];
     const ox = this.px[i] - C.x, oy = this.py[i] - C.y, oz = this.pz[i] - C.z;
@@ -701,9 +736,9 @@ export class DiegeticSensors {
     // HUD size on screen (aircraft symbology scales with it: small in the chase view, large when zoomed in).
     let hp = 160, wp = 280;
     for (let i = 0; i < this.n; i++) if (this.onScreen[i] && this.kinds[i] === 'HUD') {
-      const b = i * OUT; // bottom-middle (3) to top-middle (15); left-middle (21) to right-middle (9)
-      hp = Math.hypot(this.sx[b + 15] - this.sx[b + 3], this.sy[b + 15] - this.sy[b + 3]);
-      wp = Math.hypot(this.sx[b + 9] - this.sx[b + 21], this.sy[b + 9] - this.sy[b + 21]);
+      const b = i * OUT; // corners BL, BR, TR, TL: bottom-middle to top-middle, left-middle to right-middle
+      hp = Math.hypot((this.sx[b + 2] + this.sx[b + 3] - this.sx[b] - this.sx[b + 1]) / 2, (this.sy[b + 2] + this.sy[b + 3] - this.sy[b] - this.sy[b + 1]) / 2);
+      wp = Math.hypot((this.sx[b + 1] + this.sx[b + 2] - this.sx[b] - this.sx[b + 3]) / 2, (this.sy[b + 1] + this.sy[b + 2] - this.sy[b] - this.sy[b + 3]) / 2);
       break;
     }
     const sc = Math.max(0.45, Math.min(1.8, hp / 320));
@@ -774,12 +809,12 @@ export class DiegeticSensors {
       x.save();
       x.strokeStyle = AR; x.shadowColor = AR;
       for (let i = 0; i < this.n; i++) {
-        if (!this.onScreen[i] || this.kinds[i] !== 'DRIVER' || !this.ring[i]) continue;
-        const B = this.uB[i], L = B.z + B.w * this.uQ[i].x;
-        const marks = this.section ? 2 : 1;
+        if (!this.onScreen[i] || this.kinds[i] !== 'DRIVER') continue;
+        // (driver: the lower 40 %; gunner / sky above it, its top fifth the commander's sky band)
+        const marks = this.section ? 2 : 0;
         x.beginPath();
         for (let m = 0; m < marks; m++) {
-          const t = (m === 0 ? B.z * 0.5 : B.z) / L * 2 - 1;
+          const t = m === 0 ? -0.2 : 0.6;
           for (let s = -1; s <= 1; s += 2) {
             if (!this.screen(this.surf(i, s, t, _p).x, _p.y, _p.z, W, H)) continue;
             const ax = _w.x, ay = _w.y;
@@ -925,7 +960,7 @@ export class DiegeticSensors {
       for (let i = 0; i < this.n; i++) if (this.onScreen[i] && this.kinds[i] === 'SIDE' && Math.sign(this.sideOfPane(i, v)) === threatSide) best = i;
       if (best < 0) for (let i = 0; i < this.n; i++) if (this.onScreen[i] && this.kinds[i] === 'HUD') best = i;
       if (best >= 0 && ((g.time * 3) | 0) % 2 === 0) {
-        const b = best * OUT, tr = b + 12, tl = b + 18;
+        const b = best * OUT, tr = b + 2, tl = b + 3;
         const right = this.sx[tl] + this.sx[tr] > W;
         const k = right ? (this.sx[tr] > this.sx[tl] ? tr : tl) : (this.sx[tr] < this.sx[tl] ? tr : tl);
         const px = this.sx[k] + (right ? -16 : 16), py = Math.min(this.sy[tr], this.sy[tl]) + 16;

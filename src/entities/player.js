@@ -36,7 +36,7 @@ const _hold = { reloadT: -1, empty: false, loaded: true, sprint: 0, low: 0, kick
 const _sit = { stance: 0, ads: 0, firing: false, auto: false, sore: 0, moving: 0, reloading: false, range: 100, att: {} };
 const NO_GRIPS = [];
 const _proj = new THREE.Vector3();
-const _hudEye = new THREE.Vector3(), _hudLook = new THREE.Vector3();
+const _hudLook = new THREE.Vector3();
 const _jf = new THREE.Vector3(), _ju = new THREE.Vector3(), _jl = new THREE.Vector3();
 const _pick = new Float64Array(4), _elOut = new Float64Array(3);
 const _ws = new THREE.Vector3(), _wh = new THREE.Vector3(), _wp = new THREE.Vector3(), _mz = new THREE.Vector3();
@@ -925,10 +925,11 @@ export class PlayerController {
       if (_pos.y < floor) _pos.y = floor;
       _v.copy(v.pos).addScaledVector(_fwd, 30);
       _v.y += def.camHeight * 0.55;
-      // Jet AIM: the view eases into the HUD pane (it fills the screen; the symbology reads large).
-      if (jetAim && this.adsT > 0.001 && g.sensors && g.sensors.hudEye(v, _hudEye, _hudLook)) {
-        const k = this.adsT * this.adsT * (3 - 2 * this.adsT);
-        _pos.lerp(_hudEye, k); _v.lerp(_hudLook, k);
+      // Jet AIM: still the chase view, gently zoomed onto the HUD pane (a better look at what is ahead).
+      let hudFov = 0, hudK = 0;
+      if (jetAim && this.adsT > 0.001 && g.sensors) {
+        hudFov = g.sensors.hudZoom(v, _pos, _hudLook);
+        if (hudFov > 0) { hudK = this.adsT * this.adsT * (3 - 2 * this.adsT); _v.lerp(_hudLook, hudK); }
       }
       cam.position.copy(_pos);
       cam.lookAt(_v);
@@ -940,6 +941,7 @@ export class PlayerController {
         this.aimCursor = _proj.z < 1 ? { x: _proj.x, y: _proj.y } : null;
       }
       if (!jetAim) fov -= 34 * this.adsT;
+      else if (hudK > 0) fov += (Math.min(fov, hudFov) - fov) * hudK;
     }
     if (this.shake > 0.01) {
       cam.rotation.x += (Math.random() - 0.5) * 0.035 * this.shake;
