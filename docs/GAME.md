@@ -63,7 +63,7 @@ The game also comes as an Android app (section 2.5).
 | Bag · quick use · loot a body you look at | BAG · quick bar · LOOT | Tab · 3–6 · E |
 | Doors / hatch over your seat | | G / H |
 | Flashlight or vehicle lights | | L |
-| Vehicle optics (sensor veil) / flip goggles down | | N (in a vehicle: OFF → NVG → THERMAL WHOT → BHOT) |
+| Vehicle optics (sensor veil): ON → THERMAL → NIGHT VISION (long press / M: off and on) / flip goggles down | VISION (in a vehicle) | N, M |
 | Helmet camera | | J |
 | Freecam (detach the camera) | CAM (top right) | B |
 | Clean Feed (hide the HUD) | ◐ (below CAM) | U |
@@ -615,7 +615,7 @@ The gun and your arms are physical things in the world (`src/weapons/weapon-hand
 
 ### 7.8 Loadout, bag, looting and utilities
 
-- **Loadout** (LOADOUT on the main menu, saved per side; `src/ui/kit-ui.js`, `src/systems/inventory.js`): a primary,
+- **Loadout** (LOADOUT on the main and pause menus, saved per side; on a phone the touch controls hide while the menu is up, and the panel fits the screen with SAVE always in reach; `src/ui/kit-ui.js`, `src/systems/inventory.js`): a primary,
   a secondary and a heavy utility from your side's arsenal; the utility kit up to 6.5 kg (drones and the drone
   carrier, mines and the mine belt, throwables, up to two mag / rocket straps, one vision device); and the bag (600 g)
   of medical items, tools and rations. Straps add magazines; a vision device sets your goggles.
@@ -1172,21 +1172,45 @@ for an ambulance or the Medical Tent. There, surgery restores him.
 
 ### 8.19 Sensor veil and infantry optics (M2)
 
-**Vehicles.** Press N in a vehicle with optics to cycle OFF → NVG → THERMAL WHOT → BHOT (NVG-only optics: OFF ↔ NVG).
-The world around the hull is then seen through that vehicle's panes; between them is NORMAL VIEW. While the veil is on,
-the camera eases up 8–12° and pulls back about 15 % over 0.25 s. Hull types:
-- **Armour:** DRIVERS VIEW ahead, OPT 1–4 around the hull. The turret GUNNER pane follows the gun and MERGEs where it
-  overlaps a hull optic.
-- **Helicopters:** a HUD pane (LOCKED and TRACKED boxes, a red crosshair, MISSILE POD AIM and POD RELOAD rings) and a
-  thermal BOTTOM CAM.
-- **Jets:**
-  - a HUD pane with a red LOCK ZONE, TRACKED JET, LEAD, the pitch ladder and MISSILES circles;
-  - SIDE CAMs with RWR ⚠ WARNING boxes and edge arrows;
-  - a thermal BOMB CAM with the BOMB LEAD ellipse.
-- **Anti-aircraft:** a DRIVER pane plus an upward TURRET pane with the LOCK ZONE.
+**Vehicles** (`src/render/diegetic-sensors.ts`). The optics are augmented-reality screens: flat, hard-cornered panes
+floating around the hull and facing it, each with a crisp frame and a soft glow on its edges. What is seen through a
+pane is that optic's picture; outside the panes is the normal view. The hull in front of a pane stays visible.
 
-Vehicles without optics have no panes. Damage to OPTICS / RADAR narrows the panes and tears the image; losing power
-flickers them; dead optics shut them until repaired.
+The veil comes up when you take a seat in a vehicle with optics. VISION (N) cycles the picture ON → THERMAL → NIGHT
+VISION (NVG-only optics: ON ↔ NIGHT VISION); a long press (M) turns the veil off and back on. The choice carries to the
+next vehicle. While it is up, the chase camera eases up about 10° and pulls back 15 %.
+
+- Hull panes (DRIVER, the side and commander optics) are fixed to the hull.
+- Sight panes (GUNNER, the AA turret's sky pane, the HUD) sit on the camera's line to the reticle, so the reticle is
+  always inside them.
+- Camera panes on aircraft (SIDE, BOTTOM, BOMB, the recon sensor ball) are fixed to the nose; BOTTOM and BOMB are
+  thermal where the optics can do it.
+- Overlapping panes MERGE into one region with one outer frame (the IFV's gunner sight over its commander optic).
+- A pane that would sit between the camera and the hull folds away.
+
+Each type has its own set:
+
+| Type | Panes |
+|---|---|
+| Main battle tank | DRIVER, GUNNER (tank sight), right side optic |
+| IFV | DRIVER, GUNNER, commander optic (merges with the gunner), right side optic |
+| APC | DRIVER, remote turret, both side optics |
+| Recon / light tank | DRIVER, turret, commander optic |
+| Artillery | DRIVER, GUNNER |
+| Trucks and cars with optics | DRIVER |
+| Anti-aircraft | DRIVER, a sky pane on the gun with the red LOCK ZONE ring |
+| Attack helicopter | HUD (red cross, ladder, pod rings red while reloading, LOCKED / TRACKED boxes) and a thermal BOTTOM CAM |
+| Recon helicopter | HUD and a large thermal sensor ball |
+| Transport helicopter | HUD |
+| Fighter | HUD (LOCK ZONE, ladder, four missile rings, tracked jets with a LEAD square) and a SIDE CAM each side |
+| Multirole / strike jet | HUD, SIDE CAMs and the BOMB CAM (the bomb lead: an ellipse with a cross) |
+| Attack jet | HUD and the BOMB CAM |
+| Transport plane | HUD and SIDE CAMs |
+
+The symbology is drawn only inside the panes and carries no text except LOCKING (under a target being locked) and MSL
+(a red box on an incoming missile, with an arrow along its path). An RWR threat flashes a red warning triangle in the
+top corner of the side pane on its side. Vehicles without optics have no panes. Damage to OPTICS / RADAR shrinks the
+panes and tears the picture; losing power flickers them; dead optics shut them until repaired.
 
 **Infantry** (`src/render/infantry-optics.ts`):
 - N flips the goggles down: 1, 2 or 4 tube circles for MONO / BINO / QUAD, and edge outlines on a FUSION_COTI.

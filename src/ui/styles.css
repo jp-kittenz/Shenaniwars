@@ -138,6 +138,8 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 .tbtn-interact { right: calc(186px + var(--sr)); bottom: calc(54px + var(--sb)); width: 60px; height: 60px; font-size: 11px; border-color: #ffd35a; color: #ffd35a; }
 .tbtn-seat { right: calc(186px + var(--sr)); bottom: calc(124px + var(--sb)); width: 48px; height: 48px; }
 .tbtn-view { right: calc(252px + var(--sr)); bottom: calc(124px + var(--sb)); width: 48px; height: 48px; }
+.tbtn-sensor { right: calc(318px + var(--sr)); bottom: calc(124px + var(--sb)); width: 52px; height: 40px; font-size: 9px; border-radius: 4px; touch-action: none;
+  border-color: rgba(98, 255, 154, 0.7); color: #b9ffd2; box-shadow: 0 0 8px rgba(98, 255, 154, 0.35); }
 .tbtn-stance { right: calc(20px + var(--sr)); bottom: calc(222px + var(--sb)); width: 56px; height: 56px; font-size: 10px; touch-action: none; }
 .tbtn-grip { right: calc(84px + var(--sr)); bottom: calc(232px + var(--sb)); width: 46px; height: 40px; font-size: 9px; border-radius: 10px; }
 .tbtn-angle { right: calc(136px + var(--sr)); bottom: calc(232px + var(--sb)); width: 46px; height: 40px; font-size: 9px; border-radius: 10px; }
@@ -393,7 +395,15 @@ body.replay #touch > :not(.tbtn-jump):not(.stick) { visibility: hidden; }
 .kit-meter { height: 5px; background: rgba(255, 255, 255, 0.1); border-radius: 3px; overflow: hidden; margin-bottom: 4px; }
 .kit-meter i { display: block; height: 100%; transform-origin: left; background: #7fd08a; }
 .kit-meter.over i { background: #e2603c; }
-.kit-foot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 8px; }
+.kit-foot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 8px; position: sticky; bottom: -10px; padding: 6px 0 4px; background: rgba(18, 21, 24, 0.98); }
+/* Phones (landscape): weapons in one row across the top, utility and bag side by side, SAVE always in reach. */
+@media (max-height: 520px), (max-width: 760px) {
+  .kit-box { width: 98vw; max-height: 96vh; padding: 6px 8px; font-size: 11px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
+  .kit-body { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kit-body > .kit-col:first-child { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-template-rows: auto auto; grid-auto-columns: 1fr; column-gap: 8px; }
+  .kit-foot button, .kit-head button { padding: 7px 12px; }
+  .kit-row button { padding: 4px 0; }
+}
 .kit-err { flex: 1; color: #ff8a6a; font-weight: 600; }
 .kit-sub { opacity: 0.7; margin: 4px 0; font-size: 11px; }
 .kit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; margin: 6px 0; }

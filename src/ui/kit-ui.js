@@ -87,6 +87,8 @@ export class KitUI {
     const L = this.loadoutFor(team);
     L.kit = { util: { ...L.kit.util }, bag: { ...L.kit.bag }, quick: (L.kit.quick || []).slice() };
     const render = () => {
+      // (re-rendered on every change: keep the scroll position, or a phone jumps back to the top on each tap)
+      const prev = this.root.querySelector('.kit-box'), st = prev ? prev.scrollTop : 0;
       const box = this._frame(`LOADOUT · ${f.name || CONFIG.teams[team].name}`);
       const body = el('div', 'kit-body');
       box.appendChild(body);
@@ -137,6 +139,7 @@ export class KitUI {
       });
       foot.appendChild(dflt); foot.appendChild(ok);
       box.appendChild(foot);
+      box.scrollTop = st;
     };
     render();
   }

@@ -64,7 +64,7 @@ uniform float bloomStrength;
 uniform float aoStrength;
 uniform float damage;
 uniform float exposure;
-// M2-4 diegetic sensors: the veil mask (r mode/3, g outer border, b damage, a inside), on/off; M2-4 infantry optics:
+// Diegetic sensors: the veil mask (r mode/3, g pixels inside the pane edge / 10, b damage, a outer glow), on/off; M2-4 infantry optics:
 // uOptic = (kind 0 none / 1 goggles / 2 helmet cam, tube circles 1|2|4, thermal 0 NVG / 1 WHOT / 2 BHOT, COTI edge),
 // uAspect = width / height, uTime seconds. Scene alpha carries heat (soldiers 0.3, vehicles 0.55, props 0.92).
 uniform sampler2D tMask;
@@ -147,21 +147,28 @@ void main() {
   col *= mix(vec3(0.94, 1.0, 1.07), vec3(1.06, 1.01, 0.93), smoothstep(0.0, 0.8, luma));
   col = mix(col, col * col * (3.0 - 2.0 * col), 0.35);
 
-  // --- M2-4 diegetic sensor veil: NVG / thermal inside the panes, one clean outer border, damage flicker.
+  // --- Diegetic sensor veil (AR panes): inside, the optic's picture (1 plain, 2 thermal, 3 night vision) with a
+  // hard 2 px frame and a soft inner glow; just outside the panes, a subtle outer glow. Damage tears the picture.
   if (uVeil > 0.5) {
     vec4 m = texture2D(tMask, vUv);
-    if (m.a > 0.5) {
+    vec3 ar = vec3(0.42, 1.0, 0.62);
+    if (m.g > 0.0) {
       float mode = floor(m.r * 3.0 + 0.5);
-      vec3 g = mode >= 2.0 ? thermalGrade(col, vUv, mode >= 3.0 ? 1.0 : 0.0) : nvgGrade(col, vUv);
-      // Damaged optics (OPTICS_RADAR / power): rolling tear bands and blackouts.
+      vec3 g = mode >= 2.5 ? nvgGrade(col, vUv) : mode >= 1.5 ? thermalGrade(col, vUv, 0.0)
+        : pow(max(col, vec3(0.0)), vec3(1.0 / 2.2)) * vec3(0.9, 1.04, 0.94) + vec3(0.0, 0.03, 0.015);
       float dmg = m.b;
       if (dmg > 0.01) {
         float band = h21(vec2(floor(vUv.y * 40.0), floor(uTime * 14.0)));
         if (band < dmg * 0.35) g *= 0.15;
         if (h21(vec2(floor(uTime * 9.0), 3.0)) < dmg * 0.25) g *= 0.05;
       }
+      float px = m.g * 10.0;
+      float edge = 1.0 - smoothstep(1.4, 2.4, px);
+      g += ar * exp(-px / 3.0) * 0.22;
       // (graded in display space: back to linear before the final encode)
-      col = pow(mix(g, vec3(0.92, 0.95, 0.9), m.g), vec3(2.2));
+      col = pow(clamp(mix(g, ar * 1.08, edge), 0.0, 1.0), vec3(2.2));
+    } else if (m.a > 0.0) {
+      col += vec3(0.12, 0.55, 0.22) * m.a * 0.32;
     }
   }
   // --- M2-4 infantry optics: 1 / 2 / 4-tube goggle masks (black outside the tubes), COTI thermal edge outlines;

@@ -103,40 +103,57 @@ const game = (n = 8) => {
   check('recoil: climb and bloom spring back to zero', S.bloom[0] === 0 && S.muzzle[0] === 0);
 }
 
-// ---------------------------------------------------------------- diegetic sensor veil panes
+// ---------------------------------------------------------------- diegetic sensor veil panes (AR screens)
 
 {
-  const findDef = (pred) => { for (const k in VEHICLE_DEFS) { const d = { ...VEHICLE_DEFS[k], key: k }, r = sensorRig(d); if (pred(d, r)) return d; } return null; };
-  const tank = findDef((d, r) => d.kind === 'ground' && r.opticPanes.includes('GUNNER') && r.opticPanes.includes('DRIVER'));
-  const aa = findDef((d, r) => r.opticPanes.includes('AA_TURRET'));
-  const heli = findDef((d, r) => r.opticPanes.includes('BOTTOM_CAM'));
-  const jet = findDef((d, r) => r.opticPanes.includes('BOMB_CAM'));
-  const none = findDef((d, r) => r.opticCapability === 'NONE');
-  const ringHull = findDef((d, r) => ['DRIVER', 'OPT1', 'OPT2', 'OPT3', 'OPT4'].every((p) => r.opticPanes.includes(p))) || tank;
+  const def = (k) => ({ ...VEHICLE_DEFS[k], key: k });
   const g = { render: { post: { sceneRT: { depthTexture: null } }, scene: { add() {} } }, player: null };
   const V = new DiegeticSensors(g);
-  const veh = (def, aim = 0) => ({ def, pos: new THREE.Vector3(), yaw: 0, aimYaw: [aim, aim, aim], aimPitch: [0, 0, 0], seats: [], operatorSeat: () => 0, forward: (o) => o.set(0, 0, 1), dmgState: null, opticsDead: false });
-  const build = (v) => { V.mode = 2; V.n = 0; V.build(v, sensorRig(v.def)); return V; };
-  const label = (dx, dy, dz) => { const i = V.paneAt(dx, dy, dz); return i < 0 ? 'NORMAL VIEW' : V.labels[i]; };
-  check('veil: found a tank, an AA, a helicopter, a jet and an optic-less vehicle in the roster', tank && aa && heli && jet && none, [tank, aa, heli, jet, none].map((d) => d && d.key).join(' '));
-  build(veh(ringHull));
-  const ring = [label(0, -0.05, 1), label(Math.sin(1.05), -0.05, Math.cos(1.05)), label(0, -0.05, -1), label(Math.sin(0.55), 0, Math.cos(0.55))];
-  check('veil (sketch 1): DRIVERS VIEW ahead, OPT 3 front-left, OPT 2 behind, a NORMAL VIEW gap between', /DRIVER/.test(ring[0]) && ring[1] === 'OPT 3' && ring[2] === 'OPT 2' && ring[3] === 'NORMAL VIEW', `${ringHull.key}: ${ring.join(' | ')}`);
-  check('veil (sketch 2): the turret GUNNER pane over the hull DRIVER optic = MERGE', V.overlaps() >= 1, `${V.overlaps()} overlap(s)`);
-  build(veh(tank, 1.2));
-  check('veil: the GUNNER pane follows the turret', /GUN/.test(label(Math.sin(1.2), 0, Math.cos(1.2))));
-  build(veh(aa));
-  check('veil (sketch 5): AA — a sky TURRET pane overhead plus the DRIVER pane', /TURRET/.test(label(0, 0.8, 0.6)) && /DRIVER/.test(label(0, -0.05, 1)), `${label(0, 0.8, 0.6)} / ${label(0, -0.05, 1)}`);
-  build(veh(heli));
-  check('veil (sketch 3): heli — HUD ahead and a thermal BOTTOM CAM below', /HUD/.test(label(0, 0, 1)) && /BOTTOM/.test(label(0, -0.85, 0.5)) && V.pb[V.paneAt(0, -0.85, 0.5)].x >= 2);
-  build(veh(jet));
-  check('veil (sketch 4): jet — HUD, SIDE CAM both sides and the BOMB CAM', /HUD/.test(label(0, 0, 1)) && /SIDE/.test(label(Math.sin(0.8) * 0.9, -0.44, Math.cos(0.8) * 0.9)) && /SIDE/.test(label(-Math.sin(0.8) * 0.9, -0.44, Math.cos(0.8) * 0.9)) && /BOMB/.test(label(0, -0.66, 0.75)));
-  build(veh(none));
-  check('veil: NONE optic capability has zero panes', V.n === 0);
-  const hurt = veh(tank); hurt.dmgState = { worst: () => 0.2 };
-  build(veh(tank)); const w0 = V.pa[0].z;
+  const veh = (d, aim = 0, pitch = 0) => ({ def: d, pos: new THREE.Vector3(), yaw: 0, aimYaw: [aim, aim, aim], aimPitch: [pitch, pitch, pitch], seats: [], operatorSeat: () => 0, forward: (o) => o.set(0, 0, 1), dmgState: null, opticsDead: false, weapons: [] });
+  const build = (v, mode = 2) => { V.mode = mode; V.n = 0; V.build(v, sensorRig(v.def)); return V; };
+  const kind = (dx, dy, dz) => { const i = V.paneAt(dx, dy, dz); return i < 0 ? 'NORMAL VIEW' : V.kinds[i]; };
+  const kinds = () => V.kinds.slice(0, V.n).join(' ');
+  build(veh(def('pim1a2')));
+  check('veil (tank sketch): DRIVERS OPT ahead-left, GUNNERS OPT on the gun, a SIDE OPTIC right, normal view behind',
+    kind(Math.sin(0.55), 0, Math.cos(0.55)) === 'DRIVER' && kind(0, 0.2, 1) === 'GUNNER' && kind(Math.sin(-1.3), 0.05, Math.cos(-1.3)) === 'OPT' && kind(0, 0, -1) === 'NORMAL VIEW', kinds());
+  build(veh(def('pim1a2'), 1.2));
+  check('veil: the GUNNERS OPT follows the turret', kind(Math.sin(1.2), 0.2, Math.cos(1.2)) === 'GUNNER');
+  build(veh(def('pim2a4')));
+  check('veil (IFV sketch): the GUNNER pane over the commander OPTIC = MERGE', V.overlaps() >= 1 && /GUNNER/.test(kinds()) && /OPT/.test(kinds()), `${V.overlaps()} overlap(s): ${kinds()}`);
+  build(veh(def('pimshoraa'), 0, 0.3));
+  check('veil (AA sketch): a TURRET pane up in the sky on the gun, plus the DRIVER pane', kind(0, Math.sin(0.85), Math.cos(0.85)) === 'SKY' && kind(Math.sin(0.55), 0, Math.cos(0.55)) === 'DRIVER', kinds());
+  build(veh(def('pha64')));
+  const bc = V.paneAt(0, -0.66, 0.75);
+  check('veil (heli sketch): attack helicopter — HUD ahead and a thermal BOTTOM CAM', kind(0, 0.05, 1) === 'HUD' && bc >= 0 && V.kinds[bc] === 'BOTTOM' && V.pmode[bc] === 2, kinds());
+  build(veh(def('phut60')));
+  check('veil: a transport helicopter has only the HUD', kinds() === 'HUD', kinds());
+  build(veh(def('fp35')));
+  check('veil (jet sketches): strike jet — HUD, a SIDE CAM each side and the BOMB CAM', kind(0, 0.05, 1) === 'HUD' && kind(Math.sin(0.95), -0.05, Math.cos(0.95)) === 'SIDE' && kind(-Math.sin(0.95), -0.05, Math.cos(0.95)) === 'SIDE' && kind(0, -0.58, 0.81) === 'BOMB', kinds());
+  build(veh(def('fp22')));
+  check('veil: an air-superiority fighter has no BOMB CAM', !/BOMB/.test(kinds()) && /SIDE/.test(kinds()), kinds());
+  build(veh(def('pan10')));
+  check('veil: an attack jet has HUD + BOMB CAM, no SIDE CAMs', /BOMB/.test(kinds()) && !/SIDE/.test(kinds()), kinds());
+  const sigs = new Set();
+  for (const k in VEHICLE_DEFS) { const r = sensorRig(def(k)); if (r.opticCapability !== 'NONE') sigs.add(r.opticPanes.join('+')); }
+  check('veil: vehicles differ (distinct pane sets across the roster)', sigs.size >= 9, `${sigs.size} sets`);
+  build(veh(def('pim1a2')));
+  const corner = (f) => { const d = V.dist[0]; return [V.nx[0] * d + V.rx[0] * V.hw[0] * f + V.ux[0] * V.hh[0] * f, V.ny[0] * d + V.uy[0] * V.hh[0] * f, V.nz[0] * d + V.rz[0] * V.hw[0] * f + V.uz[0] * V.hh[0] * f]; };
+  check('veil: hard corners (3 % in from a corner is inside the pane, 3 % out is not)', V.paneAtOnly(0, ...corner(0.97)) && !V.paneAtOnly(0, ...corner(1.03)));
+  const none = Object.keys(VEHICLE_DEFS).find((k) => sensorRig(def(k)).opticCapability === 'NONE');
+  build(veh(def(none)));
+  check('veil: NONE optic capability has zero panes', V.n === 0, none);
+  const hurt = veh(def('pim1a2')); hurt.dmgState = { worst: () => 0.2 };
+  build(veh(def('pim1a2'))); const w0 = V.hw[0];
   build(hurt);
-  check('veil: optics damage narrows the panes and tears the image', V.pa[0].z < w0 * 0.8 && V.pb[0].z > 0.5, `${w0.toFixed(2)} → ${V.pa[0].z.toFixed(2)} rad, dmg ${V.pb[0].z.toFixed(2)}`);
+  check('veil: optics damage shrinks the panes and tears the picture', V.hw[0] < w0 * 0.8 && V.pdmg[0] > 0.5, `${w0.toFixed(2)} → ${V.hw[0].toFixed(2)} m, dmg ${V.pdmg[0].toFixed(2)}`);
+  g.player = { vehicle: veh(def('pim1a2')), alive: true };
+  V.mode = 1;
+  const seq = [V.cycle(), V.cycle(), V.cycle()];
+  check('veil: the VISION button cycles ON → THERMAL → NIGHT VISION → ON', seq.join(',') === 'THERMAL,NIGHT VISION,VISION ON', seq.join(','));
+  g.player.vehicle = veh(def('phut60'));
+  V.mode = 1;
+  check('veil: NVG-only optics skip THERMAL', V.cycle() === 'NIGHT VISION' && V.cycle() === 'VISION ON');
+  check('veil: a long press turns it off and back on', V.toggle() === 'VISION OFF' && V.toggle() === 'VISION ON');
 }
 
 // ---------------------------------------------------------------- respawn staging

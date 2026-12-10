@@ -143,6 +143,8 @@ async function boot() {
     menu.classList.toggle('hidden', !open);
     hud.classList.toggle('hidden', open);
     $('touch').style.pointerEvents = open ? 'none' : 'auto';
+    // (the touch controls are hidden under the menu: on a phone they covered its buttons, LOADOUT among them)
+    $('touch').style.display = open ? 'none' : '';
     $('btn-deploy').classList.toggle('hidden', paused);
     $('btn-resume').classList.toggle('hidden', !paused);
     $('btn-save').classList.toggle('hidden', !paused);

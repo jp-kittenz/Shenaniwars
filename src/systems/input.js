@@ -120,6 +120,8 @@ export class InputSystem {
     if (b.grip) show(b.grip, c.onFoot && !!c.canGrip);
     if (b.angle) show(b.angle, c.onFoot && !!c.canCant);
     if (b.gun) show(b.gun, c.onFoot && c.hasWeapon);
+    // VISION: the vehicle's optics (tap: ON → THERMAL → NIGHT VISION; long press: off / on)
+    if (b.sensor) { show(b.sensor, !!c.optic); if (c.optic && b.sensor.textContent !== c.optic) b.sensor.textContent = c.optic; }
   }
 
   /**
@@ -210,7 +212,7 @@ export class InputSystem {
     const defs = [
       ['fire', 'FIRE', 'hold'], ['ads', 'AIM', 'toggle'], ['jump', 'JUMP', 'edge'], ['reload', 'RELOAD', 'edge'],
       ['swap', 'SWAP', 'edge'], ['interact', 'ENTER', 'edge'], ['seat', 'SEAT', 'edge'], ['pause', 'II', 'edge'], ['view', 'VIEW', 'edge'],
-      ['freecam', 'CAM', 'edge'], ['stance', 'STANCE', 'stance'], ['grip', 'GRIP', 'long'], ['angle', 'ANGLE', 'long'], ['gun', 'GUN', 'long'], ['bag', 'BAG', 'edge'], ['throw', 'THROW', 'long'],
+      ['freecam', 'CAM', 'edge'], ['stance', 'STANCE', 'stance'], ['grip', 'GRIP', 'long'], ['angle', 'ANGLE', 'long'], ['gun', 'GUN', 'long'], ['bag', 'BAG', 'edge'], ['throw', 'THROW', 'long'], ['sensor', 'VISION', 'long'],
     ];
     for (const [name, label, mode] of defs) {
       const el = document.createElement('button');
@@ -315,7 +317,7 @@ export class InputSystem {
   // --- Keyboard / mouse ---------------------------------------------------------
 
   _bindKeyboardMouse() {
-    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', KeyX: 'flares', KeyN: 'sensor', KeyJ: 'helmetcam', KeyC: 'stance', KeyZ: 'stanceDown', KeyT: 'grip', KeyY: 'gripLong', KeyK: 'angle', KeyI: 'gunLong', KeyO: 'gun', KeyU: 'gunSwipe', Tab: 'bag', Digit3: 'q0', Digit4: 'q1', Digit5: 'q2', Digit6: 'q3', Escape: 'pause', KeyP: 'pause', Space: 'jump' };
+    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', KeyX: 'flares', KeyN: 'sensor', KeyM: 'sensorLong', KeyJ: 'helmetcam', KeyC: 'stance', KeyZ: 'stanceDown', KeyT: 'grip', KeyY: 'gripLong', KeyK: 'angle', KeyI: 'gunLong', KeyO: 'gun', KeyU: 'gunSwipe', Tab: 'bag', Digit3: 'q0', Digit4: 'q1', Digit5: 'q2', Digit6: 'q3', Escape: 'pause', KeyP: 'pause', Space: 'jump' };
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this._keys[e.code] = true;

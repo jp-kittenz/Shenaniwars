@@ -204,19 +204,25 @@ export function vehicleCallsign(def: any, id: number): string {
  * with no panes.
  */
 export type OpticCapability = 'NONE' | 'NVG_ONLY' | 'NVG_THERMAL';
-export type OpticPane = 'DRIVER' | 'TURRET' | 'GUNNER' | 'OPT1' | 'OPT2' | 'OPT3' | 'OPT4' | 'HUD' | 'BOTTOM_CAM' | 'SIDE_CAM' | 'BOMB_CAM' | 'AA_TURRET';
+export type OpticPane = 'DRIVER' | 'TURRET' | 'GUNNER' | 'OPT1' | 'OPT2' | 'OPT3' | 'OPT4' | 'HUD' | 'BOTTOM_CAM' | 'SIDE_CAM' | 'BOMB_CAM' | 'AA_TURRET' | 'SENSOR_BALL';
 export interface DiegeticSensorRig { opticCapability: OpticCapability; veilRadiusScale: number; opticPanes: readonly OpticPane[] }
 /** Per-vehicle physical facts the radio and recovery read: the rig and the vehicle's tow weight class (tonnes). */
 export interface VehicleMeta { rig: DiegeticSensorRig; towWeightClassTons: number }
 
-const P_MBT: readonly OpticPane[] = ['DRIVER', 'GUNNER', 'OPT1', 'OPT2'];
-const P_IFV: readonly OpticPane[] = ['DRIVER', 'GUNNER', 'OPT1', 'OPT2', 'OPT3', 'OPT4'];
-const P_RCN: readonly OpticPane[] = ['DRIVER', 'TURRET', 'OPT1'];
-const P_CAB: readonly OpticPane[] = ['DRIVER', 'OPT1'];
+// Each class (and within air, each type) has its own set of AR panes.
+const P_MBT: readonly OpticPane[] = ['DRIVER', 'GUNNER', 'OPT1'];
+const P_IFV: readonly OpticPane[] = ['DRIVER', 'GUNNER', 'OPT3', 'OPT1'];
+const P_APC: readonly OpticPane[] = ['DRIVER', 'TURRET', 'OPT1', 'OPT2'];
+const P_RCN: readonly OpticPane[] = ['DRIVER', 'TURRET', 'OPT3'];
+const P_CAB: readonly OpticPane[] = ['DRIVER'];
 const P_ART: readonly OpticPane[] = ['DRIVER', 'GUNNER'];
 const P_AA: readonly OpticPane[] = ['DRIVER', 'AA_TURRET'];
 const P_ROT: readonly OpticPane[] = ['HUD', 'BOTTOM_CAM'];
+const P_ROT_RCN: readonly OpticPane[] = ['HUD', 'SENSOR_BALL'];
+const P_ROT_LIFT: readonly OpticPane[] = ['HUD'];
+const P_FTR: readonly OpticPane[] = ['HUD', 'SIDE_CAM'];
 const P_JET: readonly OpticPane[] = ['HUD', 'SIDE_CAM', 'BOMB_CAM'];
+const P_ATK: readonly OpticPane[] = ['HUD', 'BOMB_CAM'];
 const P_LIFT: readonly OpticPane[] = ['HUD', 'SIDE_CAM'];
 const NO_PANES: readonly OpticPane[] = [];
 const M = (optic: OpticCapability, veil: number, panes: readonly OpticPane[], tons: number): VehicleMeta =>
@@ -227,26 +233,26 @@ const T = 'NVG_THERMAL', N = 'NVG_ONLY', O = 'NONE';
 export const VehicleMetaRegistry: Record<string, VehicleMeta> = {
   // Pampalona
   pim1a2: M(T, 1.3, P_MBT, 62), pim1a2sep3: M(T, 1.3, P_MBT, 67), pim2a4: M(T, 1.2, P_IFV, 34), aicv30: M(T, 1.2, P_IFV, 30),
-  pim1126: M(T, 1.2, P_MBT, 19), pim1127: M(T, 1.1, P_RCN, 18), pim1301: M(O, 1, P_CAB, 3), vampa4: M(O, 1.1, P_CAB, 12),
+  pim1126: M(T, 1.2, P_APC, 19), pim1127: M(T, 1.1, P_RCN, 18), pim1301: M(O, 1, P_CAB, 3), vampa4: M(O, 1.1, P_CAB, 12),
   atvampa4: M(O, 1.1, P_CAB, 13), cstvampa4: M(O, 1.1, P_CAB, 13), pim1087: M(N, 1.1, P_CAB, 22), pim202: M(N, 1, P_CAB, 7),
   mrt53: M(N, 1.1, P_CAB, 18), hurricane: M(N, 1.2, P_CAB, 25), pimshoraa: M(T, 1.2, P_AA, 20), vengeance: M(T, 1.2, P_AA, 22),
   pim270: M(N, 1.2, P_ART, 25), pim270a2: M(N, 1.2, P_ART, 26), pim1150: M(N, 1.3, P_CAB, 60), pim997: M(O, 1, P_CAB, 4),
-  pim142: M(N, 1.1, P_ART, 16), pim109a7: M(T, 1.3, P_ART, 39), pha64: M(T, 1.4, P_ROT, 10), phu72: M(N, 1.3, P_ROT, 4),
-  pht53k: M(N, 1.7, P_ROT, 33), phut60: M(N, 1.4, P_ROT, 10), pha1z: M(T, 1.4, P_ROT, 8), pharec6: M(T, 1.3, P_ROT, 4),
-  pan10: M(T, 1.6, P_JET, 23), fp35: M(T, 1.6, P_JET, 22), fp22: M(T, 1.6, P_JET, 30), fp16: M(T, 1.5, P_JET, 14),
-  pan1k: M(T, 1.5, P_JET, 6), pan27j: M(N, 1.8, P_LIFT, 32),
+  pim142: M(N, 1.1, P_ART, 16), pim109a7: M(T, 1.3, P_ART, 39), pha64: M(T, 1.4, P_ROT, 10), phu72: M(N, 1.3, P_ROT_LIFT, 4),
+  pht53k: M(N, 1.7, P_ROT_LIFT, 33), phut60: M(N, 1.4, P_ROT_LIFT, 10), pha1z: M(T, 1.4, P_ROT, 8), pharec6: M(T, 1.3, P_ROT_RCN, 4),
+  pan10: M(T, 1.6, P_ATK, 23), fp35: M(T, 1.6, P_JET, 22), fp22: M(T, 1.6, P_FTR, 30), fp16: M(T, 1.5, P_JET, 14),
+  pan1k: M(T, 1.5, P_ATK, 6), pan27j: M(N, 1.8, P_LIFT, 32),
   // Torsa
   mbt: M(T, 1.3, P_MBT, 46), ht: M(T, 1.3, P_MBT, 46), ifv2: M(T, 1.2, P_IFV, 25), ifv: M(T, 1.2, P_IFV, 14),
-  apc: M(T, 1.2, P_MBT, 22), brdm: M(T, 1.1, P_RCN, 7), uaz: M(O, 1, P_CAB, 2), truck: M(O, 1.1, P_CAB, 15),
+  apc: M(T, 1.2, P_APC, 22), brdm: M(T, 1.1, P_RCN, 7), uaz: M(O, 1, P_CAB, 2), truck: M(O, 1.1, P_CAB, 15),
   atcst: M(O, 1.1, P_CAB, 15), supply: M(O, 1.1, P_CAB, 15), ost: M(N, 1.1, P_CAB, 20), tigr: M(N, 1, P_CAB, 7),
   radar: M(N, 1.1, P_CAB, 20), tel: M(N, 1.2, P_CAB, 40), spaag: M(T, 1.2, P_AA, 21), sam: M(T, 1.2, P_AA, 30),
   grad: M(N, 1.1, P_ART, 14), mlrs: M(N, 1.2, P_ART, 20), cev: M(N, 1.3, P_CAB, 45), linza: M(N, 1.1, P_CAB, 14),
-  smerch: M(N, 1.2, P_ART, 43), howitzer: M(T, 1.3, P_ART, 42), attackheli: M(T, 1.4, P_ROT, 10), reconheli: M(N, 1.3, P_ROT, 3),
-  heavyheli: M(N, 1.8, P_ROT, 56), transportheli: M(N, 1.4, P_ROT, 12), gunship: M(T, 1.4, P_ROT, 12), mi8r: M(T, 1.4, P_ROT, 12),
-  strikejet: M(T, 1.6, P_JET, 17), fighter: M(T, 1.6, P_JET, 34), fighter2: M(T, 1.6, P_JET, 30), fighter3: M(T, 1.7, P_JET, 46),
-  lightattack: M(T, 1.5, P_JET, 10), transportplane: M(N, 1.8, P_LIFT, 50),
+  smerch: M(N, 1.2, P_ART, 43), howitzer: M(T, 1.3, P_ART, 42), attackheli: M(T, 1.4, P_ROT, 10), reconheli: M(N, 1.3, P_ROT_RCN, 3),
+  heavyheli: M(N, 1.8, P_ROT_LIFT, 56), transportheli: M(N, 1.4, P_ROT_LIFT, 12), gunship: M(T, 1.4, P_ROT, 12), mi8r: M(T, 1.4, P_ROT_RCN, 12),
+  strikejet: M(T, 1.6, P_JET, 17), fighter: M(T, 1.6, P_FTR, 34), fighter2: M(T, 1.6, P_FTR, 30), fighter3: M(T, 1.7, P_JET, 46),
+  lightattack: M(T, 1.5, P_ATK, 10), transportplane: M(N, 1.8, P_LIFT, 50),
   // outside the parity table
-  jeep: M(O, 1, P_CAB, 3), tank: M(T, 1.3, P_MBT, 55), heli: M(T, 1.4, P_ROT, 9), lt: M(T, 1.2, P_MBT, 18),
+  jeep: M(O, 1, P_CAB, 3), tank: M(T, 1.3, P_MBT, 55), heli: M(T, 1.4, P_ROT, 9), lt: M(T, 1.2, P_RCN, 18),
   hmgturret: M(O, 1, P_CAB, 1), aaturret: M(O, 1, P_CAB, 1), searchlight: M(O, 1, P_CAB, 1),
 };
 
