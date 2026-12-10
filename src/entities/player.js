@@ -456,7 +456,9 @@ export class PlayerController {
     const next = input.take('throwLong') || input.take('view');
     const go = input.take('seat') || input.take('throw');
     if (!U || !s.kit) return;
-    const list = U.throwables(s.kit);
+    if (w.def.type === 'tool' && input.fire && !this._triggerHeld) U.toolFire(s, w);
+    if (!go && !next) return;
+    const list = U.throwables(s.kit, this._throwList || (this._throwList = []));
     if (!list.length) { if (go) g.bus.emit('notice', 'NOTHING TO THROW'); return; }
     let i = list.indexOf(this.throwSel);
     if (i < 0) { i = 0; this.throwSel = list[0]; }
@@ -468,8 +470,6 @@ export class PlayerController {
       if (msg) g.bus.emit('notice', msg);
       if (!(s.kit.util[this.throwSel] > 0)) this.throwSel = '';
     }
-    // a held tool: the shovel strikes on the trigger (the jammer / radar / detector work while held)
-    if (w.def.type === 'tool' && input.fire && !this._triggerHeld) U.toolFire(s, w);
   }
 
   /**

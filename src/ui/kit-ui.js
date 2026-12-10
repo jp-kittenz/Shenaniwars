@@ -310,7 +310,7 @@ export class KitUI {
     const g = this.game, s = g.player, on = g.mode === 'playing' && s.alive && !s.vehicle && !!s.kit;
     this.quick.classList.toggle('hidden', !on);
     if (this.open && (!s.alive || s.vehicle || g.mode !== 'playing')) this.close();
-    if (!on) return;
+    if (!on || (this._qt = (this._qt || 0) + 1) % 8) return; // (the quick bar refreshes a few times a second)
     let key = '';
     for (let i = 0; i < 4; i++) { const id = s.kit.quick[i]; key += `${id || ''}:${id ? s.kit.bag[id] || 0 : 0}|`; }
     if (key === this._quickKey) return;

@@ -24,6 +24,7 @@ const THROW = {
   incendiary: { radius: 4, damage: 25, fuse: 2.2, kind: 'fire' },
   smoke: { radius: 0, damage: 0, fuse: 1.8, kind: 'smoke' },
 };
+const THROW_ORDER = ['grenade', 'blast', 'flashbang', 'incendiary', 'smoke', 'landmine', 'atMine', 'fpvSuicide', 'fpvBomber', 'fpvRecon', 'fpvInterceptor'];
 const DRONE = {
   suicide: { speed: 26, battery: 90, warhead: [5, 220] },
   bomber: { speed: 18, battery: 110, bombs: 2 },
@@ -83,11 +84,18 @@ export class Utilities {
   // ------------------------------------------------------------------ throwing / laying / launching
 
   /** Utility items of a kit that THROW can use, in a fixed order. */
-  throwables(kit) {
-    const out = [];
+  throwables(kit, out = []) {
+    out.length = 0;
     if (!kit) return out;
-    for (const id of ['grenade', 'blast', 'flashbang', 'incendiary', 'smoke', 'landmine', 'atMine', 'fpvSuicide', 'fpvBomber', 'fpvRecon', 'fpvInterceptor']) if (kit.util[id] > 0) out.push(id);
+    for (const id of THROW_ORDER) if (kit.util[id] > 0) out.push(id);
     return out;
+  }
+
+  /** Whether the kit has anything THROW can use (no allocation: per frame). */
+  canThrow(kit) {
+    if (!kit) return false;
+    for (let i = 0; i < THROW_ORDER.length; i++) if (kit.util[THROW_ORDER[i]] > 0) return true;
+    return false;
   }
 
   /** Throws / lays / launches item `id` from soldier s toward (dx, dy, dz) with `power` (0..1). Returns a notice. */
