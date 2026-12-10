@@ -715,6 +715,7 @@ export class Game {
         hasWeapon: player.alive && (!v || this.playerCtl.mount >= 0), onFoot: player.alive && !v,
         canAim: player.alive && aimable && (!v || this.playerCtl.mount >= 0),
         canSwap: player.alive && (v ? !!seatMounts && seatMounts.length > 1 : player.weapons.length > 1),
+        canGrip: this.playerCtl.gripList.length > 1, canCant: this.playerCtl.canCant,
       });
       this.hud.update(dt);
     }

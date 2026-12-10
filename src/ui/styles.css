@@ -72,6 +72,16 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 #crosshair i:nth-child(2) { width: 2px; height: 7px; left: -1px; top: 7px; }
 #crosshair i:nth-child(3) { width: 7px; height: 2px; left: -14px; top: -1px; }
 #crosshair i:nth-child(4) { width: 7px; height: 2px; left: 7px; top: -1px; }
+#crosshair i:nth-child(5) { display: none; width: 3px; height: 3px; left: -1.5px; top: -1.5px; border-radius: 50%; }
+/* On foot: the intention crosshair (a dot between two horizontal lines); the gun crosshair dot is where the barrel points. */
+#crosshair.foot i:nth-child(1), #crosshair.foot i:nth-child(2) { display: none; }
+#crosshair.foot i:nth-child(5) { display: block; }
+#crosshair.foot i:nth-child(3) { width: 9px; left: -17px; }
+#crosshair.foot i:nth-child(4) { width: 9px; left: 8px; }
+#guncross { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: rgba(255, 210, 120, 0.95); box-shadow: 0 0 2px rgba(0, 0, 0, 0.9); pointer-events: none; will-change: transform; }
+#guncross.hidden, #sore.hidden { display: none; }
+#sore { position: absolute; left: 50%; top: 50%; width: 46px; height: 4px; border: 1px solid rgba(255, 255, 255, 0.35); margin: 30px 0 0 -23px; background: rgba(0, 0, 0, 0.45); pointer-events: none; transition: opacity 0.4s; }
+#sore i { display: block; height: 100%; width: 100%; transform-origin: left; background: linear-gradient(90deg, #e8d27a, #e2603c); }
 #hitmarker {
   position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; opacity: 0;
   background:
@@ -129,6 +139,11 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 .tbtn-seat { right: calc(186px + var(--sr)); bottom: calc(124px + var(--sb)); width: 48px; height: 48px; }
 .tbtn-view { right: calc(252px + var(--sr)); bottom: calc(124px + var(--sb)); width: 48px; height: 48px; }
 .tbtn-stance { right: calc(20px + var(--sr)); bottom: calc(222px + var(--sb)); width: 56px; height: 56px; font-size: 10px; touch-action: none; }
+.tbtn-grip { right: calc(84px + var(--sr)); bottom: calc(232px + var(--sb)); width: 46px; height: 40px; font-size: 9px; border-radius: 10px; }
+.tbtn-angle { right: calc(136px + var(--sr)); bottom: calc(232px + var(--sb)); width: 46px; height: 40px; font-size: 9px; border-radius: 10px; }
+#grip { position: absolute; left: 50%; top: 50%; margin: 38px 0 0 0; transform: translateX(-50%); font: 600 10px/1 system-ui, sans-serif; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.85); text-shadow: 0 0 3px #000; white-space: nowrap; pointer-events: none; transition: opacity 0.5s; }
+#grip.hidden { display: none; }
+.tbtn-gun { right: calc(188px + var(--sr)); bottom: calc(232px + var(--sb)); width: 46px; height: 40px; font-size: 9px; border-radius: 10px; touch-action: none; }
 .tbtn-pause { right: calc(12px + var(--sr)); top: calc(8px + var(--st)); width: 34px; height: 34px; border-radius: 8px; font-size: 12px; }
 .tbtn-freecam { right: calc(54px + var(--sr)); top: calc(8px + var(--st)); width: 46px; height: 34px; border-radius: 8px; font-size: 11px; }
 /* Cursor flight (jets): aim circle, throttle slider, bank / steer buttons. */

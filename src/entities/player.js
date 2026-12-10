@@ -8,6 +8,7 @@ import { buildSoldierParts, mergeSkinned } from './models/soldier-model.js';
 import { merge } from './models/kit.js';
 import { BONE, RIG, holdWeapon, ik, limbMatrix } from './soldier-rig.js';
 import { ballisticPitch } from './weapons.js';
+import { GRIPS, ANGLES, CANTABLE, gripGroup, gripAllowed, bestGrip, bestAngle } from '../weapons/grips.ts';
 import { WeaponHandling, assistPick, ASSIST_CONE, ASSIST_CONE_ADS, ASSIST_RANGE, ASSIST_SHOT } from '../weapons/weapon-handling.ts';
 
 /** Stance tap order (stand 0 → crouch 1 → kneel 3 → prone 2 → stand) and walking speed per stance. */
@@ -28,7 +29,10 @@ const _W = new THREE.Matrix4(), _MAG = new THREE.Matrix4(), _T = new THREE.Matri
 const FP_FWD = new THREE.Vector3(0, 0, 1);
 // First-person shoulders sit low and wide so only forearms and gloves enter the frame.
 const SH_R = new THREE.Vector3(-0.21, -0.36, -0.06), SH_L = new THREE.Vector3(0.24, -0.38, 0.02);
-const _hold = { reloadT: -1, empty: false, loaded: true, sprint: 0, low: 0, kick: 0, ads: 0, fp: true };
+const _hold = { reloadT: -1, empty: false, loaded: true, sprint: 0, low: 0, kick: 0, ads: 0, fp: true, lhx: 0, lhy: 0, lhz: 0, cant: 0, act: 0, actT: 0, drop: 0 };
+/** Grip evaluator input (reused). */
+const _sit = { stance: 0, ads: 0, firing: false, auto: false, sore: 0, moving: 0, reloading: false, range: 100, att: {} };
+const NO_GRIPS = [];
 const _proj = new THREE.Vector3();
 const _jf = new THREE.Vector3(), _ju = new THREE.Vector3(), _jl = new THREE.Vector3();
 const _pick = new Float64Array(4), _elOut = new Float64Array(3);
@@ -121,6 +125,31 @@ export class PlayerController {
     this.game = game;
     this.recoil = 0;
     this.kick = 0;
+    /**
+     * Soreness (0..1): unsupported shooting tires the arms, so the gun shakes more and the hands haul it back onto
+     * the aim more slowly. `soreFull` is how long he kept firing at full soreness (recovery is slower after);
+     * `soreShown` is the meter's visibility (revealed while firing).
+     */
+    this.sore = 0; this.soreFull = 0; this.soreShown = 0; this.lastShotT = -10;
+    /** Gun crosshair: where the barrel points, on screen (NDC x, y; `gunCrossOn` false when off-screen). */
+    this.gunCross = { x: 0, y: 0 }; this.gunCrossOn = false;
+    /**
+     * Grip and gun angle (grips.ts): the support hand's hold and the gun's cant. The automatic evaluator picks them
+     * for the moment unless the player took them by hand (long press GRIP, or Y, hands them back).
+     */
+    this.gripList = NO_GRIPS; this.gripIdx = -1; this.gripAuto = true; this._gripGroup = '';
+    this.angleIdx = 0; this.angleAuto = true; this.canCant = false;
+    this._gripEvalT = 0; this._rangeT = 0; this._range = 100;
+    this.gripShown = 0; this.gripLabel = '';
+    /** eased support-hand offset, cant and the hand-off arc of a grip change (0..1) */
+    this._lh = new Float64Array(3); this._cant = 0; this._gripSw = 1;
+    this.gripMod = { sore: 1, prec: 1, acc: 1, mob: 1, rl: 1 };
+    /**
+     * Arm actions (first person, independent of the camera): 1 inspect, 2 ammo check, 3 weapon switch, 6 a dropped
+     * unstrapped gun picked back up. `dropped` (0..1, eased) is a strapped gun let go to hang on its sling.
+     */
+    this.armAct = 0; this.armT = 0; this.armDur = 1; this._swapTo = -1;
+    this.dropped = false; this.dropAmt = 0; this.viewDip = 0;
     this.shake = 0;
     this.adsT = 0;
     this.bob = 0;
@@ -269,14 +298,28 @@ export class PlayerController {
     const sprinting = input.sprint && !ads && !input.fire && low === 0;
     s.sprinting = sprinting;
     s.alert = true;
-    const speed = (sprinting ? S.sprintSpeed : S.walkSpeed) * (ads ? 0.55 : 1) * STANCE_SPEED_P[low];
+    this._grips(dt, w, input, ads);
+    const speed = (sprinting ? S.sprintSpeed : S.walkSpeed) * (ads ? 0.55 : 1) * STANCE_SPEED_P[low] * (sprinting ? 1 : this.gripMod.mob);
     const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
     // forward = (sin, cos), right = (-cos, sin)
     s.moveX = (sy * input.moveY - cy * input.moveX) * speed;
     s.moveZ = (cy * input.moveY + sy * input.moveX) * speed;
     if (input.take('jump')) { if (low === 0) s.jump(); else s.stance = low === 2 ? 1 : 0; }
-    if (input.take('reload') && w.startReload()) g.bus.emit('sound', 'reload');
-    if (input.take('swap') && s.weapons.length > 1) { s.weaponIdx = (s.weaponIdx + 1) % s.weapons.length; this.kick = 0.6; }
+    // The body turns after the view (drawn below the camera: renderer _poseSelf): a short lag, quicker on the move,
+    // never more than ~40° behind.
+    if (s.bodyYaw === undefined || Number.isNaN(s.bodyYaw)) s.bodyYaw = s.yaw;
+    {
+      let d = angleDelta(s.bodyYaw, s.yaw);
+      d *= 1 - Math.exp(-dt * (5 + s.speed * 1.5));
+      s.bodyYaw += d;
+      const lag = angleDelta(s.bodyYaw, s.yaw);
+      if (lag > 0.7) s.bodyYaw += lag - 0.7; else if (lag < -0.7) s.bodyYaw += lag + 0.7;
+    }
+    if (input.take('reload') && !this.dropped && this.armAct !== 3 && this.armAct !== 6) {
+      if (this.armAct === 1 || this.armAct === 2) this.armAct = 0;
+      if (w.startReload()) g.bus.emit('sound', 'reload');
+    }
+    this._armActions(dt, w, input);
     input.take('seat');
 
     // Contextual vehicle entry.
@@ -310,23 +353,146 @@ export class PlayerController {
 
     // A gun jammed against a wall cannot be brought to bear.
     if (input.fire && !sprinting && H.blocked() && !this._triggerHeld) { H.stats.blockedShots++; g.bus.emit('sound', 'clank'); }
-    if (input.fire && !sprinting && !H.blocked() && (w.def.auto || !this._triggerHeld)) {
+    if (input.fire && !sprinting && !H.blocked() && this.armAct === 0 && this.dropAmt < 0.2 && (w.def.auto || !this._triggerHeld)) {
       s.eye(_eye);
       this._shotDir(_dir, ads);
       const moving = s.speed > 1 ? 1.8 : 1;
-      if (g.combat.fire(s, w, _eye, _dir, (ads ? 0.35 : 1.6) * moving * (s.grounded ? 1 : 2.5))) {
+      if (g.combat.fire(s, w, _eye, _dir, (ads ? 0.35 : 1.6) * moving * (s.grounded ? 1 : 2.5) * this.gripMod.acc)) {
         const heavy = w.def.type === 'projectile';
         const rec = w.def.recoil || 0.0065;
-        H.fired(heavy ? 1.2 : Math.min(1, rec / 0.0065 * 0.35), Math.random());
-        this.recoil += rec * (heavy ? 1 : 1.6);
-        s.pitch = Math.min(1.45, s.pitch + rec);
-        s.yaw += (Math.random() - 0.5) * rec * 0.9;
+        // Recoil goes into the arms (the gun climbs and shakes, the muscles haul it back) more than into the view.
+        H.fired((heavy ? 1.6 : Math.min(1.6, rec / 0.0065 * 0.6)) * (1 + this.sore * 0.6), Math.random());
+        this.recoil += rec * (heavy ? 0.6 : 0.7);
+        s.pitch = Math.min(1.45, s.pitch + rec * 0.35);
+        s.yaw += (Math.random() - 0.5) * rec * 0.4;
+        // soreness from an unsupported gun: less kneeling or prone, least on a bipod
+        const sup = this._support(w);
+        this.sore = Math.min(1, this.sore + Math.min(0.06, rec * 1.6 + (heavy ? 0.05 : 0)) * (1 - sup) * Math.sqrt(this.handling.kg / 3.5) * this.gripMod.sore);
+        this.lastShotT = g.time;
         this.kick = heavy ? 1.6 : 1;
         this._flashT = heavy ? 0 : 0.045;
       }
     }
     this._triggerHeld = input.fire;
+    this._soreness(dt, w);
+  }
 
+  /**
+   * Grip and angle: manual picks (GRIP / ANGLE buttons, T / K) or the automatic evaluator (every 0.4 s, with
+   * hysteresis), then the combined stat multipliers and the eased support-hand pose for the view model.
+   */
+  _grips(dt, w, input, ads) {
+    const g = this.game, s = this.s, cat = w.def.cat || '';
+    const group = gripGroup(cat), list = group ? GRIPS[group] : NO_GRIPS;
+    if (group !== this._gripGroup) { this._gripGroup = group; this.gripList = list; this.gripIdx = -1; this.angleIdx = 0; this._gripEvalT = 0; }
+    this.canCant = !!CANTABLE[cat];
+    // the situation
+    if ((this._rangeT -= dt) <= 0) {
+      this._rangeT = 0.3;
+      s.eye(_eye); s.aimDir(_dir);
+      const r = g.physics.castRay(_eye.x, _eye.y, _eye.z, _dir.x, _dir.y, _dir.z, 400, MASK_SHOT, s.body || null);
+      this._range = this.assist >= 0 ? Math.min(Math.hypot(_pick[0] - _eye.x, _pick[1] - _eye.y, _pick[2] - _eye.z), r.hit ? r.toi : 400) : r.hit ? r.toi : 400;
+    }
+    _sit.stance = s.stance | 0; _sit.ads = this.adsT; _sit.firing = g.time - this.lastShotT < 0.6; _sit.auto = !!w.def.auto;
+    _sit.sore = this.sore; _sit.moving = s.speed; _sit.reloading = w.reloading; _sit.range = this._range; _sit.att = w.def.att || _sit.att;
+    if (input.take('gripLong') || input.take('angleLong')) { this.gripAuto = this.angleAuto = true; this._gripEvalT = 0; this._showGrip('AUTO GRIP'); }
+    let changed = false;
+    if (input.take('grip') && list.length > 1) {
+      this.gripAuto = false;
+      for (let k = 1; k <= list.length; k++) {
+        const j = (this.gripIdx + k) % list.length;
+        if (gripAllowed(list[j], _sit)) { changed = j !== this.gripIdx; this.gripIdx = j; break; }
+      }
+    }
+    if (input.take('angle') && this.canCant) { this.angleAuto = false; this.angleIdx ^= 1; this._showGrip(ANGLES[this.angleIdx].name); }
+    if (!this.canCant) this.angleIdx = 0;
+    // a hold the situation no longer allows (stance, aiming) falls back to the evaluator's pick
+    const forced = this.gripIdx >= 0 && !gripAllowed(list[this.gripIdx], _sit);
+    if (list.length && (this.gripIdx < 0 || forced || ((this.gripAuto || this.angleAuto) && (this._gripEvalT -= dt) <= 0))) {
+      this._gripEvalT = 0.4;
+      // (no regrip in the middle of a reload)
+      if ((this.gripAuto || forced || this.gripIdx < 0) && !(w.reloading && w.reloadProgress > 0.08)) {
+        const b = bestGrip(list, _sit, forced ? -1 : this.gripIdx);
+        if (b !== this.gripIdx && b >= 0) { changed = this.gripIdx >= 0; this.gripIdx = b; }
+      }
+      if (this.angleAuto && this.canCant) {
+        const a = bestAngle(_sit, this.angleIdx);
+        if (a !== this.angleIdx) { this.angleIdx = a; this._showGrip(ANGLES[a].name); }
+      }
+    }
+    if (changed) { this._gripSw = 0; this._showGrip(list[this.gripIdx].name); }
+    const gr = this.gripIdx >= 0 ? list[this.gripIdx] : null, an = ANGLES[this.angleIdx], m = this.gripMod;
+    m.sore = (gr ? gr.sore : 1) * an.sore; m.prec = (gr ? gr.prec : 1) * an.prec; m.acc = (gr ? gr.acc : 1) * an.acc;
+    m.mob = (gr ? gr.mob : 1) * an.mob; m.rl = (gr ? gr.rl : 1) * an.rl;
+    w.reloadMul = m.rl;
+    // the support hand slides to the new hold (lifting off the gun on the way); the gun rolls to its angle
+    this._gripSw = Math.min(1, this._gripSw + dt / 0.35);
+    const k = 1 - Math.exp(-dt * 12);
+    for (let i = 0; i < 3; i++) this._lh[i] += ((gr ? gr.lh[i] : 0) - this._lh[i]) * k;
+    this._cant += (an.cant * (1 - 0.6 * this.adsT) + (gr && gr.cant ? gr.cant : 0) - this._cant) * (1 - Math.exp(-dt * 7));
+    this.gripShown = Math.max(0, this.gripShown - dt);
+  }
+
+  _showGrip(label) { this.gripLabel = label; this.gripShown = 1.8; }
+
+  /**
+   * Arm actions: inspect (long press GUN / I), ammo check (tap GUN / O), drop (swipe down on GUN / U: a strapped
+   * gun hangs on its sling until fire or the button brings it back up; an unstrapped one is fumbled and picked back
+   * up), and the weapon switch (lower one, raise the other). Firing cuts an inspect or ammo check short.
+   */
+  _armActions(dt, w, input) {
+    const s = this.s;
+    const strapped = w.def.lslot !== 'secondary';
+    if (input.take('swap') && s.weapons.length > 1 && this.armAct !== 3 && this.armAct !== 6) {
+      this.armAct = 3; this.armT = 0; this.armDur = w.def.lslot === 'secondary' ? 0.55 : 0.75; this._swapTo = (s.weaponIdx + 1) % s.weapons.length;
+      this.dropped = false;
+    }
+    if (input.take('gunSwipe') && !w.reloading && this.armAct !== 3 && this.armAct !== 6) {
+      if (this.dropped) this.dropped = false;
+      else if (strapped) { this.dropped = true; this.armAct = 0; }
+      else { this.armAct = 6; this.armT = 0; this.armDur = 1.7; }
+    }
+    if (this.dropped && ((input.fire && !this._triggerHeld) || input.take('gun') || input.take('gunLong'))) { this.dropped = false; this._triggerHeld = true; }
+    if (this.armAct === 0 && !this.dropped && !w.reloading && this.dropAmt < 0.05) {
+      if (input.take('gun')) {
+        this.armAct = 2; this.armT = 0; this.armDur = 1.5;
+        const f = w.ammo / Math.max(1, w.def.mag);
+        this._showGrip(w.ammo <= 0 ? 'MAG: EMPTY' : f > 0.9 ? 'MAG: FULL' : f > 0.6 ? 'MAG: ~3/4' : f > 0.35 ? 'MAG: ~HALF' : f > 0.15 ? 'MAG: ~1/4' : 'MAG: LOW');
+      } else if (input.take('gunLong')) { this.armAct = 1; this.armT = 0; this.armDur = 2.6; }
+    } else { input.take('gun'); input.take('gunLong'); }
+    if ((this.armAct === 1 || this.armAct === 2) && (input.fire || this.adsT > 0.5)) this.armAct = 0;
+    if (this.armAct) {
+      const prev = this.armT;
+      this.armT = Math.min(1, this.armT + dt / this.armDur);
+      if (this.armAct === 3 && prev < 0.5 && this.armT >= 0.5 && this._swapTo >= 0) { s.weaponIdx = this._swapTo; this._swapTo = -1; }
+      if (this.armT >= 1) this.armAct = 0;
+    }
+    this.dropAmt = damp(this.dropAmt, this.dropped ? 1 : 0, this.dropped ? 7 : 9, dt);
+    const dip = this.armAct === 6 ? Math.sin(Math.PI * Math.min(1, Math.max(0, (this.armT - 0.15) / 0.8))) : 0;
+    this.viewDip = damp(this.viewDip, dip * 0.45, 10, dt);
+  }
+
+  /** How well the gun is supported (0 free-standing .. 0.9 prone on a bipod). */
+  _support(w) {
+    const st = this.s.stance | 0;
+    return st === 2 ? (w.def.bipod ? 0.9 : 0.55) : st === 3 ? 0.3 : st === 1 ? 0.15 : 0;
+  }
+
+  /**
+   * Soreness: holding a heavy gun up on the aim wears the arms a little; once the shooting stops it eases off, more
+   * slowly after a long stretch at full soreness. Sore arms shake the gun and are weaker on the aim.
+   */
+  _soreness(dt, w) {
+    const g = this.game, H = this.handling, sup = this._support(w), kg = H.kg;
+    const gm = this.gripMod;
+    this.sore = Math.min(1, this.sore + kg * 0.0022 * dt * this.adsT * (1 - sup) * gm.sore);
+    const firing = g.time - this.lastShotT < 0.35;
+    if (this.sore > 0.95 && firing) this.soreFull = Math.min(10, this.soreFull + dt);
+    else if (this.sore < 0.6) this.soreFull = Math.max(0, this.soreFull - dt * 0.3);
+    if (!firing) this.sore = Math.max(0, this.sore - dt * 0.14 / (1 + this.soreFull * 0.6) * (1 + sup));
+    H.strength = (1 - 0.45 * this.sore) / gm.prec;
+    H.tremor(dt, (this.sore ** 1.6 * 0.9 * Math.sqrt(kg / 3.5) * (1 - 0.6 * sup) + 0.004) * gm.prec);
+    this.soreShown = firing && this.sore > 0.02 ? 2.5 : Math.max(0, this.soreShown - dt);
   }
 
   /**
@@ -370,8 +536,8 @@ export class PlayerController {
    */
   _shotDir(out, ads) {
     const s = this.s, H = this.handling;
-    const lag = ads ? 0.25 : 0.6;
-    const yaw = s.yaw + H.yaw * lag, pitch = s.pitch + (H.pitch + H.breathPitch) * lag;
+    // exactly along the barrel: the gun crosshair shows where that is
+    const yaw = s.yaw + H.yaw, pitch = s.pitch + this.recoil + H.pitch + H.breathPitch;
     const cp = Math.cos(pitch);
     out.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
     if (this.assist >= 0) {
@@ -563,6 +729,10 @@ export class PlayerController {
     _hold.low = 0;
     _hold.kick = Math.min(1, this.kick);
     _hold.ads = this.adsT;
+    const arc = Math.sin(Math.PI * this._gripSw);
+    _hold.lhx = this._lh[0] + 0.03 * arc; _hold.lhy = this._lh[1] - 0.07 * arc; _hold.lhz = this._lh[2] - 0.04 * arc;
+    _hold.cant = this._cant;
+    _hold.act = this.armAct; _hold.actT = this.armT; _hold.drop = this.dropAmt;
     holdWeapon(model, _hold, _W, _MAG, _rh, _lh);
     // The barrel against the world: from the eye along where the gun really points, out to the muzzle.
     cam.updateMatrixWorld(true);
@@ -640,7 +810,7 @@ export class PlayerController {
       const ek = 1 - Math.exp(-9 * dt);
       this._eyeOff.x += (_pos.x - this._eyeOff.x) * ek; this._eyeOff.y += (_pos.y - this._eyeOff.y) * ek; this._eyeOff.z += (_pos.z - this._eyeOff.z) * ek;
       cam.position.set(s.pos.x + this._eyeOff.x, s.pos.y + this._eyeOff.y + bobY, s.pos.z + this._eyeOff.z);
-      cam.rotation.set(s.pitch + this.recoil, s.yaw + Math.PI, 0, 'YXZ');
+      cam.rotation.set(s.pitch + this.recoil - this.viewDip, s.yaw + Math.PI, 0, 'YXZ');
       const zoom = s.weapon.def.zoom || 50;
       fov += (zoom - fov) * this.adsT;
     } else if (this.seatViewOn && s.vehicle === this._viewVeh) {
@@ -719,5 +889,18 @@ export class PlayerController {
     // The view model last, against the camera's final transform (shake and helmet cam included).
     if (showVM) this._poseViewModel(dt);
     else { this.handling.resetArms(); this._hasLast = false; }
+    this._gunCross(cam, showVM);
+  }
+
+  /** Gun crosshair: projects where the barrel points (60 m out) onto the screen. */
+  _gunCross(cam, on) {
+    const s = this.s, H = this.handling;
+    this.gunCrossOn = false;
+    if (!on || !s.alive || s.vehicle) return;
+    const yaw = s.yaw + H.yaw, pitch = s.pitch + this.recoil + H.pitch + H.breathPitch, cp = Math.cos(pitch);
+    s.eye(_eye);
+    _proj.set(_eye.x + Math.sin(yaw) * cp * 60, _eye.y + Math.sin(pitch) * 60, _eye.z + Math.cos(yaw) * cp * 60).project(cam);
+    if (_proj.z >= 1 || Math.abs(_proj.x) > 1 || Math.abs(_proj.y) > 1) return;
+    this.gunCross.x = _proj.x; this.gunCross.y = _proj.y; this.gunCrossOn = true;
   }
 }

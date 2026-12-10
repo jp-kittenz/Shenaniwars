@@ -46,6 +46,10 @@ export class WeaponHandling {
   kg = 3.5;
   /** Look-rate multiplier from the aim assist (1 off target). */
   friction = 1;
+  /** Arm strength 0..1 (soreness wears it down: the hands haul the gun back onto the aim more slowly). */
+  strength = 1;
+  /** Tremor state (low-passed noise driving the gun, rad/s). */
+  private trY = 0; private trP = 0; private trSeed = 1;
   /** Elbow particles, world space: per arm x, y, z, previous x, y, z. */
   readonly elbow = new Float64Array(12);
   private readonly elbowLive = [false, false];
@@ -82,7 +86,7 @@ export class WeaponHandling {
     this.yaw -= dYaw * (1 - follow); this.pitch -= dPitch * (1 - follow);
     const turnRate = dYaw / dt;
     // Spring-damper back onto the hold: ~3 Hz for a 3.5 kg rifle at the hip, slower when heavier, stiffer aimed.
-    const w = TAU * (3.0 + 1.8 * ads) / m, k = w * w, c = 2 * 0.5 * w;
+    const w = TAU * (3.0 + 1.8 * ads) / m * (0.55 + 0.45 * this.strength), k = w * w, c = 2 * 0.5 * w;
     this.vYaw += (-k * this.yaw - c * this.vYaw) * dt; this.yaw += this.vYaw * dt;
     this.vPitch += (-k * this.pitch - c * this.vPitch) * dt; this.pitch += this.vPitch * dt;
     const rollT = clamp(-turnRate * 0.03, -MAX_ROLL, MAX_ROLL) * (1 - 0.7 * ads);
@@ -111,6 +115,20 @@ export class WeaponHandling {
     this.breath += dt * (1.6 + 1.4 * this.sprintT);
     this.breathPitch = Math.sin(this.breath) * 0.006 * (1 - 0.6 * ads);
     this.lastYaw = yaw; this.lastPitch = pitch; this.lastVx = wvx; this.lastVy = wvy; this.lastVz = wvz;
+  }
+
+  /**
+   * Arm tremor: tired or strained arms shake the gun (amp: rad/s of low-passed noise; 0 = steady hands).
+   */
+  tremor(dt: number, amp: number): void {
+    if (dt <= 0) return;
+    const k = 1 - Math.exp(-dt * 14);
+    this.trSeed = (Math.imul(this.trSeed, 1103515245) + 12345) & 0x7fffffff;
+    const r1 = this.trSeed / 0x7fffffff - 0.5;
+    this.trSeed = (Math.imul(this.trSeed, 1103515245) + 12345) & 0x7fffffff;
+    const r2 = this.trSeed / 0x7fffffff - 0.5;
+    this.trY += (r1 * 2 * amp - this.trY) * k; this.trP += (r2 * 2 * amp - this.trP) * k;
+    this.vYaw += this.trY * dt * 30; this.vPitch += this.trP * dt * 30;
   }
 
   /** A shot: the gun jumps up and back (scaled by recoil strength, less for a heavy gun) and springs home. */

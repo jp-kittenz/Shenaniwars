@@ -91,6 +91,13 @@ function track(times, pts, n, t, out) {
  * @property {number} kick      0..1 recoil
  * @property {number} ads       0..1 aim down sights (first person only)
  * @property {boolean} fp       first-person frame
+ * @property {number} [lhx]     support-hand offset from the gun's support point (grip; weapon frame)
+ * @property {number} [lhy]
+ * @property {number} [lhz]
+ * @property {number} [cant]    gun roll (gun angle / one-handed cant)
+ * @property {number} [act]     arm action: 1 inspect, 2 ammo check, 3 weapon switch, 6 fumbled gun picked back up
+ * @property {number} [actT]    0..1 through the arm action
+ * @property {number} [drop]    0..1 a strapped gun let go to hang on its sling
  */
 
 /**
@@ -104,7 +111,7 @@ function track(times, pts, n, t, out) {
 export function holdWeapon(model, p, outW, outMag, rightHand, leftHand) {
   const launcher = model.kind === 'launcher';
   const hold = p.fp ? model.holdFP : model.hold;
-  let px = hold[0], py = hold[1], pz = hold[2], yaw = 0, pitch = 0, roll = 0;
+  let px = hold[0], py = hold[1], pz = hold[2], yaw = 0, pitch = 0, roll = p.cant || 0;
   if (p.fp && p.ads > 0) {
     px += (-model.sight[0] - px) * p.ads; py += (-model.sight[1] - py) * p.ads; pz += (0.22 - pz) * p.ads;
   }
@@ -112,6 +119,35 @@ export function holdWeapon(model, p, outW, outMag, rightHand, leftHand) {
   if (p.low > 0) { pitch -= 0.5 * p.low; yaw += 0.3 * p.low; px += 0.04 * p.low; py -= 0.06 * p.low; pz -= 0.06 * p.low; }
   if (p.sprint > 0) { pitch += 0.55 * p.sprint; yaw += 0.95 * p.sprint; px += 0.14 * p.sprint; py -= 0.08 * p.sprint; pz -= 0.14 * p.sprint; }
   pz -= 0.035 * p.kick; pitch += 0.07 * p.kick;
+  // Arm actions.
+  const act = p.act | 0, aT = p.actT || 0;
+  let handOff = 0, ammoChk = 0;
+  if (act === 1) {
+    // inspect: turn the gun to show its left side, roll it over to the right, bring it back
+    const e = smoothstep(0, 0.18, aT) * (1 - smoothstep(0.82, 1, aT)), over = smoothstep(0.4, 0.62, aT);
+    yaw -= (0.75 - 1.4 * over) * e; roll += (0.35 + 0.5 * over) * e; pitch += 0.15 * e;
+    px -= 0.07 * e; py += 0.04 * e; pz -= 0.08 * e;
+  } else if (act === 2) {
+    // ammo check: tilt the gun, the support hand pulls the magazine a little and seats it again
+    const e = smoothstep(0, 0.2, aT) * (1 - smoothstep(0.8, 1, aT));
+    roll += 0.5 * e; pitch += 0.12 * e; px -= 0.04 * e; py += 0.03 * e; pz -= 0.04 * e;
+    ammoChk = smoothstep(0.15, 0.35, aT) * (1 - smoothstep(0.65, 0.85, aT));
+  } else if (act === 3) {
+    // weapon switch: lower one out of view, raise the other
+    const b = aT < 0.5 ? smoothstep(0, 0.5, aT) : 1 - smoothstep(0.5, 1, aT);
+    py -= 0.32 * b; pitch -= 0.9 * b; roll += 0.3 * b; px += 0.05 * b;
+  } else if (act === 6) {
+    // fumbled (no strap): it slips out of the hands and falls, then is picked back up from below
+    const f = aT < 0.25 ? smoothstep(0, 0.25, aT) : aT < 0.7 ? 1 : 1 - smoothstep(0.7, 1, aT);
+    py -= 0.6 * f; pitch -= 1.2 * f; roll -= 0.6 * f; pz -= 0.1 * f;
+    handOff = aT < 0.25 ? smoothstep(0, 0.12, aT) : aT < 0.7 ? 1 - smoothstep(0.5, 0.7, aT) : 0;
+  }
+  const dr = p.drop || 0;
+  if (dr > 0) {
+    // let go on its sling: it swings down onto the chest, muzzle low; the hands fall away to the sides
+    py -= 0.3 * dr; pitch -= 1.25 * dr; roll += 0.35 * dr; px -= 0.06 * dr; pz -= 0.05 * dr;
+    handOff = Math.max(handOff, dr);
+  }
   const r = p.reloadT;
   if (r >= 0 && !launcher) {
     const c = smoothstep(0, 0.14, r) * (1 - smoothstep(0.84, 0.97, r));
@@ -126,11 +162,17 @@ export function holdWeapon(model, p, outW, outMag, rightHand, leftHand) {
   outW.multiply(_t2.makeRotationFromQuaternion(_q));
 
   at(outW, model.grip, rightHand);
-  const S = at(outW, model.support, KEY[0]);
+  const sp = model.support;
+  const S = KEY[0].set(sp[0] + (p.lhx || 0), sp[1] + (p.lhy || 0), sp[2] + (p.lhz || 0)).applyMatrix4(outW);
   const wellX = model.magWell[0], wellY = model.magWell[1], wellZ = model.magWell[2];
   const g = model.magGrab;
   let state = 'attached';
-  if (r < 0) {
+  if (r < 0 && ammoChk > 0 && !launcher) {
+    // (the magazine follows the hand a few centimetres out of the well)
+    const G = at(outW, [wellX + g[0], wellY + g[1] - 0.06 * ammoChk, wellZ + g[2]], KEY[1]);
+    leftHand.lerpVectors(S, G, Math.min(1, ammoChk * 2));
+    if (ammoChk > 0.5) state = 'hand';
+  } else if (r < 0) {
     leftHand.copy(S);
     if (launcher && !p.loaded) state = 'hidden';
   } else if (!launcher) {
@@ -150,6 +192,11 @@ export function holdWeapon(model, p, outW, outMag, rightHand, leftHand) {
     const I = at(outW, [wellX + g[0], wellY + g[1], wellZ + g[2]], KEY[3]);
     track([0, 0.12, 0.26, 0.46, 0.66, 0.74, 0.9], [S, B, B, A, I, I, S], 7, r, leftHand);
     state = r < 0.24 ? 'hidden' : r < 0.7 ? 'hand' : 'attached';
+  }
+  if (handOff > 0) {
+    // hands off the gun: they hang by the sides (first person: low in the view)
+    rightHand.lerp(KEY[8].set(p.fp ? 0.2 : 0.18, p.fp ? -0.55 : -0.45, p.fp ? 0.1 : 0.05), handOff);
+    leftHand.lerp(KEY[9].set(p.fp ? -0.2 : -0.18, p.fp ? -0.55 : -0.45, p.fp ? 0.1 : 0.05), handOff);
   }
   if (state === 'attached') outMag.copy(outW).multiply(_t2.makeTranslation(wellX, wellY, wellZ));
   else if (state === 'hand') {
@@ -188,6 +235,35 @@ const _groundT = (x, z) => PoseCtx.terrain.height(x, z);
 /** PhysAct values poseSoldier turns into postures (agent-state.ts). */
 const ACT = { BUDDY_DRAG: 4, CPR: 5, PLAY_DEAD: 6, SURRENDER: 7, FAST_ROPE: 9, ESCORTED: 21 };
 const LEG_LEN = RIG.thigh + RIG.shin;
+
+/**
+ * Procedural upper body, per soldier (ids < UB_CAP; no allocation): breathing (faster after exertion), the head
+ * glancing about when nothing is going on and making small saccades on the aim when alert, and personal posture
+ * traits (slouch, head tilt, how he carries his rifle) so no two men stand or walk alike.
+ */
+const UB_CAP = 4096;
+const UB = new Float32Array(UB_CAP * 8); // t, headYaw, headPitch, glanceAt, glanceYaw, glancePitch, breath, exertion
+const UBo = { hy: 0, hp: 0, br: 0, ex: 0 };
+const hashU = (i, k) => (((i + 1) * k) % 1 + 1) % 1;
+function upperBody(id, time, alert, speed, sprint) {
+  const o = id * 8;
+  let dt = time - UB[o];
+  if (!(dt >= 0 && dt < 0.5)) { dt = 0; UB[o + 3] = time + hashU(id, 0.7548776662) * 3; UB[o + 1] = UB[o + 2] = UB[o + 4] = UB[o + 5] = 0; UB[o + 6] = hashU(id, 0.5698402910) * 6.28; UB[o + 7] = 0; }
+  UB[o] = time;
+  // exertion builds while running, fades over ~15 s; breathing quickens with it
+  UB[o + 7] += ((sprint ? 1 : speed > 2.5 ? 0.5 : 0) - UB[o + 7]) * Math.min(1, dt * (sprint ? 0.25 : 0.07));
+  UB[o + 6] += dt * (1.5 + 2.4 * UB[o + 7]) * (0.9 + hashU(id, 0.3247179572) * 0.2);
+  if (time >= UB[o + 3]) {
+    const r1 = hashU(id + Math.floor(time * 7.3), 0.6180339887), r2 = hashU(id + Math.floor(time * 3.1), 0.4142135624);
+    if (alert) { UB[o + 4] = (r1 - 0.5) * 0.12; UB[o + 5] = (r2 - 0.5) * 0.08; UB[o + 3] = time + 0.5 + r2 * 1.1; }
+    else if (r1 < 0.3) { UB[o + 4] = 0; UB[o + 5] = 0; UB[o + 3] = time + 1.5 + r2 * 3; }
+    else { UB[o + 4] = (r1 - 0.65) * 1.6; UB[o + 5] = -0.22 + r2 * 0.3; UB[o + 3] = time + 1.8 + r2 * 3.7; }
+  }
+  const k = 1 - Math.exp(-dt * (alert ? 9 : 4.5));
+  UB[o + 1] += (UB[o + 4] - UB[o + 1]) * k; UB[o + 2] += (UB[o + 5] - UB[o + 2]) * k;
+  UBo.hy = UB[o + 1]; UBo.hp = UB[o + 2]; UBo.br = Math.sin(UB[o + 6]); UBo.ex = UB[o + 7];
+  return UBo;
+}
 
 /**
  * Poses a soldier: writes BONE_COUNT world matrices into `out` at `off`.
@@ -308,11 +384,23 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   // (walking, the shoulders counter-rotate the hips: the chest and the rifle stay on the aim)
   ry(_torso, rider ? look * 0.55 : twist * 0.65 - (gait ? G.yaw : 0)); rx(_torso, lean - (cpr || back ? 0 : pitch * (prone ? 0.05 : 0.12))); rz(_torso, gait ? G.leanS - sway * 0.8 : -sway * 0.5);
   if (th) { rx(_torso, th[tb + 3] + th[tb + 6]); ry(_torso, th[tb + 4] + th[tb + 7]); rz(_torso, th[tb + 5] + th[tb + 8]); }
+  // procedural upper body (not for the seated, the prone, casualties, prisoners, CPR)
+  const ubOn = id >= 0 && id < UB_CAP && !back && !cpr && !pow && !limpDead && !chute && !rope && !(seated && !rider);
+  const U = ubOn ? upperBody(id, time, !!(s.alert || s.isPlayer), s.speed, sprint > 0) : null;
+  if (U) {
+    // personal posture: a slouch, a set of the shoulders, breathing (deeper after exertion)
+    rx(_torso, (hashU(id, 0.1234567) - 0.3) * 0.08 * (prone ? 0 : 1) + U.br * (0.01 + 0.02 * U.ex));
+    rz(_torso, (hashU(id, 0.8765432) - 0.5) * 0.05);
+  }
   _head.copy(_torso);
   tr(_head, 0, RIG.neck, 0);
   if (back) rx(_head, s.dragBy >= 0 ? -0.5 : -0.15 + Math.sin(time * 0.6 + id) * 0.1);
   else if (cpr || pow || limpDead) rx(_head, pow ? 0.35 : limpDead ? 0.9 : 0.25);
-  else { ry(_head, rider ? look * 0.45 : fixedSeat ? look * 0.8 : -twist); rx(_head, -pitch * 0.55 - (lean - pitch * 0.12) * 0.8 - (prone ? PRONE_PITCH - 0.3 : 0)); }
+  else {
+    ry(_head, (rider ? look * 0.45 : fixedSeat ? look * 0.8 : -twist) + (U ? U.hy : 0));
+    rx(_head, -pitch * 0.55 - (lean - pitch * 0.12) * 0.8 - (prone ? PRONE_PITCH - 0.3 : 0) - (U ? U.hp : 0));
+    if (U) rz(_head, (hashU(id, 0.3141592) - 0.5) * 0.1);
+  }
   if (th) { rx(_head, th[tb + 9]); ry(_head, th[tb + 10]); rz(_head, th[tb + 11]); }
   write(BONE.PELVIS, _pelvis); write(BONE.TORSO, _torso); write(BONE.HEAD, _head);
 
@@ -323,6 +411,12 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   if (rider) ry(_aim, look);
   if (gait) { ry(_aim, G.aimYaw); rz(_aim, G.leanS * 0.5); }
   rx(_aim, -pitch);
+  // how he carries it (relaxed: a personal muzzle angle and cant), bobbing a little with his stride and breath
+  if (U) {
+    const relaxed = s.alert || s.isPlayer ? 0.25 : 1;
+    rx(_aim, ((hashU(id, 0.5772156) - 0.5) * 0.12 * relaxed) + Math.sin(phase * 2) * 0.018 * amp + U.br * 0.006);
+    rz(_aim, (hashU(id, 0.6931471) - 0.5) * 0.1 * relaxed);
+  }
   // 70-30 recoil: the wrist's 30 % climbs the muzzle; the shoulder / spine's 70 % rocks the aim frame with the torso.
   if (C.muzzle && id >= 0 && id * 2 < C.muzzle.length) { const mc = C.muzzle[id * 2], my = C.muzzle[id * 2 + 1]; if (mc || my) { rx(_aim, -mc); ry(_aim, my); } }
   if (th) { rx(_aim, th[tb + 6] * 0.7); ry(_aim, th[tb + 7] * 0.7); }

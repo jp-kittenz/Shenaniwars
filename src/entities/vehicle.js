@@ -38,7 +38,6 @@ const _up = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 const _acc = new THREE.Vector3();
 /** Length of a polyline [x, y, z, ...]. */
-function pathLen(P) { let l = 0; for (let i = 3; i < P.length; i += 3) l += Math.hypot(P[i] - P[i - 3], P[i + 1] - P[i - 2], P[i + 2] - P[i - 1]); return l; }
 const _left = new THREE.Vector3();
 const _eyeP = [0, 0, 0];
 const _wp = new THREE.Vector3();
@@ -388,16 +387,9 @@ export class Vehicle {
   enter(s, prefer = -1) {
     if (!this.boardableBy(s.team)) return -1;
     const i = prefer >= 0 && !this.seats[prefer] ? prefer : this.seats.indexOf(null);
-    // Climbing in: the soldier moves from where he stands into the seat (see Soldier.update), through the troop door
-    // once it is open.
+    // Straight into the seat (no scripted climb-in / walk-in: it read as sliding through the hull).
     this._doorT = Math.max(this._doorT, 2.5);
-    s.transFrom.copy(s.pos); s.transT = s.transDur = 0.55; s.transOut = false; s.transWait = this._doorWait(i);
-    // Through the troop door / up the ramp: he walks it (at a brisk walk, ~2.3 m/s). Already inside the hold (he
-    // walked up the ramp himself): he just sits down.
-    const inside = this.inHold(s.pos);
-    if (inside) { s.transWait = 0; s.transT = s.transDur = 0.5; }
-    s.transPath = inside ? null : this.accessRoute(i, s.pos);
-    if (s.transPath) s.transT = s.transDur = Math.max(0.8, pathLen(s.transPath) / 2.3);
+    s.transFrom.copy(s.pos); s.transT = s.transDur = 0; s.transOut = false; s.transWait = 0; s.transPath = null;
     this.seats[i] = s;
     s.vehicle = this; s.seat = i;
     this.team = s.team;
@@ -487,9 +479,9 @@ export class Vehicle {
       // The player stands up from his seat into the aisle of the hold and walks out himself (the ramp comes down).
       const p = sdx.pos;
       this._lw(p[0] * 0.4, R.floor - this.def.ride + 0.02, p[2], s.pos);
-      s.transTo.copy(s.pos); s.pos.copy(s.transFrom); s.transPath = null;
+      s.transTo.copy(s.pos); s.transPath = null;
       s.velY = 0; s.grounded = true; s.parachute = false; s.yaw = this.yaw + Math.PI;
-      s.transT = s.transDur = 0.4; s.transOut = true; s.transWait = 0;
+      s.transT = s.transDur = 0; s.transOut = false; s.transWait = 0;
       this.holdDoors(3);
       if (seat === 0) { const c = this.controls; c.steer = c.pitch = c.roll = c.yaw = c.collective = 0; }
       this.ctx.bus.emit('vehicle:exit', this, s);
@@ -519,18 +511,9 @@ export class Vehicle {
         s.pos.x = this.pos.x + _acc.x; s.pos.z = this.pos.z + _acc.z;
         s.pos.y = Math.max(this.terrain.height(s.pos.x, s.pos.z), this.pos.y - this.def.ride);
       }
-      s.transTo.copy(s.pos);
-      const route = rear ? this.accessRoute(seat, s.transTo) : null;
-      if (route) {
-        // Reverse it: from the seat, down the aisle, out through the door / down the ramp, to his spot.
-        const n = route.length / 3, rev = [];
-        for (let j = n - 1; j >= 0; j--) rev.push(route[j * 3], route[j * 3 + 1], route[j * 3 + 2]);
-        s.transPath = rev;
-      }
-      s.pos.copy(s.transFrom); s.transOut = true;
-      // The player (and a queued dismount whose turn it is) goes straight away: nobody stands in mid-air at the door.
-      s.transWait = s.isPlayer || o.queued ? 0 : this._doorWait(seat);
-      s.transT = s.transDur = s.transPath ? Math.max(0.6, pathLen(s.transPath) / (o.urgent ? 4.2 : s.isPlayer ? 3.2 : 1.8)) : (o.urgent ? 0.3 : 0.45);
+      // Out straight onto his spot (no scripted climb-out / walk down the aisle; the order of the file is kept by
+      // the dismount queue).
+      s.transTo.copy(s.pos); s.transPath = null; s.transOut = false; s.transWait = 0; s.transT = s.transDur = 0;
     } else s.transT = 0;
     if (seat === 0) {
       const c = this.controls;

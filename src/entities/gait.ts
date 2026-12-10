@@ -146,11 +146,13 @@ export function gaitUpdate(g: GaitIn, t: number, ground: GroundFn): void {
   const run = v > (RUN[i] ? 2.6 : 3.1) && g.crouch < 0.5;
   RUN[i] = run ? 1 : 0;
   // cadence (steps / s), stride period, stance share of the cycle (duty), swing clearance
-  const cad = run ? clamp(2.6 + 0.14 * v, 2.7, 3.6) : clamp(1.5 + 0.36 * v, 1.5, 2.6) * (1 - 0.15 * g.crouch);
+  // (each man his own rhythm: ±5 % cadence, so a file of soldiers never steps in unison)
+  const own = 0.95 + ((((i + 1) * 0.6180339887) % 1) * 0.1);
+  const cad = (run ? clamp(2.6 + 0.14 * v, 2.7, 3.6) : clamp(1.5 + 0.36 * v, 1.5, 2.6) * (1 - 0.15 * g.crouch)) * own;
   const Ts = 2 / cad;
   // (stance share as seen: the foot is down from 92 % of its swing, so the cycle's own duty is a little less)
   const seen = run ? clamp(0.36 - 0.02 * (v - 3), 0.27, 0.36) : clamp(0.66 - 0.03 * v, 0.58, 0.66), duty = (seen - (1 - LAND)) / LAND;
-  const clr = run ? 0.12 + 0.025 * v : 0.07 + 0.025 * v;
+  const clr = (run ? 0.12 + 0.025 * v : 0.07 + 0.025 * v) * (0.85 + (((i + 1) * 0.41421356) % 1) * 0.3);
   const moving = v > 0.12;
   const swinging = SW[i * 2] || SW[i * 2 + 1];
   // the cycle advances while he moves (and finishes a step he has started); a limp hurries off the bad leg

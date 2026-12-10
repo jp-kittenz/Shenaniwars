@@ -34,7 +34,7 @@ export class Hud {
       vehicle: $('vehicle'), vehicleName: $('vehicle-name'), vehicleMods: $('vehicle-mods'),
       health: $('health'), healthBar: $('health-bar'), healthNum: $('health-num'),
       weapon: $('weapon-name'), ammo: $('ammo-num'), respawn: $('respawn'), respawnNum: $('respawn-num'),
-      crosshair: $('crosshair'), aimcur: $('aimcur'), debug: $('debug'), flight: $('flight'), warn: $('warn'), mlw: $('mlw'),
+      crosshair: $('crosshair'), guncross: $('guncross'), sore: $('sore'), soreBar: $('sore-bar'), grip: $('grip'), aimcur: $('aimcur'), debug: $('debug'), flight: $('flight'), warn: $('warn'), mlw: $('mlw'),
       phase: $('phase'), hq: [$('hq0'), $('hq1')],
     };
     /** HQ pips per side. */
@@ -190,6 +190,8 @@ export class Hud {
     if (prop === 'text') el.textContent = value;
     else if (prop === 'scale') el.style.transform = `scaleX(${value})`;
     else if (prop === 'hidden') el.classList.toggle('hidden', value);
+    else if (prop === 'foot') el.classList.toggle('foot', value);
+    else if (prop === 'opacity') el.style.opacity = value;
     else if (prop === 'transform') { const [x, y] = value.split(','); el.style.transform = `translate(${x}px, ${y}px)`; }
     else el.className = value;
   }
@@ -279,6 +281,16 @@ export class Hud {
       }
     }
     this._set('ch', e.crosshair, 'hidden', !s.alive || (ctl.adsT > 0.6 && !v) || (!!v && ctl.mount < 0));
+    // On foot: intention crosshair (centre) + gun crosshair (the barrel), and the soreness meter while shooting.
+    this._set('chf', e.crosshair, 'foot', !v);
+    const gc = !v && ctl.gunCrossOn && ctl.adsT < 0.6;
+    this._set('gch', e.guncross, 'hidden', !gc);
+    if (gc) this._set('gcp', e.guncross, 'transform', `${Math.round(ctl.gunCross.x * this.root.clientWidth * 0.5)},${Math.round(-ctl.gunCross.y * this.root.clientHeight * 0.5)}`);
+    // the grip / angle name, briefly, when the hands change their hold
+    this._set('grh', e.grip, 'hidden', !s.alive || !!v || ctl.gripShown <= 0);
+    if (ctl.gripShown > 0) { this._set('grt', e.grip, 'text', ctl.gripLabel); this._set('gro', e.grip, 'opacity', Math.min(1, ctl.gripShown).toFixed(2)); }
+    this._set('soh', e.sore, 'hidden', !s.alive || !!v || ctl.soreShown <= 0);
+    if (ctl.soreShown > 0) { this._set('sob', e.soreBar, 'scale', ctl.sore.toFixed(2)); this._set('soo', e.sore, 'opacity', Math.min(1, ctl.soreShown).toFixed(2)); }
     const near = g.playerCtl.nearVehicle;
     this._set('pr', e.prompt, 'hidden', !near || !s.alive);
     if (near) this._set('prt', e.prompt, 'text', `${g.input.isTouch ? 'ENTER' : '[E] ENTER'} ${near.def.label}${!g.input.isTouch && near.doorOpen.length ? ' · [G] DOORS' : ''}`);

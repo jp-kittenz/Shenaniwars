@@ -346,6 +346,8 @@ export class WeaponState {
     /** Index of the next barrel / pod / rail for multi-muzzle mounts. */
     this.shot = 0;
     this.jammed = false;
+    /** Reload time multiplier (the grip the hands hold the gun with). */
+    this.reloadMul = 1;
   }
   refill() {
     this.ammo = this.stockLoaded ?? this.def.mag;
@@ -387,7 +389,7 @@ export class WeaponState {
   startReload() {
     if (this.reloadTimer > 0 || this.ammo >= this.def.mag || this.reserve <= 0) return false;
     this.reloadEmpty = this.ammo <= 0;
-    this.reloadDuration = (this.reloadEmpty && this.def.reloadEmpty) || this.def.reload;
+    this.reloadDuration = ((this.reloadEmpty && this.def.reloadEmpty) || this.def.reload) * this.reloadMul;
     this.reloadTimer = this.reloadDuration;
     return true;
   }

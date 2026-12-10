@@ -111,6 +111,17 @@ export class AIAgent {
     this.avoidT = 0; this.avoidYaw = 0; this.clearAhead = 99; this.boxedIn = false; this.escapeSide = 1; this.reverseSteer = 1;
     this.moveStuck = 0; this.lastX = 0; this.lastZ = 0; this.sidestep = 0; this.sideX = 0; this.sideZ = 0;
     /**
+     * Organic walking: the heading he is walking (turns at a human rate), a personal stride (±8 % walking speed),
+     * weave (slow left-right wander) and amble (how slowly he strolls when nothing is going on); the eased
+     * tactical pace; arrival hysteresis and the look-ahead node cache.
+     */
+    {
+      const h = (k) => ((this.s.id * k) % 1 + 1) % 1;
+      this.headYaw = NaN; this.stride = 0.92 + h(0.6180339887) * 0.16; this.weaveA = 0.05 + h(0.4142135) * 0.09;
+      this.weaveF = 0.25 + h(0.7320508) * 0.3; this.amble = h(0.2360679) * 0.14; this.pace = 1;
+    }
+    this.atGoal = false; this._gpx = NaN; this._gpz = NaN; this._gvx = 0; this._gvz = 0; this._laK = 0; this._laLen = -1; this._laX0 = NaN; this._laT = 0;
+    /**
      * Walking progress toward the current goal: best distance so far, when it last improved, the recovery
      * step reached (0 none, 1 re-planned, 2 detoured, 3 gave up) and the goal given up on (with when).
      * Status for the debug overlay: 'moving' | 'replanning' | 'detour' | 'unreachable' | 'idle'.
@@ -275,25 +286,51 @@ export class AIAgent {
         this.repath = 0.7 + ((s.id * 0.37 + g.time) % 1) * 0.5;
       }
       // Without a path, only a goal a few metres away is walked to directly (positions hugging a wall).
-      let tx = gx, tz = gz, have = direct < 6 && direct > 0.5;
+      let tx = gx, tz = gz, have = direct < 6 && direct > 0.5, final = true;
       // The goal moved (a formation slot following the leader, a re-picked position): keep walking the current
       // route while the new one is planned, or straight at the goal when the way is clear. Stopping dead until the
       // new path arrived made soldiers walk, stop, walk, stop.
       const keepOld = stale && !nav.done && nav.len > 0 && Math.hypot(nav.tx - gx, nav.tz - gz) < 40;
       if (!nav.done && (!stale || keepOld)) {
-        tx = nav.path[nav.idx * 2]; tz = nav.path[nav.idx * 2 + 1];
-        if (this._distTo(tx, tz) < 0.9) nav.idx++;
-        have = true;
-        if (keepOld && direct < 25 && this._directOk(gx, gz)) { tx = gx; tz = gz; }
+        this._followPath(nav);
+        if (!nav.done) {
+          const k = this._lookAhead(nav);
+          tx = nav.path[k * 2]; tz = nav.path[k * 2 + 1]; final = k >= nav.len - 1;
+          have = true;
+        }
+        if (keepOld && direct < 25 && this._directOk(gx, gz)) { tx = gx; tz = gz; final = true; }
       } else if (!have && direct > 0.5 && this._directOk(gx, gz)) have = true;
-      if (this.detourUntil > g.time) { tx = this.detourX; tz = this.detourZ; have = true; if (this._distTo(tx, tz) < 1.2) this.detourUntil = 0; }
+      // (still waiting for the route: keep going the way he was going rather than stopping dead)
+      if (!have && nav.pending && s.speed > 0.8 && direct > 3) { tx = s.pos.x + s.vx; tz = s.pos.z + s.vz; have = true; final = false; }
+      if (this.detourUntil > g.time) { tx = this.detourX; tz = this.detourZ; have = true; final = false; if (this._distTo(tx, tz) < 1.2) this.detourUntil = 0; }
+      // Arrival with hysteresis: once at the goal he stays put until it is clearly elsewhere (a formation slot that
+      // creeps along with the leader no longer makes him walk, stop, walk, stop).
+      if (direct < 0.6) this.atGoal = true; else if (direct > 1.8) this.atGoal = false;
+      // The goal's own velocity (a formation slot moving with the leader): arrived at a moving slot he walks along
+      // with it at its pace instead of stopping and catching up again.
+      if (dt > 0 && !Number.isNaN(this._gpx)) {
+        const jx = gx - this._gpx, jz = gz - this._gpz, k = Math.min(1, dt * 2.5);
+        if (jx * jx + jz * jz > 9) { this._gvx = 0; this._gvz = 0; } // (re-picked, not moving)
+        else { this._gvx += (jx / dt - this._gvx) * k; this._gvz += (jz / dt - this._gvz) * k; }
+      }
+      this._gpx = gx; this._gpz = gz;
+      const gsp = Math.hypot(this._gvx, this._gvz), follow = this.atGoal && gsp > 0.35 && direct < 1.8;
+      if (this.atGoal && have && direct < 1.8 && !follow && this.detourUntil <= g.time) have = false;
+      if (follow && this.detourUntil <= g.time) { tx = gx + this._gvx * 0.8; tz = gz + this._gvz * 0.8; have = true; final = false; }
       this._progress(direct, gx, gz);
+      // (why a soldier with a goal is standing still: debug / telemetry)
+      this.stopWhy = have ? (this.recover >= 3 ? 'gaveup' : '') : nav.pending ? 'pathPending' : direct <= 1.8 ? 'atGoal' : nav.done ? 'noPath' : 'stale';
       if (have && this.recover < 3) {
-        const dx = tx - s.pos.x, dz = tz - s.pos.z, len = Math.hypot(dx, dz) || 1;
         const sprint = this.sprint && stance === 0;
-        // Milestone 4: a pace multiplier (prisoners under escort 0.55×, rescued prisoners 0.65×, litter bearers).
-        const speed = (sprint ? CONFIG.soldier.sprintSpeed : CONFIG.soldier.walkSpeed) * STANCE_SPEED[stance] * (s.paceMul || 1);
-        mx = (dx / len) * speed; mz = (dz / len) * speed;
+        // Milestone 4: a pace multiplier (prisoners under escort 0.55×, rescued prisoners 0.65×, litter bearers);
+        // the tactical pace (stalking ... jogging, _paceFor) and his own stride, eased so the speed changes organically.
+        this.pace += ((sprint ? 1 : this._paceFor(stance)) - this.pace) * Math.min(1, dt * 1.8);
+        let speed = (sprint ? CONFIG.soldier.sprintSpeed : CONFIG.soldier.walkSpeed * this.pace * this.stride) * STANCE_SPEED[stance] * (s.paceMul || 1);
+        // Easing into the goal over the last few metres (a slot moving with the leader: he matches its pace).
+        if (final) speed = Math.max(speed * clamp(direct / 2.6, 0.32, 1), Math.min(speed, gsp * 1.1));
+        if (follow) speed = Math.min(speed, gsp + direct * 0.5);
+        speed = this._steer(tx, tz, speed, sprint, dt);
+        mx = Math.sin(this.headYaw) * speed; mz = Math.cos(this.headYaw) * speed;
         // Bumping into something (a comrade, a crate): shuffle sideways briefly.
         this.moveStuck += dt;
         if (this.moveStuck > 1.1) {
@@ -310,6 +347,79 @@ export class AIAgent {
     s.moveX = mx; s.moveZ = mz;
     s.sprinting = this.sprint && stance === 0 && this.fireMode === 0;
     s.alert = this.target !== null || this.fireMode !== 0 || stance !== 0;
+  }
+
+  /**
+   * Path following: past the nodes reached (1.6 m) or already passed along the next leg (pushed wide by the crowd,
+   * a wide turn) without ever turning back for them.
+   */
+  _followPath(nav) {
+    const s = this.s, P = nav.path;
+    while (nav.idx < nav.len) {
+      const nx = P[nav.idx * 2], nz = P[nav.idx * 2 + 1], dx = nx - s.pos.x, dz = nz - s.pos.z, d2 = dx * dx + dz * dz;
+      if (d2 < 1.6 * 1.6) { nav.idx++; continue; }
+      if (nav.idx + 1 < nav.len && d2 < 25) {
+        const lx = P[nav.idx * 2 + 2] - nx, lz = P[nav.idx * 2 + 3] - nz;
+        if ((s.pos.x - nx) * lx + (s.pos.z - nz) * lz > 0) { nav.idx++; continue; }
+      }
+      break;
+    }
+  }
+
+  /**
+   * Look-ahead (string pulling): the furthest of the next two nodes he can walk to in a straight line, checked a
+   * few times a second, so routes are cut across instead of walked node by node in straight legs and sharp turns.
+   */
+  _lookAhead(nav) {
+    const s = this.s, g = this.game, P = nav.path;
+    if (this._laLen !== nav.len || this._laX0 !== P[0] || this._laK < nav.idx || this._laK >= nav.len) { this._laK = nav.idx; this._laLen = nav.len; this._laX0 = P[0]; this._laT = 0; }
+    if (g.time >= this._laT) {
+      this._laT = g.time + 0.4 + (s.id % 7) * 0.03;
+      this._laK = nav.idx;
+      for (let j = Math.min(nav.len - 1, nav.idx + 2); j > nav.idx; j--) {
+        const x = P[j * 2], z = P[j * 2 + 1];
+        if ((x - s.pos.x) ** 2 + (z - s.pos.z) ** 2 < 35 * 35 && g.nav.lineClear(s.pos.x, s.pos.z, x, z, false)) { this._laK = j; break; }
+      }
+    }
+    return this._laK;
+  }
+
+  /**
+   * Steering: the heading turns toward the target at a human rate (quicker walking than sprinting) with a slow
+   * personal weave, so walks curve instead of running in lines and snapping round corners. A target far behind
+   * him: he slows and pivots rather than looping. Returns the speed to use.
+   */
+  _steer(tx, tz, speed, sprint, dt) {
+    const s = this.s, g = this.game;
+    let want = Math.atan2(tx - s.pos.x, tz - s.pos.z);
+    const far = (tx - s.pos.x) ** 2 + (tz - s.pos.z) ** 2 > 16;
+    if (far && this.fireMode === 0) want += Math.sin(g.time * this.weaveF + s.id * 1.7) * this.weaveA;
+    if (Number.isNaN(this.headYaw) || s.speed < 0.25) this.headYaw = want; // starting off: set out the right way
+    const d = angleDelta(this.headYaw, want), rate = (sprint ? 2.4 : 3.8) * dt;
+    this.headYaw += d > rate ? rate : d < -rate ? -rate : d;
+    const ad = Math.abs(d);
+    return ad > 1.2 ? speed * Math.max(0.3, 1 - (ad - 1.2) * 0.9) : speed;
+  }
+
+  /**
+   * Tactical pace (× walking speed) from what he is doing: strolling about calm, stalking toward a noise,
+   * creeping in an ambush or a flank (slower = harder to spot, intel.ts concealment), the normal patrol walk,
+   * hurrying to rejoin or to resupply.
+   */
+  _paceFor(stance) {
+    const g = this.game, s = this.s, st = g.ai && g.ai.st;
+    if (!st) return 1;
+    const o = s.id, act = st.action[o], sup = st.suppression[o];
+    const contact = this.target !== null && g.time - this.lastSeenTime < 20;
+    if (sup > 0.3) return 1.15;
+    switch (act) {
+      case 10: return 0.62;                         // INVESTIGATE: stalking toward it
+      case 11: case 6: case 12: return contact ? 0.85 : 0.58; // AMBUSH / FLANK / SCREEN: creeping
+      case 14: case 8: case 9: return 1.2;          // REGROUP / RESUPPLY / BOARD: hurrying
+      case 7: case 4: return 1.25;                  // RETREAT / TAKE_COVER
+      case 0: case 13: return contact ? 0.9 : 0.72 + this.amble; // PATROL / HOLD: strolling
+      default: return contact ? 0.92 : 1;
+    }
   }
 
   /** A straight walk to (x, z) is clear (nav grid line check, cached for 0.3 s). */

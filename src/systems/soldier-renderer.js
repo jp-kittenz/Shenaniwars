@@ -151,7 +151,9 @@ const J = Array.from({ length: JOINTS }, () => new THREE.Vector3());
 const _tmpJoints = new Float32Array(JOINTS * 3);
 const _tmpPose = new Float32Array(MAT_FLOATS);
 /** Injury-tier hand-back: a released body's last pose blends into the animation over FADE_T s (FADES at once). */
-const FADES = 16, FADE_T = 0.35;
+const FADES = 48, FADE_T = 0.35;
+/** First-person body: how far it sits behind the eye (m). */
+const SELF_BACK = 0.24;
 const _fp = new THREE.Vector3(), _fq = new THREE.Quaternion(), _fs = new THREE.Vector3();
 const _ap = new THREE.Vector3(), _aq = new THREE.Quaternion(), _as = new THREE.Vector3(), _fm = new THREE.Matrix4();
 
@@ -170,6 +172,8 @@ export class SoldierRenderer {
    * @param {import('../world/terrain.js').Terrain} terrain
    */
   constructor(render, soldiers, terrain) {
+    /** First person: draw the player's own body (torso and legs; head, arms and the gun in hand are the view model's). */
+    this.drawSelf = true;
     this.render = render;
     this.soldiers = soldiers;
     this.terrain = terrain;
@@ -222,6 +226,7 @@ export class SoldierRenderer {
     this._fadeData = new Float32Array(FADES * MAT_FLOATS);
     this._fadeWho = new Array(FADES).fill(null);
     this._fadeT0 = new Float64Array(FADES);
+    this._fadeDur = new Float32Array(FADES).fill(FADE_T);
     /** boneRow(): the row's texture data and the held weapon's bone */
     this.rowData = null; this.rowWeapon = -1;
     /** M2 pose buffers (game.pose), set by the game. */
@@ -342,20 +347,39 @@ export class SoldierRenderer {
   }
 
   /** Keeps the pose in data[off..] (a released body's) to blend from. */
-  _startFade(s, data, off) {
+  _startFade(s, data, off, dur = FADE_T, keepGait = false) {
     let f = 0, old = Infinity;
-    for (let i = 0; i < FADES; i++) {
-      if (!this._fadeWho[i] || this._time - this._fadeT0[i] > FADE_T) { f = i; break; }
+    if (s._fade !== undefined && s._fade >= 0 && this._fadeWho[s._fade] === s) f = s._fade; // (re-blend from where he is)
+    else for (let i = 0; i < FADES; i++) {
+      if (!this._fadeWho[i] || this._time - this._fadeT0[i] > this._fadeDur[i]) { f = i; break; }
       if (this._fadeT0[i] < old) { old = this._fadeT0[i]; f = i; }
     }
     this._fadeData.set(data.subarray(off, off + MAT_FLOATS), f * MAT_FLOATS);
-    this._fadeWho[f] = s; this._fadeT0[f] = this._time; s._fade = f;
-    gaitReset(s.id);
+    this._fadeWho[f] = s; this._fadeT0[f] = this._time; this._fadeDur[f] = dur; s._fade = f;
+    if (!keepGait) gaitReset(s.id);
+  }
+
+  /**
+   * First person: the player's own body (torso, hips, legs, slung kit), so looking down he sees himself. The torso
+   * turns after the view (s.bodyYaw, eased by the player controller); the head, the arms and the gun in hand are
+   * left to the view model; the body sits a little behind the eye so the camera is never inside the chest.
+   */
+  _poseSelf(s, team, fade) {
+    const off = s.row * MAT_FLOATS, d = team.data, yaw = s.yaw;
+    if (s.bodyYaw !== undefined) s.yaw = s.bodyYaw;
+    poseSoldier(s, team.faction, this._time, d, off);
+    s.yaw = yaw;
+    if (fade >= 0) this._blendFade(fade, s, d, off);
+    s.poseT = this._time; s.poseRow = s.row; this.posed++;
+    const wb = weaponBones(team.faction, s.weapon.id);
+    for (const b of [BONE.HEAD, BONE.UARM_L, BONE.FARM_L, BONE.UARM_R, BONE.FARM_R, wb[0], wb[1]]) d.fill(0, off + b * 16, off + b * 16 + 16);
+    const by = s.bodyYaw !== undefined ? s.bodyYaw : yaw, bx = -Math.sin(by) * SELF_BACK, bz = -Math.cos(by) * SELF_BACK;
+    for (let b = 0; b < BONE_COUNT; b++) { const o = off + b * 16; if (d[o + 15] !== 0) { d[o + 12] += bx; d[o + 14] += bz; } }
   }
 
   /** Blends fade f's pose into the freshly animated bones at data[off..] (per bone: slerp + lerp, the animation's scale). */
   _blendFade(f, s, data, off) {
-    const u = (this._time - this._fadeT0[f]) / FADE_T;
+    const u = (this._time - this._fadeT0[f]) / this._fadeDur[f];
     if (u >= 1) { this._fadeWho[f] = null; s._fade = -1; return; }
     const w = 1 - u * u * (3 - 2 * u), F = this._fadeData, fo = f * MAT_FLOATS;
     for (let b = 0; b < BONE_COUNT; b++) {
@@ -438,10 +462,9 @@ export class SoldierRenderer {
         const s = team.members[i];
         // M2 contract: semantic pose flags for every soldier (one byte; PoseFlag bits in soldier-skeleton.ts).
         if (pf && s.id < pf.length) pf[s.id] = !s.alive ? 128 : (s.vehicle ? 8 : s.stance === 2 ? 4 : s.stance === 1 ? 2 : 1) | (s.downed ? 16 : 0) | (s.parachute || s.rappel || !s.grounded ? 32 : 0) | (rk[s.id * 4 + 3] > 0 && this._time - rk[s.id * 4 + 3] < 1.5 ? 64 : 0);
-        if (!s.alive || s === hidden) continue;
-        // Occupants of closed vehicles are drawn when turned out, or when the player looks from inside that vehicle.
-        // Glazed cabs and cockpits: the crew shows through the windows while the interior is drawn (near).
-        if (s.vehicle && !(s.transT > 0 && s.transPath) && !s.vehicle.seatExposed(s.seat) && !s.vehicle.seatView && !s.vehicle.seatGlazed(s.seat)) continue;
+        if (!s.alive || (s === hidden && !(this.drawSelf && !s.vehicle))) continue;
+        // Every occupant is drawn, whoever rides the vehicle (inside a closed hull the hull hides him; through
+        // hatches, open benches, glazed cabs and cockpits he shows).
         _sphere.center.set(s.pos.x, s.pos.y + 1, s.pos.z);
         _sphere.radius = s.parachute ? 4 : 1.5;
         if (!_frustum.intersectsSphere(_sphere)) continue;
@@ -460,8 +483,17 @@ export class SoldierRenderer {
       const tk = this.bipeds ? this.bipeds.slot(s) : -1;
       // injury tier released him this frame: his last body pose (still in his row) blends back into the animation
       if (tk < 0 && s._physT !== undefined && s._physT >= 0) { if (this._time - s._physT < 0.1) this._startFade(s, team.data, s.row * MAT_FLOATS); s._physT = -1; }
+      // Posture changes (stand / crouch / kneel / prone / going down) blend from the last pose instead of snapping:
+      // getting down to or up from prone takes longer than dropping to a knee.
+      const pk = (s.downed ? 16 : 0) | (s.stance === 3 && s.speed < 0.8 ? 3 : s.stance === 3 ? 1 : s.stance | 0);
+      if (s._postKey !== undefined && s._postKey >= 0 && s._postKey !== pk && tk < 0 && !s.vehicle && s.poseRow === s.row && s.camDist2 < POSE_MID2) {
+        const slow = (pk & 16) !== (s._postKey & 16) || (pk & 15) === 2 || (s._postKey & 15) === 2;
+        this._startFade(s, team.data, s.row * MAT_FLOATS, slow ? 0.75 : 0.38, true);
+      }
+      s._postKey = s.vehicle ? -1 : pk;
       const fade = s._fade !== undefined && s._fade >= 0 && this._fadeWho[s._fade] === s ? s._fade : -1;
-      if (tk >= 0 || fade >= 0 || due === 0 || this._time - (s.poseT || -1) >= due || s.poseRow !== s.row) {
+      if (s === hidden) this._poseSelf(s, team, fade);
+      else if (tk >= 0 || fade >= 0 || due === 0 || this._time - (s.poseT || -1) >= due || s.poseRow !== s.row) {
         poseSoldier(s, team.faction, this._time, team.data, s.row * MAT_FLOATS); s.poseT = this._time; s.poseRow = s.row; this.posed++;
         // injury tier: every body bone where the physics has it (the procedural pose only places the kit it carries)
         if (tk >= 0) { const wb = weaponBones(team.faction, s.weapon.id); this.bipeds.writeBones(tk, team.data, s.row * MAT_FLOATS, wb[0], wb[1]); s._physT = this._time; }

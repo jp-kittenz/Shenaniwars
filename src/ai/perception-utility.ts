@@ -1595,6 +1595,17 @@ export class PerceptionAndUtilityEngine {
     // Milestone 5: above 0.55 suppression the stance target is forced down (crouch, prone when still and pinned).
     if (st.suppression[o] > SUPPRESSION.heavy && stance === Stance.STAND && act !== Action.ADVANCE && act !== Action.RETREAT) stance = Stance.CROUCH;
     const moving = a.hasGoal && !this.arrivedAt(s, a.goalX, a.goalZ, 1.5);
+    // Nothing going on (no enemy seen for 25 s, nothing heard, not under fire): no crouching about for no reason.
+    // Field duties used to default to a crouch (prep, looting, welding, carrying...): upright on the way, a knee
+    // while working at the spot. Mortar crews keep to their tube.
+    {
+      const tNow = this.game.time;
+      const calm = !(a.target && tNow - a.lastSeenTime < 25) && st.suppression[o] < 0.12 && Number.isNaN(st.heardYaw[o]);
+      if (stance === Stance.CROUCH && act !== Action.MORTAR) {
+        if (act === Action.DUTY && !moving) stance = calm ? Stance.KNEEL : stance;
+        else if (calm) stance = Stance.STAND;
+      }
+    }
     // Holding still and shooting from a crouch: most take a knee (steadier), unless low cover needs the crouch.
     if (!moving && stance === Stance.CROUCH && a.fireMode === 1 && (o % 3) !== 0) stance = Stance.KNEEL;
     s.stance = moving && (stance === Stance.PRONE || stance === Stance.KNEEL) ? Stance.CROUCH : stance;
