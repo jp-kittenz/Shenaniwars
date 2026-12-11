@@ -222,12 +222,44 @@ export function moduleTable(def: any): ModuleTable {
   return t;
 }
 
+// ------------------------------------------------------------------ pane optics
+
+/**
+ * Every veil pane is one optic on the hull (diegetic-sensors.ts), with its own integrity. Slots: 0 the DRIVER's
+ * periscope (aircraft: the HUD camera), 1 the GUNNER's sight (it is the OPTICS_RADAR module), 2..5 the vision blocks
+ * OPT1 / OPT3 / OPT2 / OPT4; aircraft: 2 / 3 the left / right SIDE CAMs, 4 the sensor under the nose (the
+ * OPTICS_RADAR module). An optic at 0 shows NO SIGNAL in its pane; a damaged one shows the damage.
+ */
+export const OPTIC_SLOTS = 6;
+export const OpticSlot = { FRONT: 0, GUNNER: 1, OPT1: 2, OPT3: 3, OPT2: 4, OPT4: 5, SIDE_L: 2, SIDE_R: 3, UNDER: 4 } as const;
+/** Azimuth (+ left of the nose) of the ground vision blocks, as on the veil ring. */
+const OPT_AZ = [0, 0, -0.86, 0.86, -2.0, 2.0];
+/** Damage points that take a pane optic from 100 % to 0 % (a glass block: fragile). */
+export const OPTIC_HP = 90;
+function airLayout(def: any): boolean { const l = armourOfDef(def).layout; return l === 'heli' || l === 'jet'; }
+/** The optic slot that is the OPTICS_RADAR module itself. */
+export function moduleOpticSlot(def: any): number { return airLayout(def) ? OpticSlot.UNDER : OpticSlot.GUNNER; }
+/** Body-local position (x left, y up, z forward; metres) of optic slot k into out. */
+export function opticPos(def: any, k: number, out: number[]): void {
+  const h = def.half;
+  if (airLayout(def)) {
+    if (k === 0) { out[0] = 0; out[1] = h[1] * 0.55; out[2] = h[2] * 0.62; }
+    else if (k === 2 || k === 3) { out[0] = (k === 2 ? 1 : -1) * h[0] * 0.9; out[1] = 0; out[2] = h[2] * 0.3; }
+    else { out[0] = 0; out[1] = -h[1] * 0.3; out[2] = h[2] * 0.95; }
+  } else if (k === 0) { out[0] = 0; out[1] = h[1] * 0.55; out[2] = h[2] * 0.97; }
+  else { const a = OPT_AZ[k]; out[0] = Math.sin(a) * h[0] * 0.92; out[1] = h[1] * 0.95; out[2] = Math.cos(a) * h[2] * 0.82; }
+}
+const _op = [0, 0, 0];
+
 // ------------------------------------------------------------------ per-vehicle state
 
 export class VehicleDamageState {
   readonly table: ModuleTable;
   readonly integ: Float32Array;
   readonly era: Uint8Array;
+  /** Pane optics' integrity (OPTIC_SLOTS; the module's slot is unused: it reads the OPTICS_RADAR module). */
+  readonly optic = new Float32Array(OPTIC_SLOTS).fill(1);
+  readonly modSlot: number;
   /** Cope cage hit points (0 = none / collapsed). */
   cage = 0;
   cookAt = 0; cookTnt = 0;
@@ -242,12 +274,14 @@ export class VehicleDamageState {
   constructor(def: any) {
     this.table = moduleTable(def);
     this.integ = new Float32Array(this.table.n).fill(1);
+    this.modSlot = moduleOpticSlot(def);
     const p = armourOfDef(def);
     this.era = new Uint8Array(8);
     this.era[0] = p.era[0]; this.era[1] = p.era[1]; this.era[4] = p.era[2]; this.era[5] = p.era[3];
   }
   reset(def: any): void {
     this.integ.fill(1);
+    this.optic.fill(1);
     const p = armourOfDef(def);
     this.era.fill(0); this.era[0] = p.era[0]; this.era[1] = p.era[1]; this.era[4] = p.era[2]; this.era[5] = p.era[3];
     this.cookAt = 0; this.cookTnt = 0; this.fireUntil = 0; this.fireCharges = 2; this.fireNext = 0; this.flood = 0;
@@ -259,6 +293,14 @@ export class VehicleDamageState {
     let w = 1;
     for (let i = 0; i < this.table.n; i++) if (this.table.type[i] === m && this.integ[i] < w) w = this.integ[i];
     return w;
+  }
+  /** Integrity of pane optic k (the gunner's sight / an aircraft's nose sensor is the OPTICS_RADAR module). */
+  opticInteg(k: number): number { return k === this.modSlot ? this.worst(Mod.OPTICS_RADAR) : this.optic[k]; }
+  /** The pane optic (not the module's) in the worst state, or −1 when all are whole. */
+  worstOptic(): number {
+    let best = -1, w = 1;
+    for (let k = 0; k < OPTIC_SLOTS; k++) if (k !== this.modSlot && this.optic[k] < w - 1e-4) { w = this.optic[k]; best = k; }
+    return best;
   }
   /** Count of modules of type `m` that are RED. */
   redCount(m: number): number {
@@ -606,6 +648,15 @@ export class VehicleDamageSystem {
       pts -= d;
       if (!v.alive) return;
     }
+    // Blast and fragments: the glass on the outside takes its share (one optic, sometimes two).
+    if (kind !== 'fire' && kind !== 'crash') {
+      for (let k = 0; k < 2; k++) {
+        if (Math.random() >= Math.min(0.8, f * 3) * (k ? 0.4 : 1)) break;
+        let o = (Math.random() * OPTIC_SLOTS) | 0;
+        if (o === S.modSlot) o = (o + 1) % OPTIC_SLOTS;
+        S.optic[o] = Math.max(0, S.optic[o] - Math.min(1.2, 0.25 + f * 4) * (0.6 + 0.6 * Math.random()));
+      }
+    }
     // Fragments through a thin skin / an open cab reach the crew.
     if ((soft || v.def.openSeats) && kind !== 'crash' && kind !== 'fire') {
       for (let k = 0; k < v.seats.length; k++) { const s0 = v.seats[k]; if (s0 && s0.alive && !v.def.seats[k].exterior && Math.random() < 0.5) this.crewHit(v, s0, amount * 0.15, attacker); }
@@ -676,6 +727,13 @@ export class VehicleDamageSystem {
         const dd = (lx - T.x[i]) ** 2 + (ly - T.y[i]) ** 2 + (lz - T.z[i]) ** 2;
         if (dd < (T.r[i] + 0.35) ** 2) this.damageModule(v, S, i, Math.max(base, 20) * 1.2, null);
       } else if ((m === Mod.MAIN_ROTOR && ly > h[1] * 0.8) || (m === Mod.TAIL_ROTOR && lz < -h[2] * 0.8)) this.damageModule(v, S, i, Math.max(base, 15), null);
+    }
+    // The pane optics (periscopes, vision blocks, cameras): anything that lands next to one can crack or smash it.
+    for (let k = 0; k < OPTIC_SLOTS; k++) {
+      if (k === S.modSlot || S.optic[k] <= 0) continue;
+      opticPos(v.def, k, _op);
+      const dd = (lx - _op[0]) ** 2 + (ly - _op[1]) ** 2 + (lz - _op[2]) ** 2;
+      if (dd < 0.55 * 0.55) S.optic[k] = Math.max(0, S.optic[k] - Math.max(base, 20) * 1.2 / OPTIC_HP);
     }
   }
 
@@ -788,8 +846,14 @@ export class VehicleDamageSystem {
   repairModules(v: any, amount: number): boolean {
     const S = v.dmgState as VehicleDamageState | undefined;
     if (!S) return false;
-    const i = S.mostDamaged();
-    if (i < 0) return false;
+    const i = S.mostDamaged(), o = S.worstOptic();
+    if (i < 0 && o < 0) return false;
+    // (a smashed vision block is swapped before a module that is in better shape)
+    if (o >= 0 && (i < 0 || S.optic[o] < S.integ[i])) {
+      S.optic[o] = Math.min(1, S.optic[o] + amount / OPTIC_HP * 1.5);
+      this.stats.modRepairs++;
+      return true;
+    }
     // Fires go out and cook-offs cannot be stopped by a spanner.
     S.integ[i] = Math.min(1, S.integ[i] + amount / MOD_HP[S.table.type[i]] * 1.5);
     S.condDirty = true;

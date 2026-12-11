@@ -1235,9 +1235,9 @@ fixed to the vehicle and sized from the vehicle alone.
 - Ground vehicles: the common ring (after the sketch). Up to five flat, hard-cornered panes on a ring with about
   4.5 m of clear air between the hull and the front pane (more at the sides), symmetric: front, front-left / front-right (±49°) and
   rear-left / rear-right (±115°); the rear stays open. Every pane's bottom sits on one line just above the ground and
-  each leans back ~10° toward the hull. The front pane is the tallest (2.6 × the hull's height): the DRIVER's lower
-  section (the predicted track) and the GUNNER's section above it (the gun sight); ticks on its edges mark the
-  sections. The AA's front pane is taller still (the sky section).
+  each leans back ~10° toward the hull. The front pane is the DRIVER's (the predicted track). The GUNNER has a pane
+  of their own (the gun sight), stacked above the ring on the turret's bearing: it swings with the turret while the
+  ring stays fixed to the hull. The AA's gunner pane leans further back (the sky).
 - Aircraft: the HUD stands well ahead of and above the nose (on the chase camera's resting line to the boresight),
   fixed to the airframe in yaw and pitch; SIDE CAMs (large, about as tall as the HUD on screen) ~4.5 m off the airframe beside the nose; BOTTOM / BOMB CAMs (the recon sensor
   ball) below the airframe, tilted up. BOTTOM and BOMB are thermal where the optics can do it. The HUD symbology is
@@ -1253,12 +1253,12 @@ Each type has its own set:
 
 | Type | Panes |
 |---|---|
-| Main battle tank, IFV | the full ring: front (DRIVER + GUNNER) and four optics |
-| APC | front (DRIVER + turret), front-right, left and rear-right optics |
-| Recon / light tank | front (DRIVER + turret), front-right and left optics |
-| Artillery | front (DRIVER + GUNNER) and the left optic |
+| Main battle tank, IFV | the full ring: front (DRIVER) and four optics, plus the GUNNER's pane |
+| APC | front (DRIVER), front-right, left and rear-right optics, plus the GUNNER's pane |
+| Recon / light tank | front (DRIVER), front-right and left optics, plus the GUNNER's pane |
+| Artillery | front (DRIVER), the left optic and the GUNNER's pane |
 | Trucks and cars with optics | the front pane |
-| Anti-aircraft | the full ring, the front pane with the sky section and the red LOCK ZONE ring |
+| Anti-aircraft | the full ring and a GUNNER's pane leaning back to the sky, with the red LOCK ZONE ring |
 | Attack helicopter | HUD (red cross, ladder, pod rings red while reloading) and a thermal BOTTOM CAM |
 | Recon helicopter | HUD and a large thermal sensor ball |
 | Transport helicopter | HUD |
@@ -1282,8 +1282,15 @@ The symbology, the lock ring included, is drawn only inside the panes and carrie
 target being locked) and MSL
 (a red box on an incoming missile, with an arrow along its path). Only an inbound missile flashes the red warning
 triangle, in the top corner of the pane facing it: the HUD for a shot from the front ±35°, else the SIDE CAM on its
-side (the HUD when there is none). Vehicles without optics have no panes. Damage to OPTICS / RADAR shrinks the
-panes and tears the picture; losing power flickers them; dead optics shut them until repaired.
+side (the HUD when there is none). Vehicles without optics have no panes.
+
+Every pane is its own optic on the hull (`src/entities/vehicle-damage.ts`, `src/shaders/pane-damage.js`): the
+DRIVER's periscope, the GUNNER's sight (the OPTICS / RADAR module), the four vision blocks; on aircraft the HUD
+camera, the SIDE CAMs and the sensor under the nose. Any hit within ~0.5 m of an optic (rifle fire included) and
+blast damage can crack it. A damaged optic (under 75 %) shows one of four looks, worse as it gets worse: cracked
+glass, an aggressive stutter (dropped frames, torn bands), compression artifacts, or dead black columns and ink
+blots like a smashed screen. A destroyed optic leaves its pane in place: black, with a white glow on its edges and
+NO SIGNAL; it spots nothing. Losing power makes every pane stutter. Mechanics replace optics like modules.
 
 **Infantry** (`src/render/infantry-optics.ts`):
 - N (or the VISION button on touch: NVG / NVG ON) flips the goggles down: 1, 2 or 4 tube circles for MONO / BINO /

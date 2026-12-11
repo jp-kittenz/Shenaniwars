@@ -1,4 +1,5 @@
 /** GLSL for the mobile post-processing chain (fullscreen-triangle passes). */
+import { PANE_DAMAGE_GLSL, PANE_RESAMPLE_GLSL } from './pane-damage.js';
 
 export const FULLSCREEN_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -74,9 +75,13 @@ uniform float uAspect;
 uniform float uTime;
 // FPV video link: x static 0..1, y no image 0..1.
 uniform vec2 uLink;
+// Veil panes' optics: (severity, seed a, seed b, width / height) per pane (the mask's red carries mode + 4·fx + 24·pane).
+uniform vec4 uPane[6];
 varying vec2 vUv;
 
 float h21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+${PANE_DAMAGE_GLSL}
+${PANE_RESAMPLE_GLSL}
 // Image-intensifier look: the scene's display brightness amplified by the tube (night vision brightens, it never
 // darkens the day), automatic brightness control rolling the highlights off, phosphor green, scintillation.
 vec3 nvgGrade(vec3 c, vec2 uv) {
@@ -129,6 +134,20 @@ void main() {
     float bandOn = step(1.0 - uLink.x * 0.6, h21(vec2(floor(vUv.y * 22.0), floor(uTime * 9.0))));
     suv.x += (h21(vec2(floor(vUv.y * 240.0), floor(uTime * 40.0))) - 0.5) * 0.05 * uLink.x * bandOn;
   }
+  // Veil: which pane this pixel is in, its optic's damage; a stuttering / corrupt optic resamples its picture.
+  vec4 vm = vec4(0.0), vp = vec4(0.0);
+  float vMode = 0.0, vFx = 0.0;
+  if (uVeil > 0.5) {
+    vm = texture2D(tMask, vUv);
+    if (vm.g > 0.0) {
+      float code = floor(vm.r * 255.0 + 0.5);
+      float vIdx = floor(code / 24.0);
+      code -= vIdx * 24.0;
+      vFx = floor(code / 4.0); vMode = code - vFx * 4.0;
+      for (int i = 0; i < 6; i++) if (float(i) == vIdx) vp = uPane[i];
+      if (vFx > 2.5) suv = paneResample(suv, vFx, vp, uTime, texel);
+    }
+  }
   vec3 col = texture2D(tScene, suv).rgb;
 
 #ifdef USE_SSAO
@@ -170,23 +189,21 @@ void main() {
   // --- Diegetic sensor veil (AR panes): inside, the optic's picture (1 plain, 2 thermal, 3 night vision) with a
   // hard 2 px frame and a soft inner glow; just outside the panes, a subtle outer glow. Damage tears the picture.
   if (uVeil > 0.5) {
-    vec4 m = texture2D(tMask, vUv);
+    vec4 m = vm;
     vec3 ar = vec3(0.42, 1.0, 0.62);
     if (m.g > 0.0) {
-      float mode = floor(m.r * 3.0 + 0.5);
+      float mode = vMode;
       vec3 g = mode >= 2.5 ? nvgGrade(col, vUv) : mode >= 1.5 ? thermalGrade(col, vUv, 0.0)
         : pow(max(col, vec3(0.0)), vec3(1.0 / 2.2)) * vec3(0.9, 1.04, 0.94) + vec3(0.0, 0.03, 0.015);
-      float dmg = m.b;
-      if (dmg > 0.01) {
-        float band = h21(vec2(floor(vUv.y * 40.0), floor(uTime * 14.0)));
-        if (band < dmg * 0.35) g *= 0.15;
-        if (h21(vec2(floor(uTime * 9.0), 3.0)) < dmg * 0.25) g *= 0.05;
-      }
+      // the optic's own damage over its picture (a destroyed one is black with a white edge: NO SIGNAL)
+      vec4 ov = paneDamage(m.ba, vFx, vp, uTime);
+      g = mix(g, ov.rgb, ov.a);
+      vec3 fr = vFx > 0.5 && vFx < 1.5 ? vec3(1.0) : ar;
       float px = m.g * 10.0;
       float edge = 1.0 - smoothstep(1.4, 2.4, px);
-      g += ar * exp(-px / 3.0) * 0.22;
+      g += fr * exp(-px / 3.0) * 0.22;
       // (graded in display space: back to linear before the final encode)
-      col = pow(clamp(mix(g, ar * 1.08, edge), 0.0, 1.0), vec3(2.2));
+      col = pow(clamp(mix(g, fr * 1.08, edge), 0.0, 1.0), vec3(2.2));
     } else if (m.a > 0.0) {
       col += vec3(0.12, 0.55, 0.22) * m.a * 0.32;
     }

@@ -11,7 +11,7 @@ import { SmokeDensityGrid, SmokeField } from '../src/ai/smoke.ts';
 import { QUALITY_TIERS, tierKey } from '../src/core/quality.js';
 import { VoxelDestruction, CHUNK } from '../src/world/voxel-destruction.ts';
 import { DynamicCoverGrid } from '../src/systems/navigation.js';
-import { VehicleDamageSystem, ARMOUR, moduleTable, Mod, modState, ModState, EXIT } from '../src/entities/vehicle-damage.ts';
+import { VehicleDamageSystem, ARMOUR, moduleTable, Mod, modState, ModState, EXIT, OPTIC_SLOTS, OpticSlot, opticPos } from '../src/entities/vehicle-damage.ts';
 
 let failures = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${info}`); if (!ok) failures++; };
@@ -170,6 +170,27 @@ const fakeVehicle = (type, crew = true) => {
     const f = fakeVehicle('ifv'), FS = D.state(f);
     D.damageModule(f, FS, FS.table.type.indexOf(Mod.FUEL_TANK), 1e4, null);
     check('a fire caps the condition at 20 %', D.condition(f) <= 0.2);
+  }
+  // Pane optics: every veil pane is an optic of its own.
+  {
+    const v = fakeVehicle('mbt'), S = D.state(v), p = [0, 0, 0], h = v.def.half;
+    let inside = true;
+    for (let k = 0; k < OPTIC_SLOTS; k++) { opticPos(v.def, k, p); if (Math.abs(p[0]) > h[0] + 1e-6 || Math.abs(p[1]) > h[1] + 1e-6 || Math.abs(p[2]) > h[2] + 1e-6) inside = false; }
+    check('pane optics sit on the hull', inside);
+    opticPos(v.def, OpticSlot.FRONT, p);
+    for (let k = 0; k < 4; k++) D.hit(v, { id: 'ak47', damage: 34 }, 34, null, p[0], p[1], p[2], 0, 0, -1, 0, 0, 1, 50, 0, null);
+    const others = [2, 3, 4, 5].every((k) => S.optic[k] === 1);
+    check('rifle fire on the driver\'s periscope cracks that optic only', S.optic[0] < 0.75 && others, `front ${S.optic[0].toFixed(2)}`);
+    for (let k = 0; k < 20; k++) D.hit(v, { id: 'ak47', damage: 34 }, 34, null, p[0], p[1], p[2], 0, 0, -1, 0, 0, 1, 50, 0, null);
+    check('enough hits smash it (NO SIGNAL)', S.opticInteg(OpticSlot.FRONT) === 0);
+    check('the gunner\'s pane reads the OPTICS_RADAR module', S.modSlot === OpticSlot.GUNNER && S.opticInteg(OpticSlot.GUNNER) === S.worst(Mod.OPTICS_RADAR));
+    for (let k = 0; k < 60; k++) D.repairModules(v, 60);
+    check('mechanics replace a smashed optic', S.optic[0] === 1, `${S.optic[0].toFixed(2)}`);
+    const b = fakeVehicle('ifv'), B = D.state(b);
+    for (let k = 0; k < 6; k++) D.generic(b, b.def.health * 0.12, null, 'blast');
+    check('blasts chip pane optics', B.worstOptic() >= 0, `worst slot ${B.worstOptic()}`);
+    const a = fakeVehicle('attackheli'), A = D.state(a);
+    check('aircraft: the under-nose sensor is the module optic', A.modSlot === OpticSlot.UNDER);
   }
   // Helicopter tail rotor → flight critical.
   {

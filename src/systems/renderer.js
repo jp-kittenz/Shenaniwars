@@ -218,6 +218,7 @@ gl_FragColor.a = HEAT_A;`);
         bloomStrength: { value: 0.55 }, aoStrength: { value: 0.85 }, damage: { value: 0 }, exposure: { value: 0.92 },
         tMask: { value: null }, uVeil: { value: 0 }, uOptic: { value: new THREE.Vector4() }, uAspect: { value: 1 }, uTime: { value: 0 },
         uLink: { value: new THREE.Vector2() },
+        uPane: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
       }, q.ssao ? { USE_SSAO: '' } : {}),
       /** M2-4 sensor-veil mask (same size as the scene, no depth: the veil tests the scene depth itself). */
       maskRT: new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false }),

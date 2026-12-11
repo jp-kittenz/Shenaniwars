@@ -8,7 +8,9 @@
  * Every pane is fixed to the vehicle and sized from the vehicle alone (never from where the camera is):
  *  - Ground vehicles: the common ring (after the sketch) — up to five tall curved panes on a ring well clear of the
  *    hull, upright from the ground and curving in toward the hull at the top, with a gap behind. The front pane is
- *    the DRIVER's (lower section) and the GUNNER's (middle section; the AA's sky section is its taller curved top).
+ *    the DRIVER's. The GUNNER's pane stands above the ring on the turret's bearing (the AA's leans back to the sky).
+ *  - Each pane is an optic (vehicle-damage.ts OpticSlot): damaged = cracked glass / stutter / artifacts / dead
+ *    columns (pane-damage.js, in the composite and the LOW-tier glass); destroyed = black, white edge glow, NO SIGNAL.
  *  - Aircraft: the HUD ahead of and above the nose (on the chase camera's line to the boresight), SIDE CAMs on a ring
  *    beside the nose, BOTTOM / BOMB CAMs (the recon sensor ball) below the airframe, tilted up. AIM in a jet zooms the
  *    view into the HUD pane (player.js).
@@ -26,7 +28,8 @@
  */
 import * as THREE from 'three';
 import { sensorRig, type OpticPane } from '../data/naming-registry.ts';
-import { Mod } from '../entities/vehicle-damage.ts';
+import { OpticSlot } from '../entities/vehicle-damage.ts';
+import { PANE_DAMAGE_GLSL, PaneFx } from '../shaders/pane-damage.js';
 import { mawsThreat } from '../ai/maws.js';
 import { LOCK_CONE, lockProgress } from '../weapons/lock-on.ts';
 
@@ -48,18 +51,26 @@ const BUTTON_NAMES = ['VIS OFF', 'VIS ON', 'THERM', 'NV'];
  */
 interface RingSlot { az: number; half: number; tall: number; kind: string }
 const RING: Partial<Record<OpticPane, RingSlot>> = {
-  DRIVER: { az: 0, half: 0.45, tall: 2.6, kind: 'DRIVER' },
-  OPT1: { az: -0.86, half: 0.32, tall: 2.1, kind: 'OPT' },
-  OPT3: { az: 0.86, half: 0.32, tall: 2.1, kind: 'OPT' },
-  OPT2: { az: -2.0, half: 0.32, tall: 2.1, kind: 'OPT' },
-  OPT4: { az: 2.0, half: 0.32, tall: 2.1, kind: 'OPT' },
+  DRIVER: { az: 0, half: 0.45, tall: 1.85, kind: 'DRIVER' },
+  OPT1: { az: -0.86, half: 0.32, tall: 1.85, kind: 'OPT' },
+  OPT3: { az: 0.86, half: 0.32, tall: 1.85, kind: 'OPT' },
+  OPT2: { az: -2.0, half: 0.32, tall: 1.85, kind: 'OPT' },
+  OPT4: { az: 2.0, half: 0.32, tall: 1.85, kind: 'OPT' },
 };
 /** Ring panes lean back toward the hull by this much (rad), top in. */
 const RING_TILT = 0.17;
 /** Clear air between the hull and its veil panes, metres. */
 const RING_GAP = 4.5;
-/** Pane names that add a section to the front pane instead of a pane of their own. */
-const SECTION: Partial<Record<OpticPane, string>> = { GUNNER: 'GUNNER', TURRET: 'GUNNER', AA_TURRET: 'SKY' };
+/** The ground ring panes' optic slots (vehicle-damage.ts). */
+const RING_OPTIC: Partial<Record<OpticPane, number>> = { DRIVER: OpticSlot.FRONT, OPT1: OpticSlot.OPT1, OPT3: OpticSlot.OPT3, OPT2: OpticSlot.OPT2, OPT4: OpticSlot.OPT4 };
+/**
+ * The gunner's own pane (GUNNER / TURRET / AA_TURRET): on the ring at the turret's bearing (it swings round with the
+ * turret), stacked above the ring panes; an AA gunner's leans further back, toward the sky.
+ */
+const GUNNER_SLOT: RingSlot = { az: 0, half: 0.34, tall: 0.95, kind: 'GUNNER' };
+const GUNNER_PANES: Partial<Record<OpticPane, number>> = { GUNNER: 0, TURRET: 0, AA_TURRET: 0.2 };
+/** Integrity below which a pane's optic shows its damage (at 0: NO SIGNAL). */
+const OPTIC_DAMAGED = 0.75;
 /**
  * Aircraft panes. Size: half height as a share of the view height at the pane's distance from the chase camera's
  * resting place (def.camDist, the base FOV) — a constant per vehicle; width / height wf.
@@ -98,7 +109,7 @@ float panePx() {
   vec2 d = (abs(vS) - 1.0) / max(fwidth(vS), vec2(1e-6));
   return max(d.x, d.y);
 }`;
-/** Mask: r mode/3, g pixels inside the edge / 10 (0 outside), b damage, a outer glow. MAX-blended. */
+/** Mask: r mode + 4·fx + 24·pane (/255), g pixels inside the edge / 10 (0 outside), inside b / a the pane (s, t), outside a the outer glow. MAX-blended. */
 const MASK_FRAG = /* glsl */ `
 precision highp float;
 uniform sampler2D tDepth;
@@ -111,7 +122,8 @@ void main() {
   // The hull (or anything else) in front of the pane stays the normal view.
   if (texture2D(tDepth, gl_FragCoord.xy * uInvRes).x < gl_FragCoord.z - 2e-6) discard;
   float px = panePx();
-  if (px < 0.0) gl_FragColor = vec4(vI.x / 3.0, clamp(-px / 10.0, 0.004, 1.0), vI.y, 0.0);
+  // r: mode + 4·fx + 24·pane (exact in 8 bits), g: pixels inside the edge, b / a: the pane's own (s, t)
+  if (px < 0.0) gl_FragColor = vec4((vI.x + 4.0 * vI.y + 24.0 * vI.z) / 255.0, clamp(-px / 10.0, 0.004, 1.0), vS * 0.5 + 0.5);
   else {
     float gl = exp(-px / uGlowPx);
     if (gl < 0.02) discard;
@@ -122,15 +134,25 @@ void main() {
 const GLASS_FRAG = /* glsl */ `
 precision highp float;
 uniform float uGlowPx;
+uniform float uTime;
+uniform vec4 uPane[${MAX_PANES}];
 varying vec2 vS;
 varying vec3 vI;
 ${PX}
+${PANE_DAMAGE_GLSL}
 void main() {
   float px = panePx();
   vec3 ar = vec3(0.42, 1.0, 0.62);
   if (px < 0.0) {
+    vec4 P = vec4(0.0);
+    for (int i = 0; i < ${MAX_PANES}; i++) if (abs(float(i) - vI.z) < 0.5) P = uPane[i];
+    vec3 fr = vI.y > 0.5 && vI.y < 1.5 ? vec3(1.0) : ar;
     float edge = 1.0 - smoothstep(1.2, 2.2, -px);
-    gl_FragColor = vec4(ar * mix(1.0, 1.1, edge), max(0.05, edge * 0.95) + exp(px / 3.0) * 0.2);
+    vec4 gl = vec4(fr * mix(1.0, 1.1, edge), max(0.05, edge * 0.95) + exp(px / 3.0) * 0.2);
+    // the optic's damage over the glass (a destroyed one: black, white edge)
+    vec4 ov = paneDamage(vS * 0.5 + 0.5, vI.y, P, uTime);
+    gl_FragColor = vec4(mix(gl.rgb, ov.rgb, ov.a), gl.a + ov.a * (1.0 - gl.a));
+    if (edge > 0.01) gl_FragColor = mix(gl_FragColor, gl, edge);
   } else {
     float gl = exp(-px / uGlowPx) * 0.45;
     if (gl < 0.01) discard;
@@ -141,7 +163,7 @@ void main() {
 const CSS_FILTER = ['', 'contrast(1.08) saturate(0.85)', 'grayscale(1) contrast(1.9) brightness(1.25)', 'grayscale(1) brightness(2.4) contrast(1.2) sepia(1) hue-rotate(60deg) saturate(3.5)'];
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _n = new THREE.Vector3(), _p = new THREE.Vector3(), _cc = new THREE.Color();
-const AR = '#62ff9a', RED = '#ff3b30', WHITE = '#eafff0';
+const AR = '#62ff9a', RED = '#ff3b30', WHITE = '#eafff0', WHITE_TXT = '#f4f4f4';
 const MAWS = { skill: 1.25 };
 /** Line-of-sight rays for the brackets: at most this many per frame, each target re-checked this often (s). */
 const LOS_RAYS = 10, LOS_EVERY = 0.35;
@@ -160,6 +182,11 @@ export class DiegeticSensors {
   readonly nx = new Float32Array(MAX_PANES); readonly ny = new Float32Array(MAX_PANES); readonly nz = new Float32Array(MAX_PANES);
   readonly hw = new Float32Array(MAX_PANES); readonly hh = new Float32Array(MAX_PANES);
   readonly pmode = new Float32Array(MAX_PANES); readonly pdmg = new Float32Array(MAX_PANES);
+  /** Pane i's optic: slot (vehicle-damage OpticSlot), integrity, effect (PaneFx) and severity. */
+  readonly pslot = new Int8Array(MAX_PANES); readonly pint = new Float32Array(MAX_PANES).fill(1);
+  readonly pfx = new Uint8Array(MAX_PANES); readonly psev = new Float32Array(MAX_PANES);
+  /** Per pane (severity, seed a, seed b, width / height): the composite's and the LOW glass's uPane. */
+  readonly paneFx = Array.from({ length: MAX_PANES }, () => new THREE.Vector4());
   readonly shown = new Uint8Array(MAX_PANES);
   readonly kinds: string[] = ['', '', '', '', '', ''];
   /** Sections of the front pane: 'GUNNER' / 'SKY' (or ''). */
@@ -204,6 +231,7 @@ export class DiegeticSensors {
     const uniforms = {
       uA: { value: this.uA }, uB: { value: this.uB }, uQ: { value: this.uQ }, uI: { value: this.uI },
       tDepth: { value: post ? post.sceneRT.depthTexture : null }, uInvRes: { value: new THREE.Vector2(1, 1) }, uGlowPx: { value: 7 },
+      uTime: { value: 0 }, uPane: { value: this.paneFx },
     };
     const mat = this.direct
       ? new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: GLASS_FRAG, side: THREE.DoubleSide, depthWrite: false, transparent: true, uniforms })
@@ -291,7 +319,7 @@ export class DiegeticSensors {
     if (v !== this.vehicle) { this.vehicle = v; this.mode = v ? this.entryMode(sensorRig(v.def).opticCapability) : 0; this.los.clear(); }
     let on = false;
     this.n = 0;
-    if (v && this.mode > 0 && !v.opticsDead) {
+    if (v && this.mode > 0) {
       const rig = sensorRig(v.def);
       if (rig.opticCapability !== 'NONE' && rig.opticPanes.length) on = this.build(v, rig);
     }
@@ -313,29 +341,37 @@ export class DiegeticSensors {
     this.center.copy(v.pos);
     this.kind = def.kind === 'jet' ? 'jet' : def.kind === 'heli' ? 'heli' : def.role === 'aa' ? 'aa' : 'ground';
     const air = this.kind === 'jet' || this.kind === 'heli';
-    // Damage: OPTICS_RADAR integrity shrinks the panes; power (ENGINE) loss flickers them.
-    const S = v.dmgState;
-    const integ = S ? S.worst(Mod.OPTICS_RADAR) : 1, power = S ? S.worst(Mod.ENGINE) : 1;
-    const shrink = 0.55 + 0.45 * Math.max(0, Math.min(1, integ));
-    const dmg = Math.min(1, (1 - Math.min(1, integ)) * 0.8 + (power <= 0 ? 0.6 : 0));
+    // Damage: each pane shows its own optic's state (opticFx); no power (ENGINE dead) makes every picture stutter.
+    const shrink = 1, dmg = 0;
     const thermalCap = rig.opticCapability === 'NVG_THERMAL';
     const panes = rig.opticPanes;
     this.stats.lifted = 0;
     let n = 0;
+    this.section = '';
     if (!air) {
-      this.section = '';
-      for (let k = 0; k < panes.length; k++) { const sct = SECTION[panes[k] as OpticPane]; if (sct) this.section = sct; }
+      let gunner = -1, driverHh = 0;
       for (let k = 0; k < panes.length && n < MAX_PANES; k++) {
-        const slot = RING[panes[k] as OpticPane];
-        if (slot) n = this.ringPane(n, slot, v, rig, shrink, dmg, thermalCap);
+        const name = panes[k] as OpticPane, slot = RING[name];
+        if (GUNNER_PANES[name] !== undefined) { gunner = GUNNER_PANES[name] as number; continue; }
+        if (!slot) continue;
+        n = this.ringPane(n, slot, v, rig, shrink, dmg, thermalCap, slot.az, 0, 0);
+        if (slot.kind === 'DRIVER') driverHh = this.hh[n - 1];
+        this.opticFx(n - 1, v, RING_OPTIC[name] as number);
+      }
+      if (gunner >= 0 && n < MAX_PANES) {
+        // the gunner's sight: at the turret's bearing, above the ring panes (just clear of the driver's)
+        const az = v.mountYaw && v.mountYaw.length ? v.mountYaw[0] : 0;
+        const H = (2 * v.def.half[1] + 1) * RING.OPT1!.tall;
+        n = this.ringPane(n, GUNNER_SLOT, v, rig, shrink, dmg, thermalCap, az, Math.max(H, 2 * driverHh) + 0.45, gunner);
+        this.opticFx(n - 1, v, OpticSlot.GUNNER);
       }
     } else {
-      this.section = '';
       for (let k = 0; k < panes.length && n < MAX_PANES; k++) {
         const name = panes[k] as OpticPane, L = AIR[name];
         if (!L) continue;
         n = this.airPane(n, L, v, 1, shrink, dmg, thermalCap);
-        if (name === 'SIDE_CAM' && this.kind === 'jet' && n < MAX_PANES) n = this.airPane(n, L, v, -1, shrink, dmg, thermalCap);
+        this.opticFx(n - 1, v, L.place === AirPlace.HUD ? OpticSlot.FRONT : L.place === AirPlace.UNDER ? OpticSlot.UNDER : OpticSlot.SIDE_L);
+        if (name === 'SIDE_CAM' && this.kind === 'jet' && n < MAX_PANES) { n = this.airPane(n, L, v, -1, shrink, dmg, thermalCap); this.opticFx(n - 1, v, OpticSlot.SIDE_R); }
       }
     }
     this.n = n;
@@ -350,17 +386,38 @@ export class DiegeticSensors {
     return (Math.max(h[0], h[2]) + RING_GAP) / Math.cos(RING.DRIVER.half);
   }
 
-  /** A flat ring pane: its corners on the ring, upright but leaning back a little, its bottom just above the ground. */
-  private ringPane(n: number, slot: RingSlot, v: any, rig: any, shrink: number, dmg: number, thermalCap: boolean): number {
+  /**
+   * Pane i shows optic `slot` of vehicle v: whole, damaged (one look per optic, fixed for the vehicle: cracked glass,
+   * stutter, artifacts or a smashed panel's dead columns; worse with the damage) or destroyed (black, NO SIGNAL).
+   */
+  private opticFx(i: number, v: any, slot: number): void {
+    const S = v.dmgState;
+    const integ = S && S.opticInteg ? S.opticInteg(slot) : 1;
+    const power = S && S.worst ? S.worst(0) > 0 : true; // (Mod.ENGINE)
+    const hsh = Math.imul(((v.id | 0) + 1) * 73856093 ^ (slot + 1) * 19349663, 0x9e3779b1) >>> 0;
+    let fx: number = PaneFx.NONE, sev = 0;
+    if (integ <= 0) { fx = PaneFx.DEAD; sev = 1; }
+    else if (integ < OPTIC_DAMAGED) { fx = PaneFx.GLASS + (hsh % 4); sev = 0.2 + 0.8 * (OPTIC_DAMAGED - integ) / OPTIC_DAMAGED; }
+    else if (!power) { fx = PaneFx.STUTTER; sev = 0.55; }
+    this.pslot[i] = slot; this.pint[i] = integ; this.pfx[i] = fx; this.psev[i] = sev; this.pdmg[i] = integ < 1 ? 1 - integ : 0;
+    this.uI[i].y = fx; this.uI[i].z = i;
+    this.paneFx[i].set(sev, ((hsh >>> 8) & 1023) / 1024, ((hsh >>> 18) & 1023) / 1024, this.hw[i] / Math.max(0.01, this.hh[i]));
+  }
+
+  /**
+   * A flat ring pane: its corners on the ring, upright but leaning back a little, its bottom just above the ground
+   * (`base` m further up its own lean: the gunner's stands on top of the ring); azimuth `azRel` from the hull's nose.
+   */
+  private ringPane(n: number, slot: RingSlot, v: any, rig: any, shrink: number, dmg: number, thermalCap: boolean, azRel: number, base: number, lean: number): number {
     const C = this.center, h = v.def.half;
     const R = this.radius = this.ringRadius(v, rig);
-    const az = v.yaw + slot.az, sa = Math.sin(az), ca = Math.cos(az);
+    const az = v.yaw + azRel, sa = Math.sin(az), ca = Math.cos(az);
     const Hv = 2 * h[1] + 1;
     const hw = R * Math.sin(slot.half) * shrink;
-    const hh = slot.tall * (slot.kind === 'DRIVER' && this.section === 'SKY' ? 1.2 : 1) * Hv * 0.5 * shrink;
+    const hh = slot.tall * Hv * 0.5 * shrink;
     const Rm = R * Math.cos(slot.half);
     // basis: right along the ring, up leaning in by RING_TILT, normal outward
-    const st = Math.sin(RING_TILT), ct = Math.cos(RING_TILT);
+    const st = Math.sin(RING_TILT + lean), ct = Math.cos(RING_TILT + lean);
     this.rx[n] = -ca; this.ry[n] = 0; this.rz[n] = sa;
     this.ux[n] = -sa * st; this.uy[n] = ct; this.uz[n] = -ca * st;
     this.nx[n] = sa * ct; this.ny[n] = st; this.nz[n] = ca * ct;
@@ -373,7 +430,7 @@ export class DiegeticSensors {
       for (let k = -2; k <= 2; k++) { const f = k / 2; top = Math.max(top, Math.max(T.height(bx - ca * hw * f, bz + sa * hw * f), 0) + 0.3); }
       if (top > y0) { y0 = top; this.stats.lifted++; }
     }
-    const cx = bx + this.ux[n] * hh, cy = y0 + this.uy[n] * hh, cz = bz + this.uz[n] * hh;
+    const cx = bx + this.ux[n] * (base + hh), cy = y0 + this.uy[n] * (base + hh), cz = bz + this.uz[n] * (base + hh);
     this.px[n] = cx; this.py[n] = cy; this.pz[n] = cz; this.hw[n] = hw; this.hh[n] = hh;
     this.uA[n].set(cx, cy, cz, 0);
     this.uB[n].set(this.rx[n] * hw, 0, this.rz[n] * hw, 0);
@@ -514,6 +571,7 @@ export class DiegeticSensors {
     }
     const u = (this.mesh.material as THREE.ShaderMaterial).uniforms;
     u.uGlowPx.value = this.glowPx;
+    u.uTime.value = (g.time || 0) % 1000;
   }
 
   /** The hull box (turret included) projected, its convex outline into holeX / holeY (gift wrapping, no allocation). */
@@ -577,7 +635,7 @@ export class DiegeticSensors {
     if (on && this.cssPanes.length) this.hullOutline(this.vehicle);
     for (let i = 0; i < this.cssPanes.length; i++) {
       const d = this.cssPanes[i];
-      const use = on && i < this.n && this.onScreen[i] && this.pmode[i] > 1;
+      const use = on && i < this.n && this.onScreen[i] && this.pmode[i] > 1 && this.pfx[i] !== PaneFx.DEAD;
       if (!use) { if (this.cssKey[i] !== '') { d.style.display = 'none'; this.cssKey[i] = ''; } continue; }
       // (whole pixels; rewritten only when it moved)
       const hn = this.holeN > 2 ? this.holeIn(i) : 0, HX = this.clipX[this.holeSrc], HY = this.clipY[this.holeSrc];
@@ -600,12 +658,12 @@ export class DiegeticSensors {
   /** Which pane a ray from the vehicle centre along (dx, dy, dz) passes through, or -1. */
   paneAt(dx: number, dy: number, dz: number): number {
     let best = -1, bd = 1e9;
-    for (let i = 0; i < this.n; i++) { const t = this.rayT(i, dx, dy, dz); if (t > 0 && t < bd) { bd = t; best = i; } }
+    for (let i = 0; i < this.n; i++) { if (this.pfx[i] === PaneFx.DEAD) continue; const t = this.rayT(i, dx, dy, dz); if (t > 0 && t < bd) { bd = t; best = i; } }
     return best;
   }
 
   /** Whether a ray from the centre along (dx, dy, dz) passes through pane i. */
-  paneAtOnly(i: number, dx: number, dy: number, dz: number): boolean { return this.rayT(i, dx, dy, dz) > 0; }
+  paneAtOnly(i: number, dx: number, dy: number, dz: number): boolean { return this.pfx[i] !== PaneFx.DEAD && this.rayT(i, dx, dy, dz) > 0; }
 
   private rayT(i: number, dx: number, dy: number, dz: number): number {
     const C = this.center, l = Math.hypot(dx, dy, dz) || 1, x = dx / l, y = dy / l, z = dz / l;
@@ -631,7 +689,7 @@ export class DiegeticSensors {
   /** Which shown pane screen point (x, y) (pixels) falls in, or -1. */
   paneAtScreen(x: number, y: number): number {
     for (let i = 0; i < this.n; i++) {
-      if (!this.onScreen[i]) continue;
+      if (!this.onScreen[i] || this.pfx[i] === PaneFx.DEAD) continue;
       // even-odd crossings of the outline polygon
       let inside = false;
       for (let k = 0, j = OUT - 1; k < OUT; j = k++) {
@@ -647,6 +705,8 @@ export class DiegeticSensors {
   renderMask(r: THREE.WebGLRenderer, post: any, cam: THREE.Camera): boolean {
     if (!this.active || this.direct) return false;
     const u = (this.mesh.material as THREE.ShaderMaterial).uniforms;
+    const cu = post.compositeMat && post.compositeMat.uniforms;
+    if (cu && cu.uPane) cu.uPane.value = this.paneFx;
     u.tDepth.value = post.sceneRT.depthTexture;
     u.uInvRes.value.set(1 / post.maskRT.width, 1 / post.maskRT.height);
     this.mesh.visible = true;
@@ -679,7 +739,7 @@ export class DiegeticSensors {
     x.beginPath();
     let any = false;
     for (let i = 0; i < this.n; i++) {
-      if (!this.onScreen[i] || (kind && this.kinds[i] !== kind)) continue;
+      if (!this.onScreen[i] || this.pfx[i] === PaneFx.DEAD || (kind && this.kinds[i] !== kind)) continue;
       x.moveTo(this.sx[i * OUT], this.sy[i * OUT]);
       for (let k = 1; k < OUT; k++) x.lineTo(this.sx[i * OUT + k], this.sy[i * OUT + k]);
       x.closePath(); any = true;
@@ -979,7 +1039,38 @@ export class DiegeticSensors {
         x.restore();
       }
     }
+    // ---- a destroyed optic: its pane stays, black with a white edge, NO SIGNAL across it
+    for (let i = 0; i < this.n; i++) {
+      if (!this.onScreen[i] || this.pfx[i] !== PaneFx.DEAD) continue;
+      const b = i * OUT;
+      const ph = Math.hypot((this.sx[b + 2] + this.sx[b + 3] - this.sx[b] - this.sx[b + 1]) / 2, (this.sy[b + 2] + this.sy[b + 3] - this.sy[b] - this.sy[b + 1]) / 2);
+      const pw = Math.hypot((this.sx[b + 1] + this.sx[b + 2] - this.sx[b] - this.sx[b + 3]) / 2, (this.sy[b + 1] + this.sy[b + 2] - this.sy[b] - this.sy[b + 3]) / 2);
+      const fs = Math.max(9, Math.min(44, Math.min(ph * 0.12, pw * 0.13)));
+      if (!this.screen(this.surf(i, 0, 0, _p).x, _p.y, _p.z, W, H)) continue;
+      // (its centre inside the pane's outline on screen)
+      if (this.paneAtScreenAny(_w.x, _w.y) !== i) continue;
+      x.save();
+      x.font = `700 ${fs.toFixed(0)}px monospace`; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillStyle = WHITE_TXT; x.shadowColor = '#ffffff'; x.shadowBlur = fs * 0.5;
+      x.globalAlpha = 0.82 + 0.18 * Math.sin((g.time || 0) * 2.1 + i);
+      x.fillText('NO SIGNAL', _w.x, _w.y);
+      x.restore();
+    }
     x.restore();
+  }
+
+  /** Which on-screen pane (dead or not) screen point (x, y) falls in, or −1. */
+  private paneAtScreenAny(x: number, y: number): number {
+    for (let i = 0; i < this.n; i++) {
+      if (!this.onScreen[i]) continue;
+      let inside = false;
+      for (let k = 0, j = OUT - 1; k < OUT; j = k++) {
+        const ax = this.sx[i * OUT + k], ay = this.sy[i * OUT + k], bx = this.sx[i * OUT + j], by = this.sy[i * OUT + j];
+        if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+      }
+      if (inside) return i;
+    }
+    return -1;
   }
 
   /** The sight's far point (the gun's aim or the nose) into _v. */

@@ -124,27 +124,31 @@ const game = (n = 8) => {
   const self = () => { for (let i = 0; i < V.n; i++) { const c = V.corner(i, 0, 0); if (!V.paneAtOnly(i, c.x, c.y, c.z)) return false; } return true; };
   const tank = def('pim1a2'), th = tank.half;
   build(veh(tank));
-  const azs = V.kinds.slice(0, V.n).map((k, i) => az(i));
+  const ring = [...Array(V.n).keys()].filter((i) => V.kinds[i] !== 'GUNNER');
+  const azs = ring.map((i) => az(i));
   check('veil (ground sketch): the common ring — five flat panes around the hull, the front one the DRIVER\'s, symmetric, the rear open',
-    V.n === 5 && idx('DRIVER') >= 0 && Math.abs(az(idx('DRIVER'))) < 1e-6 && Math.abs(azs.reduce((a, b) => a + b, 0)) < 1e-4 && azs.filter((a) => a > 0.5).length === 2 && azs.filter((a) => a < -0.5).length === 2 && V.paneAt(0, 0.2, -1) < 0 && self(), kinds());
+    ring.length === 5 && idx('DRIVER') >= 0 && Math.abs(az(idx('DRIVER'))) < 1e-6 && Math.abs(azs.reduce((a, b) => a + b, 0)) < 1e-4 && azs.filter((a) => a > 0.5).length === 2 && azs.filter((a) => a < -0.5).length === 2 && V.paneAt(0, 0.2, -1) < 0 && self(), kinds());
   const D = idx('DRIVER'), height = V.surf(D, 0, 1, P).y - V.surf(D, 0, -1, P).y, vh = 2 * th[1] + 1;
   const O = idx('OPT'), botY = (i) => V.surf(i, 0, -1, P).y;
-  check('veil: ground panes stand well clear of the hull and are large (≥ 1.5 × the hull\'s half diagonal away, front ≥ 2.5 × its height tall)',
-    V.radius >= 1.5 * Math.hypot(th[0], th[2]) && height >= 2.5 * vh && V.hh[O] * 2 >= 2 * vh, `R ${V.radius.toFixed(1)} m, ${height.toFixed(1)} m tall`);
-  const gapF = V.surf(D, 0, -1, P).z - th[2], gapS = Math.min(...[...Array(V.n).keys()].filter((i) => i !== D).map((i) => { V.surf(i, 0, -1, P); return Math.max(Math.abs(P.x) - th[0], Math.abs(P.z) - th[2]); }));
+  check('veil: ground panes stand well clear of the hull and are large (≥ 1.5 × the hull\'s half diagonal away, front ≥ 1.75 × its height tall)',
+    V.radius >= 1.5 * Math.hypot(th[0], th[2]) && height >= 1.75 * vh && V.hh[O] * 2 >= 1.75 * vh, `R ${V.radius.toFixed(1)} m, ${height.toFixed(1)} m tall`);
+  const gapF = V.surf(D, 0, -1, P).z - th[2], gapS = Math.min(...ring.filter((i) => i !== D).map((i) => { V.surf(i, 0, -1, P); return Math.max(Math.abs(P.x) - th[0], Math.abs(P.z) - th[2]); }));
   check('veil: the panes stand about 4–5 m clear of the hull', gapF > 4 && gapF < 5.2 && gapS > 4, `front ${gapF.toFixed(1)} m, sides ≥ ${gapS.toFixed(1)} m`);
   const rIn = (t) => { V.surf(D, 0, t, P); return Math.hypot(P.x - V.center.x, P.z - V.center.z); };
-  check('veil: tidy ring — every pane\'s bottom on one line, each leaning back a little toward the hull (top in)', [...Array(V.n).keys()].every((i) => Math.abs(botY(i) - botY(0)) < 1e-6) && rIn(1) < rIn(-1) - 0.3 && rIn(1) > rIn(-1) - 1.5);
-  check('veil: the front pane carries the GUNNER section (driver below, gunner above)', V.section === 'GUNNER');
+  check('veil: tidy ring — every pane\'s bottom on one line, each leaning back a little toward the hull (top in)', ring.every((i) => Math.abs(botY(i) - botY(0)) < 1e-6) && rIn(1) < rIn(-1) - 0.3 && rIn(1) > rIn(-1) - 1.5);
+  const G = idx('GUNNER');
+  check('veil: the gunner has his own pane, stacked above the driver\'s at the turret\'s bearing', G >= 0 && Math.abs(az(G)) < 1e-6 && botY(G) > V.surf(D, 0, 1, P).y && V.pslot[G] === 1 && V.pslot[D] === 0,
+    `gunner ${botY(G).toFixed(1)}–${V.surf(G, 0, 1, P).y.toFixed(1)} m, driver top ${V.surf(D, 0, 1, P).y.toFixed(1)} m`);
   const snap = () => [...V.px.slice(0, V.n), ...V.hh.slice(0, V.n), ...V.hw.slice(0, V.n)].map((x) => x.toFixed(4)).join();
   const s0 = snap(); cam.position.set(30, 40, 50); cam.fov = 40; build(veh(tank)); const s1 = snap(); cam.position.set(0, 6, -14); cam.fov = 72;
   check('veil: panes never move or resize with the camera', s0 === s1);
-  build(veh(tank, 1.2));
-  check('veil: the ring is fixed to the hull (turning the turret moves nothing)', snap() === s0);
-  build(veh(def('pimshoraa'), 0, 0.5));
-  const aD = idx('DRIVER'), aTop = V.surf(aD, 0, 1, P).y;
-  build(veh(tank)); const tTop = V.surf(idx('DRIVER'), 0, 1, P).y;
-  check('veil (AA): the front pane carries the taller sky section', (build(veh(def('pimshoraa'))), V.section === 'SKY') && aTop > tTop, `${aTop.toFixed(1)} vs ${tTop.toFixed(1)} m`);
+  const ringSnap = () => ring.map((i) => [V.px[i], V.pz[i], V.hh[i]].map((x) => x.toFixed(4)).join()).join();
+  const r0 = ringSnap(), turned = veh(tank); turned.mountYaw = [1.2];
+  build(turned);
+  check('veil: the ring is fixed to the hull; the gunner\'s pane swings round with the turret', ringSnap() === r0 && Math.abs(az(idx('GUNNER')) - 1.2) < 1e-4, `gunner at ${az(idx('GUNNER')).toFixed(2)} rad`);
+  build(veh(tank)); const tLean = V.uy[idx('GUNNER')];
+  build(veh(def('pimshoraa')));
+  check('veil (AA): the AA gunner\'s pane leans further back, toward the sky', idx('GUNNER') >= 0 && V.uy[idx('GUNNER')] < tLean - 0.01);
   build(veh(def('pim1087')));
   check('veil: a truck with optics has only the front pane', kinds() === 'DRIVER', kinds());
   build(veh(def('pha64')));
@@ -191,10 +195,22 @@ const game = (n = 8) => {
   const none = Object.keys(VEHICLE_DEFS).find((k) => sensorRig(def(k)).opticCapability === 'NONE');
   build(veh(def(none)));
   check('veil: NONE optic capability has zero panes', V.n === 0, none);
-  const hurt = veh(tank); hurt.dmgState = { worst: () => 0.2 };
-  build(veh(tank)); const w0 = V.hw[0];
+  // Each pane is one optic: a destroyed one stays (NO SIGNAL), a damaged one shows its damage, the rest are whole.
+  const oi = { 0: 0, 1: 0.4, 2: 1, 3: 0.9, 4: 0.1, 5: 1 };
+  const hurt = veh(tank); hurt.id = 7; hurt.dmgState = { worst: () => 1, opticInteg: (k) => oi[k] };
+  build(veh(tank)); const w0 = V.hw[0], n0 = V.n;
   build(hurt);
-  check('veil: optics damage shrinks the panes and tears the picture', V.hw[0] < w0 * 0.8 && V.pdmg[0] > 0.5, `${w0.toFixed(2)} → ${V.hw[0].toFixed(2)} m, dmg ${V.pdmg[0].toFixed(2)}`);
+  const fxOf = (slot) => V.pfx[[...V.pslot.slice(0, V.n)].indexOf(slot)];
+  check('veil: each pane shows its own optic — destroyed: the pane stays, black (NO SIGNAL); damaged: its damage; whole: clean',
+    V.n === n0 && V.hw[0] === w0 && fxOf(0) === 1 && fxOf(1) >= 2 && fxOf(4) >= 2 && fxOf(2) === 0 && fxOf(3) === 0, `fx ${[...V.pfx.slice(0, V.n)].join(',')}`);
+  const looks = new Set();
+  for (let id = 0; id < 40; id++) { hurt.id = id; build(hurt); looks.add(fxOf(1)); looks.add(fxOf(4)); }
+  check('veil: damaged optics look different (cracked glass, stutter, artifacts, dead columns)', looks.size === 4, [...looks].sort().join(','));
+  hurt.id = 7; build(hurt);
+  const dead = [...V.pslot.slice(0, V.n)].indexOf(0), c0 = V.corner(dead, 0, 0);
+  check('veil: nothing is spotted through a destroyed optic\'s pane', !V.paneAtOnly(dead, c0.x, c0.y, c0.z));
+  const sevOf = (k) => V.psev[[...V.pslot.slice(0, V.n)].indexOf(k)];
+  check('veil: the worse the optic, the stronger its damage', sevOf(4) > sevOf(1), `${sevOf(4).toFixed(2)} vs ${sevOf(1).toFixed(2)}`);
   // Brackets only for targets in line of sight (static obstacles), throttled.
   let rays = 0, wall = true;
   g.physics = { obstacleAlong: (ox, oy, oz, dx, dy, dz, len) => { rays++; return wall ? len * 0.4 : len; } };
