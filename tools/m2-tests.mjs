@@ -146,6 +146,28 @@ const game = (n = 8) => {
   const r0 = ringSnap(), turned = veh(tank); turned.mountYaw = [1.2];
   build(turned);
   check('veil: the ring is fixed to the hull; the gunner\'s pane swings round with the turret', ringSnap() === r0 && Math.abs(az(idx('GUNNER')) - 1.2) < 1e-4, `gunner at ${az(idx('GUNNER')).toFixed(2)} rad`);
+  build(veh(tank));
+  check('veil: the gunner\'s pane is wider than the driver\'s', V.hw[idx('GUNNER')] > V.hw[idx('DRIVER')] * 1.1 && V.hh[idx('GUNNER')] > 0.6 * V.hh[idx('DRIVER')], `gunner ${(2 * V.hw[idx('GUNNER')]).toFixed(1)}×${(2 * V.hh[idx('GUNNER')]).toFixed(1)} m`);
+  {
+    // The back of a pane is invisible: from the usual chase spot every pane shows; with the turret (and the gunner's
+    // pane) turned round behind and the camera beyond it, the gunner's pane fades out; the front pane seen from
+    // beyond the front is gone too.
+    const pc = new THREE.PerspectiveCamera(72, 16 / 9, 0.1, 2000), keep = g.render.camera;
+    g.render.camera = pc;
+    const look = (x, y, z, tx, ty, tz) => { pc.position.set(x, y, z); pc.lookAt(tx, ty, tz); pc.updateMatrixWorld(); V['uploadAndProject'](V.n); };
+    look(0, 6, -14, 0, 2, 20);
+    const allIn = [...Array(V.n).keys()].every((i) => V.vis[i] === 1);
+    const back = veh(tank); back.mountYaw = [Math.PI]; build(back);
+    const Gb = idx('GUNNER');
+    look(0, 6, -22, 0, 2, 20);
+    const gone = V.vis[Gb] === 0 && V.uA[Gb].w === 0 && V.vis[idx('DRIVER')] === 1;
+    look(0, 6, -5, 0, 2, 20);
+    const inside = V.vis[Gb] === 1;
+    build(veh(tank)); look(0, 4, 25, 0, 2, -20);
+    const front = V.vis[idx('DRIVER')] === 0;
+    g.render.camera = keep;
+    check('veil: the back of a pane is invisible (fades as the camera goes round behind it)', allIn && gone && inside && front, `chase ${allIn}, behind ${gone}, inside ${inside}, front ${front}`);
+  }
   build(veh(tank)); const tLean = V.uy[idx('GUNNER')];
   build(veh(def('pimshoraa')));
   check('veil (AA): the AA gunner\'s pane leans further back, toward the sky', idx('GUNNER') >= 0 && V.uy[idx('GUNNER')] < tLean - 0.01);

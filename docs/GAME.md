@@ -1237,7 +1237,10 @@ fixed to the vehicle and sized from the vehicle alone.
   rear-left / rear-right (±115°); the rear stays open. Every pane's bottom sits on one line just above the ground and
   each leans back ~10° toward the hull. The front pane is the DRIVER's (the predicted track). The GUNNER has a pane
   of their own (the gun sight), stacked above the ring on the turret's bearing: it swings with the turret while the
-  ring stays fixed to the hull. The AA's gunner pane leans further back (the sky).
+  ring stays fixed to the hull. It is the widest pane (wider than the driver's). The AA's gunner pane leans further
+  back (the sky).
+- The back of a pane is invisible: as the camera goes round beyond a pane's outer face, that pane fades out (frame,
+  glow and picture), and it comes back as the camera returns inside the ring.
 - Aircraft: the HUD stands well ahead of and above the nose (on the chase camera's resting line to the boresight),
   fixed to the airframe in yaw and pitch; SIDE CAMs (large, about as tall as the HUD on screen) ~4.5 m off the airframe beside the nose; BOTTOM / BOMB CAMs (the recon sensor
   ball) below the airframe, tilted up. BOTTOM and BOMB are thermal where the optics can do it. The HUD symbology is

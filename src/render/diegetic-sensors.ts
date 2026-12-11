@@ -67,10 +67,15 @@ const RING_OPTIC: Partial<Record<OpticPane, number>> = { DRIVER: OpticSlot.FRONT
  * The gunner's own pane (GUNNER / TURRET / AA_TURRET): on the ring at the turret's bearing (it swings round with the
  * turret), stacked above the ring panes; an AA gunner's leans further back, toward the sky.
  */
-const GUNNER_SLOT: RingSlot = { az: 0, half: 0.34, tall: 0.95, kind: 'GUNNER' };
+const GUNNER_SLOT: RingSlot = { az: 0, half: 0.52, tall: 1.3, kind: 'GUNNER' };
 const GUNNER_PANES: Partial<Record<OpticPane, number>> = { GUNNER: 0, TURRET: 0, AA_TURRET: 0.2 };
 /** Integrity below which a pane's optic shows its damage (at 0: NO SIGNAL). */
 const OPTIC_DAMAGED = 0.75;
+/**
+ * A pane seen from behind (the camera beyond its outer face) fades out: facing = cos of the angle between the pane's
+ * outward normal and the line to the camera; fully shown at ≤ −BACK_FADE, gone at ≥ +BACK_FADE.
+ */
+const BACK_FADE = 0.08;
 /**
  * Aircraft panes. Size: half height as a share of the view height at the pane's distance from the chase camera's
  * resting place (def.camDist, the base FOV) — a constant per vehicle; width / height wf.
@@ -96,12 +101,14 @@ uniform vec4 uQ[${MAX_PANES}];
 uniform vec4 uI[${MAX_PANES}];
 varying vec2 vS;
 varying vec3 vI;
+varying float vV;
 void main() {
   int i = int(position.z + 0.5);
   vec4 I = uI[i];
   vec3 w = uA[i].xyz + uB[i].xyz * position.x + uQ[i].xyz * position.y;
-  vS = position.xy; vI = I.xyz;
-  gl_Position = I.w > 0.5 ? projectionMatrix * viewMatrix * vec4(w, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+  vS = position.xy; vI = I.xyz; vV = uA[i].w;
+  // (uA.w: how much of the pane shows, 0 when it is seen from behind)
+  gl_Position = I.w > 0.5 && uA[i].w > 0.01 ? projectionMatrix * viewMatrix * vec4(w, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 // Hard-cornered distance to the pane's edge in screen pixels (negative inside).
 const PX = /* glsl */ `
@@ -117,6 +124,7 @@ uniform vec2 uInvRes;
 uniform float uGlowPx;
 varying vec2 vS;
 varying vec3 vI;
+varying float vV;
 ${PX}
 void main() {
   // The hull (or anything else) in front of the pane stays the normal view.
@@ -125,7 +133,7 @@ void main() {
   // r: mode + 4·fx + 24·pane (exact in 8 bits), g: pixels inside the edge, b / a: the pane's own (s, t)
   if (px < 0.0) gl_FragColor = vec4((vI.x + 4.0 * vI.y + 24.0 * vI.z) / 255.0, clamp(-px / 10.0, 0.004, 1.0), vS * 0.5 + 0.5);
   else {
-    float gl = exp(-px / uGlowPx);
+    float gl = exp(-px / uGlowPx) * vV;
     if (gl < 0.02) discard;
     gl_FragColor = vec4(0.0, 0.0, 0.0, gl);
   }
@@ -138,6 +146,7 @@ uniform float uTime;
 uniform vec4 uPane[${MAX_PANES}];
 varying vec2 vS;
 varying vec3 vI;
+varying float vV;
 ${PX}
 ${PANE_DAMAGE_GLSL}
 void main() {
@@ -153,8 +162,9 @@ void main() {
     vec4 ov = paneDamage(vS * 0.5 + 0.5, vI.y, P, uTime);
     gl_FragColor = vec4(mix(gl.rgb, ov.rgb, ov.a), gl.a + ov.a * (1.0 - gl.a));
     if (edge > 0.01) gl_FragColor = mix(gl_FragColor, gl, edge);
+    gl_FragColor.a *= vV;
   } else {
-    float gl = exp(-px / uGlowPx) * 0.45;
+    float gl = exp(-px / uGlowPx) * 0.45 * vV;
     if (gl < 0.01) discard;
     gl_FragColor = vec4(ar, gl);
   }
@@ -187,6 +197,8 @@ export class DiegeticSensors {
   readonly pfx = new Uint8Array(MAX_PANES); readonly psev = new Float32Array(MAX_PANES);
   /** Per pane (severity, seed a, seed b, width / height): the composite's and the LOW glass's uPane. */
   readonly paneFx = Array.from({ length: MAX_PANES }, () => new THREE.Vector4());
+  /** How much of pane i shows (1, fading to 0 as the camera goes round behind it): the composite's uPaneVis. */
+  readonly vis = new Float32Array(MAX_PANES);
   readonly shown = new Uint8Array(MAX_PANES);
   readonly kinds: string[] = ['', '', '', '', '', ''];
   /** Sections of the front pane: 'GUNNER' / 'SKY' (or ''). */
@@ -557,8 +569,16 @@ export class DiegeticSensors {
     this.glowPx = Math.max(4, ph / 110);
     if (cam && cam.updateMatrixWorld) { cam.updateMatrixWorld(); if (cam.matrixWorldInverse) cam.matrixWorldInverse.copy(cam.matrixWorld).invert(); }
     for (let i = 0; i < MAX_PANES; i++) {
-      this.onScreen[i] = 0;
+      this.onScreen[i] = 0; this.vis[i] = 0;
       if (i >= n || !this.shown[i] || !cam || !cam.projectionMatrix) continue;
+      // The back of a pane is invisible: fade it as the camera goes round beyond its outer face.
+      let nx = this.ry[i] * this.uz[i] - this.rz[i] * this.uy[i], ny = this.rz[i] * this.ux[i] - this.rx[i] * this.uz[i], nz = this.rx[i] * this.uy[i] - this.ry[i] * this.ux[i];
+      if (nx * (this.px[i] - this.center.x) + ny * (this.py[i] - this.center.y) + nz * (this.pz[i] - this.center.z) < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      const cx = cam.position.x - this.px[i], cy = cam.position.y - this.py[i], cz = cam.position.z - this.pz[i];
+      const facing = (cx * nx + cy * ny + cz * nz) / (Math.hypot(cx, cy, cz) * Math.hypot(nx, ny, nz) || 1);
+      const vis = this.vis[i] = Math.min(1, Math.max(0, (BACK_FADE - facing) / (2 * BACK_FADE)));
+      this.uA[i].w = vis;
+      if (vis < 0.5) continue;
       // Screen outline (symbology clip, hit tests, the LOW tier's CSS panes).
       let ok = 1;
       for (let k = 0; k < OUT; k++) {
@@ -707,6 +727,7 @@ export class DiegeticSensors {
     const u = (this.mesh.material as THREE.ShaderMaterial).uniforms;
     const cu = post.compositeMat && post.compositeMat.uniforms;
     if (cu && cu.uPane) cu.uPane.value = this.paneFx;
+    if (cu && cu.uPaneVis) cu.uPaneVis.value = this.vis;
     u.tDepth.value = post.sceneRT.depthTexture;
     u.uInvRes.value.set(1 / post.maskRT.width, 1 / post.maskRT.height);
     this.mesh.visible = true;

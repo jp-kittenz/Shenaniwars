@@ -77,6 +77,7 @@ uniform float uTime;
 uniform vec2 uLink;
 // Veil panes' optics: (severity, seed a, seed b, width / height) per pane (the mask's red carries mode + 4·fx + 24·pane).
 uniform vec4 uPane[6];
+uniform float uPaneVis[6];
 varying vec2 vUv;
 
 float h21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -136,7 +137,7 @@ void main() {
   }
   // Veil: which pane this pixel is in, its optic's damage; a stuttering / corrupt optic resamples its picture.
   vec4 vm = vec4(0.0), vp = vec4(0.0);
-  float vMode = 0.0, vFx = 0.0;
+  float vMode = 0.0, vFx = 0.0, vVis = 1.0;
   if (uVeil > 0.5) {
     vm = texture2D(tMask, vUv);
     if (vm.g > 0.0) {
@@ -144,8 +145,8 @@ void main() {
       float vIdx = floor(code / 24.0);
       code -= vIdx * 24.0;
       vFx = floor(code / 4.0); vMode = code - vFx * 4.0;
-      for (int i = 0; i < 6; i++) if (float(i) == vIdx) vp = uPane[i];
-      if (vFx > 2.5) suv = paneResample(suv, vFx, vp, uTime, texel);
+      for (int i = 0; i < 6; i++) if (float(i) == vIdx) { vp = uPane[i]; vVis = uPaneVis[i]; }
+      if (vFx > 2.5 && vVis > 0.5) suv = paneResample(suv, vFx, vp, uTime, texel);
     }
   }
   vec3 col = texture2D(tScene, suv).rgb;
@@ -203,7 +204,8 @@ void main() {
       float edge = 1.0 - smoothstep(1.4, 2.4, px);
       g += fr * exp(-px / 3.0) * 0.22;
       // (graded in display space: back to linear before the final encode)
-      col = pow(clamp(mix(g, fr * 1.08, edge), 0.0, 1.0), vec3(2.2));
+      // (a pane seen from behind fades out)
+      col = mix(col, pow(clamp(mix(g, fr * 1.08, edge), 0.0, 1.0), vec3(2.2)), vVis);
     } else if (m.a > 0.0) {
       col += vec3(0.12, 0.55, 0.22) * m.a * 0.32;
     }

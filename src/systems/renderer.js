@@ -219,6 +219,7 @@ gl_FragColor.a = HEAT_A;`);
         tMask: { value: null }, uVeil: { value: 0 }, uOptic: { value: new THREE.Vector4() }, uAspect: { value: 1 }, uTime: { value: 0 },
         uLink: { value: new THREE.Vector2() },
         uPane: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
+        uPaneVis: { value: new Float32Array(6) },
       }, q.ssao ? { USE_SSAO: '' } : {}),
       /** M2-4 sensor-veil mask (same size as the scene, no depth: the veil tests the scene depth itself). */
       maskRT: new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false }),
