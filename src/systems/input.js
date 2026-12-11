@@ -116,7 +116,7 @@ export class InputSystem {
       const fl = dr.kind === 'bomber' ? 'DROP' : dr.kind === 'recon' ? 'MARK' : 'DET';
       if (b.fire.textContent !== fl) b.fire.textContent = fl;
       if (b.interact.textContent !== 'EXIT') b.interact.textContent = 'EXIT';
-      const ml = dr.acro ? 'ACRO' : 'ANGLE';
+      const ml = dr.cursor ? 'CURSOR' : dr.acro ? 'ACRO' : 'ANGLE';
       if (b.dMode.textContent !== ml) b.dMode.textContent = ml;
       b.dCam.classList.toggle('latched', !!dr.camDown); b.dRec.classList.toggle('latched', !!dr.rec); b.dLock.classList.toggle('latched', !!dr.lock);
       if (b.sensor) { show(b.sensor, dr.kind === 'recon'); if (dr.kind === 'recon' && b.sensor.textContent !== dr.vision) b.sensor.textContent = dr.vision; }

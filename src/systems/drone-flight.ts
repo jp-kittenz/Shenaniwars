@@ -12,7 +12,8 @@
  *  - The link: video and control degrade with distance from the pilot's antenna (and with terrain or buildings in
  *    between, and jamming): the video frame rate drops, static rises, and below a floor the image is lost; after a
  *    second without control the flight controller's failsafe disarms and the drone falls.
- *  - An autopilot for bots' drones flies the same physics (a velocity → tilt / throttle controller).
+ *  - An autopilot for bots' drones flies the same physics (a velocity → tilt / throttle controller); the player's
+ *    CURSOR mode flies through it too (a mini helicopter: it holds its height, the stick moves it, it faces the cursor).
  *
  * Frames: world x / y (up) / z; body x left, y up, z forward (the game's convention). `R` is row-major body → world
  * (its columns are the body's left, up and forward in the world). No allocation per step.
@@ -20,13 +21,13 @@
 
 export const DRONE_SPEC = {
   // 7" quad carrying an RPG warhead; impact fused
-  suicide: { kg: 1.9, tw: 3.0, cd: 0.04, rate: 9, tilt: 0.95, camTilt: 0.35, cells: 6, mah: 3000, iMax: 85, range: 750, fov: 92, fw: '2.25' },
+  suicide: { kg: 1.9, tw: 3.0, cd: 0.04, rate: 9, tilt: 0.95, camTilt: 0.35, cells: 6, mah: 3000, iMax: 85, range: 4000, fov: 92, fw: '2.25', vmax: 30 },
   // 10" heavy lifter with a release under it (two grenades)
-  bomber: { kg: 3.6, tw: 2.4, cd: 0.12, rate: 5, tilt: 0.6, camTilt: 0.26, cells: 6, mah: 10000, iMax: 120, range: 1000, fov: 88, fw: '2.31' },
+  bomber: { kg: 3.6, tw: 2.4, cd: 0.12, rate: 5, tilt: 0.6, camTilt: 0.26, cells: 6, mah: 10000, iMax: 120, range: 5000, fov: 88, fw: '2.31', vmax: 14 },
   // folding camera quad with a gimbal under the nose: quiet, long range
-  recon: { kg: 0.9, tw: 2.6, cd: 0.04, rate: 5, tilt: 0.55, camTilt: 0, cells: 4, mah: 5000, iMax: 30, range: 1800, fov: 78, fw: '3.04' },
+  recon: { kg: 0.9, tw: 2.6, cd: 0.04, rate: 5, tilt: 0.55, camTilt: 0, cells: 4, mah: 5000, iMax: 30, range: 8000, fov: 78, fw: '3.04', vmax: 18 },
   // 5" racer with a small charge, for ramming drones
-  interceptor: { kg: 1.1, tw: 4.5, cd: 0.03, rate: 12, tilt: 1.1, camTilt: 0.6, cells: 6, mah: 1800, iMax: 110, range: 650, fov: 100, fw: '2.25' },
+  interceptor: { kg: 1.1, tw: 4.5, cd: 0.03, rate: 12, tilt: 1.1, camTilt: 0.6, cells: 6, mah: 1800, iMax: 110, range: 3000, fov: 100, fw: '2.25', vmax: 38 },
 } as const;
 export type DroneKind = keyof typeof DRONE_SPEC;
 
@@ -55,6 +56,8 @@ export class DroneFlight {
   current = 0; mahUsed = 0;
   /** Link 0..1 (1 clear), and how long it has been below the floor. */
   link = 1; lostT = 0;
+  /** How much of the link's path is blocked (0..1, eased: terrain or a building in between weakens it gradually). */
+  blockT = 0;
   readonly tmp = new Float64Array(3);
 
   constructor(kind: DroneKind) {
@@ -185,7 +188,9 @@ export class DroneFlight {
     this.acro = false;
     const S = this.spec, R = this.R;
     // wanted horizontal acceleration → tilt (forward / right in the heading frame)
-    const axw = clamp((vx - this.v[0]) * 1.4, -12, 12), azw = clamp((vz - this.v[2]) * 1.4, -12, 12);
+    // (plus what drag takes at the wanted speed, so it reaches it)
+    const vt = Math.hypot(vx, vz), dk = S.cd * vt / S.kg;
+    const axw = clamp((vx - this.v[0]) * 1.4 + dk * vx, -16, 16), azw = clamp((vz - this.v[2]) * 1.4 + dk * vz, -16, 16);
     const fx = R[2], fz = R[8], fl = Math.hypot(fx, fz) || 1, hx = fx / fl, hz = fz / fl;
     const aF = axw * hx + azw * hz, aR = -(axw * hz - azw * hx);
     this.sp = clamp(Math.atan2(aF, G) / S.tilt, -1, 1);
@@ -203,8 +208,11 @@ export class DroneFlight {
    */
   updateLink(dt: number, dist: number, blocked: boolean, jam: number): void {
     const R0 = this.spec.range;
+    // distance sets the link (effects grow steadily from 40 % of the range); an obstruction weakens it gradually
+    // (eased over ~1.5 s, so a line of sight that flickers past terrain does not switch the effects on and off)
+    this.blockT += ((blocked ? 1 : 0) - this.blockT) * (1 - Math.exp(-dt / 1.5));
     let q = 1 - smooth(0.4 * R0, R0, dist);
-    if (blocked) q *= 0.5;
+    q *= 1 - 0.35 * this.blockT * smooth(0.1 * R0, 0.4 * R0, dist);
     q *= 1 - clamp(jam, 0, 1) * 0.97;
     this.link += (q - this.link) * (1 - Math.exp(-dt * 3));
     if (this.link < LINK_FLOOR) this.lostT += dt; else this.lostT = 0;

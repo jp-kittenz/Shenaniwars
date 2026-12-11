@@ -1,11 +1,14 @@
 /**
  * The player's FPV drone: controls, camera, gimbal, lock, vision and the video link's look (game.droneCtl).
  *
- * Controls (touch / keyboard):
- *  - Left stick (WASD): pitch and roll. ANGLE mode tilts and self-levels; ACRO commands rotation rates.
- *  - Right thumb as a stick (mouse): yaw rate. With REC on (recon), the right thumb moves the gimbal instead.
- *  - UP / DOWN (Space or Shift / C or Ctrl): throttle, which stays where it is put (hover ≈ 35–40 %).
- *  - MODE (Q): ANGLE ↔ ACRO. FIRE: detonate / release / mark. EXIT (E): hand the drone back.
+ * Controls (touch / keyboard). MODE (Q) cycles CURSOR → ANGLE → ACRO; CURSOR is the default.
+ *  - CURSOR (a mini helicopter flown with a cursor): the right thumb / mouse moves the view, and the drone turns to
+ *    face it; the left stick (WASD) flies it toward where the view points (forward / back) and sideways; UP / DOWN
+ *    climb and descend. Let go and it brakes to a hover and holds its height. Flown through the autopilot.
+ *  - ANGLE / ACRO (FPV): left stick pitch and roll (ANGLE tilts and self-levels; ACRO commands rotation rates),
+ *    right thumb yaw rate, UP / DOWN walk the throttle, which stays where it is put (hover ≈ 35–40 %).
+ *  - With REC on (recon), the right thumb moves the gimbal instead (the drone holds its heading).
+ *  - FIRE: detonate / release / mark. EXIT (E): hand the drone back.
  *  - Bomber: CAM (V) pans the camera smoothly between the nose and straight down at the ground.
  *  - Recon: REC (V) frees the gimbal camera under the drone (any direction but up into the airframe), + / −
  *    (= / -) zoom, LOCK (L) locks the camera onto what is under the crosshair (a vehicle or a soldier is followed
@@ -56,6 +59,9 @@ export class DroneControl {
   /** A drone is launched and its camera taken. */
   begin(d) {
     this.d = d; this.feedUntil = 0;
+    // CURSOR mode, the view and the heading where the soldier was looking
+    if (d.mode === undefined) d.mode = 0;
+    d.ay = d.f.heading; d.ap = 0;
     this.stats.flights++;
     const input = this.game.input;
     // (stale presses from on foot are not drone commands)
@@ -78,27 +84,57 @@ export class DroneControl {
   /** Player input → the drone's sticks, throttle and payload (called by the flight loop before its step). */
   fly(d, dt) {
     const g = this.game, input = g.input, f = d.f, k = input._keys;
-    f.sp = input.moveY; f.sr = input.moveX;
     const L = (g.playerCtl && g.playerCtl._droneLook) || { x: 0, y: 0 };
     const recon = d.kind === 'recon';
-    if (recon && d.rec) {
-      // the gimbal follows the thumb; the drone holds its heading
-      f.sy = 0;
-      if (L.x || L.y) {
-        d.lock = null;
-        const zs = 1 / d.zoom;
-        d.gy -= L.x * zs; d.gp = clamp(d.gp - L.y * zs, GIMBAL_DOWN, GIMBAL_UP);
-      }
-    } else {
-      const touch = input.isTouch ? -input.stickX : 0;
-      f.sy = clamp(touch - (dt > 0 ? L.x / dt * 0.22 : 0), -1, 1);
-    }
-    // throttle: held buttons walk it, and it stays
     const up = input.held.dUp || k.Space || k.ShiftLeft, dn = input.held.dDown || k.KeyC || k.ControlLeft;
-    if (up) f.throttle = Math.min(1, f.throttle + 0.45 * dt);
-    if (dn) f.throttle = Math.max(0, f.throttle - 0.45 * dt);
+    if (d.mode === 0) {
+      // ---- CURSOR: the view follows the thumb / mouse, the drone faces it; the stick flies it, it holds its height
+      const gim = recon && d.rec;
+      if (gim) {
+        if (L.x || L.y) { d.lock = null; const zs = 1 / d.zoom; d.gy -= L.x * zs; d.gp = clamp(d.gp - L.y * zs, GIMBAL_DOWN, GIMBAL_UP); }
+      } else {
+        d.ay -= L.x; d.ap = clamp(d.ap - L.y, -1.4, 0.9);
+        while (d.ay - f.heading > Math.PI) d.ay -= 2 * Math.PI;
+        while (d.ay - f.heading < -Math.PI) d.ay += 2 * Math.PI;
+      }
+      const S = f.spec, vmax = S.vmax || 15, hy = gim ? f.heading : d.ay, pp = gim ? 0 : d.ap;
+      const fw = clamp(input.moveY, -1, 1), sd = clamp(input.moveX, -1, 1), cp = Math.cos(pp);
+      const sh = Math.sin(hy), ch = Math.cos(hy), climb = clamp(vmax * 0.45, 4, 12);
+      // toward the view (down a dive, up a climb), sideways along its right (-cos, 0, sin)
+      const vx = (sh * cp * fw - ch * sd * 0.7) * vmax, vz = (ch * cp * fw + sh * sd * 0.7) * vmax;
+      // (the cursor's pitch only climbs or dives past ±8°, so a level-ish view flies level)
+      const pe = Math.sign(pp) * Math.max(0, Math.abs(pp) - 0.14);
+      let vy = Math.sin(pe) * fw * vmax + (up ? climb : 0) - (dn ? climb : 0);
+      // a soft floor 2.5 m over the ground, unless it is diving on purpose (cursor down) or DOWN is held
+      const agl = f.p[1] - g.map.terrain.height(f.p[0], f.p[2]);
+      if (!dn && pp > -0.3 && agl < 2.5) vy = Math.max(vy, (2.5 - agl) * 2);
+      f.autopilot(vx, vy, vz, hy);
+    } else {
+      f.sp = input.moveY; f.sr = input.moveX;
+      if (recon && d.rec) {
+        // the gimbal follows the thumb; the drone holds its heading
+        f.sy = 0;
+        if (L.x || L.y) {
+          d.lock = null;
+          const zs = 1 / d.zoom;
+          d.gy -= L.x * zs; d.gp = clamp(d.gp - L.y * zs, GIMBAL_DOWN, GIMBAL_UP);
+        }
+      } else {
+        const touch = input.isTouch ? -input.stickX : 0;
+        f.sy = clamp(touch - (dt > 0 ? L.x / dt * 0.22 : 0), -1, 1);
+      }
+      // throttle: held buttons walk it, and it stays
+      if (up) f.throttle = Math.min(1, f.throttle + 0.45 * dt);
+      if (dn) f.throttle = Math.max(0, f.throttle - 0.45 * dt);
+    }
     for (const e of ['stance', 'jump', 'reload']) input.take(e);
-    if (input.take('dMode') || input.take('swap')) { f.acro = !f.acro; g.bus.emit('notice', f.acro ? 'ACRO' : 'ANGLE'); }
+    if (input.take('dMode') || input.take('swap')) {
+      d.mode = (d.mode + 1) % 3; f.acro = d.mode === 2;
+      // (into CURSOR: the view and the heading start where the drone points; into ANGLE / ACRO: hover throttle)
+      if (d.mode === 0) { d.ay = f.heading; d.ap = clamp(f.pitchAngle + (f.spec.camTilt || 0), -1.4, 0.9); }
+      else if (d.mode === 1) f.throttle = f.hoverThrottle;
+      g.bus.emit('notice', ['CURSOR', 'ANGLE', 'ACRO'][d.mode]);
+    }
     const camKey = input.take('view');
     if (d.kind === 'bomber' && (input.take('dCam') || camKey)) d.camDown = !d.camDown;
     if (recon) {
@@ -173,7 +209,12 @@ export class DroneControl {
       // ---- camera direction
       if (d.kind === 'recon') {
         const hdg = f.heading;
-        if (!d.rec) { d.gy += (0 - d.gy) * (1 - Math.exp(-4 * dt)); d.gp += (-0.2 - d.gp) * (1 - Math.exp(-4 * dt)); d.zoom = 1; }
+        if (!d.rec) {
+          // (CURSOR: the camera looks where the cursor points; else it rests just below the nose)
+          const ty = d.mode === 0 ? d.ay - hdg : 0, tp = d.mode === 0 ? clamp(d.ap, GIMBAL_DOWN, GIMBAL_UP) : -0.2;
+          const kk = 1 - Math.exp(-(d.mode === 0 ? 30 : 4) * dt);
+          d.gy += (ty - d.gy) * kk; d.gp += (tp - d.gp) * kk; d.zoom = 1;
+        }
         else if (d.lock) {
           const lk = d.lock;
           if (lk.ent) {
@@ -196,6 +237,18 @@ export class DroneControl {
         const y = hdg + d.gy, cp = Math.cos(d.gp);
         this.fwd.set(Math.sin(y) * cp, Math.sin(d.gp), Math.cos(y) * cp);
         this.up.set(-Math.sin(y) * Math.sin(d.gp), cp, -Math.cos(y) * Math.sin(d.gp));
+      } else if (d.mode === 0) {
+        // CURSOR: the view is the cursor (stabilised, no roll); the bomber's still pans to straight down and back
+        let p = d.ap;
+        if (d.kind === 'bomber') {
+          d.camT = clamp((d.camT || 0) + (d.camDown ? 1 : -1) * dt / 0.9, 0, 1);
+          const e = d.camT * d.camT * (3 - 2 * d.camT);
+          p += (-Math.PI / 2 + 0.001 - p) * e;
+        }
+        const y = d.ay, cp = Math.cos(p), sp = Math.sin(p);
+        this.fwd.set(Math.sin(y) * cp, sp, Math.cos(y) * cp);
+        this.up.set(-Math.sin(y) * sp, cp, -Math.cos(y) * sp);
+        d.cam = p;
       } else {
         // fixed mount on the airframe; the bomber's pans smoothly to straight down and back
         if (d.kind === 'bomber') {
@@ -219,7 +272,7 @@ export class DroneControl {
     cam.position.copy(this.pos);
     cam.quaternion.setFromRotationMatrix(_M);
     // ---- the airframe parts in view (fixed cameras)
-    if (C.mesh && d.kind !== 'recon') {
+    if (C.mesh && d.kind !== 'recon' && d.mode !== 0) {
       C.mesh.matrix.set(R[0], R[1], R[2], f.p[0], R[3], R[4], R[5], f.p[1], R[6], R[7], R[8], f.p[2], 0, 0, 0, 1);
       C.mesh.visible = true;
       g.render.vmVisible = true;
@@ -243,6 +296,9 @@ export class DroneControl {
 
   _off() {
     const g = this.game;
+    // the airframe parts drawn over the view (view-model layer) go with the picture; left up, they would sit over
+    // the soldier's own view at the drone's last pose (a black screen when it hovered close)
+    for (const k in this.cockpit) if (this.cockpit[k].mesh) this.cockpit[k].mesh.visible = false;
     if (g.render.link) { g.render.link = null; this.link.noImage = 0; this.link.stat = 0; }
     if (this.osd) this.osd.hide();
   }

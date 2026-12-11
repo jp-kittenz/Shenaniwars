@@ -765,8 +765,8 @@ export class Game {
 
   /** Touch-control context of the drone flown (reused object). */
   _droneCtx(d) {
-    const c = this._dc || (this._dc = { kind: '', acro: false, rec: false, camDown: false, lock: false, vision: '' });
-    c.kind = d.kind; c.acro = d.f.acro; c.rec = d.rec; c.camDown = d.camDown; c.lock = !!d.lock; c.vision = ['TV', 'THERMAL', 'NIGHT'][d.vision];
+    const c = this._dc || (this._dc = { kind: '', acro: false, cursor: false, rec: false, camDown: false, lock: false, vision: '' });
+    c.kind = d.kind; c.acro = d.f.acro; c.cursor = d.mode === 0; c.rec = d.rec; c.camDown = d.camDown; c.lock = !!d.lock; c.vision = ['TV', 'THERMAL', 'NIGHT'][d.vision];
     return c;
   }
 

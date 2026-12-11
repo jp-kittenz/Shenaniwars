@@ -71,7 +71,7 @@ The game also comes as an Android app (section 2.5).
 | Pause | | Esc or P |
 | Drive | Left thumb = throttle and steer, right thumb aims the turret, JUMP = brake, SWAP = next weapon | WASD, mouse, Space, Q |
 | Helicopter | Left thumb = cyclic (pitch / roll), right thumb = yaw and climb | WASD, ← / →, Space / C, X flares |
-| FPV drone | Left thumb = pitch / roll (ANGLE: tilt, self-levelling; ACRO: rotation rate). Right thumb: drag = yaw (recon with REC: the gimbal), the UP ▲ / DOWN ▼ rocker beside the action button = throttle (it stays where you set it; hover ≈ 35 %), DET / DROP / MARK in the corner, − / + zoom above it (recon REC). The rarely used toggles sit in a row up top: ANGLE / ACRO, CAM (bomber: camera to the ground and back), REC, LOCK, VISION (recon), EXIT. The OSD's right-hand readouts sit inboard of the buttons | WASD, mouse, Space or Shift / C or Ctrl, Q mode, V cam / REC, = / − zoom, L lock, N vision, E exit |
+| FPV drone | CURSOR (default, a mini helicopter): right thumb drag = the cursor (the view; the drone turns to face it; recon with REC: the gimbal), left thumb = fly toward the cursor / back / sideways, UP ▲ / DOWN ▼ = climb / descend; let go and it hovers in place. ANGLE / ACRO (FPV): left thumb = pitch / roll, right thumb = yaw, UP ▲ / DOWN ▼ = throttle (it stays where you set it; hover ≈ 35 %), DET / DROP / MARK in the corner, − / + zoom above it (recon REC). The rarely used toggles sit in a row up top: CURSOR → ANGLE → ACRO, CAM (bomber: camera to the ground and back), REC, LOCK, VISION (recon), EXIT. The OSD's right-hand readouts sit inboard of the buttons | WASD, mouse, Space or Shift / C or Ctrl, Q mode, V cam / REC, = / − zoom, L lock, N vision, E exit |
 | Jet | Cursor flight: drag anywhere to move the aim circle and the jet flies its nose onto it (in the air only; turns are level and banked, dives go where you point, including into the ground). Throttle slider on the right (above FIRE, under the right thumb) holds where you set it, FLARE beside it; ◀ ▶ (left thumb) bank in the air and steer the nose wheel on the ground. The nose comes up by itself at take-off speed. FLARE throws a flare / chaff salvo | Mouse = cursor, W / S throttle, A / D bank / steer, X flares |
 
 Weapon handling notes:
@@ -666,6 +666,11 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
     modes like Betaflight's: ANGLE (the stick tilts it, it levels itself when let go, throttle tilt-compensated) and
     ACRO (the stick is a rotation rate; it holds whatever attitude it has, flips included). The right thumb yaws.
     It hits what it flies into: a hard knock crashes it; a suicide or interceptor drone goes off on impact.
+  - *CURSOR mode* (the default; MODE cycles CURSOR → ANGLE → ACRO): flown like a mini helicopter with a cursor. The
+    view is the cursor (stabilised, no roll); the drone turns to face it, the stick flies it toward where the cursor
+    points (a dive when it points down past ~8°, level otherwise) and sideways, UP / DOWN climb and descend, and let
+    go it brakes to a hover and holds its height. It keeps 2.5 m clear of the ground unless you dive at something or
+    hold DOWN. The same physics fly it (the autopilot sets tilt and throttle), so it still banks and leans.
   - *Kinds*: **suicide** (7", an RPG warhead reaching forward under it — its nose is at the bottom of the picture;
     impact fused, a shaped charge into vehicles), **bomber** (10" on legs, two grenades on a release: DROP; CAM pans
     the camera smoothly from the nose down to straight at the ground and back), **recon** (folding camera quad, a
@@ -677,10 +682,11 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
     and centre cross, link state and RX / TX gain, firmware, video frame rate, serial, current, mAh used, battery %,
     throttle (газ) and pitch; along the bottom the recorder's strip `INANIS MICROELECTRONICS — date time`. The battery
     is simulated (current from the throttle, voltage sag; empty, the motors stop).
-  - *The video link* fades with distance from your antenna (sooner with a hill or a building in between, or a
-    jammer): the frame rate drops (the picture is held between frames), analog static rises over it, and past the
-    edge it is NO IMAGE; without control for a second the flight controller's failsafe disarms and it falls. Range:
-    suicide ~750 m, bomber ~1 km, recon ~1.8 km.
+  - *The video link* fades steadily with distance from your antenna, from 40 % of the range out (a hill or a building
+    in between weakens it further, eased over ~1.5 s so the effects never blink on and off; a jammer cuts it): the
+    frame rate drops (the picture is held between frames), analog static rises over it, and past the edge it is NO
+    IMAGE; without control for a second the flight controller's failsafe disarms and it falls. Range: suicide ~4 km,
+    interceptor ~3 km, bomber ~5 km, recon ~8 km.
   - Bots' drones fly the same physics on an autopilot: out at 25 m, then a dive (suicide), or a stand-off orbit that
     marks (recon).
 

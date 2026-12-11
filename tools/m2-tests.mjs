@@ -460,16 +460,35 @@ const game = (n = 8) => {
   const vS = b.packV;
   check('drone: the battery: current under load, mAh used, voltage sag', b.current > 50 && b.mahUsed > 50 && b.cellV < 4.0, `${b.current.toFixed(0)} A, ${b.mahUsed.toFixed(0)} mAh, ${vS.toFixed(1)} V`);
   const L = new DroneFlight('suicide');
-  const q = (dist, blocked = false, jam = 0) => { L.link = 1; L.lostT = 0; L.armed = true; for (let i = 0; i < 240; i++) L.updateLink(dt, dist, blocked, jam); return L.link; };
-  const q1 = q(200), q2 = q(550), q3 = q(550, true), q4 = q(200, false, 1);
+  const q = (dist, blocked = false, jam = 0) => { L.link = 1; L.lostT = 0; L.armed = true; L.blockT = 0; for (let i = 0; i < 480; i++) L.updateLink(dt, dist, blocked, jam); return L.link; };
+  const q1 = q(1200), q2 = q(2900), q3 = q(2900, true), q4 = q(200, false, 1);
   check('drone: the video link fades with distance, a hill or building between, and jamming', q1 > 0.95 && q2 < 0.6 && q2 > 0.15 && q3 < q2 && q4 < LINK_FLOOR, `${q1.toFixed(2)} / ${q2.toFixed(2)} / ${q3.toFixed(2)} / ${q4.toFixed(2)}`);
   L.link = 0.5; const f50 = L.videoFps(); L.link = 1; const f100 = L.videoFps(); L.link = 0.07; const f0 = L.videoFps();
   check('drone: frame rate 60 clear, dropping as the link weakens', f100 === 60 && f50 < 50 && f50 > 20 && f0 <= 12, `${f100} / ${f50} / ${f0} fps`);
-  q(900);
+  {
+    // far out, a line of sight that flickers past terrain every 0.25 s does not switch the effects on and off
+    L.link = 1; L.lostT = 0; L.armed = true; L.blockT = 0;
+    for (let i = 0; i < 300; i++) L.updateLink(dt, 2900, false, 0);
+    let lo = 1, hi = 0;
+    for (let i = 0; i < 600; i++) { L.updateLink(dt, 2900, (i % 30) < 15, 0); if (i > 300) { lo = Math.min(lo, L.link); hi = Math.max(hi, L.link); } }
+    let mono = true, prev = 2;
+    for (let dd = 500; dd <= 4200; dd += 100) { const v = q(dd); if (v > prev + 1e-6) mono = false; prev = v; }
+    check('drone: the link only weakens with distance and a flickering obstruction does not make the effects come and go', mono && hi - lo < 0.04, `swing ${(hi - lo).toFixed(3)}`);
+  }
+  q(4300);
   check('drone: lost link → the failsafe disarms it (it falls)', !L.armed);
-  check('drone: recon has the longest link, the bomber is the slowest', DRONE_SPEC.recon.range > DRONE_SPEC.suicide.range * 2 && DRONE_SPEC.bomber.cd > DRONE_SPEC.suicide.cd);
+  check('drone: long links (suicide 4 km, bomber 5 km, recon 8 km the longest), the bomber is the slowest', DRONE_SPEC.suicide.range >= 4000 && DRONE_SPEC.bomber.range >= 5000 && DRONE_SPEC.recon.range >= 8000 && DRONE_SPEC.recon.range > DRONE_SPEC.bomber.range && DRONE_SPEC.bomber.cd > DRONE_SPEC.suicide.cd);
   const ap = new DroneFlight('suicide'); ap.place(0, 30, 0, 0); for (let i = 0; i < 600; i++) { ap.autopilot(12, 0, 0, Math.PI / 2); ap.step(dt); }
   check('drone: the bots\' autopilot flies the same physics to a velocity and heading', ap.v[0] > 9 && Math.abs(ap.v[1]) < 0.5 && Math.abs(ap.heading - Math.PI / 2) < 0.1, `${ap.v[0].toFixed(1)} m/s, ${(ap.heading * 57.3).toFixed(0)}°`);
+  {
+    // CURSOR mode (the player's mini-helicopter): let go at speed and it brakes to a hover, holding its height
+    const h = new DroneFlight('suicide'); h.place(0, 40, 0, 0);
+    for (let i = 0; i < 240; i++) { h.autopilot(0, 0, 25, 0); h.step(dt); }
+    const v0 = h.v[2], y0 = h.p[1];
+    for (let i = 0; i < 240; i++) { h.autopilot(0, 0, 0, 0); h.step(dt); }
+    check('drone (CURSOR): flies to the cursor\'s velocity; released, it brakes to a hover and holds its height', v0 > 20 && Math.hypot(h.v[0], h.v[2]) < 1 && Math.abs(h.p[1] - y0) < 2.5 && Math.abs(h.v[1]) < 0.5,
+      `${v0.toFixed(1)} m/s → ${Math.hypot(h.v[0], h.v[2]).toFixed(2)} m/s, height ${(h.p[1] - y0).toFixed(2)} m`);
+  }
 }
 
 // ── Weapon handling: inertia, collision, loose arms, aim assist ─────────────────────────────────────────────────

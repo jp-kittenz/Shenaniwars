@@ -350,6 +350,29 @@ await shot('m2-7c-helo-fastrope-wave');
 check('M2 staging: a SAM / SPAAG-contested DZ gets a helicopter fast-rope wave', helo.kind === 3 && helo.dropped >= 3 && helo.ropes >= 1, JSON.stringify(helo));
 await page.evaluate(() => { document.getElementById('hud').style.display = ''; window.__game.playerCtl.viewRoot.visible = true; });
 
+// FPV drone: CURSOR flight, then EXIT gives the soldier's own view back (nothing of the drone left over it).
+const drone = await page.evaluate(() => {
+  const g = window.__game, s = g.player, U = g.utilities, C = g.droneCtl;
+  if (!s || !s.alive || s.vehicle) return { skipped: true };
+  if (U.piloting) U._lose(U.piloting, 'RELEASED');
+  C.feedUntil = 0;
+  U.launch(s, 'suicide');
+  const d = U.piloting;
+  const frame = () => { g.input.update(); g._simulate(1 / 60); g.playerCtl.updateCamera(1 / 60); };
+  for (let i = 0; i < 30; i++) frame();
+  const mode = d.mode, h0 = d.f.p[1];
+  g.input._keys.KeyW = true; for (let i = 0; i < 90; i++) frame(); g.input._keys.KeyW = false;
+  const sp = Math.hypot(d.f.v[0], d.f.v[2]);
+  for (let i = 0; i < 150; i++) frame();
+  const hover = Math.hypot(d.f.v[0], d.f.v[2]), dh = d.f.p[1] - h0;
+  g.input._edges.interact = true;
+  for (let i = 0; i < 10; i++) frame();
+  g.render.render(1 / 60);
+  const cockpit = Object.values(C.cockpit).some((c) => c.mesh && c.mesh.visible);
+  return { mode, sp: +sp.toFixed(1), hover: +hover.toFixed(2), dh: +dh.toFixed(2), active: C.active, link: g.render.link, cockpit, osd: document.body.classList.contains('droneview') };
+});
+check('FPV drone: CURSOR flies it and hovers when let go; EXIT leaves nothing of the drone over the view', drone.skipped || (drone.mode === 0 && drone.sp > 8 && drone.hover < 1 && Math.abs(drone.dh) < 3 && !drone.active && !drone.link && !drone.cockpit && !drone.osd), JSON.stringify(drone));
+
 // Pause.
 await page.evaluate(() => window.__game.pause());
 await wait(300);
