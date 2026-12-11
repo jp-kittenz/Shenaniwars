@@ -8,7 +8,7 @@
  * Every pane is fixed to the vehicle and sized from the vehicle alone (never from where the camera is):
  *  - Ground vehicles: the common ring (after the sketch) — up to five tall curved panes on a ring well clear of the
  *    hull, upright from the ground and curving in toward the hull at the top, with a gap behind. The front pane is
- *    the DRIVER's. The GUNNER's pane stands above the ring on the turret's bearing (the AA's leans back to the sky).
+ *    the DRIVER's. The GUNNER's big pane sits on the main gun's barrel line and follows the barrel (gunPane).
  *  - Each pane is an optic (vehicle-damage.ts OpticSlot): damaged = cracked glass / stutter / artifacts / dead
  *    columns (pane-damage.js, in the composite and the LOW-tier glass); destroyed = black, white edge glow, NO SIGNAL.
  *  - Aircraft: the HUD ahead of and above the nose (on the chase camera's line to the boresight), SIDE CAMs on a ring
@@ -64,10 +64,12 @@ const RING_GAP = 4.5;
 /** The ground ring panes' optic slots (vehicle-damage.ts). */
 const RING_OPTIC: Partial<Record<OpticPane, number>> = { DRIVER: OpticSlot.FRONT, OPT1: OpticSlot.OPT1, OPT3: OpticSlot.OPT3, OPT2: OpticSlot.OPT2, OPT4: OpticSlot.OPT4 };
 /**
- * The gunner's own pane (GUNNER / TURRET / AA_TURRET): on the ring at the turret's bearing (it swings round with the
- * turret), stacked above the ring panes; an AA gunner's leans further back, toward the sky.
+ * The gunner's own pane (GUNNER / TURRET / AA_TURRET): a big sight screen on the main gun's barrel line, square to
+ * the barrel, GUN_DIST × the ring radius out along the barrel's line (from abreast of the hull's centre), the barrel crossing it at t = −GUN_T; it follows the barrel in bearing and elevation (lifted
+ * clear of the ground when the barrel is low). Half width / half height as shares of the ring radius. An AA gunner's
+ * leans a little further back, toward the sky. Where it overlaps a ring pane on screen, it is the one shown.
  */
-const GUNNER_SLOT: RingSlot = { az: 0, half: 0.52, tall: 1.3, kind: 'GUNNER' };
+const GUN_HW = 1.05, GUN_HH = 0.58, GUN_DIST = 1.0, GUN_T = 0.5;
 const GUNNER_PANES: Partial<Record<OpticPane, number>> = { GUNNER: 0, TURRET: 0, AA_TURRET: 0.2 };
 /** Integrity below which a pane's optic shows its damage (at 0: NO SIGNAL). */
 const OPTIC_DAMAGED = 0.75;
@@ -102,16 +104,35 @@ uniform vec4 uI[${MAX_PANES}];
 varying vec2 vS;
 varying vec3 vI;
 varying float vV;
+varying vec3 vW;
+varying float vG;
+uniform float uGI;
 void main() {
   int i = int(position.z + 0.5);
   vec4 I = uI[i];
   vec3 w = uA[i].xyz + uB[i].xyz * position.x + uQ[i].xyz * position.y;
-  vS = position.xy; vI = I.xyz; vV = uA[i].w;
+  vS = position.xy; vI = I.xyz; vV = uA[i].w; vW = w; vG = abs(float(i) - uGI) < 0.5 ? 1.0 : 0.0;
   // (uA.w: how much of the pane shows, 0 when it is seen from behind)
   gl_Position = I.w > 0.5 && uA[i].w > 0.01 ? projectionMatrix * viewMatrix * vec4(w, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
-// Hard-cornered distance to the pane's edge in screen pixels (negative inside).
+// Hard-cornered distance to the pane's edge in screen pixels (negative inside); whether a ring pane's fragment lies
+// behind the gunner's pane on screen (the gunner's pane is the one shown there).
 const PX = /* glsl */ `
+uniform vec4 uGA;
+uniform vec4 uGB;
+uniform vec4 uGQ;
+varying vec3 vW;
+varying float vG;
+bool underGun() {
+  if (uGA.w < 0.5 || vG > 0.5) return false;
+  vec3 d = vW - cameraPosition, n = cross(uGB.xyz, uGQ.xyz);
+  float dn = dot(d, n);
+  if (abs(dn) < 1e-6) return false;
+  float t = dot(uGA.xyz - cameraPosition, n) / dn;
+  if (t <= 0.0) return false;
+  vec3 h = cameraPosition + d * t - uGA.xyz;
+  return abs(dot(h, uGB.xyz) / dot(uGB.xyz, uGB.xyz)) <= 1.0 && abs(dot(h, uGQ.xyz) / dot(uGQ.xyz, uGQ.xyz)) <= 1.0;
+}
 float panePx() {
   vec2 d = (abs(vS) - 1.0) / max(fwidth(vS), vec2(1e-6));
   return max(d.x, d.y);
@@ -129,6 +150,7 @@ ${PX}
 void main() {
   // The hull (or anything else) in front of the pane stays the normal view.
   if (texture2D(tDepth, gl_FragCoord.xy * uInvRes).x < gl_FragCoord.z - 2e-6) discard;
+  if (underGun()) discard;
   float px = panePx();
   // r: mode + 4·fx + 24·pane (exact in 8 bits), g: pixels inside the edge, b / a: the pane's own (s, t)
   if (px < 0.0) gl_FragColor = vec4((vI.x + 4.0 * vI.y + 24.0 * vI.z) / 255.0, clamp(-px / 10.0, 0.004, 1.0), vS * 0.5 + 0.5);
@@ -150,6 +172,7 @@ varying float vV;
 ${PX}
 ${PANE_DAMAGE_GLSL}
 void main() {
+  if (underGun()) discard;
   float px = panePx();
   vec3 ar = vec3(0.42, 1.0, 0.62);
   if (px < 0.0) {
@@ -244,6 +267,7 @@ export class DiegeticSensors {
       uA: { value: this.uA }, uB: { value: this.uB }, uQ: { value: this.uQ }, uI: { value: this.uI },
       tDepth: { value: post ? post.sceneRT.depthTexture : null }, uInvRes: { value: new THREE.Vector2(1, 1) }, uGlowPx: { value: 7 },
       uTime: { value: 0 }, uPane: { value: this.paneFx },
+      uGA: { value: new THREE.Vector4() }, uGB: { value: new THREE.Vector4() }, uGQ: { value: new THREE.Vector4() }, uGI: { value: -1 },
     };
     const mat = this.direct
       ? new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: GLASS_FRAG, side: THREE.DoubleSide, depthWrite: false, transparent: true, uniforms })
@@ -361,20 +385,17 @@ export class DiegeticSensors {
     let n = 0;
     this.section = '';
     if (!air) {
-      let gunner = -1, driverHh = 0;
+      let gunner = -1;
       for (let k = 0; k < panes.length && n < MAX_PANES; k++) {
         const name = panes[k] as OpticPane, slot = RING[name];
         if (GUNNER_PANES[name] !== undefined) { gunner = GUNNER_PANES[name] as number; continue; }
         if (!slot) continue;
         n = this.ringPane(n, slot, v, rig, shrink, dmg, thermalCap, slot.az, 0, 0);
-        if (slot.kind === 'DRIVER') driverHh = this.hh[n - 1];
         this.opticFx(n - 1, v, RING_OPTIC[name] as number);
       }
       if (gunner >= 0 && n < MAX_PANES) {
-        // the gunner's sight: at the turret's bearing, above the ring panes (just clear of the driver's)
-        const az = v.mountYaw && v.mountYaw.length ? v.mountYaw[0] : 0;
-        const H = (2 * v.def.half[1] + 1) * RING.OPT1!.tall;
-        n = this.ringPane(n, GUNNER_SLOT, v, rig, shrink, dmg, thermalCap, az, Math.max(H, 2 * driverHh) + 0.45, gunner);
+        // the gunner's sight: on the barrel's line
+        n = this.gunPane(n, v, rig, thermalCap, gunner);
         this.opticFx(n - 1, v, OpticSlot.GUNNER);
       }
     } else {
@@ -453,6 +474,51 @@ export class DiegeticSensors {
     this.kinds[n] = slot.kind;
     this.shown[n] = 1;
     this.uI[n].set(mode, dmg, 0, 1);
+    return n + 1;
+  }
+
+  /**
+   * The gunner's pane: square to the main gun's barrel, its centre on the barrel's line out past the ring, so it
+   * follows the barrel in bearing and elevation; lifted straight up when its bottom edge would dip into the ground.
+   */
+  private gunPane(n: number, v: any, rig: any, thermalCap: boolean, lean: number): number {
+    const C = this.center, R = this.radius = this.ringRadius(v, rig);
+    // the barrel: muzzle and direction (world), else the mount's bearing and elevation from the hull
+    let ox = C.x, oy = C.y + v.def.half[1], oz = C.z, dx: number, dy: number, dz: number;
+    if (typeof v.getMuzzle === 'function' && v.def.mounts && v.def.mounts.length) {
+      v.getMuzzle(0, _p, _f); dx = _f.x; dy = _f.y; dz = _f.z;
+      // (the barrel line's point abreast of the hull's centre)
+      const back = (_p.x - C.x) * dx + (_p.y - C.y) * dy + (_p.z - C.z) * dz;
+      ox = _p.x - dx * back; oy = _p.y - dy * back; oz = _p.z - dz * back;
+    } else {
+      const a = v.yaw + (v.mountYaw && v.mountYaw.length ? v.mountYaw[0] : 0), e = v.mountPitch && v.mountPitch.length ? v.mountPitch[0] : 0;
+      dx = Math.sin(a) * Math.cos(e); dy = Math.sin(e); dz = Math.cos(a) * Math.cos(e);
+    }
+    const az = Math.atan2(dx, dz), el = Math.asin(Math.max(-1, Math.min(1, dy)));
+    const sa = Math.sin(az), ca = Math.cos(az), tilt = el + lean, st = Math.sin(tilt), ct = Math.cos(tilt);
+    const hw = GUN_HW * R, hh = GUN_HH * R, D = GUN_DIST * R;
+    this.rx[n] = -ca; this.ry[n] = 0; this.rz[n] = sa;
+    this.ux[n] = -sa * st; this.uy[n] = ct; this.uz[n] = -ca * st;
+    this.nx[n] = sa * ct; this.ny[n] = st; this.nz[n] = ca * ct;
+    // the barrel crosses the pane halfway down its lower half (t = −GUN_T), so the pane clears the ground at rest
+    const cx = ox + dx * D + this.ux[n] * hh * GUN_T, cz = oz + dz * D + this.uz[n] * hh * GUN_T;
+    let cy = oy + dy * D + this.uy[n] * hh * GUN_T;
+    // Bottom edge 0.3 m above the ground (or the water) at least.
+    const T = this.game.map && this.game.map.terrain;
+    const bx = cx - this.ux[n] * hh, bz = cz - this.uz[n] * hh, drop = this.uy[n] * hh;
+    let need = C.y - v.def.half[1] - 0.2;
+    if (T) for (let k = -2; k <= 2; k++) { const f = k / 2; need = Math.max(need, Math.max(T.height(bx - ca * hw * f, bz + sa * hw * f), 0) + 0.3); }
+    if (cy - drop < need) { cy = need + drop; this.stats.lifted++; }
+    this.px[n] = cx; this.py[n] = cy; this.pz[n] = cz; this.hw[n] = hw; this.hh[n] = hh;
+    this.uA[n].set(cx, cy, cz, 0);
+    this.uB[n].set(this.rx[n] * hw, 0, this.rz[n] * hw, 0);
+    this.uQ[n].set(this.ux[n] * hh, this.uy[n] * hh, this.uz[n] * hh, 0);
+    let mode = this.mode;
+    if (!thermalCap && mode === SensorMode.THERMAL) mode = SensorMode.ON;
+    this.pmode[n] = mode; this.pdmg[n] = 0;
+    this.kinds[n] = 'GUNNER';
+    this.shown[n] = 1;
+    this.uI[n].set(mode, 0, 0, 1);
     return n + 1;
   }
 
@@ -590,6 +656,11 @@ export class DiegeticSensors {
       this.onScreen[i] = ok;
     }
     const u = (this.mesh.material as THREE.ShaderMaterial).uniforms;
+    // The gunner's pane (where it overlaps a ring pane on screen, it is the one shown).
+    let gi = -1;
+    for (let i = 0; i < n; i++) if (this.kinds[i] === 'GUNNER' && this.vis[i] > 0.5) gi = i;
+    u.uGI.value = gi;
+    if (gi >= 0) { u.uGA.value.copy(this.uA[gi]).setW(1); u.uGB.value.copy(this.uB[gi]); u.uGQ.value.copy(this.uQ[gi]); } else u.uGA.value.w = 0;
     u.uGlowPx.value = this.glowPx;
     u.uTime.value = (g.time || 0) % 1000;
   }
@@ -708,7 +779,8 @@ export class DiegeticSensors {
 
   /** Which shown pane screen point (x, y) (pixels) falls in, or -1. */
   paneAtScreen(x: number, y: number): number {
-    for (let i = 0; i < this.n; i++) {
+    // (the gunner's pane is the last one and covers the ring where they overlap)
+    for (let i = this.n - 1; i >= 0; i--) {
       if (!this.onScreen[i] || this.pfx[i] === PaneFx.DEAD) continue;
       // even-odd crossings of the outline polygon
       let inside = false;

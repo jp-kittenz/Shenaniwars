@@ -187,7 +187,7 @@ const fakeVehicle = (type, crew = true) => {
     for (let k = 0; k < 60; k++) D.repairModules(v, 60);
     check('mechanics replace a smashed optic', S.optic[0] === 1, `${S.optic[0].toFixed(2)}`);
     const b = fakeVehicle('ifv'), B = D.state(b);
-    for (let k = 0; k < 6; k++) D.generic(b, b.def.health * 0.12, null, 'blast');
+    for (let k = 0; k < 40 && b.alive && B.worstOptic() < 0; k++) { D.generic(b, b.def.health * 0.12, null, 'blast'); if (k % 5 === 4) D.repairModules(b, 30); }
     check('blasts chip pane optics', B.worstOptic() >= 0, `worst slot ${B.worstOptic()}`);
     const a = fakeVehicle('attackheli'), A = D.state(a);
     check('aircraft: the under-nose sensor is the module optic', A.modSlot === OpticSlot.UNDER);

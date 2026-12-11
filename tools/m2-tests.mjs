@@ -137,17 +137,20 @@ const game = (n = 8) => {
   const rIn = (t) => { V.surf(D, 0, t, P); return Math.hypot(P.x - V.center.x, P.z - V.center.z); };
   check('veil: tidy ring — every pane\'s bottom on one line, each leaning back a little toward the hull (top in)', ring.every((i) => Math.abs(botY(i) - botY(0)) < 1e-6) && rIn(1) < rIn(-1) - 0.3 && rIn(1) > rIn(-1) - 1.5);
   const G = idx('GUNNER');
-  check('veil: the gunner has his own pane, stacked above the driver\'s at the turret\'s bearing', G >= 0 && Math.abs(az(G)) < 1e-6 && botY(G) > V.surf(D, 0, 1, P).y && V.pslot[G] === 1 && V.pslot[D] === 0,
-    `gunner ${botY(G).toFixed(1)}–${V.surf(G, 0, 1, P).y.toFixed(1)} m, driver top ${V.surf(D, 0, 1, P).y.toFixed(1)} m`);
+  const gArea = V.hw[G] * V.hh[G], dArea = V.hw[D] * V.hh[D];
+  check('veil: the gunner has a big pane of his own on the barrel\'s line (bearing 0, square to the barrel)', G >= 0 && Math.abs(az(G)) < 1e-6 && Math.abs(V.nz[G] - 1) < 1e-6 && gArea > 3 * dArea && V.pslot[G] === 1 && V.pslot[D] === 0,
+    `gunner ${(2 * V.hw[G]).toFixed(1)}×${(2 * V.hh[G]).toFixed(1)} m, driver ${(2 * V.hw[D]).toFixed(1)}×${(2 * V.hh[D]).toFixed(1)} m`);
+  { const up = veh(tank); up.mountPitch = [0.3]; const y0 = V.py[G]; build(up); const g2 = idx('GUNNER');
+    check('veil: the gunner\'s pane rises and leans back with the barrel\'s elevation', V.py[g2] > y0 + 1 && Math.abs(V.ny[g2] - Math.sin(0.3)) < 1e-4, `centre ${y0.toFixed(1)} → ${V.py[g2].toFixed(1)} m`);
+    build(veh(tank)); }
   const snap = () => [...V.px.slice(0, V.n), ...V.hh.slice(0, V.n), ...V.hw.slice(0, V.n)].map((x) => x.toFixed(4)).join();
   const s0 = snap(); cam.position.set(30, 40, 50); cam.fov = 40; build(veh(tank)); const s1 = snap(); cam.position.set(0, 6, -14); cam.fov = 72;
   check('veil: panes never move or resize with the camera', s0 === s1);
   const ringSnap = () => ring.map((i) => [V.px[i], V.pz[i], V.hh[i]].map((x) => x.toFixed(4)).join()).join();
   const r0 = ringSnap(), turned = veh(tank); turned.mountYaw = [1.2];
   build(turned);
-  check('veil: the ring is fixed to the hull; the gunner\'s pane swings round with the turret', ringSnap() === r0 && Math.abs(az(idx('GUNNER')) - 1.2) < 1e-4, `gunner at ${az(idx('GUNNER')).toFixed(2)} rad`);
+  check('veil: the ring is fixed to the hull; the gunner\'s pane swings round with the barrel', ringSnap() === r0 && Math.abs(az(idx('GUNNER')) - 1.2) < 1e-4, `gunner at ${az(idx('GUNNER')).toFixed(2)} rad`);
   build(veh(tank));
-  check('veil: the gunner\'s pane is wider than the driver\'s', V.hw[idx('GUNNER')] > V.hw[idx('DRIVER')] * 1.1 && V.hh[idx('GUNNER')] > 0.6 * V.hh[idx('DRIVER')], `gunner ${(2 * V.hw[idx('GUNNER')]).toFixed(1)}×${(2 * V.hh[idx('GUNNER')]).toFixed(1)} m`);
   {
     // The back of a pane is invisible: from the usual chase spot every pane shows; with the turret (and the gunner's
     // pane) turned round behind and the camera beyond it, the gunner's pane fades out; the front pane seen from
