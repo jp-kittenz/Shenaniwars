@@ -82,6 +82,33 @@ function vmTone(parts, seed) {
   return parts;
 }
 
+/**
+ * Flush parts of the gun in hand (a rail on the receiver, a mag in its well, a sight on its base) share face planes,
+ * and at a foot from the eye with a precise depth buffer those planes fight. Each part is grown about its own centre
+ * by a hair, the smallest the most, so a detail always sits just proud of what it rests on: 0.08 mm a rank, never
+ * more than 1.2 mm or a fifth of the part's thinnest half. In place, before merging; body and mag ranked together.
+ * @param {THREE.BufferGeometry[]} parts
+ */
+function vmProud(parts) {
+  const info = [...new Set(parts)].map((p) => {
+    p.computeBoundingBox();
+    const b = p.boundingBox, h = new THREE.Vector3().subVectors(b.max, b.min).multiplyScalar(0.5);
+    return { p, h, c: new THREE.Vector3().addVectors(b.min, b.max).multiplyScalar(0.5), v: h.x * h.y * h.z };
+  }).sort((a, b) => b.v - a.v);
+  info.forEach(({ p, h, c }, rank) => {
+    const m = Math.max(1e-5, Math.min(h.x, h.y, h.z));
+    const d = Math.min(0.00008 * rank, 0.0012, 0.2 * m);
+    if (d <= 0) return;
+    const sx = (h.x + d) / Math.max(h.x, 1e-5), sy = (h.y + d) / Math.max(h.y, 1e-5), sz = (h.z + d) / Math.max(h.z, 1e-5);
+    const a = /** @type {Float32Array} */ (p.attributes.position.array);
+    for (let j = 0; j < a.length; j += 3) {
+      a[j] = c.x + (a[j] - c.x) * sx; a[j + 1] = c.y + (a[j + 1] - c.y) * sy; a[j + 2] = c.z + (a[j + 2] - c.z) * sz;
+    }
+    p.attributes.position.needsUpdate = true;
+    p.boundingBox = null;
+  });
+}
+
 /** A flat star (muzzle flash): `n` spikes of radius r0 between notches of radius r1, facing +Z. */
 function starGeometry(n, r0, r1) {
   const pos = [];
@@ -332,6 +359,7 @@ export class PlayerController {
       let e = weapons[id];
       if (!e) {
         const g = WEAPON_MODELS[id].build(0);
+        vmProud(g.body.concat(g.mag));
         e = weapons[id] = { body: mk(merge(vmTone(g.body, 0), 0, false), gunMat), mag: mk(merge(vmTone(g.mag, 7), 0, false), gunMat), buttZ: -0.3, len: 0.8, buttTop: 0.05 };
         // the gun's extent along the bore (its butt and length, for the gun body)
         e.body.geometry.computeBoundingBox();
