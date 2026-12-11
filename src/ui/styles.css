@@ -158,6 +158,11 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 .jthr-label { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.9); }
 .tbtn-bankl { left: calc(92px + var(--sl)); bottom: calc(46px + var(--sb)); width: 58px; height: 58px; font-size: 18px; }
 .tbtn-bankr { left: calc(160px + var(--sl)); bottom: calc(46px + var(--sb)); width: 58px; height: 58px; font-size: 18px; }
+/* jets: the throttle under the right thumb (above FIRE), the bank buttons for the left; FLARE beside the slider */
+body.jetfly .jthr { left: auto; right: calc(18px + var(--sr)); bottom: calc(150px + var(--sb)); height: min(calc(100vh - 250px - var(--sb) - var(--st, 0px)), 200px); }
+body.jetfly .tbtn-bankl { left: calc(22px + var(--sl)); }
+body.jetfly .tbtn-bankr { left: calc(90px + var(--sl)); }
+body.jetfly .tbtn-flare { right: calc(86px + var(--sr)); bottom: calc(150px + var(--sb)); }
 .tbtn-freecam.latched { background: rgba(226, 179, 92, 0.85); color: #1a1206; }
 /* Freecam: no crosshair or weapon readout (the camera is not the soldier). */
 body.freecam #crosshair, body.freecam #status, body.freecam #prompt { visibility: hidden; }
@@ -423,7 +428,7 @@ body.replay #touch > :not(.tbtn-jump):not(.stick) { visibility: hidden; }
 body.bigmap #minimap { width: min(70vh, 70vw); height: min(70vh, 70vw); left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 20; }
 
 /* ---- FPV drone OSD (src/ui/drone-osd.js) ---- */
-body.droneview #hud { visibility: hidden; }
+body.droneview #hud, body.droneview #cleanfeed { visibility: hidden; }
 body.droneview #hud #notice { visibility: visible; top: 30%; }
 #dosd { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden;
   font-family: 'Courier New', Courier, monospace; font-weight: 700; color: #fff; font-size: 3.3vh; line-height: 1; letter-spacing: 0.02em;
@@ -446,6 +451,10 @@ body.droneview #hud #notice { visibility: visible; top: 30%; }
 #dosd .thr { right: 1.5%; top: 76.5%; }
 #dosd .pitch { right: 1.5%; top: 81%; }
 #dosd .extra { right: 1.5%; top: 13%; }
+/* touch: the right-hand readouts sit inboard of the thumb cluster (UP / DOWN, the action button, zoom) */
+body.dronectl #dosd .amp { right: calc(206px + 7%); }
+body.dronectl #dosd .pct { right: calc(206px + 6.5%); }
+body.dronectl #dosd .mah, body.dronectl #dosd .thr, body.dronectl #dosd .pitch { right: 206px; }
 #dosd .extra2 { right: 1.5%; top: 17.5%; }
 #dosd .noimg { left: 50%; top: 40%; transform: translate(-50%, -50%); font-size: 5.6vh; font-weight: 400; color: #f2f2f2; letter-spacing: 0.08em; display: none; }
 #dosd .strip { position: absolute; left: 0.6%; bottom: 0.4%; font-family: Arial, sans-serif; font-weight: 400; font-size: 2.1vh; color: #59c76a; letter-spacing: 0.02em; text-shadow: 0 0 2px #000; white-space: nowrap; }
@@ -461,12 +470,16 @@ body.droneview #hud #notice { visibility: visible; top: 30%; }
 #dosd .noise { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; opacity: 0; }
 #dosd .wash { position: absolute; inset: 0; background: #8a8a8a; opacity: 0; }
 /* drone touch controls */
-.tbtn-dUp, .tbtn-dDown { left: calc(18px + var(--sl)); width: 64px; height: 56px; font-size: 13px; font-weight: 800; }
-.tbtn-dUp { bottom: calc(222px + var(--sb)); }
-.tbtn-dDown { bottom: calc(160px + var(--sb)); }
-.tbtn-dMode { right: calc(20px + var(--sr)); bottom: calc(222px + var(--sb)); width: 56px; height: 40px; font-size: 10px; border-radius: 8px; }
+/* FPV drone (right thumb: the throttle rocker beside the action button, yaw / gimbal by dragging; left thumb: the
+   stick for pitch and roll; the rare toggles in a row up top, EXIT out of the way) */
+.tbtn-dUp, .tbtn-dDown { right: calc(118px + var(--sr)); width: 68px; height: 62px; font-size: 13px; font-weight: 800; border-radius: 14px; }
+.tbtn-dUp { bottom: calc(112px + var(--sb)); border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; }
+.tbtn-dDown { bottom: calc(46px + var(--sb)); border-top-left-radius: 6px; border-top-right-radius: 6px; }
+.tbtn-dMode { right: calc(20px + var(--sr)); bottom: calc(232px + var(--sb)); width: 56px; height: 40px; font-size: 10px; border-radius: 8px; }
 .tbtn-dCam, .tbtn-dRec { right: calc(84px + var(--sr)); bottom: calc(232px + var(--sb)); width: 50px; height: 40px; font-size: 10px; border-radius: 8px; }
-.tbtn-dZin, .tbtn-dZout { width: 44px; height: 44px; font-size: 20px; }
-.tbtn-dZin { right: calc(118px + var(--sr)); bottom: calc(160px + var(--sb)); }
-.tbtn-dZout { right: calc(118px + var(--sr)); bottom: calc(108px + var(--sb)); }
-.tbtn-dLock { right: calc(146px + var(--sr)); bottom: calc(232px + var(--sb)); width: 50px; height: 40px; font-size: 10px; border-radius: 8px; }
+.tbtn-dLock { right: calc(142px + var(--sr)); bottom: calc(232px + var(--sb)); width: 50px; height: 40px; font-size: 10px; border-radius: 8px; }
+.tbtn-dZin, .tbtn-dZout { bottom: calc(150px + var(--sb)); width: 44px; height: 44px; font-size: 20px; }
+.tbtn-dZin { right: calc(20px + var(--sr)); }
+.tbtn-dZout { right: calc(70px + var(--sr)); }
+body.dronectl .tbtn-sensor { right: calc(200px + var(--sr)); bottom: calc(232px + var(--sb)); width: 56px; height: 40px; }
+body.dronectl .tbtn-interact { right: calc(264px + var(--sr)); bottom: calc(232px + var(--sb)); width: 50px; height: 40px; font-size: 10px; border-radius: 8px; }

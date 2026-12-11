@@ -24,6 +24,8 @@ export class GaitSway {
   amp = 0; dirF = 1; dirL = 0;
   /** This step's own scale and lateral scatter. */
   stepK = 1; stepLat = 0;
+  /** The next step's scale, eased into (no pop at the footfall). */
+  private stepKt = 1;
   steps = 0;
   // outputs
   x = 0; y = 0; z = 0; yaw = 0; pitch = 0; roll = 0;
@@ -54,7 +56,7 @@ export class GaitSway {
     if (dt <= 0) return;
     const speed = Math.hypot(vF, vL);
     // landing a jump or a drop: one hard footfall
-    if (grounded && !this.wasGrounded && vy < -2) this.strike = Math.min(0.5, -vy * 0.06);
+    if (grounded && !this.wasGrounded && vy < -2) this.strike = Math.min(0.3, -vy * 0.035);
     this.wasGrounded = grounded;
     const moving = grounded && speed > 0.25;
     const ka = 1 - Math.exp(-dt * (moving ? 5 : 7));
@@ -76,27 +78,30 @@ export class GaitSway {
         // heel strike: a jolt, and the next step's own length and scatter
         this.steps++;
         const k = (prone ? 0.25 : low ? 0.55 : 1) * this.stepK * (1 - 0.6 * ads) * this.amp;
-        this.strike = Math.max(this.strike, (0.05 + 0.035 * speed) * k * (1 + 0.6 * sprintT));
-        this.strikeLat = this.dirL * 0.04 * speed * k;
-        this.stepK = 0.82 + 0.36 * this.rnd();
+        this.strike = Math.max(this.strike, (0.008 + 0.003 * Math.min(speed, 5)) * k * (1 + 0.4 * sprintT));
+        this.strikeLat = this.dirL * 0.004 * Math.min(speed, 5) * k;
+        this.stepKt = 0.88 + 0.24 * this.rnd();
         this.stepLat = (this.rnd() - 0.5) * 0.5;
       }
       if (this.phase > 2000 * Math.PI) this.phase -= 2000 * Math.PI;
     }
+    this.stepK += (this.stepKt - this.stepK) * (1 - Math.exp(-dt * 6));
     const th = this.phase, s1 = Math.sin(th), c2 = Math.cos(2 * th);
-    const leg = (Math.floor(th / Math.PI) & 1) ? -1 : 1; // which foot is down this step (+ left)
-    const a = this.amp * this.stepK * (1 - 0.6 * ads) * (1 + 0.8 * sprintT);
+    const a = this.amp * this.stepK * (1 - 0.6 * ads) * (1 + 0.35 * sprintT);
     // the look angle: down hugs the gun to the chest (rides the bounce), up holds it out (swings about the shoulders)
     const dn = Math.max(0, -look), up = Math.max(0, look);
     const stK = prone ? 0.3 : low ? 0.5 : 1;
-    const v = (0.008 + 0.0065 * speed) * stK * (1 + 0.7 * dn) * (1 - 0.3 * up) * (1 + 0.3 * back);
-    const lat = (0.006 + 0.004 * speed + 0.016 * side * Math.min(1, speed / 2)) * (prone ? 3 : low ? 0.8 : 1);
+    // (small: the arms soak up most of the torso's motion; it should read, not shake)
+    const sp = Math.min(speed, 5);
+    const v = (0.0035 + 0.0012 * sp) * stK * (1 + 0.15 * dn) * (1 - 0.3 * up) * (1 + 0.2 * back);
+    const lat = (0.003 + 0.001 * sp + 0.006 * side * Math.min(1, sp / 2)) * (prone ? 3 : low ? 0.8 : 1);
     this.y = -v * c2 * a;
-    this.x = (lat * s1 + this.dirL * 0.009 * c2 * Math.min(1, speed / 2) + this.stepLat * 0.006 * leg) * a;
-    this.z = (-0.005 * speed * Math.cos(2 * th + 0.6) * (0.4 + fwd) + (prone ? 0.03 * c2 : 0)) * a;
-    this.yaw = (0.012 + 0.006 * speed) * (0.35 + 0.65 * fwd + 0.4 * back) * (1 + 0.5 * up) * (1 + 1.2 * sprintT) * s1 * a;
-    this.roll = ((0.01 + 0.014 * side) * (1 + 0.4 * dn) + (prone ? 0.07 : 0)) * s1 * a;
-    this.pitch = (0.006 + 0.003 * speed) * (1 + 0.4 * back) * (1 + 0.5 * dn) * stK * c2 * a;
-    this.head = -v * 0.7 * c2 * this.amp * this.stepK * (1 - 0.5 * ads) * (1 + 0.6 * sprintT);
+    this.x = (lat * s1 + this.dirL * 0.004 * c2 * Math.min(1, sp / 2) + this.stepLat * 0.003 * s1) * a;
+    this.z = (-0.0018 * sp * Math.cos(2 * th + 0.6) * (0.4 + fwd) + (prone ? 0.02 * c2 : 0)) * a;
+    this.yaw = (0.005 + 0.0014 * sp) * (0.35 + 0.65 * fwd + 0.4 * back) * (1 + 0.3 * up) * (1 + 0.6 * sprintT) * s1 * a;
+    this.roll = ((0.004 + 0.006 * side) * (1 + 0.3 * dn) + (prone ? 0.05 : 0)) * s1 * a;
+    this.pitch = (0.0015 + 0.0005 * sp) * (1 + 0.3 * back) * (1 + 0.15 * dn) * stK * c2 * a;
+    // the head rides steadier than the torso (the neck evens it out): about the old 3 cm at a run
+    this.head = -(0.006 + 0.004 * sp) * stK * c2 * this.amp * this.stepK * (1 - 0.5 * ads) * (1 + 0.3 * sprintT);
   }
 }

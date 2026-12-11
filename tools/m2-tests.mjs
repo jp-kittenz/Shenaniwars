@@ -383,13 +383,19 @@ const game = (n = 8) => {
   const fw = walk(1.4, 0), run = walk(4.5, 0), st = walk(0, 1.4), bk = walk(-1.4, 0), cr = walk(1.4, 0, { stance: 1 }), ad = walk(1.4, 0, { ads: 1 }), dn = walk(1.4, 0, { look: -0.8 });
   check('gait: walking ~1.8 steps/s, running faster; every step its own length (no loop)', fw.steps > 1.5 && fw.steps < 2.2 && run.steps > fw.steps + 0.4 && fw.varied > 5,
     `${fw.steps.toFixed(2)} / ${run.steps.toFixed(2)} steps/s, ${fw.varied} different steps`);
-  check('gait: the torso bobs 1–2 cm walking, more running', fw.y > 0.008 && fw.y < 0.025 && run.y > fw.y * 1.5, `${(fw.y * 1000).toFixed(1)} / ${(run.y * 1000).toFixed(1)} mm`);
+  check('gait: the gun bobs a few mm walking (the arms soak it up), more running', fw.y > 0.003 && fw.y < 0.012 && run.y > fw.y * 1.4, `${(fw.y * 1000).toFixed(1)} / ${(run.y * 1000).toFixed(1)} mm`);
   check('gait: strafing rocks the gun sideways more than walking forward', st.x > fw.x * 1.5 && st.roll > fw.roll * 1.3, `lateral ${(st.x * 1000).toFixed(1)} vs ${(fw.x * 1000).toFixed(1)} mm`);
   check('gait: walking backwards nods more; crouched is smoother; aiming braces it', bk.pitch > fw.pitch && cr.y < fw.y * 0.7 && ad.y < fw.y * 0.5,
     `nod ${(bk.pitch * 57.3).toFixed(2)}° vs ${(fw.pitch * 57.3).toFixed(2)}°, crouch ${(cr.y * 1000).toFixed(1)} mm, ADS ${(ad.y * 1000).toFixed(1)} mm`);
-  check('gait: looking down (gun at the chest) it rides the bounce more', dn.y > fw.y * 1.2, `${(dn.y * 1000).toFixed(1)} vs ${(fw.y * 1000).toFixed(1)} mm`);
+  check('gait: looking down (gun at the chest) it rides the bounce more', dn.y > fw.y * 1.08, `${(dn.y * 1000).toFixed(1)} vs ${(fw.y * 1000).toFixed(1)} mm`);
   const land = new GaitSway(); land.update(dt, 0, 0, -6, false, 0, 0, 0, 0); land.update(dt, 0, 0, -6, true, 0, 0, 0, 0);
-  check('gait: landing a jump is a hard footfall', land.strike > 0.3, `${land.strike.toFixed(2)} m/s`);
+  {
+    // no pop at a footfall: the step's own scale eases in, so the sway is smooth frame to frame at a run
+    const G = new GaitSway(); let y0 = 0, y1 = 0, j = 0;
+    for (let i = 0; i < 600; i++) { G.update(dt, 4.6, 0, 0, true, 0, 0, 0, 0); if (i > 120) j = Math.max(j, Math.abs(G.y - 2 * y1 + y0)); y0 = y1; y1 = G.y; }
+    check('gait: smooth through the footfalls at a run (no per-step pop)', j < 0.0012, `${(j * 1000).toFixed(2)} mm/frame²`);
+  }
+  check('gait: landing a jump is a hard footfall', land.strike > 0.15, `${land.strike.toFixed(2)} m/s`);
 }
 
 // ── FPV drones: a quadcopter's physics, flight modes, battery and video link ────

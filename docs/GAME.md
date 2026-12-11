@@ -71,8 +71,8 @@ The game also comes as an Android app (section 2.5).
 | Pause | | Esc or P |
 | Drive | Left thumb = throttle and steer, right thumb aims the turret, JUMP = brake, SWAP = next weapon | WASD, mouse, Space, Q |
 | Helicopter | Left thumb = cyclic (pitch / roll), right thumb = yaw and climb | WASD, ← / →, Space / C, X flares |
-| FPV drone | Left thumb = pitch / roll (ANGLE: tilt, self-levelling; ACRO: rotation rate), right thumb = yaw (recon with REC: the gimbal), UP ▲ / DOWN ▼ = throttle (it stays where you set it; hover ≈ 35 %), MODE = ANGLE / ACRO, FIRE = DET / DROP / MARK, CAM (bomber) = camera to the ground and back, REC + / − LOCK and VISION (recon), EXIT | WASD, mouse, Space or Shift / C or Ctrl, Q mode, V cam / REC, = / − zoom, L lock, N vision, E exit |
-| Jet | Cursor flight: drag anywhere to move the aim circle and the jet flies its nose onto it (in the air only; turns are level and banked, dives go where you point, including into the ground). Throttle slider on the left holds where you set it; ◀ ▶ bank in the air and steer the nose wheel on the ground. The nose comes up by itself at take-off speed. FLARE throws a flare / chaff salvo | Mouse = cursor, W / S throttle, A / D bank / steer, X flares |
+| FPV drone | Left thumb = pitch / roll (ANGLE: tilt, self-levelling; ACRO: rotation rate). Right thumb: drag = yaw (recon with REC: the gimbal), the UP ▲ / DOWN ▼ rocker beside the action button = throttle (it stays where you set it; hover ≈ 35 %), DET / DROP / MARK in the corner, − / + zoom above it (recon REC). The rarely used toggles sit in a row up top: ANGLE / ACRO, CAM (bomber: camera to the ground and back), REC, LOCK, VISION (recon), EXIT. The OSD's right-hand readouts sit inboard of the buttons | WASD, mouse, Space or Shift / C or Ctrl, Q mode, V cam / REC, = / − zoom, L lock, N vision, E exit |
+| Jet | Cursor flight: drag anywhere to move the aim circle and the jet flies its nose onto it (in the air only; turns are level and banked, dives go where you point, including into the ground). Throttle slider on the right (above FIRE, under the right thumb) holds where you set it, FLARE beside it; ◀ ▶ (left thumb) bank in the air and steer the nose wheel on the ground. The nose comes up by itself at take-off speed. FLARE throws a flare / chaff salvo | Mouse = cursor, W / S throttle, A / D bank / steer, X flares |
 
 Weapon handling notes:
 
@@ -604,7 +604,9 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
   the standing foot, twists and rocks; strafing lurches and rocks the gun sideways (crossover steps), walking
   backwards takes short choppy steps with more nod, crouched steps are low and smooth, prone is a crawl. Looking down
   the gun rides the torso's bounce at the chest; looking up the arms swing it more. Each heel strike (and a landing)
-  is a jolt the gun body takes as an impulse, so its weight decides how it shudders (`src/weapons/gait-sway.ts`).
+  is a small jolt the gun body takes as an impulse, so its weight decides how it shudders (`src/weapons/gait-sway.ts`).
+  It is kept small (the arms soak up most of the torso's motion): at a run about 4 cm of bob and 3° of nod in view,
+  under 2° of yaw; each step's own size eases in, so there is no pop at the footfall.
 - **Never cut by the camera**: the gun and arms are drawn in their own pass with a 1 cm near plane, over the world,
   so the stock at the cheek or the gun hugged to the chest never opens into a cut-away.
 - **Collision**: the barrel is swept against walls, terrain and vehicles, and they push back on the gun body where it

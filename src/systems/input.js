@@ -95,6 +95,8 @@ export class InputSystem {
     const b = this.buttons;
     if (!b.fire) return;
     const show = (el, on) => { const v = on ? '' : 'none'; if (el.style.display !== v) el.style.display = v; };
+    const dui = this.isTouch && !!c.drone;
+    if (this._droneUi !== dui) { this._droneUi = dui; document.body.classList.toggle('dronectl', this._droneUi); }
     // Freecam (MM1): only the camera controls — CAM to return, JUMP to rise, pause.
     if (c.freecam) {
       for (const k in b) if (k !== 'freecam' && k !== 'jump' && k !== 'pause') show(b[k], false);
@@ -150,6 +152,7 @@ export class InputSystem {
   setJet(on, throttle) {
     if (on === this.jetMode) return;
     this.jetMode = on;
+    document.body.classList.toggle('jetfly', !!on);
     if (on) {
       this.throttleSet = clamp(throttle || 0, 0, 1);
       this._move.id = -1; this.moveX = this.moveY = 0; this.stickEl.style.display = 'none';
@@ -168,7 +171,7 @@ export class InputSystem {
     J.label.textContent = `${Math.round(t * 100)}%`;
   }
 
-  /** Throttle slider (left edge) and the two bank / steer buttons. */
+  /** Throttle slider (right side, above FIRE) and the two bank / steer buttons (left). */
   _buildJetUI(layer) {
     const thr = document.createElement('div');
     thr.className = 'jthr';
