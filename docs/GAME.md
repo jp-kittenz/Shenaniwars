@@ -1239,7 +1239,8 @@ fixed to the vehicle and sized from the vehicle alone.
   pane of their own (about 2.5 × the driver's width, the gun sight) on the main gun's barrel line, square to the
   barrel, out at the ring's distance: it follows the barrel in bearing and elevation (rising and leaning back as the
   gun elevates; lifted clear of the ground when the barrel is low), while the ring stays fixed to the hull. Where it
-  overlaps a ring pane on screen, the gunner's pane is the one shown. The AA's gunner pane leans a little further
+  overlaps a ring pane on screen, the two merge into one pane with a single outline (no frame lines inside the
+  overlap); the gunner's picture is the one shown there. The AA's gunner pane leans a little further
   back (the sky).
 - The back of a pane is invisible: as the camera goes round beyond a pane's outer face, that pane fades out (frame,
   glow and picture), and it comes back as the camera returns inside the ring.

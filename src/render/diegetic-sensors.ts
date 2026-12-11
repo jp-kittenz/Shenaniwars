@@ -118,6 +118,7 @@ void main() {
 // Hard-cornered distance to the pane's edge in screen pixels (negative inside); whether a ring pane's fragment lies
 // behind the gunner's pane on screen (the gunner's pane is the one shown there).
 const PX = /* glsl */ `
+uniform float uGI;
 uniform vec4 uGA;
 uniform vec4 uGB;
 uniform vec4 uGQ;
@@ -132,6 +133,26 @@ bool underGun() {
   if (t <= 0.0) return false;
   vec3 h = cameraPosition + d * t - uGA.xyz;
   return abs(dot(h, uGB.xyz) / dot(uGB.xyz, uGB.xyz)) <= 1.0 && abs(dot(h, uGQ.xyz) / dot(uGQ.xyz, uGQ.xyz)) <= 1.0;
+}
+// Whether a gunner's-pane fragment lies over a ring pane on screen: there the two merge (no frame, no glow between).
+uniform vec4 uA[${MAX_PANES}];
+uniform vec4 uB[${MAX_PANES}];
+uniform vec4 uQ[${MAX_PANES}];
+uniform vec4 uI[${MAX_PANES}];
+bool overRing() {
+  if (vG < 0.5) return false;
+  vec3 d = vW - cameraPosition;
+  for (int i = 0; i < ${MAX_PANES}; i++) {
+    if (abs(float(i) - uGI) < 0.5 || uI[i].w < 0.5 || uA[i].w < 0.5) continue;
+    vec3 r = uB[i].xyz, u = uQ[i].xyz, n = cross(r, u);
+    float dn = dot(d, n);
+    if (abs(dn) < 1e-6) continue;
+    float t = dot(uA[i].xyz - cameraPosition, n) / dn;
+    if (t <= 0.0) continue;
+    vec3 h = cameraPosition + d * t - uA[i].xyz;
+    if (abs(dot(h, r) / dot(r, r)) <= 1.0 && abs(dot(h, u) / dot(u, u)) <= 1.0) return true;
+  }
+  return false;
 }
 float panePx() {
   vec2 d = (abs(vS) - 1.0) / max(fwidth(vS), vec2(1e-6));
@@ -152,6 +173,8 @@ void main() {
   if (texture2D(tDepth, gl_FragCoord.xy * uInvRes).x < gl_FragCoord.z - 2e-6) discard;
   if (underGun()) discard;
   float px = panePx();
+  // (the gunner's pane merges with a ring pane it overlaps: no frame or glow inside the union)
+  if (overRing()) { if (px >= 0.0) discard; px = -100.0; }
   // r: mode + 4·fx + 24·pane (exact in 8 bits), g: pixels inside the edge, b / a: the pane's own (s, t)
   if (px < 0.0) gl_FragColor = vec4((vI.x + 4.0 * vI.y + 24.0 * vI.z) / 255.0, clamp(-px / 10.0, 0.004, 1.0), vS * 0.5 + 0.5);
   else {
@@ -174,6 +197,7 @@ ${PANE_DAMAGE_GLSL}
 void main() {
   if (underGun()) discard;
   float px = panePx();
+  if (overRing()) { if (px >= 0.0) discard; px = -100.0; }
   vec3 ar = vec3(0.42, 1.0, 0.62);
   if (px < 0.0) {
     vec4 P = vec4(0.0);
