@@ -97,7 +97,7 @@ vec3 nvgRot(vec3 q) { return vec3(q.x, NVG_CA * q.y - NVG_SA * q.z, NVG_SA * q.y
 vec3 gearPos(vec3 p) { return nvgDown() ? nvgRot(p - NVG_C) + NVG_C + NVG_D : p; }
 vec3 gearNormal(vec3 n) { return nvgDown() ? nvgRot(n) : n; }`;
 /** Uniform-cloth tint per skin: operators slate coveralls, mechanics grease-dark, scouts earth, SF charcoal / midnight. */
-const SKIN_TINT = [
+export const SKIN_TINT = [
   [1, 1, 1], [0.62, 0.66, 0.68], [1.04, 1.04, 1.02], [0.92, 0.9, 0.84], [0.86, 0.86, 0.82], [0.55, 0.54, 0.5], [0.95, 0.88, 0.72],
   [0.6, 0.6, 0.62], [0.72, 0.72, 0.72], [0.92, 0.9, 0.82], [0.3, 0.32, 0.36], [1, 1, 1],
   // Milestone 4: sniper (ghillie earth), SF team B, mortar bearer, aircrew (olive-grey flight suit), ambulance crew.
@@ -108,7 +108,7 @@ const SKIN_TINT = [
  * M2-1 faction uniform palette (FactionManifest.uniformPaletteBits, bits 0..3): a cloth grade over the faction's own
  * uniform colours — 0 woodland neutral, 1 eastern flora (cooler, greyer), 2 Maiandros slate-violet, 3 desert tan.
  */
-const PALETTE = [[1, 1, 1], [0.95, 0.98, 0.94], [0.88, 0.86, 1.0], [1.08, 1.0, 0.82]].map((c) => new THREE.Vector3(c[0], c[1], c[2]));
+export const PALETTE = [[1, 1, 1], [0.95, 0.98, 0.94], [0.88, 0.86, 1.0], [1.08, 1.0, 0.82]].map((c) => new THREE.Vector3(c[0], c[1], c[2]));
 
 /** Injects GPU bone skinning into a built-in material's vertex shader (chained after CSM's hook). */
 function skin(material, texture, key, palette = PALETTE[0]) {
@@ -157,6 +157,13 @@ const _tmpPose = new Float32Array(MAT_FLOATS);
 const FADES = 48, FADE_T = 0.35;
 /** First-person body: how far it sits behind the eye (m). */
 const SELF_BACK = 0.24;
+/**
+ * First-person body: what of it is not drawn. The arms and gun are the view model's; the head, the torso and all it
+ * carries (vest, pack, slung guns and launcher) sit right under the eye, where the near plane cuts them into shards
+ * (worst crouched or kneeling, the chest leaning in under the camera). The hips and legs stay.
+ */
+const SELF_HIDDEN = [BONE.HEAD, BONE.TORSO, BONE.UARM_L, BONE.FARM_L, BONE.UARM_R, BONE.FARM_R,
+  BONE.RIFLE_A, BONE.MAG_A, BONE.RIFLE_B, BONE.MAG_B, BONE.LAUNCHER, BONE.ROCKET, BONE.PACK];
 const _fp = new THREE.Vector3(), _fq = new THREE.Quaternion(), _fs = new THREE.Vector3();
 const _ap = new THREE.Vector3(), _aq = new THREE.Quaternion(), _as = new THREE.Vector3(), _fm = new THREE.Matrix4();
 
@@ -393,8 +400,7 @@ export class SoldierRenderer {
     s.yaw = yaw;
     if (fade >= 0) this._blendFade(fade, s, d, off);
     s.poseT = this._time; s.poseRow = s.row; this.posed++;
-    const wb = weaponBones(team.faction, s.weapon.id);
-    for (const b of [BONE.HEAD, BONE.UARM_L, BONE.FARM_L, BONE.UARM_R, BONE.FARM_R, wb[0], wb[1]]) d.fill(0, off + b * 16, off + b * 16 + 16);
+    for (const b of SELF_HIDDEN) d.fill(0, off + b * 16, off + b * 16 + 16);
     const by = s.bodyYaw !== undefined ? s.bodyYaw : yaw, bx = -Math.sin(by) * SELF_BACK, bz = -Math.cos(by) * SELF_BACK;
     for (let b = 0; b < BONE_COUNT; b++) { const o = off + b * 16; if (d[o + 15] !== 0) { d[o + 12] += bx; d[o + 14] += bz; } }
   }

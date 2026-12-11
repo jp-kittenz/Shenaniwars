@@ -618,7 +618,10 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
 - **Two crosshairs**: the *intention crosshair* (a dot between two short lines) is where you want to aim; the *gun
   crosshair* (a small dot) is where the barrel really points. The arms work to bring the gun onto the intention.
   Shots go exactly along the barrel.
-- **Your own body**: look down and you see your legs and torso; the torso turns a moment after the view.
+- **Your own body**: look down and you see your hips and legs; the body turns a moment after the view. The torso,
+  vest, pack and slung guns are not drawn in first person (right under the eye, the near plane would cut them into
+  shards). Your arms show your own role's sleeves and kit only. Looking down (not aiming), the arms carry the gun lower
+  so the top of the stock stays 15 cm under the eye.
 - **Soreness** (the bar under the crosshair, shown while you shoot): unsupported shots and holding a heavy gun up on
   the aim build it; it shakes the gun and weakens the arms' pull back onto the aim. Crouching, kneeling and going prone
   support the gun (a bipod most). It eases off when you stop, slower after a long stretch at full soreness. Rations and

@@ -431,6 +431,24 @@ function roleKit(add0, only, hi, R, hy, c) {
  * Merges every bone's parts into one indexed geometry with an `aBone` attribute.
  * @param {THREE.BufferGeometry[][]} bones
  */
+/**
+ * Whether a part (its roles word, see add() in buildSoldierParts) is drawn for a soldier instance word
+ * ((skin) | gear | optic bits): the CPU twin of soldierHidden() in soldier-renderer, for meshes drawn without that
+ * shader (the first-person arms). Weapons are not handled (aWVar).
+ * @param {number} roles @param {number} inst
+ */
+export function partShown(roles, inst) {
+  if (((roles >> (inst & 31)) & 1) === 0) return false;
+  const gc = (roles >> 18) & 7, pk = (roles >> 21) & 7, gt = (inst >> 5) & 7, kit = (inst >> 8) & 127;
+  if (gc >= 1 && gc <= 4 && gc !== gt) return false;
+  if (gc === 7 && gt === 0) return false;
+  if (gc === 5 && (kit & 14) !== 0) return false;
+  if (gc === 6 && (kit & 33) !== 0) return false;
+  return !(pk > 0 && ((kit >> (pk - 1)) & 1) === 0);
+}
+/** Whether a part's roles word marks uniform cloth (tinted per skin and faction palette). */
+export const isClothPart = (roles) => ((roles >> SKIN_COUNT) & 1) === 1;
+
 export function mergeSkinned(bones) {
   let vCount = 0, iCount = 0;
   for (const list of bones) for (const g of list) { vCount += g.attributes.position.count; iCount += g.index.count; }

@@ -5,7 +5,9 @@ import { clamp, damp, angleDelta } from '../core/math.js';
 import { MASK_LOS, MASK_SHOT } from '../systems/physics.js';
 import { FACTIONS } from './factions.js';
 import { WEAPON_MODELS } from './models/weapon-models.js';
-import { buildSoldierParts, mergeSkinned } from './models/soldier-model.js';
+import { buildSoldierParts, mergeSkinned, partShown, isClothPart } from './models/soldier-model.js';
+import { SKIN_TINT, PALETTE } from '../systems/soldier-renderer.js';
+import { factionById } from '../core/manifests.ts';
 import { merge } from './models/kit.js';
 import { BONE, RIG, holdWeapon, ik, limbMatrix } from './soldier-rig.js';
 import { ballisticPitch } from './weapons.js';
@@ -57,6 +59,8 @@ const _sup3 = new Float64Array(3), _butt3 = new Float64Array(3), _com3 = new Flo
 const SHW_R = [-0.17, -0.25, -0.05], SHW_L = [0.16, -0.25, 0.0];
 /** Arm reach (m): upper arm + forearm, a little short of locked straight. */
 const REACH = 0.58;
+/** The top of the stock stays this far under the eye (m) when looking down (not aiming). */
+const BUTT_CLEAR = 0.15;
 
 /** A flat star (muzzle flash): `n` spikes of radius r0 between notches of radius r1, facing +Z. */
 function starGeometry(n, r0, r1) {
@@ -293,26 +297,50 @@ export class PlayerController {
       root.add(m);
       return m;
     };
-    const arms = {};
-    for (const b of [BONE.UARM_L, BONE.FARM_L, BONE.UARM_R, BONE.FARM_R]) arms[b] = mk(mergeSkinned([bones[b]]));
-    // (the whole arms: the shoulders sit outside the view, so the upper arms show only when looking down, as they would)
+    // The whole arms (the shoulders sit outside the view, so the upper arms show only when looking down, as they
+    // would). The parts hold every role's kit (medic band, engineer pauldron, sniper ghillie, ...); the body shader
+    // picks a soldier's own, this plain material cannot: the arms are merged from his own parts only (_fitArms),
+    // else the other roles' shells overlap his sleeve and fight in depth.
+    const arms = {}, armSrc = {};
+    for (const b of [BONE.UARM_L, BONE.FARM_L, BONE.UARM_R, BONE.FARM_R]) { armSrc[b] = bones[b]; arms[b] = mk(new THREE.BufferGeometry()); }
     // (the rest of the body parts are not used here)
     bones.forEach((list, b) => { if (!arms[b]) for (const g of list) g.dispose(); });
+    const pal = PALETTE[(factionById(factionId).uniformPaletteBits & 15) % PALETTE.length];
     // View-model weapons are built on first use (the loadout can hold any gun of the arsenal).
     const weapons = {};
     const weapon = (id) => {
       let e = weapons[id];
       if (!e) {
         const g = WEAPON_MODELS[id].build(0);
-        e = weapons[id] = { body: mk(merge(g.body, 0, false), gunMat), mag: mk(merge(g.mag, 0, false), gunMat), buttZ: -0.3, len: 0.8 };
+        e = weapons[id] = { body: mk(merge(g.body, 0, false), gunMat), mag: mk(merge(g.mag, 0, false), gunMat), buttZ: -0.3, len: 0.8, buttTop: 0.05 };
         // the gun's extent along the bore (its butt and length, for the gun body)
         e.body.geometry.computeBoundingBox();
         const bb = e.body.geometry.boundingBox;
-        e.buttZ = bb.min.z; e.len = Math.max(0.15, bb.max.z - bb.min.z);
+        e.buttZ = bb.min.z; e.len = Math.max(0.15, bb.max.z - bb.min.z); e.buttTop = bb.max.y;
       }
       return e;
     };
-    return { root, arms, weapons, weapon };
+    return { root, arms, armSrc, armKey: -1, pal, weapons, weapon };
+  }
+
+  /** Rebuilds the first-person arms from the parts the soldier's own skin and gear show (on a change only). */
+  _fitArms(inst) {
+    const kit = this.kit;
+    if (kit.armKey === inst) return;
+    kit.armKey = inst;
+    const tint = SKIN_TINT[inst & 31] || SKIN_TINT[0], pal = kit.pal;
+    for (const b in kit.arms) {
+      const list = [];
+      for (const g of kit.armSrc[b]) if (partShown(g.userData.roles, inst)) list.push(g.clone());
+      const geo = mergeSkinned([list]);
+      // uniform cloth: the skin's tint over the faction palette (soldierTint() in the body shader)
+      const col = geo.attributes.color.array, ro = geo.attributes.aRoles.array;
+      for (let i = 0; i < ro.length; i++) if (isClothPart(ro[i])) { col[i * 3] *= tint.x * pal.x; col[i * 3 + 1] *= tint.y * pal.y; col[i * 3 + 2] *= tint.z * pal.z; }
+      geo.deleteAttribute('aBone'); geo.deleteAttribute('aRoles'); geo.deleteAttribute('aWVar');
+      const m = kit.arms[b];
+      m.geometry.dispose();
+      m.geometry = geo;
+    }
   }
 
   /** True while the camera is inside the player's head. */
@@ -850,6 +878,7 @@ export class PlayerController {
   _poseViewModel(dt) {
     const g = this.game, s = this.s, w = s.weapon, kit = this.kit, H = this.handling, cam = g.render.camera, B = this.gun;
     const model = WEAPON_MODELS[w.id];
+    this._fitArms((s.skin || 0) | s.gear);
     // Body motion (the soldier's actual travel this frame).
     let vx = 0, vy = 0, vz = 0;
     if (this._hasLast && dt > 0) { vx = (s.pos.x - this._lastPos.x) / dt; vy = (s.pos.y - this._lastPos.y) / dt; vz = (s.pos.z - this._lastPos.z) / dt; }
@@ -934,6 +963,15 @@ export class PlayerController {
           _Bw.elements[12] -= _tgt.x; _Bw.elements[13] -= _tgt.y; _Bw.elements[14] -= _tgt.z;
         }
       }
+    }
+    // looking down, the bore runs down to what the eye sees and the butt would come up into the face: the arms carry
+    // the gun lower (and a little out) until the top of the stock clears the eye (aiming brings the stock to the
+    // cheek on purpose; a launcher rides on the shoulder)
+    const clr = launcher ? 0 : 1 - ads;
+    if (clr > 0.001) {
+      _tgt.set(0, ent.buttTop, ent.buttZ).applyMatrix4(_Bw);
+      const lift = (_tgt.y - (E.y - BUTT_CLEAR)) * clr;
+      if (lift > 0) { _Bw.elements[12] += _bf.x * lift * 0.5; _Bw.elements[13] -= lift; _Bw.elements[14] += _bf.z * lift * 0.5; }
     }
     // ---- the gun body
     if (this._gunId !== w.id) {
