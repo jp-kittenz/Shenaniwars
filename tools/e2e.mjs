@@ -261,17 +261,17 @@ const rag = await page.evaluate(() => {
 await shot('m2-2-ragdoll-recoil-drag');
 check('M2 ragdoll / recoil / drag scene', rag.theta > 0.05 && rag.climb > 0 && rag.bloom > 0 && rag.drag === 4, JSON.stringify(rag));
 
-// 3-5. Diegetic sensor veil: the ground ring (front pane DRIVER + GUNNER section), heli HUD + BOTTOM CAM, jet HUD + SIDE + BOMB CAM, AA sky section.
+// 3-5. Diegetic sensor veil: the ground ring (DRIVER + optics) with the gunner's own pane, heli HUD + BOTTOM CAM, jet HUD + SIDE + BOMB CAM, AA gunner pane leaning to the sky.
 const veils = [['m2-3-armour-ring', 'pim2a4', 2, 0, 0, 0], ['m2-4a-heli-hud-bottomcam', 'pha64', 2, 120, 0, 0],
   ['m2-4b-jet-hud-side-bomb', 'fp35', 3, 600, 0, 0], ['m2-5-aa-turret-sky', 'pimshoraa', 1, 0, 0, 0.5], ['m2-5b-tank-sight', 'pim1a2', 1, 0, 0, 0]];
 for (const [name, key, mode, alt, turret, pitch] of veils) {
   const r = await page.evaluate(([key, mode, alt, turret, pitch]) => window.__m2.veil(key, mode, alt, turret, pitch), [key, mode, alt, turret, pitch]);
   await shot(name);
   const L = (r.labels || []).join(' ');
-  const ring = r.n === 5 && /DRIVER/.test(L) && (L.match(/OPT/g) || []).length === 4;
-  const ok = r.entered && r.active && (key === 'pim2a4' || key === 'pim1a2' ? ring && r.section === 'GUNNER'
-    : key === 'pha64' ? /HUD/.test(L) && /BOTTOM/.test(L) : key === 'fp35' ? /HUD/.test(L) && /SIDE/.test(L) && /BOMB/.test(L)
-    : ring && r.section === 'SKY');
+  // ground: the five-pane ring (DRIVER + four optics) and the gunner's own pane
+  const ring = r.n === 6 && /DRIVER/.test(L) && (L.match(/OPT/g) || []).length === 4 && /GUNNER/.test(L);
+  const ok = r.entered && r.active && (key === 'pha64' ? /HUD/.test(L) && /BOTTOM/.test(L)
+    : key === 'fp35' ? /HUD/.test(L) && /SIDE/.test(L) && /BOMB/.test(L) : ring);
   check(`M2 veil ${name}`, ok, JSON.stringify(r));
   await page.evaluate(() => window.__m2.unveil());
 }
