@@ -100,7 +100,7 @@ export class DroneOsd {
     if (this._acc < 0.1) return;
     this._acc = 0;
     const q = live ? f.link : 0, el = this.game.time - d.t0;
-    this._set('mode', d.mode === 0 ? 'CRSR*' : f.acro ? 'ACRO*' : 'ANGL*');
+    this._set('mode', d.mode === 2 ? 'CRSR*' : f.acro ? 'ACRO*' : 'ANGL*');
     this._set('timer', `${pad(el / 60)}:${pad(el % 60)}`);
     this._set('alt', `${(f.p[1] - d.alt0).toFixed(1)}  alt m`);
     this._set('volt', `${f.packV.toFixed(1)}V   ${f.cellV.toFixed(1)}V`);

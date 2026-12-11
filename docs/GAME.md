@@ -71,7 +71,7 @@ The game also comes as an Android app (section 2.5).
 | Pause | | Esc or P |
 | Drive | Left thumb = throttle and steer, right thumb aims the turret, JUMP = brake, SWAP = next weapon | WASD, mouse, Space, Q |
 | Helicopter | Left thumb = cyclic (pitch / roll), right thumb = yaw and climb | WASD, ← / →, Space / C, X flares |
-| FPV drone | CURSOR (default, a mini helicopter): right thumb drag = the cursor (the view; the drone turns to face it; recon with REC: the gimbal), left thumb = fly toward the cursor / back / sideways, UP ▲ / DOWN ▼ = climb / descend; let go and it hovers in place. ANGLE / ACRO (FPV): left thumb = pitch / roll, right thumb = yaw, UP ▲ / DOWN ▼ = throttle (it stays where you set it; hover ≈ 35 %), DET / DROP / MARK in the corner, − / + zoom above it (recon REC). The rarely used toggles sit in a row up top: CURSOR → ANGLE → ACRO, CAM (bomber: camera to the ground and back), REC, LOCK, VISION (recon), EXIT. The OSD's right-hand readouts sit inboard of the buttons | WASD, mouse, Space or Shift / C or Ctrl, Q mode, V cam / REC, = / − zoom, L lock, N vision, E exit |
+| FPV drone | ANGLE / ACRO (default, two transmitter sticks, Mode 2): left stick up / down = throttle (stays where you leave it; centre = hover), left / right = yaw; right stick = pitch / roll (springs back; recon with REC: the gimbal). CURSOR (a mini helicopter): right thumb drag = the cursor (the view; the drone turns to face it), left thumb = fly toward the cursor / back / sideways, UP ▲ / DOWN ▼ = climb / descend; let go and it hovers in place. DET / DROP / MARK in the corner, − / + zoom above it (recon REC). The rarely used toggles sit in a row up top: ANGLE → ACRO → CURSOR, CAM (bomber: camera to the ground and back), REC, LOCK, VISION (recon), EXIT | WASD, mouse, Space or Shift / C or Ctrl, Q mode, V cam / REC, = / − zoom, L lock, N vision, E exit |
 | Jet | Cursor flight: drag anywhere to move the aim circle and the jet flies its nose onto it (in the air only; turns are level and banked, dives go where you point, including into the ground). Throttle slider on the right (above FIRE, under the right thumb) holds where you set it, FLARE beside it; ◀ ▶ (left thumb) bank in the air and steer the nose wheel on the ground. The nose comes up by itself at take-off speed. FLARE throws a flare / chaff salvo | Mouse = cursor, W / S throttle, A / D bank / steer, X flares |
 
 Weapon handling notes:
@@ -618,10 +618,12 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
 - **Two crosshairs**: the *intention crosshair* (a dot between two short lines) is where you want to aim; the *gun
   crosshair* (a small dot) is where the barrel really points. The arms work to bring the gun onto the intention.
   Shots go exactly along the barrel.
-- **Your own body**: look down and you see your hips and legs; the body turns a moment after the view. The torso,
-  vest, pack and slung guns are not drawn in first person (right under the eye, the near plane would cut them into
-  shards). Your arms show your own role's sleeves and kit only. Looking down (not aiming), the arms carry the gun lower
-  so the top of the stock stays 15 cm under the eye.
+- **Your own body**: look down and you see your chest rig, pouches, hips and legs; the body turns a moment after the
+  view. What comes within ~30 cm of the eye (the collar, the shoulders, a crouched chest under the chin) dissolves in
+  a fine dither instead of being cut into shards by the near plane. Your arms show your own role's sleeves and kit
+  only. Looking down (not aiming), the arms carry the gun lower so the top of the stock stays 15 cm under the eye. The
+  gun in hand gets a tone per part (most models are two or three near-black finishes, which read as one flat black
+  shape that close).
 - **Soreness** (the bar under the crosshair, shown while you shoot): unsupported shots and holding a heavy gun up on
   the aim build it; it shakes the gun and weakens the arms' pull back onto the aim. Crouching, kneeling and going prone
   support the gun (a bipod most). It eases off when you stop, slower after a long stretch at full soreness. Rations and
@@ -665,11 +667,15 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
   models in `src/entities/models/drone-models.js`). THROW launches one from the hand and the view goes to its camera.
   - *Real quadcopters, not a free camera*: four motors give one thrust along the drone's up axis. To move it tilts,
     and tilted it loses lift unless the throttle comes up; drag sets its top speed (suicide ~100 km/h, interceptor
-    faster, the heavy bomber slow). The throttle (UP / DOWN) stays where you put it: about 33–40 % hovers. Two flight
-    modes like Betaflight's: ANGLE (the stick tilts it, it levels itself when let go, throttle tilt-compensated) and
-    ACRO (the stick is a rotation rate; it holds whatever attitude it has, flips included). The right thumb yaws.
+    faster, the heavy bomber slow). Two flight modes like Betaflight's: ANGLE (the default: the stick tilts it, it
+    levels itself when let go, throttle tilt-compensated, and a centred throttle leans against climbing or sinking)
+    and ACRO (the stick is a rotation rate; it holds whatever attitude it has, flips included; the bare throttle).
+  - *Two sticks like a transmitter* (touch, Mode 2, after the reference recordings): the left stick's height is the
+    throttle and stays where you leave it (centre = hover), its sideways travel yaws; the right stick pitches and
+    rolls and springs back. Each stick follows the thumb from where it lands (left half / right half of the screen).
+    Keyboard: WASD pitch / roll, Space or Shift / C or Ctrl walk the throttle, the mouse or the arrows yaw.
     It hits what it flies into: a hard knock crashes it; a suicide or interceptor drone goes off on impact.
-  - *CURSOR mode* (the default; MODE cycles CURSOR → ANGLE → ACRO): flown like a mini helicopter with a cursor. The
+  - *CURSOR mode* (MODE cycles ANGLE → ACRO → CURSOR): flown like a mini helicopter with a cursor. The
     view is the cursor (stabilised, no roll); the drone turns to face it, the stick flies it toward where the cursor
     points (a dive when it points down past ~8°, level otherwise) and sideways, UP / DOWN climb and descend, and let
     go it brakes to a hover and holds its height. It keeps 2.5 m clear of the ground unless you dive at something or
@@ -685,9 +691,11 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
     and centre cross, link state and RX / TX gain, firmware, video frame rate, serial, current, mAh used, battery %,
     throttle (газ) and pitch; along the bottom the recorder's strip `INANIS MICROELECTRONICS — date time`. The battery
     is simulated (current from the throttle, voltage sag; empty, the motors stop).
-  - *The video link* fades steadily with distance from your antenna, from 40 % of the range out (a hill or a building
-    in between weakens it further, eased over ~1.5 s so the effects never blink on and off; a jammer cuts it): the
-    frame rate drops (the picture is held between frames), analog static rises over it, and past the edge it is NO
+  - *The video* is an analog feed, never clean: always coarse colour grain, scan lines, a flicker, washed colour, every
+    line wobbling a hair and now and then a band tearing, at ~24–32 frames a second; snow is there from launch and
+    grows with the distance. *The link* fades steadily with distance from your antenna, from 40 % of the range out (a
+    hill or a building in between weakens it further, eased over ~1.5 s so the effects never blink on and off; a
+    jammer cuts it): the frame rate drops (the picture is held between frames), static rises over it, and past the edge it is NO
     IMAGE; without control for a second the flight controller's failsafe disarms and it falls. Range: suicide ~4 km,
     interceptor ~3 km, bomber ~5 km, recon ~8 km.
   - Bots' drones fly the same physics on an autopilot: out at 25 m, then a dive (suicide), or a stand-off orbit that
@@ -1309,7 +1317,8 @@ NO SIGNAL; it spots nothing. Losing power makes every pane stutter. Mechanics re
 
 **Infantry** (`src/render/infantry-optics.ts`):
 - N (or the VISION button on touch: NVG / NVG ON) flips the goggles down: 1, 2 or 4 tube circles for MONO / BINO /
-  QUAD, and edge outlines on a FUSION_COTI. Every default kit carries a single-tube NVG (saved loadouts without a
+  QUAD. A FUSION_COTI fuses NVG and thermal into one picture: the thermal image is blended into the phosphor, warm
+  bodies and engines glow amber-white through it (also in shade or foliage) and hot outlines are traced. Every default kit carries a single-tube NVG (saved loadouts without a
   vision item get one once). On the LOW tier (no post chain, most phones) the picture is a CSS filter with a tube
   mask, under the HUD and the touch controls; its gain follows the darkness.
 - J (a long press on VISION) switches to the helmet camera: full-screen NVG (thermal on a COTI), canted for point-shooting, with the weapon's

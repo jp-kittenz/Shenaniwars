@@ -73,8 +73,8 @@ uniform float uVeil;
 uniform vec4 uOptic;
 uniform float uAspect;
 uniform float uTime;
-// FPV video link: x static 0..1, y no image 0..1.
-uniform vec2 uLink;
+// FPV video link: x static 0..1, y no image 0..1, z analog feed (its always-on look) 0..1.
+uniform vec3 uLink;
 // Veil panes' optics: (severity, seed a, seed b, width / height) per pane (the mask's red carries mode + 4·fx + 24·pane).
 uniform vec4 uPane[6];
 uniform float uPaneVis[6];
@@ -131,6 +131,13 @@ vec3 aces(vec3 x) {
 void main() {
   // FPV video breaking up: lines torn sideways in bands
   vec2 suv = vUv;
+  if (uLink.z > 0.001) {
+    // analog feed: every line wobbles a hair, now and then a band tears even on a clean link
+    float tk = fract(floor(uTime * 30.0) * 0.6180339) * 89.0;
+    suv.x += (h21(vec2(floor(vUv.y * 180.0), tk)) - 0.5) * 0.0028 * uLink.z;
+    float tear = step(0.965, h21(vec2(floor(vUv.y * 14.0), floor(uTime * 6.0))));
+    suv.x += (h21(vec2(floor(vUv.y * 120.0), tk + 7.0)) - 0.5) * 0.03 * tear * uLink.z;
+  }
   if (uLink.x > 0.001) {
     float bandOn = step(1.0 - uLink.x * 0.6, h21(vec2(floor(vUv.y * 22.0), floor(uTime * 9.0))));
     suv.x += (h21(vec2(floor(vUv.y * 240.0), floor(uTime * 40.0))) - 0.5) * 0.05 * uLink.x * bandOn;
@@ -215,9 +222,15 @@ void main() {
   if (uOptic.x > 0.5) {
     vec3 g = uOptic.z > 0.5 ? thermalGrade(col, vUv, uOptic.z > 1.5 ? 1.0 : 0.0) : nvgGrade(col, vUv);
     if (uOptic.w > 0.5) {
-      // COTI: clip-on thermal imager — hot edges outlined over the intensified image.
+      // COTI / fusion goggles: the intensified and the thermal pictures in one. The whole thermal image is blended
+      // into the phosphor (cold sky and shade go dark, sun-warmed ground lifts), anything warm glows through it
+      // amber-white however dark or hidden in foliage, and the outlines of hot things are traced.
+      float th = thermalGrade(col, vUv, 0.0).r;
+      vec3 fz = mix(g, vec3(0.62, 0.86, 0.7) * th + vec3(0.02, 0.04, 0.03), 0.42);
+      float hot = smoothstep(0.4, 0.85, th);
+      fz = mix(fz, vec3(1.0, 0.78, 0.42) * (0.55 + 0.5 * th), hot * 0.7);
       float e = abs(heatAt(vUv + texel * vec2(1.5, 0.0)) - heatAt(vUv - texel * vec2(1.5, 0.0))) + abs(heatAt(vUv + texel * vec2(0.0, 1.5)) - heatAt(vUv - texel * vec2(0.0, 1.5)));
-      g = mix(g, vec3(1.0, 0.98, 0.85), smoothstep(0.12, 0.3, e));
+      g = mix(fz, vec3(1.0, 0.95, 0.8), smoothstep(0.14, 0.34, e) * 0.6);
     }
     float inside = 1.0;
     if (uOptic.x > 2.5) {
@@ -237,6 +250,18 @@ void main() {
     col = pow(g, vec3(2.2)) * inside;
   }
 
+  // FPV analog feed, always: coarse colour grain, scan lines, a flicker, washed colour (the reference recordings)
+  if (uLink.z > 0.001) {
+    vec2 gp = floor(gl_FragCoord.xy * 0.5);
+    float tk = fract(floor(uTime * 30.0) * 0.6180339) * 89.0;
+    vec3 gn = vec3(h21(gp + tk * vec2(13.1, 7.7)), h21(gp.yx + tk * vec2(3.3, 17.9)), h21(gp + vec2(41.0, 9.0) + tk * vec2(5.9, 11.3))) - 0.5;
+    float lum = dot(col, vec3(0.3, 0.55, 0.15));
+    col += (gn * 0.2 + (gn.x + gn.y + gn.z) * 0.07) * uLink.z * (0.5 + lum);
+    col *= 1.0 - 0.1 * uLink.z * step(0.5, fract(gl_FragCoord.y * 0.25));
+    col *= 1.0 + (h21(vec2(tk, 3.0)) - 0.5) * 0.08 * uLink.z;
+    col = mix(col, vec3(lum), 0.2 * uLink.z);
+    col = max(col, vec3(0.0));
+  }
   // FPV analog link: snow, rolling bars and chroma noise rising with the distance; gone, a grey wash
   if (uLink.x > 0.001 || uLink.y > 0.001) {
     float n = h21(floor(gl_FragCoord.xy * 0.5) + fract(uTime * 61.0) * vec2(97.0, 41.0));

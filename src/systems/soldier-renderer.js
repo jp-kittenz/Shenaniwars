@@ -111,10 +111,30 @@ export const SKIN_TINT = [
 export const PALETTE = [[1, 1, 1], [0.95, 0.98, 0.94], [0.88, 0.86, 1.0], [1.08, 1.0, 0.82]].map((c) => new THREE.Vector3(c[0], c[1], c[2]));
 
 /** Injects GPU bone skinning into a built-in material's vertex shader (chained after CSM's hook). */
-function skin(material, texture, key, palette = PALETTE[0]) {
+function skin(material, texture, key, palette = PALETTE[0], selfSlot = null) {
   const prev = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     prev.call(material, shader, renderer);
+    if (selfSlot) {
+      // First-person body (its row in uSelfSlot): what comes within reach of the eye dissolves in a fine dither
+      // instead of being cut open by the near plane (the collar, the shoulders, a crouched chest under the chin).
+      shader.uniforms.uSelfSlot = selfSlot;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uSelfSlot;\nvarying vec3 vSelfP;\nvarying float vSelfOn;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvSelfP = mvPosition.xyz; vSelfOn = abs(aSlot - uSelfSlot) < 0.5 ? 1.0 : 0.0;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vSelfP;\nvarying float vSelfOn;')
+        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+  if (vSelfOn > 0.5) {
+    float sd = length(vSelfP);
+    if (sd < ${SELF_FADE1.toFixed(3)}) {
+      float a = smoothstep(${SELF_FADE0.toFixed(3)}, ${SELF_FADE1.toFixed(3)}, sd);
+      vec2 q = floor(gl_FragCoord.xy);
+      float b = fract(dot(q, vec2(0.5, 0.25)) + 0.125 * mod(q.y, 2.0) + 0.0625 * mod(q.x + q.y, 4.0));
+      if (a <= b) discard;
+    }
+  }`);
+    }
     shader.uniforms.uBones = { value: texture };
     shader.uniforms.uTint = { value: SKIN_TINT };
     shader.uniforms.uPalette = { value: palette };
@@ -158,12 +178,13 @@ const FADES = 48, FADE_T = 0.35;
 /** First-person body: how far it sits behind the eye (m). */
 const SELF_BACK = 0.24;
 /**
- * First-person body: what of it is not drawn. The arms and gun are the view model's; the head, the torso and all it
- * carries (vest, pack, slung guns and launcher) sit right under the eye, where the near plane cuts them into shards
- * (worst crouched or kneeling, the chest leaning in under the camera). The hips and legs stay.
+ * First-person body: what of it is not drawn. The arms and the gun in hand are the view model's, the head holds the
+ * eye. The torso, vest, pack and slung kit stay; near the eye they dissolve (SELF_FADE0..1) instead of being cut open
+ * by the near plane.
  */
-const SELF_HIDDEN = [BONE.HEAD, BONE.TORSO, BONE.UARM_L, BONE.FARM_L, BONE.UARM_R, BONE.FARM_R,
-  BONE.RIFLE_A, BONE.MAG_A, BONE.RIFLE_B, BONE.MAG_B, BONE.LAUNCHER, BONE.ROCKET, BONE.PACK];
+const SELF_HIDDEN = [BONE.HEAD, BONE.UARM_L, BONE.FARM_L, BONE.UARM_R, BONE.FARM_R];
+/** First-person body: it dissolves (dithered) from SELF_FADE1 down to SELF_FADE0 metres from the eye. */
+const SELF_FADE0 = 0.27, SELF_FADE1 = 0.33;
 const _fp = new THREE.Vector3(), _fq = new THREE.Quaternion(), _fs = new THREE.Vector3();
 const _ap = new THREE.Vector3(), _aq = new THREE.Quaternion(), _as = new THREE.Vector3(), _fm = new THREE.Matrix4();
 
@@ -198,7 +219,8 @@ export class SoldierRenderer {
       tex.minFilter = tex.magFilter = THREE.NearestFilter;
       tex.generateMipmaps = false;
       tex.needsUpdate = true;
-      const material = skin(render.stylize ? render.stylize(render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), 0.38, 0.3) : render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), tex, `c${t}`, palette);
+      const selfSlot = { value: -1 };
+      const material = skin(render.stylize ? render.stylize(render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), 0.38, 0.3) : render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), tex, `c${t}`, palette, selfSlot);
       const depth = skin(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), tex, `d${t}`, palette);
       const lods = [0, 1].map((lod) => {
         const base = mergeSkinned(buildSoldierParts(cfg.faction, t, /** @type {0|1} */ (lod)));
@@ -225,7 +247,7 @@ export class SoldierRenderer {
         return { mesh, geo, slots, skins, weaps, count: 0, verts: base.attributes.position.count };
       });
       const kept = Array.from({ length: KEPT }, () => ({ on: false, x: 0, y: 0, z: 0, skin: 0, weap: 0 }));
-      return { faction, members, capacity, data, tex, lods, kept, keptNext: 0 };
+      return { faction, members, capacity, data, tex, lods, kept, keptNext: 0, selfSlot };
     });
     /** @type {Pool<Ragdoll>} */
     this.ragdolls = new Pool(RAGDOLLS * 2, (i) => ({
@@ -401,6 +423,8 @@ export class SoldierRenderer {
     if (fade >= 0) this._blendFade(fade, s, d, off);
     s.poseT = this._time; s.poseRow = s.row; this.posed++;
     for (const b of SELF_HIDDEN) d.fill(0, off + b * 16, off + b * 16 + 16);
+    const wb = weaponBones(team.faction, s.weapon.id);
+    d.fill(0, off + wb[0] * 16, off + wb[0] * 16 + 16); d.fill(0, off + wb[1] * 16, off + wb[1] * 16 + 16);
     const by = s.bodyYaw !== undefined ? s.bodyYaw : yaw, bx = -Math.sin(by) * SELF_BACK, bz = -Math.cos(by) * SELF_BACK;
     for (let b = 0; b < BONE_COUNT; b++) { const o = off + b * 16; if (d[o + 15] !== 0) { d[o + 12] += bx; d[o + 14] += bz; } }
   }
@@ -482,6 +506,7 @@ export class SoldierRenderer {
     // Gather visible soldiers with their distance; the nearest few get the detailed body.
     const vis = this._visible;
     vis.length = 0;
+    for (let t = 0; t < this.teams.length; t++) this.teams[t].selfSlot.value = hidden && hidden.team === t && this.drawSelf && !hidden.vehicle ? hidden.row : -1;
     const pf = this.pose ? this.pose.semanticPoseFlags : null, rk = this.pose ? this.pose.recoilKickState : null;
     for (const team of this.teams) {
       team.lods[0].count = 0; team.lods[1].count = 0;

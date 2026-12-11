@@ -36,6 +36,14 @@ export class InputSystem {
      */
     this.jetMode = false;
     this.throttleSet = 0;
+    /**
+     * FPV drone sticks (touch, ANGLE / ACRO; Mode 2 like a real transmitter): the left stick's height is the throttle
+     * and stays where it is left (its centre is hover), its sideways travel the yaw; the right stick pitches and
+     * rolls and springs back. Each stick follows the thumb from where it lands. dThr -1..1 (0 = hover), the rest -1..1.
+     */
+    this.droneSticks = false;
+    this.dThr = 0; this.dYaw = 0; this.dPitch = 0; this.dRoll = 0;
+    this._dL = { id: -1, ox: 0, oy: 0, t0: 0 }; this._dR = { id: -1, ox: 0, oy: 0 };
     this.bankL = false; this.bankR = false;
     this.fire = false;
     this.ads = false;
@@ -82,7 +90,8 @@ export class InputSystem {
     this.bankL = this.bankR = false;
     this._mouseFire = this._mouseAds = this._touchFire = this._touchAds = false;
     this._keys = {}; this._edges = {}; this.held = {};
-    this._move.id = -1; this._look.id = -1;
+    this._move.id = -1; this._look.id = -1; this._dL.id = -1; this._dR.id = -1;
+    this.dYaw = this.dPitch = this.dRoll = 0;
     this._buttonDrags.clear();
     if (this.stickEl) this.stickEl.style.display = 'none';
   }
@@ -98,6 +107,7 @@ export class InputSystem {
     const dui = this.isTouch && !!c.drone;
     if (this._droneUi !== dui) { this._droneUi = dui; document.body.classList.toggle('dronectl', this._droneUi); }
     // Freecam (MM1): only the camera controls — CAM to return, JUMP to rise, pause.
+    if (!c.drone) this.setDroneSticks(false);
     if (c.freecam) {
       for (const k in b) if (k !== 'freecam' && k !== 'jump' && k !== 'pause') show(b[k], false);
       show(b.jump, true);
@@ -108,9 +118,10 @@ export class InputSystem {
     if (b.freecam) b.freecam.classList.remove('latched');
     // FPV drone: its own controls (stick = pitch / roll, right thumb = yaw or gimbal, UP / DOWN throttle)
     const dr = c.drone;
-    for (const k of ['dUp', 'dDown', 'dMode', 'dCam', 'dRec', 'dZin', 'dZout', 'dLock']) if (b[k]) show(b[k], !!dr && (k === 'dUp' || k === 'dDown' || k === 'dMode' || (k === 'dCam' && dr.kind === 'bomber') || (k === 'dRec' && dr.kind === 'recon') || ((k === 'dZin' || k === 'dZout' || k === 'dLock') && dr.kind === 'recon' && dr.rec)));
+    for (const k of ['dUp', 'dDown', 'dMode', 'dCam', 'dRec', 'dZin', 'dZout', 'dLock']) if (b[k]) show(b[k], !!dr && (((k === 'dUp' || k === 'dDown') && (dr.cursor || !this.isTouch)) || k === 'dMode' || (k === 'dCam' && dr.kind === 'bomber') || (k === 'dRec' && dr.kind === 'recon') || ((k === 'dZin' || k === 'dZout' || k === 'dLock') && dr.kind === 'recon' && dr.rec)));
     if (dr) {
       this.setJet(false);
+      this.setDroneSticks(this.isTouch && !dr.cursor);
       for (const k of ['ads', 'jump', 'reload', 'swap', 'seat', 'view', 'stance', 'grip', 'angle', 'gun', 'bag', 'throw']) if (b[k]) show(b[k], false);
       show(b.fire, true); show(b.interact, true);
       const fl = dr.kind === 'bomber' ? 'DROP' : dr.kind === 'recon' ? 'MARK' : 'DET';
@@ -161,6 +172,22 @@ export class InputSystem {
     const v = on ? '' : 'none';
     this.jetEls.thr.style.display = v; this.jetEls.l.style.display = v; this.jetEls.r.style.display = v; this.jetEls.fl.style.display = v;
     this._drawThrottle();
+  }
+
+  /** The drone's two sticks on / off (touch, ANGLE / ACRO). Turning them on centres the throttle (hover). */
+  setDroneSticks(on) {
+    if (on === this.droneSticks) return;
+    this.droneSticks = on;
+    if (on) { this.dThr = 0; this._move.id = -1; this.moveX = this.moveY = 0; if (this.stickEl) this.stickEl.style.display = 'none'; }
+    this._dL.id = -1; this._dR.id = -1; this.dYaw = this.dPitch = this.dRoll = 0;
+    if (this.dEls) { const v = on ? 'block' : 'none'; this.dEls.l.style.display = v; this.dEls.r.style.display = v; this._drawDSticks(); }
+  }
+
+  _drawDSticks() {
+    const D = this.dEls, R = STICK_RADIUS;
+    if (!D || !this.droneSticks) return;
+    D.lk.style.transform = `translate(${(this.dYaw * R).toFixed(1)}px, ${(-this.dThr * R).toFixed(1)}px)`;
+    D.rk.style.transform = `translate(${(this.dRoll * R).toFixed(1)}px, ${(-this.dPitch * R).toFixed(1)}px)`;
   }
 
   _drawThrottle() {
@@ -230,6 +257,14 @@ export class InputSystem {
     this.knobEl.className = 'knob';
     this.stickEl.appendChild(this.knobEl);
     layer.appendChild(this.stickEl);
+    const dst = (side) => {
+      const el = document.createElement('div'); el.className = `dstick dstick-${side}`;
+      const kn = document.createElement('div'); kn.className = 'dknob'; el.appendChild(kn);
+      const lb = document.createElement('div'); lb.className = 'dlabel'; lb.textContent = side === 'l' ? 'THR · YAW' : 'PITCH · ROLL'; el.appendChild(lb);
+      layer.appendChild(el); return [el, kn];
+    };
+    const [dl, dlk] = dst('l'), [dr, drk] = dst('r');
+    this.dEls = { l: dl, lk: dlk, r: dr, rk: drk };
 
     const defs = [
       ['fire', 'FIRE', 'hold'], ['ads', 'AIM', 'toggle'], ['jump', 'JUMP', 'edge'], ['reload', 'RELOAD', 'edge'],
@@ -299,6 +334,12 @@ export class InputSystem {
       if (e.pointerType === 'mouse' || !this.enabled) return;
       e.preventDefault();
       const w = layer.clientWidth;
+      if (this.droneSticks) {
+        // drone: left half the throttle / yaw stick, right half the pitch / roll stick (from where the thumb lands)
+        if (e.clientX < w * 0.5) { if (this._dL.id < 0) { const L = this._dL; L.id = e.pointerId; L.ox = e.clientX; L.oy = e.clientY; L.t0 = this.dThr; } }
+        else if (this._dR.id < 0) { const R = this._dR; R.id = e.pointerId; R.ox = e.clientX; R.oy = e.clientY; }
+        return;
+      }
       if (!this.jetMode && e.clientX < w * 0.42 && this._move.id < 0) {
         this._move.id = e.pointerId; this._move.ox = e.clientX; this._move.oy = e.clientY;
         this.stickEl.style.display = 'block';
@@ -310,6 +351,23 @@ export class InputSystem {
       }
     });
     layer.addEventListener('pointermove', (e) => {
+      if (e.pointerId === this._dL.id) {
+        const L = this._dL, nx = (e.clientX - L.ox) / STICK_RADIUS;
+        this.dThr = clamp(L.t0 - (e.clientY - L.oy) / STICK_RADIUS, -1, 1);
+        // (yaw: a small dead zone; the throttle has a soft detent at hover)
+        this.dYaw = Math.abs(nx) < 0.1 ? 0 : clamp((nx - Math.sign(nx) * 0.1) / 0.9, -1, 1);
+        if (Math.abs(this.dThr) < 0.05) this.dThr = 0;
+        this._drawDSticks(); return;
+      }
+      if (e.pointerId === this._dR.id) {
+        const R = this._dR;
+        let nx = (e.clientX - R.ox) / STICK_RADIUS, ny = -(e.clientY - R.oy) / STICK_RADIUS;
+        const m = Math.hypot(nx, ny);
+        if (m > 1) { nx /= m; ny /= m; }
+        const k = m < 0.06 ? 0 : Math.min(1, (m - 0.06) / 0.94) / Math.max(1e-6, Math.min(1, m));
+        this.dRoll = nx * k; this.dPitch = ny * k;
+        this._drawDSticks(); return;
+      }
       if (e.pointerId === this._move.id) {
         let dx = e.clientX - this._move.ox, dy = e.clientY - this._move.oy;
         const len = Math.hypot(dx, dy);
@@ -330,6 +388,8 @@ export class InputSystem {
       }
     });
     const end = (e) => {
+      if (e.pointerId === this._dL.id) { this._dL.id = -1; this.dYaw = 0; this._drawDSticks(); return; }
+      if (e.pointerId === this._dR.id) { this._dR.id = -1; this.dPitch = this.dRoll = 0; this._drawDSticks(); return; }
       if (e.pointerId === this._move.id) {
         this._move.id = -1; this.moveX = this.moveY = 0; this.sprint = false;
         this.stickEl.style.display = 'none';

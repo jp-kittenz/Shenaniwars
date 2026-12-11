@@ -58,6 +58,8 @@ export class DroneFlight {
   link = 1; lostT = 0;
   /** How much of the link's path is blocked (0..1, eased: terrain or a building in between weakens it gradually). */
   blockT = 0;
+  /** Distance from the operator as a share of the link's range (the video's look grows with it from launch). */
+  distK = 0;
   readonly tmp = new Float64Array(3);
 
   constructor(kind: DroneKind) {
@@ -211,6 +213,7 @@ export class DroneFlight {
     // distance sets the link (effects grow steadily from 40 % of the range); an obstruction weakens it gradually
     // (eased over ~1.5 s, so a line of sight that flickers past terrain does not switch the effects on and off)
     this.blockT += ((blocked ? 1 : 0) - this.blockT) * (1 - Math.exp(-dt / 1.5));
+    this.distK = dist / R0;
     let q = 1 - smooth(0.4 * R0, R0, dist);
     q *= 1 - 0.35 * this.blockT * smooth(0.1 * R0, 0.4 * R0, dist);
     q *= 1 - clamp(jam, 0, 1) * 0.97;

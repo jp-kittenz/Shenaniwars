@@ -3,7 +3,7 @@
  *
  *  - Goggles: the soldier's goggle tier (MONO_1 / BINO_2 / QUAD_4 / FUSION_COTI) flips down from the helmet mount to
  *    eye level (instance bit NVG_DOWN, drawn by the soldier shader); in first person the composite masks the view to
- *    the 1 / 2 / 4 intensifier tubes, COTI adding thermal edge outlines. Bots flip theirs down at night.
+ *    the 1 / 2 / 4 intensifier tubes; COTI fuses the thermal picture into the intensified one (heat glows amber-white). Bots flip theirs down at night.
  *  - HELMET_CAM: the side-rail camera on the HELMET_CAM_MOUNT socket. Toggled, the view becomes its full-frame NVG
  *    (thermal on a COTI) from the right of the helmet, canted for point-shooting, with the weapon's IR aiming laser
  *    visible (to night-vision only). The replay theatre's HELMET view uses the same feed.

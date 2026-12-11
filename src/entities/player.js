@@ -62,6 +62,26 @@ const REACH = 0.58;
 /** The top of the stock stays this far under the eye (m) when looking down (not aiming). */
 const BUTT_CLEAR = 0.15;
 
+/**
+ * The gun in hand, a foot from the eye: most models are two or three near-black finishes (0.02 linear), which read
+ * as one flat black cut-out there. Each part gets its own slight tone (receiver, barrel, rails, furniture, sights
+ * apart), and the blacks are lifted to a dark gunmetal / polymer so the light shapes them. In place, before merging.
+ * @param {THREE.BufferGeometry[]} parts @param {number} seed
+ */
+function vmTone(parts, seed) {
+  parts.forEach((p, i) => {
+    const c = /** @type {Float32Array} */ (p.attributes.color.array);
+    const h = (((i + seed) * 2654435761) >>> 0) / 4294967296, k = 0.8 + 0.45 * h, steel = h > 0.5;
+    for (let j = 0; j < c.length; j += 3) {
+      const l = (c[j] + c[j + 1] + c[j + 2]) / 3, lift = l < 0.08 ? 1 - l / 0.08 : 0;
+      c[j] = (c[j] + (steel ? 0.026 : 0.03) * lift) * k;
+      c[j + 1] = (c[j + 1] + (steel ? 0.028 : 0.029) * lift) * k;
+      c[j + 2] = (c[j + 2] + (steel ? 0.034 : 0.027) * lift) * k;
+    }
+  });
+  return parts;
+}
+
 /** A flat star (muzzle flash): `n` spikes of radius r0 between notches of radius r1, facing +Z. */
 function starGeometry(n, r0, r1) {
   const pos = [];
@@ -288,7 +308,7 @@ export class PlayerController {
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
     // The gun in hand, a foot from the eye, reads as a flat black cut-out under the world's light: its own material
     // lifts the dark finishes so the shapes and the steel / polymer / wood read (shading kept).
-    const gunMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: new THREE.Color(1.9, 1.9, 1.9), emissive: new THREE.Color(0.035, 0.037, 0.04) });
+    const gunMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: new THREE.Color(1.9, 1.9, 1.9), emissive: new THREE.Color(0.016, 0.017, 0.019) });
     const bones = buildSoldierParts(factionId, team, 0);
     const mk = (geo, m0 = mat) => {
       const m = new THREE.Mesh(geo, m0);
@@ -312,7 +332,7 @@ export class PlayerController {
       let e = weapons[id];
       if (!e) {
         const g = WEAPON_MODELS[id].build(0);
-        e = weapons[id] = { body: mk(merge(g.body, 0, false), gunMat), mag: mk(merge(g.mag, 0, false), gunMat), buttZ: -0.3, len: 0.8, buttTop: 0.05 };
+        e = weapons[id] = { body: mk(merge(vmTone(g.body, 0), 0, false), gunMat), mag: mk(merge(vmTone(g.mag, 7), 0, false), gunMat), buttZ: -0.3, len: 0.8, buttTop: 0.05 };
         // the gun's extent along the bore (its butt and length, for the gun body)
         e.body.geometry.computeBoundingBox();
         const bb = e.body.geometry.boundingBox;

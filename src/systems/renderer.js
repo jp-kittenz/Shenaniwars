@@ -217,7 +217,7 @@ gl_FragColor.a = HEAT_A;`);
         texel: { value: new THREE.Vector2() }, near: { value: 0.1 }, far: { value: 100 },
         bloomStrength: { value: 0.55 }, aoStrength: { value: 0.85 }, damage: { value: 0 }, exposure: { value: 0.92 },
         tMask: { value: null }, uVeil: { value: 0 }, uOptic: { value: new THREE.Vector4() }, uAspect: { value: 1 }, uTime: { value: 0 },
-        uLink: { value: new THREE.Vector2() },
+        uLink: { value: new THREE.Vector3() },
         uPane: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
         uPaneVis: { value: new Float32Array(6) },
       }, q.ssao ? { USE_SSAO: '' } : {}),
@@ -342,7 +342,7 @@ gl_FragColor.a = HEAT_A;`);
     if (hold) {
       const cu = p.compositeMat.uniforms;
       cu.uTime.value = (cu.uTime.value + dt) % 1000;
-      cu.uLink.value.set(L.stat, L.noImage);
+      cu.uLink.value.set(L.stat, L.noImage, L.analog || 0);
       p.quad.material = p.compositeMat;
       r.setRenderTarget(null);
       r.render(p.quad, p.camera);
@@ -383,7 +383,7 @@ gl_FragColor.a = HEAT_A;`);
     cu.tBloom.value = p.blurB.texture;
     cu.near.value = cam.near; cu.far.value = cam.far;
     cu.damage.value = this.damage;
-    if (L) cu.uLink.value.set(L.stat, L.noImage); else cu.uLink.value.set(0, 0);
+    if (L) cu.uLink.value.set(L.stat, L.noImage, L.analog || 0); else cu.uLink.value.set(0, 0, 0);
     pass(p.compositeMat, null);
   }
 

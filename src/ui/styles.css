@@ -470,6 +470,14 @@ body.dronectl #dosd .mah, body.dronectl #dosd .thr, body.dronectl #dosd .pitch {
 #dosd .noise { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; opacity: 0; }
 #dosd .wash { position: absolute; inset: 0; background: #8a8a8a; opacity: 0; }
 /* drone touch controls */
+/* the two transmitter sticks (ANGLE / ACRO): left throttle (holds) and yaw, right pitch and roll (springs back) */
+.dstick { display: none; position: absolute; bottom: calc(22px + var(--sb)); width: 150px; height: 150px; margin: 0; border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.55); background: rgba(0, 0, 0, 0.14); pointer-events: none; }
+.dstick-l { left: calc(34px + var(--sl)); }
+.dstick-r { right: calc(122px + var(--sr)); }
+.dknob { position: absolute; left: 45px; top: 45px; width: 60px; height: 60px; border-radius: 50%; background: rgba(222, 224, 70, 0.88);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35); will-change: transform; }
+.dlabel { position: absolute; left: 0; right: 0; top: -16px; text-align: center; font: 700 9px/1 Arial, sans-serif; color: rgba(255, 255, 255, 0.6); letter-spacing: 0.08em; }
 /* FPV drone (right thumb: the throttle rocker beside the action button, yaw / gimbal by dragging; left thumb: the
    stick for pitch and roll; the rare toggles in a row up top, EXIT out of the way) */
 .tbtn-dUp, .tbtn-dDown { right: calc(118px + var(--sr)); width: 68px; height: 62px; font-size: 13px; font-weight: 800; border-radius: 14px; }
