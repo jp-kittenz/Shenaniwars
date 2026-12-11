@@ -100,12 +100,14 @@ export class RenderSystem {
     this.link = null;
     this._vAcc = 0;
 
-    // First-person view model (the gun and arms in hand): its own little scene and camera, near plane 1 cm, drawn
-    // over the world in a sliver of the depth range. Nothing in hand is ever cut open by the near plane (the stock
+    // First-person view model (the gun and arms in hand): its own little scene and camera, near plane 1 cm, far 4 m,
+    // drawn over the world in the front tenth of the depth range (the world's near plane is 12 cm, so nothing of it
+    // gets a depth below 0.1 short of 13 cm). That slice holds millions of depth steps, so the gun's own parts never
+    // fight each other for depth. Nothing in hand is ever cut open by the near plane (the stock
     // at the cheek, the gun hugged to the chest looking down, tucked at a wall), and the world's depth (fog, smoke,
     // thermal sky, ambient occlusion) is left as it was. Lit by copies of the sky and the sun.
     this.vmScene = new THREE.Scene();
-    this.vmCamera = new THREE.PerspectiveCamera(72, 16 / 9, 0.01, 40);
+    this.vmCamera = new THREE.PerspectiveCamera(72, 16 / 9, 0.01, 4);
     this.vmScene.add(this.vmCamera);
     this.vmHemi = new THREE.HemisphereLight(0xcfe4ff, 0x6b6248, 1.15);
     this.vmSun = new THREE.DirectionalLight(0xfff1d6, 2.6);
@@ -130,12 +132,12 @@ export class RenderSystem {
     this.vmSun.target.updateMatrixWorld();
   }
 
-  /** Draws the view model over what is in the current target (no clear; its depth in [0, 1e-5]). */
+  /** Draws the view model over what is in the current target (no clear; its depth in [0, 0.1]). */
   _drawViewModel() {
     if (!this.vmVisible) return;
     const r = this.renderer, gl = r.getContext(), ac = r.autoClear;
     r.autoClear = false;
-    gl.depthRange(0, 0.00001);
+    gl.depthRange(0, 0.1);
     r.render(this.vmScene, this.vmCamera);
     gl.depthRange(0, 1);
     r.autoClear = ac;
