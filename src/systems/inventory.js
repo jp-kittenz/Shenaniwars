@@ -225,7 +225,10 @@ export class Inventory {
     if (SELF_ONLY[id] === 1) target = user;
     const A = g.anatomy, i = target.id, time = g.time;
     // Organic Anatomy first aid: TIER 1 on yourself (what your hands still allow), TIER 2 on a friend, TIER 3 a medic
-    const self = target === user, tier = self ? 1 : can(user.role, Cap.HEAL) ? 3 : 2;
+    // SPECIAL tier: only special forces (SF, operators) treat a downed enemy, at medic level, and take him prisoner
+    const enemy = target.team !== user.team;
+    if (enemy && (!target.downed || (user.role !== Role.SF && user.role !== Role.OPERATOR))) return target.downed ? 'ONLY SPECIAL FORCES TREAT THE ENEMY' : '';
+    const self = target === user, tier = self ? 1 : (enemy || can(user.role, Cap.HEAL)) ? 3 : 2;
     const hands = user.noArms ? 0 : user.oneArm ? 1 : 2;
     let msg = '', spend = true;
     const need = (minTier, minHands) => {
@@ -301,7 +304,13 @@ export class Inventory {
     if (!spend) return msg;
     if (!keeps(id)) { kit.bag[id]--; if (kit.bag[id] <= 0) delete kit.bag[id]; }
     this.stats.used++;
-    if (A && it.med) { this.stats.aid = this.stats.aid || [0, 0, 0, 0]; this.stats.aid[tier]++; }
+    if (A && it.med) { this.stats.aid = this.stats.aid || [0, 0, 0, 0]; this.stats.aid[enemy ? 0 : tier]++; }
+    if (enemy && it.med) {
+      // the special tier: a treated enemy is a prisoner, not a threat
+      const FO = g.fieldOps;
+      if (FO && !target.pow && !target.isPlayer) { target.treatedT = time; FO.rise(target); FO.surrender(target, time, 'treated and captured by special forces'); }
+      return `${msg} (PRISONER ${target.name || ''})`.replace(' )', ')');
+    }
     return self ? msg : `${msg} (${target.name || 'ALLY'})`;
   }
 

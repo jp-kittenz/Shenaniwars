@@ -274,7 +274,8 @@ export class KitUI {
     const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
     let best = null, bd = 2.5;
     for (const o of g.soldiers) {
-      if (o === s || !o.alive || o.team !== s.team || o.vehicle) continue;
+      // a downed enemy too: the special tier (SF and operators treat him and take him prisoner)
+      if (o === s || !o.alive || (o.team !== s.team && !o.downed) || o.vehicle || o.pow) continue;
       const dx = o.pos.x - s.pos.x, dz = o.pos.z - s.pos.z, d = Math.hypot(dx, dz);
       if (d > bd || (dx * sy + dz * cy) / (d || 1) < 0.7) continue;
       bd = d; best = o;

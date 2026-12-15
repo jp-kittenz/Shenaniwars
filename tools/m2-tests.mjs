@@ -160,6 +160,16 @@ const game = (n = 8) => {
   check('first aid: no hands, no self aid', I.use(h, h, 'tourniquet') === 'NO HANDS TO WORK WITH' && h.kit.bag.tourniquet === 2);
   h.noArms = false; h.oneArm = true;
   check('first aid: one hand still works a tourniquet, not a roll bandage', I.use(h, h, 'tourniquet') === 'TOURNIQUET ON' && I.use(h, h, 'bandageRoll') === 'NEEDS TWO HANDS');
+  // the special tier: treating a downed enemy
+  const sf = g.soldiers[7], foe = g.soldiers[8]; A.spawn(sf); A.spawn(foe); sf.kit = kit(); sf.team = 0; foe.team = 1; foe.downed = true;
+  A.regBleed[8 * 17 + Reg.THIGH_R] = 1.5; A.recomputeBleed(8);
+  let caught = '';
+  g.fieldOps = { rise() {}, surrender(s, t, why) { s.pow = 1; caught = why; } };
+  check('first aid: special tier — a rifleman will not treat the enemy (not spent)', I.use(buddy, foe, 'tourniquet') === 'ONLY SPECIAL FORCES TREAT THE ENEMY' && buddy.kit.bag.tourniquet === 2);
+  sf.role = Role.SF;
+  const e1 = I.use(sf, foe, 'tourniquet');
+  check('first aid: special tier — SF treat a downed enemy and take him prisoner', /PRISONER/.test(e1) && foe.pow === 1 && /special forces/.test(caught), e1);
+  delete g.fieldOps;
   // burns
   const f = g.soldiers[4]; A.spawn(f);
   for (let k = 0; k < 40 && !f.burning; k++) { g.time += 0.25; A.burnTick(f, 1, 0.25); }

@@ -1217,6 +1217,8 @@ Physical actions are posed on the rig:
 
 ### 8.18 Anatomy and two-tier medicine (M2)
 
+*Superseded by 8.25 (organic anatomy); kept for the zone resolver it still uses.*
+
 `src/systems/anatomy.ts` resolves each point hit to one of seven zones: brain, thorax (heart and lungs), abdomen, and
 arterial or skeletal on each side of the limbs. The hit is tested against the soldier's helmet and plate class:
 - a stopped round still shocks;
@@ -1528,6 +1530,84 @@ Every healthy soldier on his feet walks on a procedural gait (`src/entities/gait
 - **Tests.** `node tools/gait-lab.mjs [scenario]` measures stand, walk, jog, run, sprint, stop, strafe, back,
   turn in place, circle, crouch walk, stairs, slope and limp: planted-foot slide (at most 4.6 mm), leg stretch,
   steps and pelvis height. `npm test` runs `gait-tests.mjs` on them; `gait-film.mjs` draws a contact sheet.
+
+### 8.25 Organic anatomy: no hit points
+
+There is no HP. `src/systems/anatomy.ts` keeps, per soldier (typed arrays, 1000 slots), 17 body regions, 9 organs,
+15 bones, 8 wound spots with a vessel type each, blood volume, pain, armour wear, burns and lost parts. `health` is
+only a read-only vitality mirror for old code. The HUD shows BLOOD % and a pain bar, with the conditions listed under
+it and the aid tier they need (SELF AID / BUDDY AID / MEDIC). This supersedes the zone model in 8.18.
+
+**Organs.**
+- Brain: instant death.
+- Heart: a heavy vignette closes in fast; down after 3.2 s, dead after 45 s without a medic.
+- Lungs: airway drops and breathing is hard.
+- Liver, spleen and kidney: heavy internal bleeding.
+- Spinal cord: legs lost.
+- A major-organ hit is an instant ragdoll, or a limp that turns into a stumble and then down.
+
+**Limbs.** A leg hit means a stumble, a limp or a ragdoll; an arm hit can make him drop the gun. One arm useless
+means one-handed only (sidearm); no arms means no self aid.
+
+**Blood.** Each wound is a tissue, capillary, vein or artery wound and bleeds at that rate (artery the fastest);
+arteries spurt in pulses. Blood drips, trails and pools on the ground. A spurt that crosses your camera splashes
+blood onto your goggles, which runs down and fades. All blood lost: ragdoll, then death.
+
+**Dismemberment.** Head, hand, forearm, upper arm, upper or lower torso, thigh, shin and foot can be lost to
+extreme hits and blasts.
+- Extreme (head, torso, both legs): instant death.
+- Minor: instantly down, bleeding faster.
+- A medic-treated arm loss: the soldier chooses KEEP FIGHTING (a vehicle seat within 70 m, else his sidearm) or
+  STOP (off to the hospital). Bots choose 55 % fight.
+- Extreme but alive: straight to the hospital.
+
+**Hospital loop** (`src/systems/hospital.js`). Each base has a hospital (55–260 m from the flag) with a roof
+helipad, a back stair, a waiting area and six workers (doctor, two nurses, two orderlies, a flight medic).
+Casualties walk or are carried there. With 5 waiting, a medevac helicopter lands on the roof; the workers help them
+up and aboard; it flies out, and the loop repeats. Evacuated soldiers respawn 30 s later than a normal death. If
+you choose STOP, your body becomes an NPC casualty, an overhead camera follows him through the process, and you
+respawn.
+
+**Armour.** A vest or helmet that stops a round still hurts: blunt hits drain pain. Pain empty: ragdoll, then limp
+until it refills. A helmet hit: instant ragdoll, blur and ear ringing, and pain refills more slowly for a while.
+Vest and helmet wear by zone; a resupply crate replaces them.
+
+**Broken bones** (ribs, skull, spine, arms, hands, legs, feet). Causes: high calibre just under the vest limit,
+being run over, falls and explosions. Each has its own effect (limp, sway, dropped gun, breathing). Bones heal in
+25–45 s once treated; ribs 90 s, skull 120 s, spine 150 s.
+
+**Downed** (`src/systems/downed.js`). Procedural roll, crawl, scramble and scoot. A downed soldier can fire back
+with his sidearm, GRAB LINE (a paracord) or PLAY DEAD. Friendlies sit him up or put him in the recovery position,
+and drag him by the arm, hand or ankle, or in a firefighter carry. Blasts throw bodies further. Bots check bodies,
+and a bot playing dead can ambush.
+
+**Corpses** stay for the match (up to 384 kept bodies) and can be dragged or carried (DRAG), for instance out of a
+vehicle's way.
+
+**First aid** (`src/systems/inventory.js`).
+
+| Tier | Who | What |
+|---|---|---|
+| 1 | Self | Tourniquet, gauze on limbs, bandage (two hands), leg splint, morphine, pain pills |
+| 2 | Friend | Also gauze on the trunk, chest seal, airway (NPA), arm splint |
+| 3 | Medic | Also TXA, spine and rib splints, surgery-level care |
+| Special | SF, HVT capture | Treating an enemy to keep him alive |
+
+An item that cannot be used says why (NEEDS TWO HANDS, NO HANDS TO WORK WITH, NEEDS BUDDY AID, NEEDS A MEDIC) and is
+not spent.
+
+**Adrenaline.** Near death or when downed: a short boost with blur, vignette and afterimages. After a healed heart
+wound, an adrenaline rush starts the heartbeat game: tap ♥ BEAT (Space) in the window 6 times before 3 misses or
+16 s, or the heart stops.
+
+**Burns.** Fire drains pain and sets clothes alight; a small fire spreads fast. PAT OUT slaps the flames with both
+hands. Pain gone: down, and he burns to death if no one puts him out. Rain helps.
+
+**Gore** (Settings: OFF, LOW, NORMAL, UNRESTRICTED; `?gore=0..3`). UNRESTRICTED adds more splats, trails and blood,
+red mist, gore bits and organs.
+
+**Keys (desktop).** 7 play dead, 8 grab line, 9 give up, 0 drag, - pat out, Space heartbeat, Enter keep fighting,
+Backspace stop. On touch, the same actions appear as buttons when they apply.
 
 ---
 
