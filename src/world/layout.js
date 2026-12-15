@@ -1,5 +1,5 @@
 /**
- * Island layout (pure data). The 5000 m terrain grid inside a 6220 m sea (CONFIG.world: ~30 km² of water): an 8 km²
+ * Island layout (pure data). The 5000 m terrain grid inside a 5370 m sea (CONFIG.world: 20 km² of water): an 8 km²
  * mainland with a natural coastline (MAINLAND, coastDist), the offshore island NOVEMBER ~410 m off its south coast
  * and the distant island PAPA ~1.2 km off its north coast. Coordinates below are
  * written in the original 1344 m layout frame and spread to the full map at load (MAP_SX / MAP_SZ, shifted
