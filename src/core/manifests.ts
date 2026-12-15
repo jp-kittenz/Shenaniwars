@@ -168,7 +168,7 @@ export interface MapManifest {
 
 export const MapManifests: Record<string, MapManifest> = {
   island_prime: {
-    id: 'island_prime', displayName: 'Island Prime', sizeMetres: 4260,
+    id: 'island_prime', displayName: 'Island Prime', sizeMetres: 6220,
     capabilities: { hasDeepOceanNavy: false, hasCoastalLittoral: true, hasHeavyRunways: true, urbanDensity: 0.35 },
     flags: [], airfields: [], harbors: [], baseComplexes: [], entitlementId: Entitlement.FREE_BASE, active: true,
   },

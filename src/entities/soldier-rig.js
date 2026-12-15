@@ -372,7 +372,10 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   // Kneeling (stance 3): one knee down while still; moving from it is a crouched walk.
   const knee1 = st0 === 3 && s.speed < 0.8 && !drag;
   const stance = st0 === 3 && !knee1 ? 1 : st0;
-  const crouch = stance === 1 || drag, prone = (stance === 2 || limpDead) && !back;
+  // swimming (soldier.js: deep water): face down at the surface, breaststroke arms and a frog kick, every gun slung
+  const swim = !!s.swimming && !seated && !back && !chute && !rope;
+  const swimT = swim ? (time * (0.5 + Math.min(1, s.speed / 1.6) * 0.4) + hashU(id, 0.3183099)) % 1 : 0;
+  const crouch = (stance === 1 || drag) && !swim, prone = (stance === 2 || limpDead || swim) && !back;
   const amp = seated || chute ? 0 : Math.min(1, s.speed / 5) * (prone ? 0.5 : 1);
   const sprint = !seated && !stance && s.sprinting && s.speed > 5.4 && !ws.reloading ? 1 : 0;
   const phase = s.walkPhase;
@@ -415,6 +418,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   else if (back && (dm === 2 || dm === 6)) { tr(_root, 0, 0.08, 0.1); rx(_root, -0.35 - (dm === 2 ? Math.sin(time * 3 + id) * 0.08 : 0)); } // sat up / scooting
   else if (back && (dm === 3 || dm === 8)) { tr(_root, 0, 0.22, 0.86); rx(_root, -PRONE_PITCH); ry(_root, dm === 3 ? time * 2.2 % 6.283 : 0); rz(_root, dm === 8 ? 1.2 : 0); } // rolling / recovery position
   else if (back) { tr(_root, 0, 0.16, 0.86); rx(_root, -PRONE_PITCH); }
+  else if (swim) { tr(_root, 0, 0.2 + Math.sin(swimT * 6.2832) * 0.03, -0.86); rx(_root, PRONE_PITCH - 0.12); }
   else if (prone) { tr(_root, 0, 0.2, -0.86); rx(_root, PRONE_PITCH); }
   // Slope adaptation and COM foot placement (standing, near): each foot finds the ground; the pelvis drops for the
   // downhill foot, the uphill knee folds, and the body leans into the slope.
@@ -496,7 +500,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   const wbs = weaponBones(faction, ws.id), wb = wbs[0], mb = wbs[1];
   // Riders keep their rifle in their hands (low ready unless they are shooting). Casualties, medics at CPR,
   // prisoners and draggers have their hands busy.
-  const handsOnWeapon = (!seated || rider) && !chute && !rope && !back && !limpDead && !cpr && !pow && !drag && !nH;
+  const handsOnWeapon = (!seated || rider) && !chute && !rope && !back && !limpDead && !cpr && !pow && !drag && !nH && !swim;
   if (handsOnWeapon) {
     _hold.reloadT = ws.reloading ? ws.reloadProgress : -1;
     _hold.empty = ws.reloadEmpty;
@@ -565,6 +569,14 @@ export function poseSoldier(s, faction, time, out, off, joints) {
       // BUDDY_DRAG: both hands clasp the casualty's drag handle, low in front, pulling as he backs away.
       leftHand.set(0.06, 0.5, 0.62).applyMatrix4(_yawRoot); rightHand.set(-0.06, 0.52, 0.6).applyMatrix4(_yawRoot);
     } else if (chute) { leftHand.set(0.22, 1.9, 0.05).applyMatrix4(_frame); rightHand.set(-0.22, 1.9, 0.05).applyMatrix4(_frame); }
+    else if (swim) {
+      // Breaststroke (root frame: +y along the body to the head, +z down into the water): glide with the arms out
+      // in front, sweep out and down, pull in under the chest, shoot forward again.
+      const t = swimT, k = (a, b) => smoothstep(a, b, t);
+      const out = k(0.3, 0.55) * (1 - k(0.55, 0.75)), pull = k(0.5, 0.72) * (1 - k(0.78, 0.98));
+      const hx = 0.12 + out * 0.45 - pull * 0.04, hy = 1.95 - out * 0.38 - pull * 0.6, hz = 0.05 + out * 0.12 + pull * 0.28;
+      leftHand.set(hx, hy, hz).applyMatrix4(_frame); rightHand.set(-hx, hy, hz).applyMatrix4(_frame);
+    }
     else if (rope) {
       // FAST_ROPE: hands wrapped round the rope, one above the other, braking.
       leftHand.set(0.02, 1.78, 0.17).applyMatrix4(_frame); rightHand.set(-0.01, 1.52, 0.17).applyMatrix4(_frame);
@@ -693,6 +705,11 @@ export function poseSoldier(s, faction, time, out, off, joints) {
       const sw = Math.sin(phase + ph) * 0.35 * amp;
       rx(_t2, -1.0 - sw); rz(_t2, side * 0.08);
       knee = 1.7 + sw * 0.5;
+    } else if (swim) {
+      // Frog kick: knees drawn up and out while the arms pull, then the legs whip together straight behind.
+      const t = swimT, draw = smoothstep(0.55, 0.85, t) * (1 - smoothstep(0.9, 1, t)) + (t < 0.12 ? 1 - smoothstep(0, 0.12, t) : 0);
+      rx(_t2, 0.05 - draw * 0.75); rz(_t2, side * (0.1 + draw * 0.45));
+      knee = 0.1 + draw * 1.5;
     } else if (prone) {
       // Low crawl: knees draw up alternately.
       const sw = Math.max(0, Math.sin(phase + ph)) * amp;

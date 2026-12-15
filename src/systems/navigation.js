@@ -98,15 +98,17 @@ export class NavigationSystem {
     this.costV = new Float32Array(count);
 
     // A* scratch (allocated once).
+    // Per cell: g, the step it was reached by (index into NDX/NDZ; 255 = the start) and a search stamp (search × 2,
+    // +1 once closed). The open list keeps its f values itself, sized by the search budget (60 000 expansions × 8
+    // pushes), not by the map: 33 MB → 4 MB, and the per-cell f / from / closed arrays went too (~70 MB on the 5 km grid).
     this._g = new Float32Array(count);
-    this._f = new Float32Array(count);
-    this._from = new Int32Array(count);
+    this._from = new Uint8Array(count);
     this._stamp = new Uint32Array(count);
-    this._closed = new Uint32Array(count);
     this._search = 0;
     /** Whether the last findPath() returned a partial path. */
     this._partial = false;
-    this._heap = new Int32Array(count * 2);
+    this._heap = new Int32Array(1 << 19);
+    this._heapF = new Float32Array(1 << 19);
     this._heapLen = 0;
     this._cells = new Int32Array(4096);
     /** @type {NavState[]} */
@@ -225,6 +227,7 @@ export class NavigationSystem {
     for (const f of map.flags || []) {
       const id = this.landmassAt(f.x, f.z);
       if (f.kind === 'island-november' && id !== main) this.landNames[id] = 'island_november';
+      if (f.kind === 'island-papa' && id !== main) this.landNames[id] = 'island_papa';
       f.landmassId = this.landNames[id] || `landmass_${id}`;
     }
   }
@@ -888,33 +891,32 @@ export class NavigationSystem {
     return this._pc;
   }
 
-  _push(i) {
-    const heap = this._heap, f = this._f;
+  _push(i, fi) {
+    const heap = this._heap, hf = this._heapF;
     let k = this._heapLen++;
-    heap[k] = i;
     while (k > 0) {
       const parent = (k - 1) >> 1;
-      if (f[heap[parent]] <= f[heap[k]]) break;
-      const tmp = heap[parent]; heap[parent] = heap[k]; heap[k] = tmp;
+      if (hf[parent] <= fi) break;
+      heap[k] = heap[parent]; hf[k] = hf[parent];
       k = parent;
     }
+    heap[k] = i; hf[k] = fi;
   }
   _pop() {
-    const heap = this._heap, f = this._f;
+    const heap = this._heap, hf = this._heapF;
     const top = heap[0];
-    const last = heap[--this._heapLen];
+    const len = --this._heapLen;
+    const last = heap[len], lf = hf[len];
     let k = 0;
-    const len = this._heapLen;
-    heap[0] = last;
     for (;;) {
       const l = 2 * k + 1, r = l + 1;
-      let m = k;
-      if (l < len && f[heap[l]] < f[heap[m]]) m = l;
-      if (r < len && f[heap[r]] < f[heap[m]]) m = r;
-      if (m === k) break;
-      const tmp = heap[m]; heap[m] = heap[k]; heap[k] = tmp;
+      if (l >= len) break;
+      const m = r < len && hf[r] < hf[l] ? r : l;
+      if (hf[m] >= lf) break;
+      heap[k] = heap[m]; hf[k] = hf[m];
       k = m;
     }
+    heap[k] = last; hf[k] = lf;
     return top;
   }
 
@@ -960,8 +962,8 @@ export class NavigationSystem {
     this._hop = goal !== realGoal && !sealed;
     const hop = goal !== realGoal || sealed; // (either way the path's end is not the target)
     const corr = this._corr, corrMark = this._corrMark, rn = this.rn;
-    const search = ++this._search;
-    const g = this._g, f = this._f, from = this._from, stamp = this._stamp, closed = this._closed;
+    const search = ++this._search, s2 = (search << 1) >>> 0, sc = s2 + 1;
+    const g = this._g, from = this._from, stamp = this._stamp;
     const cost = vehicle ? this.costV : this.cost, clr = this.clrV;
     const danger = vehicle && this._team >= 0 ? this.dangerV[this._team] : null;
     const front = vehicle && this._logi && this._team >= 0 ? this.frontPen[this._team] : null, fn = this._frontN, fr = this._frontRatio;
@@ -973,8 +975,8 @@ export class NavigationSystem {
     // Slightly greedy heuristic on long searches: near-optimal paths at a fraction of the expansions.
     const hw = long ? 1.15 : 0.75;
     this._heapLen = 0;
-    g[start] = 0; f[start] = 0; from[start] = -1; stamp[start] = search;
-    this._push(start);
+    g[start] = 0; from[start] = 255; stamp[start] = s2;
+    this._push(start, 0);
     let found = false, expansions = 0, bestNode = start, bestH = 1e9;
     const heapCap = this._heap.length - 9;
 
@@ -986,8 +988,8 @@ export class NavigationSystem {
     while (this._heapLen > 0 && expansions++ < budget && this._heapLen < heapCap) {
       const cur = this._pop();
       if (cur === goal) { found = true; break; }
-      if (closed[cur] === search) continue;
-      closed[cur] = search;
+      if (stamp[cur] === sc) continue;
+      stamp[cur] = sc;
       const cz = (cur / n) | 0, cx = cur - cz * n, gc = g[cur];
       const hcur = Math.abs(cx - gx) + Math.abs(cz - gz);
       if (hcur < bestH) { bestH = hcur; bestNode = cur; }
@@ -995,7 +997,7 @@ export class NavigationSystem {
         const dx = NDX[k], dz = NDZ[k], x2 = cx + dx, z2 = cz + dz;
         if (x2 < 0 || z2 < 0 || x2 >= n || z2 >= n) continue;
         const ni = cur + dz * n + dx;
-        if (closed[ni] === search || blk(ni)) continue;
+        if (stamp[ni] === sc || blk(ni)) continue;
         if (useCorr && corr[((z2 / REG) | 0) * rn + ((x2 / REG) | 0)] !== corrMark) continue;
         const diag = dx !== 0 && dz !== 0;
         if (diag && (blk(cur + dx) || blk(cur + dz * n))) continue;
@@ -1004,13 +1006,12 @@ export class NavigationSystem {
         else if (mem) c = this._memCost(ni, n, cost[ni] + (mines ? mines[ni] : 0), cost[ni], mem, dOff, oOff, mcol, msn);
         else c = cost[ni] + (mines ? mines[ni] : 0);
         const ng = gc + (diag ? SQRT2 : 1) * c;
-        if (stamp[ni] === search && ng >= g[ni]) continue;
-        stamp[ni] = search;
+        if (stamp[ni] === s2 && ng >= g[ni]) continue;
+        stamp[ni] = s2;
         g[ni] = ng;
-        from[ni] = cur;
+        from[ni] = k;
         const hx = Math.abs(x2 - gx), hz = Math.abs(z2 - gz);
-        f[ni] = ng + (Math.max(hx, hz) + (SQRT2 - 1) * Math.min(hx, hz)) * hw;
-        this._push(ni);
+        this._push(ni, ng + (Math.max(hx, hz) + (SQRT2 - 1) * Math.min(hx, hz)) * hw);
       }
     }
     // Out of budget or cut off: walk as far as we got toward the goal; the agent re-plans from there.
@@ -1027,7 +1028,7 @@ export class NavigationSystem {
     // Reconstruct (reversed) then greedily string-pull.
     const cells = this._cells;
     let count = 0;
-    for (let c = endCell; c !== -1 && count < cells.length; c = from[c]) cells[count++] = c;
+    for (let c = endCell; count < cells.length;) { cells[count++] = c; const k = from[c]; if (k === 255) break; c -= NDZ[k] * n + NDX[k]; }
     let written = 0;
     let i = count - 1;
     while (i > 0 && written < maxPts - 1) {

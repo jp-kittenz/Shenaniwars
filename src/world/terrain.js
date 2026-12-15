@@ -1,4 +1,5 @@
 import { clamp } from '../core/math.js';
+import { CONFIG } from '../core/config.js';
 
 /** Deck lookup bin (m). */
 const DECK_BIN = 64;
@@ -26,6 +27,8 @@ export class Terrain {
   constructor(size, res) {
     this.size = size;
     this.half = size / 2;
+    /** Half the sea's edge (CONFIG.world.seaSize): beyond the grid (half) the seabed is the grid edge's, flat. */
+    this.seaHalf = Math.max(this.half, (CONFIG.world.seaSize || size) / 2);
     this.res = res;
     this.n = Math.round(size / res) + 1;
     this.heights = new Float32Array(this.n * this.n);
@@ -169,6 +172,12 @@ export class Terrain {
 
   inBounds(x, z, margin = 0) {
     const m = this.half - margin;
+    return x > -m && x < m && z > -m && z < m;
+  }
+
+  /** Inside the sea (the world's edge: ships, swimmers and boats may go anywhere in it). */
+  inSea(x, z, margin = 0) {
+    const m = this.seaHalf - margin;
     return x > -m && x < m && z > -m && z < m;
   }
 }

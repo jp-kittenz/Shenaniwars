@@ -32,6 +32,7 @@ import { ChunkManager } from './chunk-manager.js';
 import { RocketFX } from './rocket-fx.js';
 import { ParticleSystem } from './particles.js';
 import { SoldierRenderer } from './soldier-renderer.js';
+import { Water, setSea } from './water.js';
 import { goggleTierFor, packInstance, InstanceBit, SoldierPoseBuffers } from '../entities/soldier-skeleton.ts';
 import { ActiveRagdoll } from '../physics/active-ragdoll.ts';
 import { BipedTier } from '../physics/biped-tier.ts';
@@ -147,6 +148,9 @@ export class Game {
     await nextFrame();
     this.render = new RenderSystem(canvas, quality);
     this.chunks = new ChunkManager(this.render, this.map);
+    /** The sea: swells, depth colour, surf and foam (water.js). */
+    this.water = new Water(this.render, this.map.terrain);
+    setSea(this.water);
     this.particles = new ParticleSystem(this.render);
     this.rocketFX = new RocketFX(this.render);
 
@@ -770,6 +774,8 @@ export class Game {
     this.explosions.update(dt);
     this.rocketFX.update(dt, this.atmosphere);
     this.chunks.update(dt, cam.position);
+    this.water.update(dt, cam.position, this.time);
+    this.water.interact(this, dt, cam.position);
     this.optics.update(dt);
     this.traumaFx.update(dt);
     this.soldierRenderer.update(dt, cam, this.playerCtl.firstPerson && playing ? player : null);

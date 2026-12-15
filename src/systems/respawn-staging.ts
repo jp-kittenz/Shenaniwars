@@ -188,7 +188,7 @@ export class RespawnStaging {
       // Outbound: climb away and leave the map.
       if (heli) { f.yaw += dt * 0.4; f.y += dt * 8; }
       f.x += Math.sin(f.yaw) * (heli ? HELI_SPEED : PLANE_SPEED) * dt; f.z += Math.cos(f.yaw) * (heli ? HELI_SPEED : PLANE_SPEED) * dt;
-      if (time - f.t0 > 25 || Math.abs(f.x) > T.half || Math.abs(f.z) > T.half) { vis.root.visible = false; f.phase = 0; f.n = 0; f.visual = null; return; }
+      if (time - f.t0 > 25 || Math.abs(f.x) > T.seaHalf || Math.abs(f.z) > T.seaHalf) { vis.root.visible = false; f.phase = 0; f.n = 0; f.visual = null; return; }
     }
     vis.root.position.set(f.x, f.y, f.z);
     vis.root.rotation.set(heli && f.phase === 2 ? 0.12 : 0, f.yaw, 0);

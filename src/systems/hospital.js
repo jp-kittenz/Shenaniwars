@@ -124,8 +124,8 @@ export class Hospital {
     if (nav && nav.setDyn) nav.setDyn(`hospital${team}`, best.x, best.z, best.yaw, 23, 13.6);
     site.heli = { state: HS.IDLE, x: 0, y: -999, z: 0, yaw: 0, pitch: 0, roll: 0, v: 0, vy: 0, spin: 0, t: 0, aboard: 0, sx: 0, sz: 0, crew: false };
     // far off the island, beyond the base: where the medevac waits between flights
-    const half = T.half || 1200, dl = Math.hypot(f.x, f.z) || 1;
-    site.heli.sx = f.x / dl * (half + 650); site.heli.sz = f.z / dl * (half + 650);
+    const half = T.seaHalf || T.half || 1200, dl = Math.hypot(f.x, f.z) || 1;
+    site.heli.sx = f.x / dl * (half + 250); site.heli.sz = f.z / dl * (half + 250);
     return site;
   }
 

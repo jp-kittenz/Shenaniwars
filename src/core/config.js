@@ -41,7 +41,10 @@ export const CONFIG = {
   fixedDt: 1 / 60,
   maxFrameDt: 0.1,
   world: {
-    size: 4260,       // metres, square, centred on origin (the 8 km² island, the offshore island NOVEMBER, the sea round them)
+    size: 5000,       // metres, square, centred on origin: the terrain / navigation grid (the 8 km² island, NOVEMBER, PAPA)
+    /** The sea (metres, square, centred on origin): ~30 km² of water round the islands. Beyond the grid the seabed
+     *  is the grid edge's (deep, flat); ships, swimmers and boats may go anywhere inside it. */
+    seaSize: 6220,
     heightRes: 2,     // metres per heightmap sample
     chunkSize: 64,    // metres per streaming chunk
     navCell: 2,       // metres per navigation cell (fine enough for doorways)

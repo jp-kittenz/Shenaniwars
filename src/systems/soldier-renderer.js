@@ -722,8 +722,10 @@ export class SoldierRenderer {
     rows.sort();
     const gl = R.getContext(), W = BONE_COUNT * 4;
     R.state.bindTexture(gl.TEXTURE_2D, p.__webglTexture);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+    // (through three's state: it caches the unpack parameters, and raw gl calls left its cache wrong for its next upload)
+    const ps = R.state.pixelStorei;
+    ps(gl.UNPACK_ALIGNMENT, 4); ps(gl.UNPACK_FLIP_Y_WEBGL, false); ps(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    ps(gl.UNPACK_ROW_LENGTH, 0); ps(gl.UNPACK_SKIP_ROWS, 0); ps(gl.UNPACK_SKIP_PIXELS, 0);
     // runs of rows (gaps of up to 3 unchanged rows are sent along rather than split into another call)
     for (let i = 0; i < n;) {
       const y0 = rows[i];

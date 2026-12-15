@@ -3,7 +3,7 @@ import { makeRng, fbm, smoothstep, lerp, clamp, TAU } from '../core/math.js';
 import { Terrain, SURF } from './terrain.js';
 import { VEHICLE_DEFS } from '../entities/vehicle-defs.js';
 import { FACTIONS } from '../entities/factions.js';
-import { FLAGS, BASES, BASE, ROADS, BASE_ROADS, BRIDGE_ROAD, RIVER, WADE, FIELDS, FORESTS, TRAILS, ISLAND, coastDist, toLayout, baseToWorld } from './layout.js';
+import { FLAGS, BASES, BASE, ROADS, BASE_ROADS, BRIDGE_ROAD, RIVER, WADE, FIELDS, FORESTS, TRAILS, ISLAND, PAPA, coastDist, toLayout, baseToWorld } from './layout.js';
 import { createBuilding, resetBuildingIds } from './buildings.js';
 import { buildSite } from './sites.js';
 import { buildBase } from './base.js';
@@ -156,6 +156,19 @@ export function generateMap(seed = CONFIG.seed) {
     // The offshore island NOVEMBER rises out of the sound: a low plateau with beaches.
     const ie = Math.hypot((x - ISLAND.x) / ISLAND.ax, (z - ISLAND.z) / ISLAND.az) + 0.06 * fbm(x / 60, z / 60, seed + 91, 2);
     if (ie < 1.35) h = Math.max(h, lerp(-6, ISLAND.h + 1.5 * fbm(x / 80, z / 80, seed + 93, 2), smoothstep(1.3, 0.92, ie)));
+    // The distant island PAPA: a larger plateau with a low rise in the middle, beaches all round, and a harbour on
+    // its south shore (facing the mainland): a quay apron 3 m above the sea dropping into a 10 m deep berth.
+    const pe = Math.hypot((x - PAPA.x) / PAPA.ax, (z - PAPA.z) / PAPA.az) + 0.05 * fbm(x / 70, z / 70, seed + 97, 2);
+    if (pe < 1.4) {
+      const top = PAPA.h + 2.5 * fbm(x / 110, z / 110, seed + 99, 2) + 5 * smoothstep(0.75, 0.1, pe);
+      h = Math.max(h, lerp(-8, top, smoothstep(1.32, 0.93, pe)));
+      const qz = z - PAPA.z, qw = smoothstep(175, 150, Math.abs(x - PAPA.x));
+      if (qw > 0 && qz < -95) {
+        let q = lerp(h, 3, smoothstep(-95, -125, qz));
+        if (qz < -168) q = Math.max(waterLevel - 10, Math.min(q, 3 - (-168 - qz) * 1.6));
+        h = lerp(h, q, qw);
+      }
+    }
     H[i] = h;
   });
 
@@ -178,7 +191,7 @@ export function generateMap(seed = CONFIG.seed) {
   };
   for (const f of flags) {
     const harbor = f.kind.startsWith('harbor');
-    const target = harbor ? HARBOR_H : f.kind === 'island-november' ? ISLAND.h : Math.max(lowAt(f.x, f.z), waterLevel + 3);
+    const target = harbor ? HARBOR_H : f.kind === 'island-november' ? ISLAND.h : f.kind === 'island-papa' ? PAPA.h + 2 : Math.max(lowAt(f.x, f.z), waterLevel + 3);
     plateau(f.x, f.z, f.radius * 0.95, target);
     f.y = target;
     if (harbor) {
@@ -187,7 +200,7 @@ export function generateMap(seed = CONFIG.seed) {
       samples(f.x - 140, f.x + 140, f.z - 140, f.z + 140, (i, x, z) => {
         const dx = x - f.x, dz = z - f.z, lx = dx * c - dz * s, lz = dx * s + dz * c;
         const side = smoothstep(105, 85, Math.abs(lx));
-        if (lz > HARBOR_QUAY) H[i] = lerp(H[i], Math.min(H[i], HARBOR_H - (lz - HARBOR_QUAY) * 1.4), side);
+        if (lz > HARBOR_QUAY) H[i] = lerp(H[i], Math.min(H[i], Math.max(-35, HARBOR_H - (lz - HARBOR_QUAY) * 1.4)), side);
         else if (lz > -10) H[i] = lerp(H[i], HARBOR_H, side * smoothstep(-10, 5, lz));
       });
     }
@@ -205,7 +218,7 @@ export function generateMap(seed = CONFIG.seed) {
       const out = Math.max(u - (BASE.wall + 12), Math.abs(v) - L, 0);
       if (u < BASE.coast) {
         const w = smoothstep(L + 40, L, Math.abs(v));
-        H[i] = lerp(H[i], Math.min(H[i], target - (BASE.coast - u) * 0.9), w);
+        H[i] = lerp(H[i], Math.min(H[i], Math.max(-35, target - (BASE.coast - u) * 0.9)), w);
         if (H[i] > target && Math.abs(v) < L) H[i] = target;
         return;
       }

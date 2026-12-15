@@ -32,7 +32,7 @@ export function sidearmIdx(s) {
 
 /** Whether the weapon in hand can be worked with the arms he has. */
 export function canWork(s, w) {
-  if (s.noArms) return false;
+  if (s.noArms || s.swimming) return false;
   if (!s.oneArm) return true;
   const m = WEAPON_MODELS[w.id];
   return w.def.lslot === 'secondary' || (m && m.kind !== 'launcher' && w.def.type === 'tool');

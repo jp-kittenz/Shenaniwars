@@ -81,7 +81,7 @@ export class FreeCam {
     const kv = ease(dt, moving ? ACCEL_TAU : BRAKE_TAU);
     this.vx += (wx - this.vx) * kv; this.vy += (wy - this.vy) * kv; this.vz += (wz - this.vz) * kv;
     cam.position.x += this.vx * dt; cam.position.y += this.vy * dt; cam.position.z += this.vz * dt;
-    const T = g.map.terrain, half = T.half - 5;
+    const T = g.map.terrain, half = T.seaHalf - 5;
     if (Math.abs(cam.position.x) > half) { cam.position.x = clamp(cam.position.x, -half, half); this.vx = 0; }
     if (Math.abs(cam.position.z) > half) { cam.position.z = clamp(cam.position.z, -half, half); this.vz = 0; }
     // Ground: eased back up (never more than 1 m under the floor), and no further downward speed into it.

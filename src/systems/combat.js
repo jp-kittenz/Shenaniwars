@@ -130,6 +130,8 @@ export class CombatSystem {
    */
   fire(shooter, weapon, origin, dir, spreadMul = 1, opts) {
     if (weapon.def.type === 'light' || !weapon.canFire()) return false;
+    // (a swimmer has both arms in the water and every gun slung)
+    if (shooter && shooter.swimming && !shooter.vehicle) return false;
     const def = weapon.def, g = this.game;
     if ((def.homing === 'air' || def.homing === 'arm') && !(opts && opts.lock && opts.lock.alive)) return false;
     // Shoot-look-shoot: a launcher (AI or player) keeps at most two missiles in the air at one target; it fires again

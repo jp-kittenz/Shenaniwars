@@ -60,6 +60,7 @@ export function buildSite(ctx, flag, mainYaw) {
     case 'harbor-cranes': return harbor(ctx, flag, mainYaw, true);
     case 'town-mike': return town(ctx, flag, mainYaw, { radius: 90, max: 36, ruin: 0, types: ['apartment', 'apartment', 'office', 'shop', 'apartment', 'office'], center: null, host: true, tunnel: false, debris: 4, lights: 1, courtyards: false });
     case 'island-november': return islandNovember(ctx, flag);
+    case 'island-papa': return islandPapa(ctx, flag);
     case 'outpost-ruined': return ruinedOutpost(ctx, flag, mainYaw);
   }
   return mainYaw;
@@ -368,6 +369,43 @@ function islandNovember(ctx, f) {
   for (let i = 0; i < 5; i++) { const p = F(-110 + i * 55, -18); lamp(ctx, p.x, p.z, 0); }
   const t = F(-26, -10); ctx.vehicle('hmgturret', -1, t.x, t.z, Math.PI);
   return 0;
+}
+
+/**
+ * PAPA: the distant island far off the north coast. Frame: +z toward the mainland (its south shore), the island's
+ * centre 20 m south of the flag. A naval harbour on the south shore (quay apron, a long deep-water berth for ships,
+ * two small-craft piers, cranes, warehouses), the garrison east (HQ, barracks, garage), a fishing village west,
+ * a landing beach at the east end, bunkers for the coastal battery on the north shore, a helipad and a store.
+ */
+function islandPapa(ctx, f) {
+  const rng = ctx.rng, Y = Math.PI, F = frame(f.x, f.z, Y);
+  ctx.zone(f.x, f.z + 0, 420, 'coast');
+  // Harbour: the apron (lz 120..185), the naval berth (east) and the small-craft piers (west).
+  ctx.paveRect(F(0, 150).x, F(0, 150).z, 140, 26, Y);
+  { const p = F(80, 186); ctx.pier(p.x, p.z, Y, 70, 14); }
+  for (const lx of [-110, -78]) { const p = F(lx, 186); ctx.pier(p.x, p.z, Y, 38, 8); }
+  for (const lx of [55, 105]) { const p = F(lx, 176); ctx.prop('crane', p.x, p.z, Y, { hx: 1.6, hy: 15, hz: 1.6 }); }
+  for (const lx of [-50, 30]) { const p = F(lx, 138); ctx.building('warehouse', p.x, p.z, Y + Math.PI, { w: 22, d: 14 }); }
+  { const p = F(-5, 104); ctx.building('office', p.x, p.z, Y + Math.PI, { floors: 2 }); }
+  for (let i = 0; i < 8; i++) { const p = F(-125 + (i % 4) * 7, 152 + Math.floor(i / 4) * 8); ctx.prop('container', p.x, p.z, Y + Math.PI / 2, CONTAINER(rng)); }
+  for (const lx of [-130, -20, 130]) { const p = F(lx, 172); flood(ctx, p.x, p.z); }
+  // Garrison east of the square: HQ, two barracks, a vehicle garage, the store.
+  { const p = F(0, -46); ctx.building('office', p.x, p.z, Y + Math.PI, { floors: 2, style: 'concrete' }); }
+  for (const lx of [120, 160]) { const p = F(lx, 34); ctx.building('barracks', p.x, p.z, Y + Math.PI / 2, { style: 'concrete' }); }
+  { const p = F(150, -24); ctx.building('garage', p.x, p.z, Y, { style: 'metal' }); }
+  { const s = F(52, 62); ctx.supply(s.x, s.z, 12); }
+  // Landing zone west of the square.
+  { const hp = F(-72, -48); ctx.helipad(-1, hp.x, hp.z); }
+  // Fishing village to the west.
+  const lots = [[-165, 30], [-195, 6], [-225, 34], [-255, 8], [-180, 70], [-215, 82], [-150, -10], [-245, 60]];
+  for (const [lx, lz] of lots) { const p = F(lx, lz); ctx.building(rng() < 0.25 ? 'shop' : 'house', p.x, p.z, Y + (lz > 40 ? 0 : Math.PI) + (rng() - 0.5) * 0.25, {}); }
+  // Coastal battery bunkers on the north shore (the guns are mounted beside them).
+  for (const lx of [-190, 0, 190]) { const p = F(lx, -118); ctx.building('shed', p.x, p.z, Y + Math.PI, { style: 'concrete', w: 6, d: 5 }); }
+  // Defences: HMG nests over the harbour and the beach, sandbags, lamps along the harbour road.
+  for (const [lx, lz, r] of [[-40, 112, 0], [250, 60, -Math.PI / 2], [-20, -20, Math.PI]]) { const p = F(lx, lz); ctx.vehicle('hmgturret', -1, p.x, p.z, Y + r); }
+  for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU, p = F(Math.cos(a) * 18, Math.sin(a) * 18); ctx.prop('sandbag', p.x, p.z, Y + a + Math.PI / 2, { hx: 1.6, hy: 0.5, hz: 0.45 }); }
+  for (let i = 0; i < 6; i++) { const p = F(-120 + i * 48, 88); lamp(ctx, p.x, p.z, Y); }
+  return Y;
 }
 
 /**

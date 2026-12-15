@@ -484,11 +484,15 @@ export class PlayerController {
     this.adsT = damp(this.adsT, ads ? 1 : 0, 14, dt);
     // Stance: a tap steps stand → crouch → kneel → prone → stand; hold and swipe up stands, down goes prone.
     // Sprinting or jumping from low stands him up first.
-    if (input.take('stance')) s.stance = STANCE_NEXT[s.stance | 0];
-    if (input.take('stanceUp')) s.stance = 0;
-    if (input.take('stanceDown')) s.stance = 2;
-    if (input.sprint && s.stance !== 0 && Math.hypot(input.moveX, input.moveY) > 0.3) s.stance = 0;
-    const low = s.stance | 0;
+    // (swimming: no stances; soldier.js holds him face down at the surface and caps the speed)
+    if (s.swimming) { input.take('stance'); input.take('stanceUp'); input.take('stanceDown'); }
+    else {
+      if (input.take('stance')) s.stance = STANCE_NEXT[s.stance | 0];
+      if (input.take('stanceUp')) s.stance = 0;
+      if (input.take('stanceDown')) s.stance = 2;
+      if (input.sprint && s.stance !== 0 && Math.hypot(input.moveX, input.moveY) > 0.3) s.stance = 0;
+    }
+    const low = s.swimming ? 0 : s.stance | 0;
     const sprinting = input.sprint && !ads && !input.fire && low === 0;
     s.sprinting = sprinting;
     s.alert = true;

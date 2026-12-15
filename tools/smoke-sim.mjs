@@ -7,6 +7,7 @@ import { Vehicle } from '../src/entities/vehicle.js';
 import { VEHICLE_DEFS } from '../src/entities/vehicle-defs.js';
 import { EventBus } from '../src/core/event-bus.js';
 import { CONFIG } from '../src/core/config.js';
+import { MAP_OZ } from '../src/world/layout.js';
 
 let failures = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${info}`); if (!ok) failures++; };
@@ -19,7 +20,8 @@ const physics = await PhysicsSystem.create(map);
 
 let maxErr = 0;
 for (let i = 0; i < 300; i++) {
-  const x = (Math.random() - 0.5) * 700, z = (Math.random() - 0.5) * 700;
+  // (the same patch of the island as ever: the islands sit MAP_OZ off the grid's centre, 200 m south of the mainland's middle)
+  const x = (Math.random() - 0.5) * 700, z = (Math.random() - 0.5) * 700 + MAP_OZ - 200;
   const r = physics.castRay(x, 300, z, 0, -1, 0, 600, MASK_LOS);
   if (!r.hit) { maxErr = 999; break; }
   if (r.target?.kind !== 'terrain') continue;

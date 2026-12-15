@@ -956,10 +956,10 @@ export class Vehicle {
         if (dv > (this.def.kind === 'heli' ? 14 : this.def.kind === 'jet' ? 22 : 18)) this.destroy();
         else this.damage((dv - threshold) * this.def.crashDamage, null, 'crash');
       }
-      const half = this.terrain.half;
+      const half = this.terrain.seaHalf;
       const lost = this.isAircraft
         ? Math.max(Math.abs(t.x), Math.abs(t.z)) > half + CONFIG.match.airLimit
-        : !this.terrain.inBounds(t.x, t.z, 3);
+        : !this.terrain.inSea(t.x, t.z, 3);
       // Drowned in deep water, or flown / driven off the edge of the world.
       if ((t.y < -3 && !this.def.amphibious) || lost) this.destroy();
     }

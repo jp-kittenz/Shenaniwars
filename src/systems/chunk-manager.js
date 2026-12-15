@@ -97,7 +97,6 @@ export class ChunkManager {
     this.stats = { built: 0, visible: 0 };
 
     this._buildDestructibles();
-    this._buildWater();
     this._buildFar();
     this._buildFlags();
   }
@@ -187,6 +186,9 @@ export class ChunkManager {
     this._shown = new Uint8Array(n * n);
     this.shownTex = new THREE.DataTexture(this._shown, n, n, THREE.RedFormat, THREE.UnsignedByteType);
     this.shownTex.magFilter = THREE.NearestFilter; this.shownTex.minFilter = THREE.NearestFilter; this.shownTex.needsUpdate = true;
+    // (one byte a texel, rows not a multiple of 4: with the default 4-byte row alignment every upload was refused and
+    // the far landscape never learnt which chunks were drawn in detail)
+    this.shownTex.unpackAlignment = 1;
     const uniforms = { uShown: { value: this.shownTex }, uHalf: { value: half }, uN: { value: n } };
     const mat = (perVertexChunk) => {
       const m = this.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }));
@@ -505,16 +507,6 @@ export class ChunkManager {
       else { _m.makeScale(0, 0, 0); mesh.setMatrixAt(p.instance, _m); }
       mesh.instanceMatrix.needsUpdate = true;
     }
-  }
-
-  _buildWater() {
-    const mat = new THREE.MeshLambertMaterial({ color: 0x1d5f7c, transparent: true, opacity: 0.86 });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), mat);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.y = CONFIG.world.waterLevel;
-    mesh.renderOrder = 2;
-    this.render.scene.add(mesh);
-    this.water = mesh;
   }
 
   _buildFlags() {

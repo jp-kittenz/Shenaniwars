@@ -1,8 +1,9 @@
 /**
- * Island layout (pure data). The 4260 m map: an 8 km² mainland with a natural coastline (MAINLAND, coastDist)
- * in open sea, and the offshore island NOVEMBER ~410 m off its south coast. Coordinates below are
+ * Island layout (pure data). The 5000 m terrain grid inside a 6220 m sea (CONFIG.world: ~30 km² of water): an 8 km²
+ * mainland with a natural coastline (MAINLAND, coastDist), the offshore island NOVEMBER ~410 m off its south coast
+ * and the distant island PAPA ~1.2 km off its north coast. Coordinates below are
  * written in the original 1344 m layout frame and spread to the full map at load (MAP_SX / MAP_SZ, shifted
- * north by MAP_OZ); entries marked `abs` are already in world metres. Only positions are spread: every
+ * by MAP_OZ); entries marked `abs` are already in world metres. Only positions are spread: every
  * site, building, street, road width and base keeps its 1:1 size. Pampalona's base sits on the west coast, Torsa's on the
  * east coast; twelve capturable objectives with distinct roles in between.
  *
@@ -38,6 +39,9 @@ export const FLAGS = [
   // Offshore island 350 m south of the mainland: harbour village, docks, forward airstrip. Reached by air only.
   { name: 'NOVEMBER', x: 0, z: 0, kind: 'island-november', radius: 70, abs: true },
   { name: 'OSCAR', x: 0, z: -304, kind: 'outpost-ruined', radius: 70 },
+  // Distant island far off the north coast: naval harbour, landing beach, coastal battery. Its holder stages
+  // amphibious assaults from it (forward spawn, landing craft) and its battery covers the northern sea lanes.
+  { name: 'PAPA', x: 0, z: 0, kind: 'island-papa', radius: 80, abs: true },
 ];
 
 /**
@@ -147,8 +151,9 @@ export function baseToWorld(b, u, v) {
  * north-east, a lobe to the south-west, capes and coves all round. The offshore island NOVEMBER keeps its shape and
  * its place across the sound from the south coast.
  */
-export const MAP_SIZE = 4260;
-export const MAP_SX = 2.8, MAP_SZ = 1.9, MAP_OZ = 200;
+export const MAP_SIZE = 5000;
+/** (MAP_OZ: the islands sit 410 m south of the grid's centre, leaving the northern sea for PAPA) */
+export const MAP_SX = 2.8, MAP_SZ = 1.9, MAP_OZ = -410;
 /** Mainland: centre, superellipse half axes and exponent (shape: coastDist). */
 export const MAINLAND = { cx: 0, cz: MAP_OZ, ax: 1890, az: 1370, n: 2.0 };
 /** Coastline harmonics (radius factor by angle; even orders keep the big shape point-symmetric) and features. */
@@ -180,6 +185,8 @@ export function coastDist(x, z) {
 }
 /** Offshore island NOVEMBER: ellipse centre and semi-axes, plateau height (centre placed below, off the south coast). */
 export const ISLAND = { x: 0, z: 0, ax: 330, az: 96, h: 4.5 };
+/** The distant island PAPA: ellipse centre and semi-axes, plateau height (centre placed below, far off the north coast). */
+export const PAPA = { x: 0, z: 0, ax: 430, az: 190, h: 6 };
 /** Layout frame (original 1344 m coordinates) of a world point: harbour orientation, coast tests. */
 export function toLayout(x, z) { return { x: x / MAP_SX, z: (z - MAP_OZ) / MAP_SZ }; }
 const SPREAD = (p) => { p.x *= MAP_SX; p.z = p.z * MAP_SZ + MAP_OZ; };
@@ -192,6 +199,11 @@ for (const b of BASES) { b.x = Math.sign(b.x) * (MAINLAND.ax - 80); b.z = MAP_OZ
   while (coastDist(0, z - 5) > 0) z -= 5;
   ISLAND.z = z - 414;
   const nv = FLAGS.find((f) => f.kind === 'island-november'); nv.z = ISLAND.z - 3;
+}
+// PAPA: on the centre line, its south shore ~1 km off the mainland's north coast, 310 m inside the grid's edge
+{
+  PAPA.z = MAP_SIZE / 2 - 310 - PAPA.az;
+  const pf = FLAGS.find((f) => f.kind === 'island-papa'); pf.z = PAPA.z + 20;
 }
 for (const p of RIVER.points) { p[0] *= MAP_SX; p[1] = p[1] * MAP_SZ + MAP_OZ; }
 for (const w of WADE) w.x *= MAP_SX;

@@ -9,3 +9,4 @@ tools/_*.mjs
 *.jks
 *.keystore
 *.idsig
+dist5/

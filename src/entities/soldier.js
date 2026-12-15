@@ -1,12 +1,17 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { WeaponState } from './weapons.js';
+import { seaHeight } from '../systems/water.js';
 
 const S = CONFIG.soldier;
 const PARACHUTE_FALL = 5.5;
 /** Controlled slide speed down a fast-rope. */
 const RAPPEL_FALL = 6;
 const SAFE_FALL = 13;
+/** Swimming: water deeper than this (chest deep) floats him; his feet ride SWIM_SINK below the surface, face down. */
+const SWIM_DEPTH = 1.45, SWIM_SINK = 0.3;
+/** Swimming speed against walking (≈ 1.5 m/s; ≈ 2.3 m/s flat out). */
+const SWIM_K = 0.32;
 const _seat = new THREE.Vector3();
 
 let _onStructure = false;
@@ -24,7 +29,7 @@ export function groundAt(terrain, st, x, z, y) {
     const d = terrain.deckAt(x, z);
     if (d && d.group !== undefined) {
       const dy = d.y0 + (d.y1 - d.y0) * (((x - d.x) * d.s + (z - d.z) * d.c) / d.hl * 0.5 + 0.5);
-      if (dy > h && dy <= y + 0.6) h = dy;
+      if (dy > h && dy <= y + 0.6) { h = dy; _onStructure = true; }
     }
   }
   if (!st) return h;
@@ -133,6 +138,8 @@ export class Soldier {
     this.pmc = -1; this.pmcKit = 0; this.goggle = 0; this.gear = 0; this.opticBits = 0; this.mobility = 1; this.crawl = false; this.squadBreak = false; this.pmcInsert = 0; this.pmcX = 0; this.pmcZ = 0;
     /** Squad morale 0..1 (mirrors the AI buffer) and POW state (0 free, 1 surrendered / escorted, 2 delivered). */
     this.pow = 0;
+    /** In deep water: swimming at the surface (soldier.js movement; stance held at 2 meanwhile). */
+    this.swimming = false; this._preSwim = 0;
   }
 
   /** @param {string[]} loadout */
@@ -269,10 +276,11 @@ export class Soldier {
     const pos = this.pos, st = physics.structures;
     const ground0 = groundAt(terrain, st, pos.x, pos.z, pos.y);
     // On the rope the soldier slides straight down; under a canopy he steers.
-    // Milestone 5 littoral layer: the wet tidal surf (down to 0.8 m) slows him to 0.75×, the shallow shelf (to 1.6 m:
-    // wading, then swimming) to 0.45×; deeper water is refused.
+    // Milestone 5 littoral layer: the wet tidal surf (down to 0.8 m) slows him to 0.75×, the shallow shelf to 0.45×;
+    // chest deep and deeper he swims (no invisible wall: the whole sea is open to him).
     const wl = CONFIG.world.waterLevel, depth0 = wl - ground0;
-    let wade = !_onStructure && depth0 > 0.1 ? (depth0 > 0.8 ? 0.45 : 0.75) : 1;
+    const swim0 = !_onStructure && depth0 > SWIM_DEPTH && pos.y < wl + 0.4;
+    let wade = swim0 ? SWIM_K : !_onStructure && depth0 > 0.1 ? (depth0 > 0.8 ? 0.45 : 0.75) : 1;
     // M2-3 anatomy: a leg wound limps (mobility), both legs (or a shattered femur) leave him crawling.
     wade *= (this.downed ? 1 : this.mobility) * (this.dragLoad ? 0.45 : 1);
     if (this.crawl && this.grounded) this.stance = 2;
@@ -291,8 +299,8 @@ export class Soldier {
     const step = Math.hypot(nx - pos.x, nz - pos.z);
     if (step > 1e-5 && this.grounded) {
       const h1 = groundAt(terrain, st, nx, nz, pos.y);
-      // Refuse terrain cliffs and deep water (stairs, ladders and floors are fine); everything else is walkable.
-      if ((!_onStructure && (h1 - ground0) / step > 1.25) || h1 < wl - 1.6) { nx = pos.x; nz = pos.z; }
+      // Refuse terrain cliffs (stairs, ladders and floors are fine; a swimmer climbs out where the bank is low).
+      if (!_onStructure && (h1 - ground0) / step > 1.25 && !(swim0 && h1 < wl + 0.6)) { nx = pos.x; nz = pos.z; }
     }
     this.wading = wade < 1 ? depth0 : 0;
     // Inside a parked aircraft's hold the walls hold the player in: he leaves only down the ramp, off its lip.
@@ -309,26 +317,38 @@ export class Soldier {
         if (!ok(nx, nz)) { if (ok(nx, pos.z)) nz = pos.z; else if (ok(pos.x, nz)) nx = pos.x; else { nx = pos.x; nz = pos.z; } }
       }
     }
-    const lim = terrain.half - 8;
+    const lim = terrain.seaHalf - 8;
     pos.x = Math.max(-lim, Math.min(lim, nx));
     pos.z = Math.max(-lim, Math.min(lim, nz));
     if (this.grounded || pos.y - ground0 < 3) physics.pushOut(pos, S.radius);
     if (st) st.pushOut(pos, S.radius);
 
-    const ground = groundAt(terrain, st, pos.x, pos.z, pos.y);
+    let ground = groundAt(terrain, st, pos.x, pos.z, pos.y);
+    // Deep water: the surface holds him up (a fall into it costs nothing below ~25 m/s).
+    const deep = !_onStructure && wl - ground > SWIM_DEPTH;
+    if (deep) ground = wl + seaHeight(pos.x, pos.z) - SWIM_SINK;
     let damage = 0;
-    if (!this.grounded || pos.y > ground + 0.35) {
+    if (deep && this.grounded && pos.y < ground) pos.y = Math.min(ground, pos.y + Math.max(0.02, (ground - pos.y) * Math.min(1, dt * 4)));
+    else if (!this.grounded || pos.y > ground + 0.35) {
       this.velY -= S.gravity * dt;
       if (this.parachute) this.velY = Math.max(this.velY, -PARACHUTE_FALL);
       if (this.rappel) this.velY = Math.max(this.velY, -RAPPEL_FALL);
       pos.y += this.velY * dt;
       this.grounded = false;
       if (pos.y <= ground) {
-        if (this.velY < -SAFE_FALL) damage = (-this.velY - SAFE_FALL) * 12;
+        if (this.velY < -(deep ? 25 : SAFE_FALL)) damage = (-this.velY - (deep ? 25 : SAFE_FALL)) * 12;
         pos.y = ground; this.velY = 0; this.grounded = true; this.parachute = false; this.rappel = false;
       }
     } else pos.y = ground;
 
+    // Swimming: face down at the surface (prone height and hit volumes), back on his feet where it shallows.
+    const swimming = deep && this.grounded && !this.vehicle;
+    if (swimming !== this.swimming) {
+      this.swimming = swimming;
+      if (swimming) { this._preSwim = this.stance; this.stance = 2; }
+      else if (this.stance === 2 && this._preSwim !== 2) this.stance = this._preSwim | 0;
+    }
+    if (swimming) this.stance = 2;
     this.speed = Math.hypot(this.vx, this.vz);
     this.walkPhase += this.speed * dt * 2.1;
     return damage;
