@@ -114,6 +114,10 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 
 #respawn { position: absolute; left: 50%; top: 36%; transform: translate(-50%, -50%); text-align: center; font-size: 13px; }
 #respawn b { display: block; font-size: 54px; line-height: 1.1; }
+/* frame rate readout (top right, left of CAM): real frames shown per second, over the last half second */
+#fps { position: absolute; right: calc(108px + var(--sr)); top: calc(16px + var(--st)); font: 600 11px/18px ui-monospace, monospace; color: #9dffb8; text-shadow: 0 0 3px #000, 0 0 1px #000; pointer-events: none; white-space: nowrap; }
+#fps.mid { color: #ffd36b; }
+#fps.low { color: #ff7a6b; }
 #debug { position: absolute; left: calc(10px + var(--sl)); top: 130px; font: 500 10px/1.35 ui-monospace, monospace; white-space: pre; background: var(--glass); padding: 4px 6px; border-radius: 4px; max-height: calc(100% - 140px); max-width: calc(100% - 20px); overflow: hidden; }
 
 /* ---------- Touch controls ---------- */

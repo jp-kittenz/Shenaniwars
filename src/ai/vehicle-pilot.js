@@ -562,7 +562,9 @@ export function driveGround(a, v, dt) {
   } else {
     a.repath -= dt;
     const goalMoved = Math.hypot(nav.tx - a.driveX, nav.tz - a.driveZ) > 10 || !nav.vehicle;
-    if ((goalMoved || (nav.done && !nav.pending)) && a.repath <= 0) {
+    // (one hop of a long route: the next hop is asked for 70 m before this one ends, so the drive never stops)
+    const hopEnd = nav.hop && !nav.done && !nav.pending && nav.len > 0 && Math.hypot(nav.path[nav.len * 2 - 2] - v.pos.x, nav.path[nav.len * 2 - 1] - v.pos.z) < 70;
+    if ((goalMoved || (nav.done && !nav.pending) || hopEnd) && a.repath <= 0) {
       nav.ignore = v.id; nav.team = v.team; nav.logistics = !!v.logisticsRoute;
       g.nav.request(nav, v.pos.x, v.pos.z, a.driveX, a.driveZ, true);
       a.repath = 2.5;

@@ -55,6 +55,13 @@ const _sc = new THREE.Vector3(1, 1, 1);
 const _wq = new THREE.Quaternion();
 const _we = new THREE.Euler(0, 0, 0, 'YXZ');
 const _imp = { x: 0, y: 0, z: 0 };
+/** Summed wheel impulses of one step: linear (_J) and angular about the centre of mass (_L). */
+const _J = new THREE.Vector3(), _L = new THREE.Vector3(), _com = { x: 0, y: 0, z: 0 };
+/** Adds an impulse applied at r (from the centre of mass) to _J / _L. */
+function addAtPoint(imp, rx, ry, rz) {
+  _J.x += imp.x; _J.y += imp.y; _J.z += imp.z;
+  _L.x += ry * imp.z - rz * imp.y; _L.y += rz * imp.x - rx * imp.z; _L.z += rx * imp.y - ry * imp.x;
+}
 const _pt = { x: 0, y: 0, z: 0 };
 
 /**
@@ -739,6 +746,11 @@ export class Vehicle {
     const nW = def.wheels.length;
     const maxLen = def.suspRest + def.wheelRadius;
     let grounded = 0;
+    // The wheels' impulses are summed here and applied once (a linear and an angular impulse about the centre of mass:
+    // exactly what applying each at its point does — the velocities they read were taken before any was applied).
+    // Two physics-engine calls per wheel per step, each building wasm vectors, were a large share of the frame.
+    _J.set(0, 0, 0); _L.set(0, 0, 0);
+    let com = null;
 
     if (_up.y > 0.25) {
       for (let i = 0; i < nW; i++) {
@@ -759,8 +771,8 @@ export class Vehicle {
         let load = this._k * comp - this._c * _vp.dot(_up);
         load = clamp(load, 0, this.mass * 9.81 * 2.2);
         _imp.x = _up.x * load * dt; _imp.y = _up.y * load * dt; _imp.z = _up.z * load * dt;
-        _pt.x = _wp.x; _pt.y = _wp.y; _pt.z = _wp.z;
-        body.applyImpulseAtPoint(_imp, _pt, true);
+        if (!com) com = body.worldCom(_com);
+        addAtPoint(_imp, _wp.x - com.x, _wp.y - com.y, _wp.z - com.z);
 
         // Tyre frame on the ground plane.
         this.terrain.normal(_cp.x, _cp.z, _n, false, true);
@@ -793,9 +805,9 @@ export class Vehicle {
         _imp.x = _wf.x * jF + _ws.x * jS; _imp.y = _wf.y * jF + _ws.y * jS; _imp.z = _wf.z * jF + _ws.z * jS;
         // Apply most of the way up toward the CoM plane: keeps some body roll without flipping.
         const lift = ((t.x - _cp.x) * _up.x + (t.y - _cp.y) * _up.y + (t.z - _cp.z) * _up.z) * 0.72;
-        _pt.x = _cp.x + _up.x * lift; _pt.y = _cp.y + _up.y * lift; _pt.z = _cp.z + _up.z * lift;
-        body.applyImpulseAtPoint(_imp, _pt, true);
+        addAtPoint(_imp, _cp.x + _up.x * lift - com.x, _cp.y + _up.y * lift - com.y, _cp.z + _up.z * lift - com.z);
       }
+      if (com) { body.applyImpulse(_J, true); body.applyTorqueImpulse(_L, true); }
     } else if (!this.occupied && this.alive && Math.abs(fwdSpeed) < 1 && this.def.kind === 'ground') {
       // Flipped and abandoned: quietly self-right so the vehicle is not lost for the match.
       this._flipTimer += dt;
@@ -1020,21 +1032,28 @@ export class Vehicle {
     // The trailer node turns about the hitch by the trailer's attitude relative to the tractor.
     if (vis.trailer && this.trailer) vis.trailer.quaternion.copy(this.quat).invert().multiply(this.trailer.q);
     if (vis.wheels) {
-      for (let i = 0; i < def.wheels.length; i++) {
-        const w = def.wheels[i];
-        _v.set(w.pos[0], w.pos[1] - (this.wheelDist[i] - def.wheelRadius), w.pos[2]);
-        _wq.setFromEuler(_we.set(this.wheelSpin, w.steer ? this.steerAngle : 0, 0, 'YXZ'));
-        _m4.compose(_v, _wq, _sc);
-        vis.wheels.setMatrixAt(i, _m4);
+      // (only when a wheel moved: a parked fleet re-uploading every wheel matrix every frame was pure waste)
+      let sig = this.wheelSpin * 1.618 + this.steerAngle * 7.31;
+      for (let i = 0; i < def.wheels.length; i++) sig += this.wheelDist[i] * (i + 3.7);
+      if (sig !== this._wheelSig) {
+        this._wheelSig = sig;
+        for (let i = 0; i < def.wheels.length; i++) {
+          const w = def.wheels[i];
+          _v.set(w.pos[0], w.pos[1] - (this.wheelDist[i] - def.wheelRadius), w.pos[2]);
+          _wq.setFromEuler(_we.set(this.wheelSpin, w.steer ? this.steerAngle : 0, 0, 'YXZ'));
+          _m4.compose(_v, _wq, _sc);
+          vis.wheels.setMatrixAt(i, _m4);
+        }
+        vis.wheels.instanceMatrix.needsUpdate = true;
       }
-      vis.wheels.instanceMatrix.needsUpdate = true;
     }
     for (let i = 0; i < vis.mounts.length; i++) {
       const node = vis.mounts[i];
       if (!node) continue;
       const parent = def.mounts[i].parent;
-      node.yaw.rotation.y = this.mountYaw[i] - (parent !== undefined ? this.mountYaw[parent] : 0);
-      node.pitch.rotation.x = -this.mountPitch[i];
+      const y = this.mountYaw[i] - (parent !== undefined ? this.mountYaw[parent] : 0), x = -this.mountPitch[i];
+      if (node.yaw.rotation.y !== y) node.yaw.rotation.y = y;
+      if (node.pitch.rotation.x !== x) node.pitch.rotation.x = x;
     }
   }
 
@@ -1091,12 +1110,13 @@ export class Vehicle {
   /** Moves hatch lids, doors and (when the interior is drawn) the controls. */
   _animateParts() {
     const vis = this.visual;
-    for (const h of vis.hatches) h.node.rotation.x = -this.hatchOpen[h.seat] * 1.75;
+    // (a rotation set re-derives the node's quaternion even when unchanged: only what moved is set)
+    for (const h of vis.hatches) { const a = -this.hatchOpen[h.seat] * 1.75; if (h.node.rotation.x !== a) h.node.rotation.x = a; }
     for (let i = 0; i < vis.doors.length; i++) {
-      const d = vis.doors[i], t = this.doorOpen[i];
-      if (d.axis === 'y') d.node.rotation.y = d.open * t;
-      else if (d.axis === 'x') d.node.rotation.x = d.open * t;
-      else d.node.position.z = d.z + d.open * t;
+      const d = vis.doors[i], a = d.open * this.doorOpen[i];
+      if (d.axis === 'y') { if (d.node.rotation.y !== a) d.node.rotation.y = a; }
+      else if (d.axis === 'x') { if (d.node.rotation.x !== a) d.node.rotation.x = a; }
+      else d.node.position.z = d.z + a;
     }
     if (!vis.interior.visible) return;
     const c = this.controls;
@@ -1136,6 +1156,7 @@ export class Vehicle {
     this._animateParts();
     for (const r of vis.rotors) {
       const a = this.rotorSpeed * r.rate * r.dir * dt;
+      if (a === 0) continue;
       if (r.axis === 'y') r.node.rotation.y += a; else if (r.axis === 'z') r.node.rotation.z += a; else r.node.rotation.x += a;
     }
     // Aircraft position lights burn while crewed; the red beacons flash once a second, the wingtip strobes double-flash.

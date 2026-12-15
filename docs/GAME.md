@@ -1683,6 +1683,22 @@ Backspace stop. On touch, the same actions appear as buttons when they apply.
   hidden, so three.js re-validates 0 programs per frame (was 52).
 - Caps: at most 6 dynamic lights (3 lamps, 2 headlight spots, 1 shared blast / rocket flash on HIGH), 32 burning
   sites, 3,000 settled debris pieces, 0.35 ms per frame of voxel rebakes, pixel ratio 2×.
+- FPS readout: a small counter at the top right (left of CAM), refreshed twice a second; green at 50+, amber at
+  30–49, red below.
+- Soldier bone texture: only the rows re-posed this frame go to the GPU (near soldiers every frame, mid range 25 Hz,
+  far 10 Hz), in a few `texSubImage2D` runs instead of the whole two-team texture every frame. Instance attributes
+  upload only the drawn instances. A GPU read-back check finds the texture identical to the CPU copy. Render CPU per
+  software-rendered frame fell from 166 ms to about 11 ms, and the per-frame GPU upload (the main heat and battery
+  cost on phones) from ~1.8 MB to only the changed rows.
+- Pathfinding: corridor search runs over connected pieces of each 32-cell region (not whole regions), so a route
+  never threads through a region whose two sides do not connect. Long routes go in hops of 18 regions: the bot walks
+  toward the hop point and asks for the next leg ~45 m before it (vehicles 70 m), so no single search spans the
+  island. A goal sealed inside a closed pocket (a fenced yard, a building shell) is approached at its nearest open
+  edge; a vehicle a soldier is boarding no longer blocks his own path to it. In a fixed 300 s battle: failed searches
+  263 → 18, partial 915 → 69, pathfinding 2.7 → 0.7 ms per frame.
+- Simulation step (60 s battle, headless, MEDIUM): 18.0 → 11.1 ms. Also: one combined impulse per wheel set per
+  step (fewer physics calls), building floor lookups through a per-building 2 m grid, deck lookups in 64 m bins,
+  and vehicle wheels, hatches and rotors re-written only when they change.
 - Losing the graphics context (an Android app switch, a GPU reset) no longer reloads the page: the match pauses,
   the GPU state is rebuilt on restore, and play resumes where it was.
 - At start-up every building is checked against its parts (colliders, navigation doorways, floor grids) and

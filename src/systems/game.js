@@ -112,6 +112,8 @@ export class Game {
     this._raf = 0;
     this._menuAngle = 0;
     this._frame = this._frame.bind(this);
+    /** Frames presented a second (FPS readout), measured over half-second windows. */
+    this.fps = 0;
   }
 
   async _init(canvas, touchLayer, quality, onProgress) {
@@ -639,6 +641,9 @@ export class Game {
     if (now - this._last < minMs) return;
     const dt = Math.min(CONFIG.maxFrameDt, Math.max(0.0005, (now - this._last) / 1000));
     this._last = now;
+    // FPS readout (hud.js): frames presented over the last half second
+    this._fpsN = (this._fpsN || 0) + 1;
+    if (!(now - this._fpsT < 500)) { if (this._fpsT) this.fps = Math.round(this._fpsN * 1000 / (now - this._fpsT)); this._fpsN = 0; this._fpsT = now; }
     try {
       if (this.mode === 'replay') this.theater.view(dt);
       else if (this.mode === 'playing' || this.mode === 'menu') this._simulate(dt);

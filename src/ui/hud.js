@@ -35,7 +35,7 @@ export class Hud {
       vehicle: $('vehicle'), vehicleName: $('vehicle-name'), vehicleMods: $('vehicle-mods'),
       health: $('health'), healthBar: $('health-bar'), healthNum: $('health-num'),
       weapon: $('weapon-name'), ammo: $('ammo-num'), respawn: $('respawn'), respawnNum: $('respawn-num'),
-      crosshair: $('crosshair'), guncross: $('guncross'), sore: $('sore'), soreBar: $('sore-bar'), grip: $('grip'), aimcur: $('aimcur'), debug: $('debug'), flight: $('flight'), warn: $('warn'), mlw: $('mlw'),
+      crosshair: $('crosshair'), guncross: $('guncross'), sore: $('sore'), soreBar: $('sore-bar'), grip: $('grip'), aimcur: $('aimcur'), debug: $('debug'), fps: $('fps'), flight: $('flight'), warn: $('warn'), mlw: $('mlw'),
       phase: $('phase'), hq: [$('hq0'), $('hq1')],
     };
     /** HQ pips per side. */
@@ -215,6 +215,12 @@ export class Hud {
     g.render.damage = this.damageFlash + (s.alive ? clamp(1 - s.health / 45, 0, 0.6) : g.playerCtl.overhead ? 0 : 0.5);
     if (this._noticeTimer > 0 && (this._noticeTimer -= dt) <= 0) e.notice.classList.remove('show');
     this._fps += (1 / Math.max(dt, 0.001) - this._fps) * 0.05;
+    // FPS readout: frames actually presented (game._frame counts them over half-second windows)
+    if (g.fps && g.fps !== this._c.fps) {
+      const f = this._c.fps = g.fps;
+      e.fps.textContent = `${f} FPS`;
+      e.fps.className = f >= 50 ? '' : f >= 30 ? 'mid' : 'low';
+    }
 
     // Per-frame essentials (cheap, value-cached).
     const v = s.vehicle;

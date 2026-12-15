@@ -270,7 +270,8 @@ export class SoldierRenderer {
         return { mesh, geo, slots, skins, weaps, count: 0, verts: base.attributes.position.count };
       });
       const kept = Array.from({ length: KEPT }, () => ({ on: false, x: 0, y: 0, z: 0, skin: 0, weap: 0 }));
-      return { faction, members, capacity, data, tex, lods, kept, keptNext: 0, selfSlot };
+      // rows rewritten this frame: only those go to the GPU (_upload)
+      return { faction, members, capacity, data, tex, lods, kept, keptNext: 0, selfSlot, drows: new Int32Array(capacity), dflag: new Uint8Array(capacity), nd: 0 };
     });
     /** @type {Pool<Ragdoll>} */
     this.ragdolls = new Pool(RAGDOLLS * 2, (i) => ({
@@ -299,6 +300,7 @@ export class SoldierRenderer {
     T.keptNext = (i + 1) % KEPT;
     const row = T.members.length + RAGDOLLS + i;
     T.data.copyWithin(row * MAT_FLOATS, src * MAT_FLOATS, src * MAT_FLOATS + MAT_FLOATS);
+    this._dirty(T, row);
     const k = T.kept[i];
     k.on = true; k.x = x; k.y = y; k.z = z; k.skin = skin; k.weap = weap;
   }
@@ -612,9 +614,10 @@ export class SoldierRenderer {
       }
       s._postKey = s.vehicle ? -1 : pk;
       const fade = s._fade !== undefined && s._fade >= 0 && this._fadeWho[s._fade] === s ? s._fade : -1;
-      if (s === hidden) this._poseSelf(s, team, fade);
+      if (s === hidden) { this._poseSelf(s, team, fade); this._dirty(team, s.row); }
       else if (tk >= 0 || fade >= 0 || due === 0 || this._time - (s.poseT || -1) >= due || s.poseRow !== s.row) {
         poseSoldier(s, team.faction, this._time, team.data, s.row * MAT_FLOATS); s.poseT = this._time; s.poseRow = s.row; this.posed++;
+        this._dirty(team, s.row);
         // injury tier: every body bone where the physics has it (the procedural pose only places the kit it carries)
         if (tk >= 0) { const wb = weaponBones(team.faction, s.weapon.id); this.bipeds.writeBones(tk, team.data, s.row * MAT_FLOATS, wb[0], wb[1]); s._physT = this._time; }
         else if (fade >= 0) this._blendFade(fade, s, team.data, s.row * MAT_FLOATS);
@@ -638,6 +641,7 @@ export class SoldierRenderer {
         const wb = weaponBones(team.faction, s.weapon.id);
         T.writeBones(k, team.data, s.row * MAT_FLOATS, wb[0], wb[1]);
         if (this.anatomy && s.id >= 0) amputate(this.anatomy.lostMask[s.id], team.data, s.row * MAT_FLOATS);
+        this._dirty(team, s.row);
         // about to age out: the settled body stays (frozen) as a kept body
         if (T.corpse[k] < 0.3 && !s._kept) { s._kept = 1; this._keep(s.team, s.row, X[kp], X[kp + 1], X[kp + 2], (s.skin || 0) | s.gear, weapCode(s, team.faction)); }
         const d2 = (X[kp] - cx) ** 2 + (X[kp + 1] - cy) ** 2 + (X[kp + 2] - cz) ** 2;
@@ -660,6 +664,7 @@ export class SoldierRenderer {
       const team = this.teams[r.team];
       const row = team.members.length + r.slot;
       this._writeRagdoll(r, team.data, row * MAT_FLOATS);
+      this._dirty(team, row);
       const d2 = (r.p[0] - cx) ** 2 + (r.p[1] - cy) ** 2 + (r.p[2] - cz) ** 2;
       const l = team.lods[d2 < lod2 ? 0 : 1];
       l.skins.array[l.count] = r.skin || 0;
@@ -686,11 +691,46 @@ export class SoldierRenderer {
       for (const l of team.lods) {
         l.geo.instanceCount = l.count;
         l.mesh.visible = l.count > 0;
-        l.slots.needsUpdate = true;
-        l.skins.needsUpdate = true;
-        l.weaps.needsUpdate = true;
+        if (l.count === 0) continue;
+        // (only the instances drawn: the rest of the buffer is never read)
+        for (const a of [l.slots, l.skins, l.weaps]) { a.clearUpdateRanges(); a.addUpdateRange(0, l.count); a.needsUpdate = true; }
       }
-      team.tex.needsUpdate = true;
+      this._upload(team);
+    }
+  }
+
+  /** Marks a bone-texture row as rewritten this frame. */
+  _dirty(T, row) {
+    if (T.dflag[row]) return;
+    T.dflag[row] = 1; T.drows[T.nd++] = row;
+  }
+
+  /**
+   * Sends the rows rewritten this frame to the GPU. The whole bone texture (two teams × ~530 rows × 19 bones) went up
+   * every frame before, while far soldiers are re-posed only 10–25 times a second: most of the frame's GPU upload,
+   * which on a phone costs bandwidth, a driver copy and heat.
+   */
+  _upload(T) {
+    const tex = T.tex, n = T.nd;
+    if (n === 0) return;
+    const R = this.render && this.render.renderer, p = R && R.properties ? R.properties.get(tex) : null;
+    const rows = T.drows.subarray(0, n);
+    for (let i = 0; i < n; i++) T.dflag[rows[i]] = 0;
+    T.nd = 0;
+    // not on the GPU yet, a full upload already asked for (moveKept), or most rows changed: the whole texture
+    if (!p || !p.__webglTexture || p.__version !== tex.version || n > T.capacity * 0.5) { tex.needsUpdate = true; return; }
+    rows.sort();
+    const gl = R.getContext(), W = BONE_COUNT * 4;
+    R.state.bindTexture(gl.TEXTURE_2D, p.__webglTexture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+    // runs of rows (gaps of up to 3 unchanged rows are sent along rather than split into another call)
+    for (let i = 0; i < n;) {
+      const y0 = rows[i];
+      let y1 = y0;
+      while (i + 1 < n && rows[i + 1] - y1 <= 4) y1 = rows[++i];
+      i++;
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, W, y1 - y0 + 1, gl.RGBA, gl.FLOAT, T.data, y0 * W * 4);
     }
   }
 }

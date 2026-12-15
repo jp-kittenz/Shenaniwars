@@ -8,6 +8,17 @@ const SQRT2 = Math.SQRT2;
 const TRENCH_COST_V = 14;
 /** Navigation regions: REG×REG cells (32 m) with connectivity between neighbours, for corridor-restricted search. */
 const REG = 16;
+/** Components per region tracked by the coarse route (more pieces merge into the last). */
+const RCOMP = 16;
+/**
+ * Long routes are searched a hop at a time: the fine search runs to a point HOP regions (≈ 500 m) along the coarse
+ * route and returns that as a partial path; the agent asks for the next hop before reaching its end. On the 8 km²
+ * island a single 2–3 km search ran out of its 40 000-cell budget, then a 60 000-cell retry ran out too (10–35 ms
+ * a search, every few seconds per moving squad).
+ */
+const HOP = 18;
+/** The 8 neighbours in search order (dz −1..1 outer, dx −1..1 inner). */
+const NDX = [-1, 0, 1, -1, 1, -1, 0, 1], NDZ = [-1, -1, -1, 0, 0, 1, 1, 1];
 /** Searches longer than this (cells, Chebyshev) are routed through the region graph first. */
 const LONG = 48;
 /** Props that infantry cannot walk through (others are stepped around by push-out alone). */
@@ -44,6 +55,8 @@ export class NavState {
     this.failed = false;
     /** The last search ran out of budget or was cut off: the path ends short of the target (not an arrival). */
     this.partial = false;
+    /** The path is one hop of a long route (navigation HOP): the next hop is asked for before its end. */
+    this.hop = false;
     this.sx = 0; this.sz = 0; this.tx = 0; this.tz = 0;
     this.vehicle = false;
     /** Dynamic-obstacle key of the vehicle this path is for (its own parked footprint is ignored), or -1. */
@@ -53,7 +66,7 @@ export class NavState {
     /** Logistics traffic (OST): routes also pay the side's frontline penalty (contested / breach cells). */
     this.logistics = false;
   }
-  clear() { this.len = 0; this.idx = 0; this.failed = false; this.partial = false; }
+  clear() { this.len = 0; this.idx = 0; this.failed = false; this.partial = false; this.hop = false; }
   get done() { return this.idx >= this.len; }
 }
 
@@ -159,10 +172,20 @@ export class NavigationSystem {
     this.regOpen = [new Uint8Array(rc), new Uint8Array(rc)];
     this.regLink = [new Uint8Array(rc), new Uint8Array(rc)]; // bits: 1 +x, 2 -x, 4 +z, 8 -z
     this.regDirty = new Uint8Array(rc).fill(1);
+    /**
+     * Per layer and cell: its connected component inside its region (1..RCOMP-1, 0 blocked). The coarse route runs
+     * over (region, component) nodes, so it never threads a region whose two sides do not connect inside it (a
+     * coastline, the river, a wall), which sent the fine search into dead ends and a full-map retry.
+     */
+    this.regLab = [new Uint8Array(count), new Uint8Array(count)];
+    this._labStack = new Int32Array(REG * REG);
+    this._labSize = new Int32Array(REG * REG + 1); this._labMap = new Uint8Array(REG * REG + 1);
     this._corr = new Uint32Array(rc);
-    this._rg = new Float32Array(rc); this._rf = new Float32Array(rc); this._rfrom = new Int32Array(rc);
-    this._rstamp = new Uint32Array(rc); this._rclosed = new Uint32Array(rc); this._rsearch = 0;
-    this._rheap = new Int32Array(rc * 4); this._rheapLen = 0;
+    const rcn = rc * RCOMP;
+    this._rg = new Float32Array(rcn); this._rf = new Float32Array(rcn); this._rfrom = new Int32Array(rcn);
+    this._rstamp = new Uint32Array(rcn); this._rclosed = new Uint32Array(rcn); this._rsearch = 0;
+    this._rheap = new Int32Array(rcn); this._rheapLen = 0;
+    this._route = new Int32Array(4096); this._routeLen = 0; this._hopNode = -1;
     this.stats = { searches: 0, corridor: 0, partial: 0, failed: 0, crossWater: 0 };
     this._labelLandmasses(map, waterLevel);
   }
@@ -254,6 +277,36 @@ export class NavigationSystem {
       if (z0 > 0) for (let x = x0; x < x1; x++) if (!this.blockedCell(z0 * n + x, veh) && !this.blockedCell((z0 - 1) * n + x, veh)) { link |= 8; break; }
       this.regOpen[layer][ri] = free > 0 ? 1 : 0;
       this.regLink[layer][ri] = link;
+      // components (4-connected: the fine search's diagonal moves need both side cells free, so they join nothing more)
+      const lab = this.regLab[layer], st = this._labStack, size = this._labSize, map = this._labMap;
+      for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) lab[z * n + x] = 0;
+      let comp = 0;
+      for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) {
+        const i0 = z * n + x;
+        if (lab[i0] !== 0 || this.blockedCell(i0, veh)) continue;
+        comp++; // (≤ 128 in a 16 × 16 region)
+        let sp = 0, cnt = 1; st[sp++] = i0; lab[i0] = comp;
+        while (sp > 0) {
+          const i = st[--sp], cz = (i / n) | 0, cx = i - cz * n;
+          if (cx + 1 < x1 && lab[i + 1] === 0 && !this.blockedCell(i + 1, veh)) { lab[i + 1] = comp; st[sp++] = i + 1; cnt++; }
+          if (cx - 1 >= x0 && lab[i - 1] === 0 && !this.blockedCell(i - 1, veh)) { lab[i - 1] = comp; st[sp++] = i - 1; cnt++; }
+          if (cz + 1 < z1 && lab[i + n] === 0 && !this.blockedCell(i + n, veh)) { lab[i + n] = comp; st[sp++] = i + n; cnt++; }
+          if (cz - 1 >= z0 && lab[i - n] === 0 && !this.blockedCell(i - n, veh)) { lab[i - n] = comp; st[sp++] = i - n; cnt++; }
+        }
+        size[comp] = cnt;
+      }
+      // More pieces than the coarse graph tracks (a block of closed rooms): the largest keep a node, the smallest
+      // pockets get none (routes into them are searched without a corridor) — never merged, which would join them.
+      if (comp >= RCOMP) {
+        for (let c = 1; c <= comp; c++) map[c] = 0;
+        for (let k = 1; k < RCOMP; k++) {
+          let best = 0, bs = 0;
+          for (let c = 1; c <= comp; c++) if (map[c] === 0 && size[c] > bs) { bs = size[c]; best = c; }
+          if (!best) break;
+          map[best] = k;
+        }
+        for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) { const i = z * n + x; if (lab[i]) lab[i] = map[lab[i]]; }
+      }
     }
   }
 
@@ -262,9 +315,14 @@ export class NavigationSystem {
    * neighbours) with the current search stamp. Returns false if unreachable.
    */
   _corridor(sc, gc, vehicle) {
-    const rn = this.rn, n = this.n, layer = vehicle ? 1 : 0;
+    const rn = this.rn, n = this.n, layer = vehicle ? 1 : 0, lab = this.regLab[layer];
     const rs = Math.floor((sc % n) / REG) + Math.floor(((sc / n) | 0) / REG) * rn;
     const rg = Math.floor((gc % n) / REG) + Math.floor(((gc / n) | 0) / REG) * rn;
+    if (this.regDirty[rs]) this._region(rs);
+    if (this.regDirty[rg]) this._region(rg);
+    const cs = lab[sc], cg = lab[gc];
+    if (cs === 0 || cg === 0) return false;
+    const ns = rs * RCOMP + cs, ng0 = rg * RCOMP + cg;
     const search = ++this._rsearch;
     const g = this._rg, f = this._rf, from = this._rfrom, stamp = this._rstamp, closed = this._rclosed, heap = this._rheap;
     const gx = rg % rn, gz = (rg / rn) | 0;
@@ -279,33 +337,51 @@ export class NavigationSystem {
       for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < len && f[heap[l]] < f[heap[m]]) m = l; if (r < len && f[heap[r]] < f[heap[m]]) m = r; if (m === k) break; const t = heap[m]; heap[m] = heap[k]; heap[k] = t; k = m; }
       return top;
     };
-    g[rs] = 0; f[rs] = 0; from[rs] = -1; stamp[rs] = search; push(rs);
+    g[ns] = 0; f[ns] = 0; from[ns] = -1; stamp[ns] = search; push(ns);
     let found = false;
-    while (len > 0 && len < heap.length - 8) {
+    while (len > 0 && len < heap.length - 64) {
       const cur = pop();
-      if (cur === rg) { found = true; break; }
+      if (cur === ng0) { found = true; break; }
       if (closed[cur] === search) continue;
       closed[cur] = search;
-      if (this.regDirty[cur]) this._region(cur);
-      const link = this.regLink[layer][cur], cx = cur % rn, cz = (cur / rn) | 0;
+      const ri = (cur / RCOMP) | 0, comp = cur - ri * RCOMP, cx = ri % rn, cz = (ri / rn) | 0;
+      const x0 = cx * REG, z0 = cz * REG, x1 = Math.min(n, x0 + REG), z1 = Math.min(n, z0 + REG);
       for (let d = 0; d < 4; d++) {
-        if (!(link & (1 << d))) continue;
         const x2 = cx + (d === 0 ? 1 : d === 1 ? -1 : 0), z2 = cz + (d === 2 ? 1 : d === 3 ? -1 : 0);
-        const ni = z2 * rn + x2;
-        if (closed[ni] === search) continue;
-        if (this.regDirty[ni]) this._region(ni);
-        const ng = g[cur] + 1;
-        if (stamp[ni] === search && ng >= g[ni]) continue;
-        stamp[ni] = search; g[ni] = ng; from[ni] = cur;
-        f[ni] = ng + Math.abs(x2 - gx) + Math.abs(z2 - gz);
-        push(ni);
+        if (x2 < 0 || z2 < 0 || x2 >= rn || z2 >= rn) continue;
+        const r2 = z2 * rn + x2;
+        if (this.regDirty[r2]) this._region(r2);
+        // the border cell pairs: ours in this component, theirs free → their component
+        let seen = 0;
+        const along = d < 2 ? z1 - z0 : x1 - x0;
+        for (let k = 0; k < along; k++) {
+          const a = d === 0 ? (z0 + k) * n + x1 - 1 : d === 1 ? (z0 + k) * n + x0 : d === 2 ? (z1 - 1) * n + x0 + k : z0 * n + x0 + k;
+          if (lab[a] !== comp) continue;
+          const b = d === 0 ? a + 1 : d === 1 ? a - 1 : d === 2 ? a + n : a - n, c2 = lab[b];
+          if (c2 === 0 || (seen & (1 << c2))) continue;
+          seen |= 1 << c2;
+          const ni = r2 * RCOMP + c2;
+          if (closed[ni] === search) continue;
+          const ng = g[cur] + 1;
+          if (stamp[ni] === search && ng >= g[ni]) continue;
+          stamp[ni] = search; g[ni] = ng; from[ni] = cur;
+          f[ni] = ng + Math.abs(x2 - gx) + Math.abs(z2 - gz);
+          push(ni);
+        }
       }
     }
     if (!found) return false;
+    // The route, start first; a long one is searched one hop at a time (the first HOP regions of it).
+    const route = this._route;
+    let rl = 0;
+    for (let c = ng0; c !== -1 && rl < route.length; c = from[c]) route[rl++] = c;
+    route.subarray(0, rl).reverse();
+    const upto = rl > HOP + 2 ? HOP + 1 : rl;
+    this._routeLen = rl; this._hopNode = rl > HOP + 2 ? route[HOP] : -1;
     // Corridor: route regions plus one ring around them.
     const corr = this._corr, mark = ++this._search; // shares the fine search stamp space
-    for (let c = rg; c !== -1; c = from[c]) {
-      const cx = c % rn, cz = (c / rn) | 0;
+    for (let k = 0; k < upto; k++) {
+      const ri = (route[k] / RCOMP) | 0, cx = ri % rn, cz = (ri / rn) | 0;
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
         const x2 = cx + dx, z2 = cz + dz;
         if (x2 >= 0 && z2 >= 0 && x2 < rn && z2 < rn) corr[z2 * rn + x2] = mark;
@@ -313,6 +389,64 @@ export class NavigationSystem {
     }
     this._corrMark = mark;
     return true;
+  }
+
+  /**
+   * Whether a free cell lies in a pocket sealed inside its region (a closed room, a walled-in corner): its component
+   * touches no free cell across the region's border. Small pockets ranked out of the coarse graph (label 0) count as
+   * unknown (false).
+   */
+  _pocket(cell, vehicle) {
+    const n = this.n, rn = this.rn, cz = (cell / n) | 0, cx = cell - cz * n, rx = (cx / REG) | 0, rz = (cz / REG) | 0, ri = rz * rn + rx;
+    if (this.regDirty[ri]) this._region(ri);
+    const lab = this.regLab[vehicle ? 1 : 0], c = lab[cell];
+    if (c === 0) return false;
+    const x0 = rx * REG, z0 = rz * REG, x1 = Math.min(n, x0 + REG), z1 = Math.min(n, z0 + REG);
+    for (let z = z0; z < z1; z++) {
+      if (x0 > 0 && lab[z * n + x0] === c && !this.blockedCell(z * n + x0 - 1, vehicle)) return false;
+      if (x1 < n && lab[z * n + x1 - 1] === c && !this.blockedCell(z * n + x1, vehicle)) return false;
+    }
+    for (let x = x0; x < x1; x++) {
+      if (z0 > 0 && lab[z0 * n + x] === c && !this.blockedCell((z0 - 1) * n + x, vehicle)) return false;
+      if (z1 < n && lab[(z1 - 1) * n + x] === c && !this.blockedCell(z1 * n + x, vehicle)) return false;
+    }
+    return true;
+  }
+
+  /** The nearest free cell to `cell` (rings up to maxRing) outside its sealed pocket; -1 if none. */
+  _outsidePocket(cell, vehicle, maxRing) {
+    const n = this.n, lab = this.regLab[vehicle ? 1 : 0], c = lab[cell], cz = (cell / n) | 0, cx = cell - cz * n;
+    const ri = ((cz / REG) | 0) * this.rn + ((cx / REG) | 0);
+    for (let r = 1; r <= maxRing; r++) {
+      let best = -1, bd = 1e9;
+      for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+        const x2 = cx + dx, z2 = cz + dz;
+        if (x2 < 0 || z2 < 0 || x2 >= n || z2 >= n) continue;
+        const i = z2 * n + x2;
+        if (this.blockedCell(i, vehicle)) continue;
+        if (((z2 / REG) | 0) * this.rn + ((x2 / REG) | 0) === ri && lab[i] === c) continue;
+        const d = dx * dx + dz * dz;
+        if (d < bd) { bd = d; best = i; }
+      }
+      if (best >= 0) return best;
+    }
+    return -1;
+  }
+
+  /** A free cell of a coarse route node (region, component), the nearest to the region's centre; -1 if none. */
+  _nodeCell(node, vehicle) {
+    const n = this.n, rn = this.rn, ri = (node / RCOMP) | 0, comp = node - ri * RCOMP, lab = this.regLab[vehicle ? 1 : 0];
+    const x0 = (ri % rn) * REG, z0 = ((ri / rn) | 0) * REG, x1 = Math.min(n, x0 + REG), z1 = Math.min(n, z0 + REG);
+    const mx = (x0 + x1 - 1) / 2, mz = (z0 + z1 - 1) / 2;
+    let best = -1, bd = 1e9;
+    for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) {
+      const i = z * n + x;
+      if (lab[i] !== comp) continue;
+      const d = (x - mx) ** 2 + (z - mz) ** 2;
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
   }
 
   /**
@@ -493,7 +627,7 @@ export class NavigationSystem {
    * Adds (sign +1) or removes (-1) an oriented rectangle (half extents hx × hz, obstacle margin included)
    * in the dynamic vehicle layer.
    */
-  _stampDyn(x, z, yaw, hx, hz, sign, arr = this.dynV) {
+  _stampDyn(x, z, yaw, hx, hz, sign, arr = this.dynV, quiet = false) {
     const n = this.n, c = Math.cos(yaw), s = Math.sin(yaw), r = Math.hypot(hx, hz);
     for (let cz = this.toCell(z - r); cz <= this.toCell(z + r); cz++) for (let cx = this.toCell(x - r); cx <= this.toCell(x + r); cx++) {
       const dx = this.cx(cx) - x, dz = this.cx(cz) - z;
@@ -502,9 +636,19 @@ export class NavigationSystem {
       const i = cz * n + cx;
       arr[i] = Math.max(0, arr[i] + sign);
     }
-    this._dirty(x, z, r);
+    if (!quiet) this._dirty(x, z, r);
   }
-  _stampDynI(o, sign) { if (o.ihx > 0) this._stampDyn(o.x, o.z, o.yaw, o.ihx, o.ihz, sign, this.dynI); }
+  _stampDynI(o, sign, quiet = false) { if (o.ihx > 0) this._stampDyn(o.x, o.z, o.yaw, o.ihx, o.ihz, sign, this.dynI, quiet); }
+
+  /** The parked vehicle whose infantry hull covers (x, z), or null. */
+  _dynIAt(x, z) {
+    for (const o of this.dyn.values()) {
+      if (!(o.ihx > 0)) continue;
+      const dx = x - o.x, dz = z - o.z, c = Math.cos(o.yaw), s = Math.sin(o.yaw);
+      if (Math.abs(dx * c - dz * s) <= o.ihx + this.cell && Math.abs(dx * s + dz * c) <= o.ihz + this.cell) return o;
+    }
+    return null;
+  }
 
   /**
    * Places (or moves) a keyed dynamic obstacle for ground-vehicle planning: a parked or waiting vehicle, a
@@ -687,6 +831,11 @@ export class NavigationSystem {
       // A vehicle's own parked footprint is not an obstacle to its own route out.
       const own = nav.vehicle && nav.ignore >= 0 ? this.dyn.get(nav.ignore) : null;
       if (own) this._stampDyn(own.x, own.z, own.yaw, own.hx, own.hz, -1);
+      // Walking up to a parked vehicle (boarding, crewing, loading): its own hull is the goal, not an obstacle. Snapping
+      // the goal to the nearest free cell instead put it beside the hull — in a garage bay, through the side wall in
+      // the next bay — and the search flooded 40 000 cells for a route that does not exist (10–35 ms each time).
+      const tgt = !nav.vehicle && this.dynI[this.toCell(nav.tz) * this.n + this.toCell(nav.tx)] > 0 ? this._dynIAt(nav.tx, nav.tz) : null;
+      if (tgt) this._stampDynI(tgt, -1, true);
       this._team = nav.team ?? -1;
       this._logi = !!nav.logistics;
       this._memD = !!nav.memDanger; this._memO = !!nav.memOpp;
@@ -694,12 +843,14 @@ export class NavigationSystem {
       const key = this._cacheKey(nav);
       const hit = this._cacheGet(key, nav.path);
       if (hit >= 0) { nav.len = hit; this.stats.cacheHits = (this.stats.cacheHits || 0) + 1; budget++; }
-      else { nav.len = this.findPath(nav.sx, nav.sz, nav.tx, nav.tz, nav.vehicle, nav.path); this._cachePut(key, nav.path, nav.len, this._partial); }
+      else { nav.len = this.findPath(nav.sx, nav.sz, nav.tx, nav.tz, nav.vehicle, nav.path); this._cachePut(key, nav.path, nav.len, this._partial ? (this._hop ? 2 : 1) : 0); }
       this._team = -1; this._logi = false; this._memD = false; this._memO = false;
       if (own) this._stampDyn(own.x, own.z, own.yaw, own.hx, own.hz, 1);
+      if (tgt) this._stampDynI(tgt, 1, true);
       nav.idx = 0;
       nav.failed = nav.len === 0;
       nav.partial = this._partial && nav.len > 0;
+      nav.hop = this._hop && nav.len > 0;
     }
   }
 
@@ -718,14 +869,14 @@ export class NavigationSystem {
     if (C.key[i] !== key || this.now - C.t[i] > 4 || C.len[i] * 2 > out.length) return -1;
     const L = C.len[i], o = i * C.stride;
     for (let k = 0; k < L * 2; k++) out[k] = C.pts[o + k];
-    this._partial = C.partial[i] === 1;
+    this._partial = C.partial[i] !== 0; this._hop = C.partial[i] === 2;
     return L;
   }
 
   _cachePut(key, path, len, partial) {
     const C = this._pc || this._initCache(), i = key & (C.slots - 1);
     if (len * 2 > C.stride) return;
-    C.key[i] = key; C.t[i] = this.now; C.len[i] = len; C.partial[i] = partial ? 1 : 0;
+    C.key[i] = key; C.t[i] = this.now; C.len[i] = len; C.partial[i] = partial;
     const o = i * C.stride;
     for (let k = 0; k < len * 2; k++) C.pts[o + k] = path[k];
   }
@@ -774,17 +925,27 @@ export class NavigationSystem {
    */
   findPath(sx, sz, tx, tz, vehicle, out, noCorr = false) {
     const n = this.n;
-    this._partial = false;
+    this._partial = false; this._hop = false;
     const start = this.nearestFree(sx, sz, vehicle);
-    const goal = this.nearestFree(tx, tz, vehicle, 18);
+    let goal = this.nearestFree(tx, tz, vehicle, 18);
     if (start < 0 || goal < 0) return 0;
     // Across open water (another landmass): no ground route, refused without a search.
     const ls = this.land[start], lg = this.land[goal];
     if (ls && lg && ls !== lg) { this.stats.crossWater++; return 0; }
+    // A goal in a room sealed off from the start (a closed garage bay, a walled-in corner): the search could only
+    // flood everything it can reach and end at the nearest point to it. Go straight for that point outside instead.
+    let sealed = false;
+    if (start !== goal && this._pocket(goal, vehicle)) {
+      const lab = this.regLab[vehicle ? 1 : 0], rn = this.rn, reg = (c) => (((c / n) | 0) / REG | 0) * rn + (((c % n) / REG) | 0);
+      if (!(reg(start) === reg(goal) && lab[start] === lab[goal])) {
+        const alt = this._outsidePocket(goal, vehicle, 18);
+        if (alt >= 0 && alt !== start) { goal = alt; sealed = true; this.stats.sealed = (this.stats.sealed || 0) + 1; }
+      }
+    }
     const maxPts = out.length >> 1;
     if (start === goal) { out[0] = tx; out[1] = tz; return 1; }
     // Short, unobstructed trips need no search at all.
-    if ((sx - tx) ** 2 + (sz - tz) ** 2 < 70 * 70 && !this.blocked(tx, tz, vehicle) && this.lineClear(sx, sz, tx, tz, vehicle)) {
+    if (!sealed && (sx - tx) ** 2 + (sz - tz) ** 2 < 70 * 70 && !this.blocked(tx, tz, vehicle) && this.lineClear(sx, sz, tx, tz, vehicle)) {
       out[0] = tx; out[1] = tz; return 1;
     }
 
@@ -794,6 +955,10 @@ export class NavigationSystem {
     const long = Math.max(Math.abs(sgx - (goal % n)), Math.abs(sgz - ((goal / n) | 0))) > LONG;
     const useCorr = long && !noCorr && this._corridor(start, goal, vehicle);
     if (useCorr) this.stats.corridor++;
+    const realGoal = goal;
+    if (useCorr && this._hopNode >= 0) { const hc = this._nodeCell(this._hopNode, vehicle); if (hc >= 0) { goal = hc; this.stats.hops = (this.stats.hops || 0) + 1; } }
+    this._hop = goal !== realGoal && !sealed;
+    const hop = goal !== realGoal || sealed; // (either way the path's end is not the target)
     const corr = this._corr, corrMark = this._corrMark, rn = this.rn;
     const search = ++this._search;
     const g = this._g, f = this._f, from = this._from, stamp = this._stamp, closed = this._closed;
@@ -815,44 +980,49 @@ export class NavigationSystem {
 
     // (the corridor-free retry used to allow 140 000 expansions: 80+ ms spikes at 250 v 250)
     const budget = noCorr ? 60000 : 40000;
+    // (blockedCell inlined: this loop is most of the AI's path-planning time)
+    const wA = vehicle ? this.terrainV : this.terrainI, deck = this.deck, pA = vehicle ? this.propV : this.propI, dA = vehicle ? this.dynV : this.dynI, carve = this.carve;
+    const blk = (i) => (wA[i] !== 0 && deck[i] === 0) || (pA[i] !== 0 && (vehicle || carve[i] === 0)) || dA[i] !== 0;
     while (this._heapLen > 0 && expansions++ < budget && this._heapLen < heapCap) {
       const cur = this._pop();
       if (cur === goal) { found = true; break; }
       if (closed[cur] === search) continue;
       closed[cur] = search;
-      const cx = cur % n, cz = (cur / n) | 0;
+      const cz = (cur / n) | 0, cx = cur - cz * n, gc = g[cur];
       const hcur = Math.abs(cx - gx) + Math.abs(cz - gz);
       if (hcur < bestH) { bestH = hcur; bestNode = cur; }
-      for (let dz = -1; dz <= 1; dz++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          if (dx === 0 && dz === 0) continue;
-          const x2 = cx + dx, z2 = cz + dz;
-          if (x2 < 0 || z2 < 0 || x2 >= n || z2 >= n) continue;
-          const ni = z2 * n + x2;
-          if (closed[ni] === search || this.blockedCell(ni, vehicle)) continue;
-          if (useCorr && corr[((z2 / REG) | 0) * rn + ((x2 / REG) | 0)] !== corrMark) continue;
-          const diag = dx !== 0 && dz !== 0;
-          if (diag && (this.blockedCell(cz * n + x2, vehicle) || this.blockedCell(z2 * n + cx, vehicle))) continue;
-          const ng = g[cur] + (diag ? SQRT2 : 1) * (vehicle ? cost[ni] + CLR_PEN[clr[ni]] + (danger ? danger[ni] : 0) + (front ? front[Math.min(fn - 1, ((ni / n) | 0) / fr | 0) * fn + Math.min(fn - 1, ((ni % n) / fr) | 0)] : 0) + (mines ? mines[ni] : 0) : mem ? this._memCost(ni, n, cost[ni] + (mines ? mines[ni] : 0), cost[ni], mem, dOff, oOff, mcol, msn) : cost[ni] + (mines ? mines[ni] : 0));
-          if (stamp[ni] === search && ng >= g[ni]) continue;
-          stamp[ni] = search;
-          g[ni] = ng;
-          from[ni] = cur;
-          const hx = Math.abs(x2 - gx), hz = Math.abs(z2 - gz);
-          f[ni] = ng + (Math.max(hx, hz) + (SQRT2 - 1) * Math.min(hx, hz)) * hw;
-          this._push(ni);
-        }
+      for (let k = 0; k < 8; k++) {
+        const dx = NDX[k], dz = NDZ[k], x2 = cx + dx, z2 = cz + dz;
+        if (x2 < 0 || z2 < 0 || x2 >= n || z2 >= n) continue;
+        const ni = cur + dz * n + dx;
+        if (closed[ni] === search || blk(ni)) continue;
+        if (useCorr && corr[((z2 / REG) | 0) * rn + ((x2 / REG) | 0)] !== corrMark) continue;
+        const diag = dx !== 0 && dz !== 0;
+        if (diag && (blk(cur + dx) || blk(cur + dz * n))) continue;
+        let c;
+        if (vehicle) c = cost[ni] + CLR_PEN[clr[ni]] + (danger ? danger[ni] : 0) + (front ? front[Math.min(fn - 1, ((ni / n) | 0) / fr | 0) * fn + Math.min(fn - 1, ((ni % n) / fr) | 0)] : 0) + (mines ? mines[ni] : 0);
+        else if (mem) c = this._memCost(ni, n, cost[ni] + (mines ? mines[ni] : 0), cost[ni], mem, dOff, oOff, mcol, msn);
+        else c = cost[ni] + (mines ? mines[ni] : 0);
+        const ng = gc + (diag ? SQRT2 : 1) * c;
+        if (stamp[ni] === search && ng >= g[ni]) continue;
+        stamp[ni] = search;
+        g[ni] = ng;
+        from[ni] = cur;
+        const hx = Math.abs(x2 - gx), hz = Math.abs(z2 - gz);
+        f[ni] = ng + (Math.max(hx, hz) + (SQRT2 - 1) * Math.min(hx, hz)) * hw;
+        this._push(ni);
       }
     }
     // Out of budget or cut off: walk as far as we got toward the goal; the agent re-plans from there.
     let endCell = goal;
+    if (!found && expansions > budget) this.stats.exhausted = (this.stats.exhausted || 0) + 1;
     // The region graph can be wrong next to thin walls (a region straddling the base wall made the corridor go
     // through it, and vehicles parked behind the garages drove into the wall): retry once without the corridor.
     if (!found && useCorr) { this.stats.corridorRetries = (this.stats.corridorRetries || 0) + 1; return this.findPath(sx, sz, tx, tz, vehicle, out, true); }
     if (!found) {
       if (bestNode === start) { this.stats.failed++; return 0; }
       endCell = bestNode; this.stats.partial++; this._partial = true;
-    }
+    } else if (hop) this._partial = true; // (the end of this hop is not the destination)
 
     // Reconstruct (reversed) then greedily string-pull.
     const cells = this._cells;
@@ -875,7 +1045,7 @@ export class NavigationSystem {
       i = j;
     }
     // Snap the final point to the exact target when it is reachable.
-    if (found && written > 0 && !this.blocked(tx, tz, vehicle)) {
+    if (found && !hop && written > 0 && !this.blocked(tx, tz, vehicle)) {
       out[(written - 1) * 2] = tx;
       out[(written - 1) * 2 + 1] = tz;
     }

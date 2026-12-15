@@ -1,5 +1,16 @@
 import { clamp } from '../core/math.js';
 
+/** Deck lookup bin (m). */
+const DECK_BIN = 64;
+/** Height of a standing deck at (x, z), or -Infinity off it. */
+function deckY(d, x, z) {
+  if (!d.alive || x < d.minX || x > d.maxX || z < d.minZ || z > d.maxZ) return -Infinity;
+  const dx = x - d.x, dz = z - d.z;
+  const lx = dx * d.c - dz * d.s, lz = dx * d.s + dz * d.c;
+  if (Math.abs(lx) > d.hw || Math.abs(lz) > d.hl) return -Infinity;
+  return d.y0 + (d.y1 - d.y0) * (lz / d.hl * 0.5 + 0.5);
+}
+
 /** Ground cover kinds (Terrain.surf). */
 export const SURF = { NONE: 0, CONCRETE: 1, STREET: 2, WHEAT: 3, GREEN: 4, PLOUGHED: 5, GRAVEL: 6, DITCH: 7, FOREST: 8, MUD: 9 };
 
@@ -31,6 +42,7 @@ export class Terrain {
      * @type {{x:number, z:number, c:number, s:number, hw:number, hl:number, y0:number, y1:number, alive:boolean, minX:number, maxX:number, minZ:number, maxZ:number}[]}
      */
     this.decks = [];
+    this._binnedLen = -1; this._bn = 0; /** @type {any[]} */ this._bins = []; /** @type {any[]} */ this._dynDecks = [];
   }
 
   /** Ground height including standing bridge decks. */
@@ -61,16 +73,29 @@ export class Terrain {
   freezePhysics() { this.physH = this.heights.slice(); }
 
   _decked(x, z, h) {
-    for (let i = 0; i < this.decks.length; i++) {
-      const d = this.decks[i];
-      if (!d.alive || x < d.minX || x > d.maxX || z < d.minZ || z > d.maxZ) continue;
-      const dx = x - d.x, dz = z - d.z;
-      const lx = dx * d.c - dz * d.s, lz = dx * d.s + dz * d.c;
-      if (Math.abs(lx) > d.hw || Math.abs(lz) > d.hl) continue;
-      const y = d.y0 + (d.y1 - d.y0) * (lz / d.hl * 0.5 + 0.5);
-      if (y > h) return y;
-    }
+    // (every height query of every soldier, wheel and shell comes through here: the fixed decks — bridges, piers,
+    // passages — are looked up in a 64 m bin; the few aircraft ramp / hold decks are checked as before)
+    if (this._binnedLen !== this.decks.length) this._binDecks();
+    const bx = ((x + this.half) / DECK_BIN) | 0, bz = ((z + this.half) / DECK_BIN) | 0;
+    const L = bx >= 0 && bz >= 0 && bx < this._bn && bz < this._bn ? this._bins[bz * this._bn + bx] : null;
+    if (L) for (let i = 0; i < L.length; i++) { const y = deckY(L[i], x, z); if (y > h) return y; }
+    const D = this._dynDecks;
+    for (let i = 0; i < D.length; i++) { const y = deckY(D[i], x, z); if (y > h) return y; }
     return h;
+  }
+
+  _binDecks() {
+    this._binnedLen = this.decks.length;
+    const nb = this._bn = Math.ceil(this.size / DECK_BIN);
+    this._bins = new Array(nb * nb).fill(null);
+    this._dynDecks = [];
+    for (const d of this.decks) {
+      // aircraft ramps and holds move with their aircraft (vehicles.js _updateDecks): not binned
+      if (d.group !== undefined) { this._dynDecks.push(d); continue; }
+      const x0 = Math.max(0, ((d.minX + this.half) / DECK_BIN) | 0), x1 = Math.min(nb - 1, ((d.maxX + this.half) / DECK_BIN) | 0);
+      const z0 = Math.max(0, ((d.minZ + this.half) / DECK_BIN) | 0), z1 = Math.min(nb - 1, ((d.maxZ + this.half) / DECK_BIN) | 0);
+      for (let bz = z0; bz <= z1; bz++) for (let bx = x0; bx <= x1; bx++) { const k = bz * nb + bx; (this._bins[k] || (this._bins[k] = [])).push(d); }
+    }
   }
 
   /** The standing deck under (x, z) (bridge, a parked aircraft's ramp or hold floor), or null. */

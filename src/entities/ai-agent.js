@@ -278,7 +278,9 @@ export class AIAgent {
       this.repath -= dt;
       const direct = this._distTo(gx, gz);
       const stale = Math.hypot(nav.tx - gx, nav.tz - gz) > 3.5 || nav.vehicle;
-      if ((stale || (nav.done && direct > 6)) && !nav.pending && this.repath <= 0) {
+      // (one hop of a long route: the next hop is asked for 45 m before this one ends, so the walk never stops)
+      const hopEnd = nav.hop && !nav.done && nav.len > 0 && Math.hypot(nav.path[nav.len * 2 - 2] - s.pos.x, nav.path[nav.len * 2 - 1] - s.pos.z) < 45;
+      if ((stale || (nav.done && direct > 6) || hopEnd) && !nav.pending && this.repath <= 0) {
         nav.team = s.team; // (its side's minefields cost extra on the route)
         if (g.learning) g.learning.pathFlags(s, gx, gz, nav); // learned danger / opportunity memory per sector
         g.nav.request(nav, s.pos.x, s.pos.z, gx, gz, false);

@@ -134,8 +134,33 @@ export class StructureSystem {
       b._walk = buildingParts(b).filter((p) => WALKABLE.has(p.k));
       b._walls = buildingParts(b).filter((p) => (p.k === K.WALL || p.k === K.PILLAR) && Math.abs(p.rx || 0) <= 0.15 && !p.rz);
       b._walkState = b.state;
+      b._sg = null;
     }
     return b._walk;
+  }
+
+  /**
+   * The walkable parts whose footprint covers local (lx, lz): a 2 m cell index over the building, built once per
+   * state (surface() is asked for every soldier near a building every frame; a house has a hundred-odd parts).
+   */
+  _walkAt(b, lx, lz) {
+    const parts = this._walk(b);
+    let G = b._sg;
+    if (!G) {
+      const x0 = -b.w / 2 - 3, z0 = -b.d / 2 - 3, nx = Math.ceil((b.w + 6) / 2) + 1, nz = Math.ceil((b.d + 6) / 2) + 1;
+      const cells = new Array(nx * nz).fill(null);
+      for (const p of parts) {
+        if (p.rz) continue; // (never a surface: partSurface)
+        const ex = p.hx, ez = p.rx ? Math.abs(p.hz * Math.cos(p.rx)) : p.hz;
+        const ax = Math.max(0, Math.floor((p.x - ex - x0) / 2 - 0.01)), bx = Math.min(nx - 1, Math.floor((p.x + ex - x0) / 2 + 0.01));
+        const az = Math.max(0, Math.floor((p.z - ez - z0) / 2 - 0.01)), bz = Math.min(nz - 1, Math.floor((p.z + ez - z0) / 2 + 0.01));
+        for (let z = az; z <= bz; z++) for (let x = ax; x <= bx; x++) { const k = z * nx + x; (cells[k] || (cells[k] = [])).push(p); }
+      }
+      G = b._sg = { x0, z0, nx, nz, cells };
+    }
+    const cx = Math.floor((lx - G.x0) / 2), cz = Math.floor((lz - G.z0) / 2);
+    if (cx < 0 || cz < 0 || cx >= G.nx || cz >= G.nz) return NONE;
+    return G.cells[cz * G.nx + cx] || NONE;
   }
 
   /** Wall and pillar parts that block a walking soldier (cached per state). */
@@ -152,7 +177,7 @@ export class StructureSystem {
       const b = this.list[ids[i]];
       toLocal(b, x, z, _l);
       if (Math.abs(_l.x) > b.w / 2 + 2 || Math.abs(_l.z) > b.d / 2 + 2) continue;
-      const parts = this._walk(b);
+      const parts = this._walkAt(b, _l.x, _l.z);
       for (let k = 0; k < parts.length; k++) {
         const p = parts[k];
         const h = partSurface(p, _l.x, _l.z);
