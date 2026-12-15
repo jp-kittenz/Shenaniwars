@@ -399,6 +399,7 @@ export class AIDirector {
     for (let i = 0; i < list.length; i++) {
       const v = list[i];
       if (!v.alive || v.def.static || v.spawn.team !== s.team || v.seats[0] || v.isAircraft !== (s.cls === SoldierClass.PILOT) || v.health < v.def.health * 0.4) continue;
+      if (!!(v.spawn as any).hospital !== !!(s as any).ncuAmb) continue;
       if (this.orchestrator.manifests[i].ticket[0] >= 0) continue;
       for (let k = 0; k < flags.length; k++) {
         const f = flags[k];

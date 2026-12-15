@@ -5,16 +5,20 @@ import { VEHICLE_DEFS } from '../entities/vehicle-defs.js';
 import { buildVehicleVisual } from '../entities/vehicle-visual.js';
 import { WEAPONS } from '../entities/weapons.js';
 import { NCU_ACT, NCU_SEAT_Y } from '../entities/soldier-rig.js';
+import { PALETTES } from '../world/buildings.js';
+import { factionOf } from '../core/manifests.ts';
 
 /**
  * Organic Anatomy System — the FIELD HOSPITALS and the medevac loop.
  *
- *  - Each side has a field hospital near its HQ flag: rows of olive ridge tents on a corridor spine (red crosses on the
- *    roofs), an admin canopy (desks, laptops, paperwork), a triage canopy with the casualties' benches, containers,
- *    generators and parked vehicles, and a gravel HELIPAD beside it with its markings and a windsock.
+ *  - Each side has a field hospital on a lawn inside its base (world/base.js reserves it): rows of ridge tents in the
+ *    side's building colours on a corridor spine (red crosses on the roofs), wards with cots, IV stands and supply
+ *    tables inside, office tents with desks, an admin canopy, a triage canopy with the casualties' benches,
+ *    containers and generators, a concrete HELIPAD beside it with its markings and a windsock, and the stands of its
+ *    five ambulances (driven by their NCU drivers, VeOp Amb.: vehicle-orchestrator ctlMedevac, medical.js).
  *  - Its STAFF are NCUs (non-combat units): real soldiers on the battlefield — they wear the medical corps kit, can be
  *    shot, wounded and taken prisoner — whose behaviour is cut down to their job. Each runs a small state machine:
- *    roam the hospital, sit at a desk, type on a laptop, check documents at the ward doors, tend the waiting (and any
+ *    roam the hospital, sit at a desk, type on a laptop, check documents at the ward doors, do a round of a ward, tend the waiting (and any
  *    downed man of their side close by), and, when the medevac is down, help the casualties to it (an arm round a
  *    walking man, a fireman's carry for the rest). An enemy close by and they put their hands up.
  *  - Casualties (pow = 3: out of the fight; nobody targets them): an amputee who stopped fighting, every man alive with
@@ -28,15 +32,14 @@ import { NCU_ACT, NCU_SEAT_Y } from '../entities/soldier-rig.js';
  */
 const N_WAIT = 5, EVAC_DELAY = 30, WALK_MAX = 150, PILOT_REPLACE = 60;
 /** The NCU staff of each side's hospital (game.js musters them; soldier.ncu = index + 1). kit: PMC kit pieces (soldier-model). */
-export const NCU_STAFF = [
-  { kind: 'DOCTOR', callsign: 'Dr.', kit: 16, speed: 1.35, jobs: { docs: 4, tend: 4, roam: 2, sit: 2 } },
-  { kind: 'NURSE', callsign: 'Nurse', kit: 16, speed: 1.45, jobs: { tend: 4, docs: 3, sit: 2, roam: 2 } },
-  { kind: 'NURSE', callsign: 'Nurse', kit: 16, speed: 1.45, jobs: { tend: 4, docs: 2, type: 2, roam: 2 } },
-  { kind: 'ORDERLY', callsign: 'Ord.', kit: 18, speed: 1.55, jobs: { roam: 4, stand: 3, tend: 2, docs: 1 } },
-  { kind: 'ORDERLY', callsign: 'Ord.', kit: 18, speed: 1.55, jobs: { roam: 4, stand: 2, tend: 2, sit: 1 } },
-  { kind: 'CLERK', callsign: 'Clerk', kit: 2, speed: 1.3, jobs: { type: 6, sit: 2, docs: 2 } },
-  { kind: 'PILOT', callsign: 'Medevac Plt.', kit: 0, speed: 1.4, jobs: {} },
-];
+const DOCTOR = { kind: 'DOCTOR', callsign: 'Dr.', kit: 16, speed: 1.35, jobs: { ward: 4, docs: 3, tend: 3, sit: 2, roam: 1 } };
+const NURSE = { kind: 'NURSE', callsign: 'Nurse', kit: 16, speed: 1.45, jobs: { ward: 5, tend: 4, docs: 2, type: 1, roam: 1 } };
+const ORDERLY = { kind: 'ORDERLY', callsign: 'Ord.', kit: 18, speed: 1.55, escort: true, jobs: { roam: 3, stand: 2, ward: 2, tend: 2, docs: 1 } };
+const CLERK = { kind: 'CLERK', callsign: 'Clerk', kit: 2, speed: 1.3, jobs: { type: 6, sit: 3, docs: 2, roam: 1 } };
+const rep = (n, d) => Array.from({ length: n }, () => d);
+/** Twenty staff (3 doctors, 7 nurses, 6 orderlies, 4 clerks), then the medevac pilot. */
+export const NCU_STAFF = [...rep(3, DOCTOR), ...rep(7, NURSE), ...rep(6, ORDERLY), ...rep(4, CLERK),
+  { kind: 'PILOT', callsign: 'Medevac Plt.', kit: 0, speed: 1.4, jobs: {} }];
 const PILOT_K = NCU_STAFF.length - 1;
 /** Medevac airframe per faction: the side's transport helicopter (copied, never taken from the base roster). */
 const MEDEVAC = { torsa: 'transportheli', pampalona: 'phut60' };
@@ -48,9 +51,11 @@ const TENTS = [];
 TENTS.push({ u: 0, v: 0, su: 42, sv: 3.2, axis: 'u', wall: 1.6, ridge: 2.7, cross: true });
 for (let i = 0; i < 7; i++) {
   const u = -18 + i * 6;
-  TENTS.push({ u, v: 7, su: 4.8, sv: 10.8, axis: 'v', wall: 1.7, ridge: 3.2, cross: i === 1 || i === 4, door: 1 });
-  TENTS.push({ u, v: -7, su: 4.8, sv: 10.8, axis: 'v', wall: 1.7, ridge: 3.2, cross: i === 2 || i === 5, door: -1 });
+  TENTS.push({ u, v: 7, su: 4.8, sv: 10.8, axis: 'v', wall: 1.7, ridge: 3.2, cross: i === 1 || i === 4, door: 1, office: i === 0 || i === 6 });
+  TENTS.push({ u, v: -7, su: 4.8, sv: 10.8, axis: 'v', wall: 1.7, ridge: 3.2, cross: i === 2 || i === 5, door: -1, office: i === 3 });
 }
+/** Inside a ward (tent-local: a along the ridge, + toward its door; b across): the cots, the office desks. */
+const COT_A = [-4.2, -1.8, 0.6], COT_B = 1.75, DESK_A = [-3.4, -0.8];
 /** The walkway round the tent block (cyclic), the staff's routes. */
 const RING = [[0, 14.2], [24.6, 14.2], [24.6, 0], [24.6, -14.6], [0, -14.6], [-24.6, -14.6], [-24.6, 0], [-24.6, 14.2]];
 const _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _e = new THREE.Euler(), _m = new THREE.Matrix4(), _c = new THREE.Color();
@@ -74,31 +79,10 @@ export class Hospital {
   // ------------------------------------------------------------------------------------------ site
 
   _place(team) {
-    const g = this.game, base = g.map.bases[team], f = g.capture.flags[base.flag], T = g.map.terrain, nav = g.nav, wl = CONFIG.world.waterLevel;
-    const avoid = [base.infantry, base.vehicles, base.aircraft, base.resupply].filter(Boolean).concat(base.helipads || []);
-    const fit = (x, z, yaw, tol) => {
-      const h0 = T.height(x, z);
-      if (h0 < wl + 1) return false;
-      const c = Math.cos(yaw), s = Math.sin(yaw);
-      for (let u = -27; u <= 58; u += 4) for (let v = -18; v <= 28; v += 4) {
-        const pad = (u - PAD_U) ** 2 + (v - PAD_V) ** 2 < 14 * 14;
-        if (u > 27 && !pad && Math.abs(v - 7) > 6) continue;   // (only the road and the pad beyond the tents)
-        const px = x + u * c + v * s, pz = z - u * s + v * c, h = T.height(px, pz);
-        if ((nav && nav.blocked(px, pz)) || h < wl + 0.6 || Math.abs(h - h0) > (pad ? tol * 0.45 : tol)) return false;
-      }
-      const px = x + PAD_U * c + PAD_V * s, pz = z - PAD_U * s + PAD_V * c;
-      for (const q of avoid) if (Math.hypot(q.x - x, q.z - z) < 48 || Math.hypot(q.x - px, q.z - pz) < 30) return false;
-      return true;
-    };
-    let best = null;
-    for (const tol of [2.2, 3.5, 6]) {
-      for (let r = 80; r <= 340 && !best; r += 20) for (let a = 0; a < Math.PI * 2 && !best; a += 0.25) {
-        const x = f.x + Math.cos(a) * r, z = f.z + Math.sin(a) * r, yaw = Math.atan2(f.x - x, f.z - z);
-        if (fit(x, z, yaw, tol)) best = { x, z, y: T.height(x, z), yaw };
-      }
-      if (best) break;
-    }
-    if (!best) { const x = f.x + 60, z = f.z + 60; best = { x, z, y: T.height(x, z), yaw: Math.atan2(f.x - x, f.z - z) }; }
+    const g = this.game, base = g.map.bases[team], f = g.capture.flags[base.flag], T = g.map.terrain, nav = g.nav;
+    // its lawn inside the base (world/base.js reserves it, with the ambulance stands)
+    const hb = base.hospital;
+    const best = hb ? { x: hb.x, z: hb.z, y: T.height(hb.x, hb.z), yaw: hb.yaw } : { x: f.x + 60, z: f.z + 60, y: T.height(f.x + 60, f.z + 60), yaw: Math.atan2(-60, -60) };
     const c = Math.cos(best.yaw), s = Math.sin(best.yaw);
     const L = (u, v) => ({ x: best.x + u * c + v * s, z: best.z - u * s + v * c, u, v });
     const fac = CONFIG.teams[team] ? CONFIG.teams[team].faction : 'pampalona';
@@ -106,9 +90,9 @@ export class Hospital {
     const site = {
       team, x: best.x, z: best.z, y: best.y, yaw: best.yaw, c, s, L,
       seats: [], wait: [], queue: [], staff: [], downNear: [], ncu: null, waiting: 0, flightT: 0, pilotReady: 0, threatT: 0, enemyNear: false,
-      ring: RING.map(([u, v]) => L(u, v)), entry: L(0, 27),
+      ring: RING.map(([u, v]) => L(u, v)), entry: L(0, 27), unload: L(3, 26.5), ambWait: L(30, 28.5),
       pad: L(PAD_U, PAD_V), door: L(PAD_U - 2.6, PAD_V + 0.4), padGate: L(30, 9),
-      posts: [], docs: [], roams: [], heliKey: key, heli: null,
+      posts: [], docs: [], roams: [], cots: [], doors: [], heliKey: key, heli: null,
     };
     // the casualties: benches under the triage canopy, standing room in front of it
     for (let k = 0; k < N_WAIT; k++) site.seats.push(L(6.2 + k * 1.55, 17.6));
@@ -116,8 +100,23 @@ export class Hospital {
     // staff posts: chairs (sit / type) under the admin and triage canopies
     site.posts.push({ kind: 'type', ...L(-14.5, 18.9), face: 0, busy: -1 }, { kind: 'type', ...L(-11.5, 18.9), face: 0, busy: -1 },
       { kind: 'sit', ...L(-8.5, 18.9), face: 0, busy: -1 }, { kind: 'sit', ...L(13.2, 21.3), face: Math.PI, busy: -1 }, { kind: 'type', ...L(16.0, 21.3), face: Math.PI, busy: -1 });
-    // documents: at the ward doors (front and back), facing in
-    for (let i = 0; i < 7; i++) { site.docs.push({ ...L(-18 + i * 6, 13.3), face: Math.PI }, { ...L(-18 + i * 6, -13.4), face: 0 }); }
+    // the wards: their doors (outside / inside), cots with a bedside spot, and the office tents' desks
+    for (let ti = 0; ti < TENTS.length; ti++) {
+      const t = TENTS[ti];
+      if (!t.door) { site.doors.push(null); continue; }
+      const A = (a, b) => L(t.u + b, t.v + t.door * a), hl = t.sv / 2;
+      site.doors.push({ ti, out: A(hl + 1.0, 0), in: A(hl - 1.0, 0) });
+      if (t.office) {
+        for (const a of DESK_A) for (const sd of [-1, 1]) site.posts.push({ kind: a < -2 ? 'type' : 'sit', ...A(a, sd * 1.0), face: sd * Math.PI / 2, busy: -1, tent: ti });
+        continue;
+      }
+      for (const a of COT_A) for (const sd of [-1, 1]) {
+        const bed = A(a, sd * COT_B), side = A(a, sd * 0.85);
+        site.cots.push({ ...bed, side, face: sd * Math.PI / 2, tent: ti, busy: -1 });
+      }
+      // documents at the ward door (outside, facing in)
+      site.docs.push({ ...A(hl + 0.9, 0.9), face: t.door > 0 ? Math.PI : 0 });
+    }
     site.docs.push({ ...L(-22.6, 0), face: Math.PI / 2 }, { ...L(22.6, 0), face: -Math.PI / 2 });
     // roaming points: the yard, the walkway, the containers, the pad's edge
     for (const [u, v] of [[-20, 16], [-4, 16], [4, 23], [20, 16], [-24.6, 8], [24.6, -8], [-10, -15.5], [10, -15.5], [33, 8], [-2, 24]]) site.roams.push(L(u, v));
@@ -159,26 +158,17 @@ export class Hospital {
         col.push(_c.r, _c.g, _c.b);
       }
     };
-    const OLIVE = 0x59603f, ROOF = 0x666d48, DARK = 0x3a3d2a, TAN = 0x8b8462, WHITE = 0xe9e6dc, RED = 0xc42a22;
+    const WHITE = 0xe9e6dc, RED = 0xc42a22;
     for (const st of this.sites) {
       const { c, s } = st;
+      // canvas in the side's building colours (its base's walls, roofs and trim)
+      const fm = factionOf(st.team), pal = (PALETTES[fm && fm.buildingStyle] || PALETTES.torsa)[0];
+      const OLIVE = pal.wall, ROOF = pal.roof, DARK = pal.trim;
       const W = (u, v, y, out) => out.set(st.x + u * c + v * s, y, st.z - u * s + v * c);
       const H = (u, v) => T.height(st.x + u * c + v * s, st.z - u * s + v * c);
       // site-local box: centre (u, y, v), size (su, sy, sv), extra yaw
       const lbox = (u, y, v, su, sy, sv, hex, k = 1, yaw = 0, pitch = 0) => { W(u, v, y, _p); box(_p.x, _p.y, _p.z, su, sy, sv, st.yaw + yaw, hex, k, pitch); };
       const hash = (n) => (Math.sin(n * 12.9898 + st.team * 78.233) * 43758.5453) % 1;
-      // --- gravel and dirt: the yard, the road to the pad, the walkway (tiles following the ground)
-      const tiles = (u0, u1, v0, v1, hex) => {
-        for (let u = u0; u < u1 - 0.01; u += 4) for (let v = v0; v < v1 - 0.01; v += 4) {
-          const ua = u, ub = Math.min(u1, u + 4), va = v, vb = Math.min(v1, v + 4), k = 0.92 + 0.12 * Math.abs(hash(u * 7 + v));
-          W(ua, va, H(ua, va) + 0.05, P4[0]); W(ub, va, H(ub, va) + 0.05, P4[1]); W(ub, vb, H(ub, vb) + 0.05, P4[2]); W(ua, vb, H(ua, vb) + 0.05, P4[3]);
-          quad(P4[0], P4[1], P4[2], P4[3], hex, k);
-        }
-      };
-      tiles(-27, 27, 13, 29, 0xc2b088);
-      tiles(-27, 27, -17, -13, 0xb9a882);
-      tiles(-27, -22, -13, 13, 0xb9a882); tiles(22, 27, -13, 13, 0xb9a882);
-      tiles(27, 36, 3, 13, 0xc2b088);
       // --- the tents: walls, gables, two roof slopes on a ridge, door flaps, screened windows, roof seams, red crosses
       for (let ti = 0; ti < TENTS.length; ti++) {
         const t = TENTS[ti], k = 0.9 + 0.14 * Math.abs(hash(ti + 1));
@@ -213,6 +203,30 @@ export class Hospital {
           const a = t.door * (hl + 0.03);
           quad(P(a, -0.7, 0, P4[0]), P(a, 0.7, 0, P4[1]), P(a, 0.7, 1.9, P4[2]), P(a, -0.7, 1.9, P4[3]), 0x24271b, 1);
           const [u, v] = UV(t.door * (hl + 0.12), 0); lbox(u, y0 + 2.0, v, alongU ? 0.25 : 1.6, 0.22, alongU ? 1.6 : 0.25, DARK, 1);
+          // inside: a plank floor, a lamp under the ridge, and the ward's cots (or the office's desks: posts below)
+          quad(P(-hl + 0.05, -hw + 0.05, 0.04, P4[0]), P(hl - 0.05, -hw + 0.05, 0.04, P4[1]), P(hl - 0.05, hw - 0.05, 0.04, P4[2]), P(-hl + 0.05, hw - 0.05, 0.04, P4[3]), 0x6b604c, k);
+          for (const a of [-2.6, 1.6]) { const [lu, lv] = UV(a, 0); lbox(lu, y0 + 2.75, lv, 0.04, 0.5, 0.04, 0x2a2a28); lbox(lu, y0 + 2.45, lv, 0.22, 0.12, 0.22, 0xfff0c8, 1.25); }
+          const IN = (a, b) => UV(a * t.door, b);
+          if (!t.office) {
+            for (const a of COT_A) for (const sd of [-1, 1]) {
+              const [cu, cv] = IN(a, sd * COT_B), [hu, hv] = IN(a - 0.75, sd * COT_B), [iu, iv] = IN(a - 1.05, sd * (COT_B + 0.45));
+              lbox(cu, y0 + 0.42, cv, 0.78, 0.07, 1.95, 0x5a5f4a, 1);
+              for (const da of [-0.85, 0.85]) for (const db of [-0.33, 0.33]) { const [lu, lv] = IN(a + da, sd * COT_B + db); lbox(lu, y0 + 0.21, lv, 0.04, 0.42, 0.04, 0x2d2f2a); }
+              { const [bu, bv] = IN(a + 0.2, sd * COT_B); lbox(bu, y0 + 0.48, bv, 0.72, 0.06, 1.4, [0x7d8a74, 0x6f7f86, 0x8a8170][(ti + (a > 0 ? 1 : 0)) % 3], 1); }
+              lbox(hu, y0 + 0.5, hv, 0.6, 0.09, 0.32, WHITE, 0.95);
+              lbox(iu, y0 + 0.85, iv, 0.03, 1.7, 0.03, 0xb8bcbe); lbox(iu, y0 + 1.6, iv, 0.14, 0.22, 0.05, 0xd5e7ea, 1.1);
+            }
+            // the ward's supply table by the door: boxes and a kit bag
+            const [tu, tv] = IN(3.7, -1.75);
+            lbox(tu, y0 + 0.37, tv, 0.6, 0.74, 1.2, 0x6e5a40, 0.9);
+            lbox(tu, y0 + 0.82, tv - 0.25 * t.door, 0.35, 0.16, 0.3, WHITE, 0.9); lbox(tu, y0 + 0.8, tv + 0.28 * t.door, 0.4, 0.12, 0.35, 0x3f5a46, 1);
+            const [ku, kv] = IN(3.9, 1.8); lbox(ku, y0 + 0.18, kv, 0.5, 0.36, 0.7, 0x4b5240, 1);
+          } else {
+            // the office: filing cabinets at the back, a map board
+            const [fu, fv] = IN(-4.9, -1.5), [gu, gv] = IN(-4.9, 1.5), [mu, mv] = IN(-5.3, 0);
+            lbox(fu, y0 + 0.65, fv, 0.5, 1.3, 0.6, 0x55595e); lbox(gu, y0 + 0.65, gv, 0.5, 1.3, 0.6, 0x55595e);
+            lbox(mu, y0 + 1.35, mv, alongU ? 0.04 : 1.4, 0.95, alongU ? 1.4 : 0.04, 0xd9d2b8, 1);
+          }
         }
         // a red cross on the roof: a white panel on each slope
         if (t.cross) for (const sd of [-1, 1]) {
@@ -232,8 +246,8 @@ export class Hospital {
         for (let u = -su / 2; u <= su / 2 + 0.01; u += su / 2) for (const sd of [-1, 1]) lbox(cu + u, y0 + 1.15, cv + sd * sv / 2, 0.07, 2.4, 0.07, 0x4a4a3e);
         return y0;
       };
-      const ya = canopy(-11.5, 19.6, 10, 5.4, 0x6d6e50);
-      const yt = canopy(11, 19.2, 11, 6.6, 0x707153);
+      const ya = canopy(-11.5, 19.6, 10, 5.4, ROOF);
+      const yt = canopy(11, 19.2, 11, 6.6, ROOF);
       // desks, chairs, laptops, papers, a radio, a stretcher
       const desk = (u, v, y0, face, laptop, papers) => {
         const fu = Math.sin(face), fv = Math.cos(face);         // facing (local)
@@ -252,7 +266,7 @@ export class Hospital {
         if (papers) for (let k = 0; k < 3; k++) lbox(du + Math.cos(face) * (0.35 - k * 0.12), y0 + 0.78 + k * 0.012, dv - Math.sin(face) * (0.35 - k * 0.12), 0.22, 0.02, 0.3, WHITE, 0.95 - k * 0.04, face + k * 0.2);
         else lbox(du - Math.cos(face) * 0.45, y0 + 0.8, dv + Math.sin(face) * 0.45, 0.2, 0.08, 0.28, WHITE, 0.95, face + 0.3);
       };
-      for (const p of st.posts) { const y0 = p.v > 0 && p.u < 0 ? ya : yt; p.y0 = y0; desk(p.u, p.v, y0, p.face, p.kind === 'type', p.kind === 'sit'); }
+      for (const p of st.posts) { const y0 = p.tent !== undefined ? TENTS[p.tent].y0 + 0.04 : p.v > 0 && p.u < 0 ? ya : yt; p.y0 = y0; desk(p.u, p.v, y0, p.face, p.kind === 'type', p.kind === 'sit'); }
       lbox(-6.6, ya + 0.95, 20.2, 0.3, 0.2, 0.18, 0x2b2f28);       // the radio
       lbox(-6.6, ya + 0.42, 20.2, 0.8, 0.84, 0.5, 0x5a5440);       // on a crate
       lbox(14.5, yt + 0.62, 17.2, 0.6, 0.06, 2.0, 0x55623f);       // the stretcher on its trestles
@@ -271,23 +285,7 @@ export class Hospital {
       }
       for (const u of [-21, 24]) { const y0 = H(u, -16.4); lbox(u, y0 + 0.6, -16.4, 2.0, 1.2, 1.1, 0x4d5340); lbox(u, y0 + 0.62, -15.84, 1.5, 0.7, 0.03, 0x232520); lbox(u + 0.7, y0 + 1.5, -16.6, 0.1, 0.7, 0.1, 0x2a2a28); }
       { const y0 = H(-25.5, -9); lbox(-25.8, y0 + 1.0, -9, 2.2, 2.0, 2.2, 0x5f6248); lbox(-25.8, y0 + 2.05, -9, 1.6, 0.1, 1.6, 0x4c4f3a); }
-      // an ambulance and a utility truck, olive, red crosses on the box
-      const truck = (u, v, face, amb) => {
-        const y0 = H(u, v), fu = Math.sin(face), fv = Math.cos(face);
-        lbox(u, y0 + 0.55, v, 2.2, 0.45, 6.2, 0x2a2b26, 1, face);
-        lbox(u + fu * 2.2, y0 + 1.35, v + fv * 2.2, 2.25, 1.4, 1.7, 0x56603f, 1, face);
-        lbox(u + fu * 2.85, y0 + 1.75, v + fv * 2.85, 2.0, 0.55, 0.05, 0x2b3a44, 1, face);
-        lbox(u - fu * 0.8, y0 + 1.75, v - fv * 0.8, 2.35, 2.2, 4.0, amb ? 0x5c6442 : 0x5a5d3e, 1, face);
-        for (const sd of [-1, 1]) for (const a of [-2.0, 2.0]) lbox(u + Math.cos(face) * sd * 1.0 + fu * a, y0 + 0.48, v - Math.sin(face) * sd * 1.0 + fv * a, 0.35, 0.95, 0.95, 0x1b1c1a, 1, face);
-        if (amb) for (const sd of [-1, 1]) {
-          const ou = u - fu * 0.8 + Math.cos(face) * sd * 1.19, ov = v - fv * 0.8 - Math.sin(face) * sd * 1.19;
-          lbox(ou, y0 + 1.9, ov, 0.03, 1.1, 1.1, WHITE, 1, face);
-          lbox(ou + Math.cos(face) * sd * 0.02, y0 + 1.9, ov - Math.sin(face) * sd * 0.02, 0.03, 0.8, 0.25, RED, 1, face);
-          lbox(ou + Math.cos(face) * sd * 0.02, y0 + 1.9, ov - Math.sin(face) * sd * 0.02, 0.03, 0.25, 0.8, RED, 1, face);
-        }
-      };
-      truck(-22, 23.5, 0, true); truck(-18.5, 24, 0.12, false); truck(21, 25, Math.PI, true);
-      // --- the helipad: a gravel disc, white ring and H, edge lights, a windsock
+      // --- the helipad: a concrete disc, white ring and H, edge lights, a windsock
       {
         const pu = PAD_U, pv = PAD_V;
         let py = -1e9; for (let a = 0; a < 6.3; a += 0.8) py = Math.max(py, H(pu + Math.cos(a) * 10, pv + Math.sin(a) * 10)); py = Math.max(py, H(pu, pv));
@@ -296,11 +294,11 @@ export class Hospital {
         for (let k = 0; k < N; k++) {
           const a0 = k / N * Math.PI * 2, a1 = (k + 1) / N * Math.PI * 2;
           W(pu, pv, st.padY, P4[0]); W(pu + Math.cos(a0) * R0, pv + Math.sin(a0) * R0, st.padY, P4[1]); W(pu + Math.cos(a1) * R0, pv + Math.sin(a1) * R0, st.padY, P4[2]);
-          tri(P4[0], P4[1], P4[2], 0xa89d80, 0.96 + 0.06 * Math.abs(hash(k)));
+          tri(P4[0], P4[1], P4[2], 0x8d8a82, 0.96 + 0.06 * Math.abs(hash(k)));
           // (a skirt down to the ground all round)
           W(pu + Math.cos(a0) * R0, pv + Math.sin(a0) * R0, H(pu + Math.cos(a0) * R0, pv + Math.sin(a0) * R0) - 0.3, P4[3]);
           W(pu + Math.cos(a1) * R0, pv + Math.sin(a1) * R0, H(pu + Math.cos(a1) * R0, pv + Math.sin(a1) * R0) - 0.3, P4[0]);
-          quad(P4[1], P4[2], P4[0], P4[3], 0x8f866c, 1);
+          quad(P4[1], P4[2], P4[0], P4[3], 0x77746e, 1);
         }
         for (let k = 0; k < 24; k++) { const a = k / 24 * Math.PI * 2; lbox(pu + Math.cos(a) * 8.2, st.padY + 0.02, pv + Math.sin(a) * 8.2, 0.35, 0.03, 1.6, WHITE, 1, -a); }
         lbox(pu - 1.5, st.padY + 0.03, pv, 0.5, 0.03, 4.4, WHITE); lbox(pu + 1.5, st.padY + 0.03, pv, 0.5, 0.03, 4.4, WHITE); lbox(pu, st.padY + 0.03, pv, 2.6, 0.03, 0.5, WHITE);
@@ -366,7 +364,19 @@ export class Hospital {
     const sk = NCU_STAFF[k];
     if (s.weapons && s.weapons.length) { const p = sidearmIdx(s); s.weaponIdx = p >= 0 ? p : 0; }
     g.bus.emit('spawn', s);
-    st.staff[k] = { s, k, kind: sk.kind, state: 'pick', t: g.time + Math.random() * 2, job: '', path: [], pi: 0, post: null, face: 0, cas: -1, carry: false, tend: -1 };
+    st.staff[k] = { s, k, kind: sk.kind, state: 'pick', t: g.time + Math.random() * 2, job: '', path: [], pi: 0, post: null, cot: null, face: 0, cas: -1, carry: false, tend: -1 };
+  }
+
+  /** game.spawnSoldier for an ambulance driver (VeOp, Amb.): at the ambulance stands, to take an ambulance out. */
+  spawnAmb(s) {
+    const g = this.game, st = this.siteOf(s.team);
+    if (!st) return false;
+    const p = st.ambWait, x = p.x + (Math.random() - 0.5) * 6, z = p.z + (Math.random() - 0.5) * 2;
+    s.spawn(x, g.map.terrain.height(x, z), z, st.yaw + Math.PI / 2);
+    s.downed = false; s.pow = 0; s.everSpawned = true;
+    if (s.ai) s.ai.reset();
+    g.bus.emit('spawn', s);
+    return true;
   }
 
   /** A worker's next job (weighted by his trade; posts not taken by someone else). */
@@ -399,6 +409,13 @@ export class Hospital {
       if (free.length) { const p = free[(Math.random() * free.length) | 0]; p.busy = w.s.id; w.post = p; tgt = p; w.face = p.face; job = p.kind; }
       else job = 'roam';
     }
+    if (job === 'ward') {
+      // a round of the ward: a cot nobody else is at
+      const n = st.cots.length, k0 = (Math.random() * n) | 0;
+      let cot = null;
+      for (let i = 0; i < n && !cot; i++) { const c = st.cots[(k0 + i) % n]; if (c.busy < 0) cot = c; }
+      if (cot) { cot.busy = w.s.id; w.cot = cot; tgt = cot.side; w.face = cot.face; } else job = 'roam';
+    }
     if (job === 'docs') { const d = st.docs[(Math.random() * st.docs.length) | 0]; tgt = d; w.face = d.face; }
     if (job === 'roam' || job === 'stand') { const r = st.roams[(Math.random() * st.roams.length) | 0]; tgt = { x: r.x + (Math.random() - 0.5) * 2, z: r.z + (Math.random() - 0.5) * 2 }; w.face = Math.random() * 6.28 - st.yaw; }
     w.job = job; w.state = 'go';
@@ -406,23 +423,44 @@ export class Hospital {
     this.stats.jobs++;
   }
 
-  _freePost(st, w) { if (w.post) { if (w.post.busy === w.s.id) w.post.busy = -1; w.post = null; } }
+  _freePost(st, w) {
+    if (w.post) { if (w.post.busy === w.s.id) w.post.busy = -1; w.post = null; }
+    if (w.cot) { if (w.cot.busy === w.s.id) w.cot.busy = -1; w.cot = null; }
+  }
 
-  /** A walking route round the tent block: the nearest corner of the walkway, round it the short way, then the spot. */
+  /**
+   * A walking route: out of the ward he is in by its door, round the tent block on the walkway (the nearest corner,
+   * the short way) when the straight line would cross the tents, in by the door of the ward he is going to, the spot.
+   */
   _route(st, w, tx, tz) {
     const s = w.s, path = w.path;
     path.length = 0; w.pi = 0;
     const lu = (x, z) => (x - st.x) * st.c - (z - st.z) * st.s, lv = (x, z) => (x - st.x) * st.s + (z - st.z) * st.c;
-    const u0 = lu(s.pos.x, s.pos.z), v0 = lv(s.pos.x, s.pos.z), u1 = lu(tx, tz), v1 = lv(tx, tz);
+    let u0 = lu(s.pos.x, s.pos.z), v0 = lv(s.pos.x, s.pos.z);
+    const u1 = lu(tx, tz), v1 = lv(tx, tz), A = this._wardAt(st, u0, v0), B = this._wardAt(st, u1, v1);
+    if (A && A === B) { path.push(tx, tz); return; }
+    if (A) { path.push(A.in.x, A.in.z, A.out.x, A.out.z); u0 = A.out.u; v0 = A.out.v; }
+    const eu = B ? B.out.u : u1, ev = B ? B.out.v : v1;
     // in the open (the yard, beyond the walkway) on both ends, or a straight line that misses the tents: walk straight
-    const clear = (v0 > 13.4 && v1 > 13.4) || !this._crossesTents(u0, v0, u1, v1);
+    const clear = (v0 > 13.4 && ev > 13.4) || !this._crossesTents(u0, v0, eu, ev);
     if (!clear) {
       const near = (u, v) => { let b = 0, bd = 1e9; for (let i = 0; i < RING.length; i++) { const d = (RING[i][0] - u) ** 2 + (RING[i][1] - v) ** 2; if (d < bd) { bd = d; b = i; } } return b; };
-      const a = near(u0, v0), b = near(u1, v1), n = RING.length;
+      const a = near(u0, v0), b = near(eu, ev), n = RING.length;
       const fwd = (b - a + n) % n, back = (a - b + n) % n, dir = fwd <= back ? 1 : -1, steps = Math.min(fwd, back);
       for (let i = 0, j = a; i <= steps; i++, j = (j + dir + n) % n) path.push(st.ring[j].x, st.ring[j].z);
     }
+    if (B) path.push(B.out.x, B.out.z, B.in.x, B.in.z);
     path.push(tx, tz);
+  }
+
+  /** The ward (its door record) a site-local point is inside, or null. */
+  _wardAt(st, u, v) {
+    for (const d of st.doors) {
+      if (!d) continue;
+      const t = TENTS[d.ti];
+      if (Math.abs(u - t.u) < t.su / 2 && Math.abs(v - t.v) < t.sv / 2) return d;
+    }
+    return null;
   }
 
   _crossesTents(u0, v0, u1, v1) {
@@ -464,7 +502,7 @@ export class Hospital {
       s.pinned = true; s.stance = 0; s.alert = false;
       const sp = NCU_STAFF[k].speed;
       // the medevac is down: help the casualties to it
-      if (boarding && w.state !== 'escort' && (k >= 1 && k <= 4) && this._enRoute(st) < this._toBoard(st)) {
+      if (boarding && w.state !== 'escort' && NCU_STAFF[k].escort && this._enRoute(st) < this._toBoard(st)) {
         const c = this._nextCasualty(st);
         if (c) { this._freePost(st, w); w.tend = -1; w.state = 'escort'; w.cas = c.id; w.step = 0; w.carry = false; c.hosp.state = 3; this._route(st, w, c.pos.x, c.pos.z); }
       }
@@ -474,11 +512,11 @@ export class Hospital {
           if (time >= w.t) this._pick(st, w, time);
           break;
         case 'go': {
-          s.ncuAct = w.job === 'docs' ? NCU_ACT.DOCS : NCU_ACT.WALK;
+          s.ncuAct = NCU_ACT.WALK;
           // (tending: follow the patient if he moves)
           if (w.job === 'tend' && w.tend >= 0) { const c = S[w.tend]; if (!c || !c.alive) { w.state = 'pick'; w.t = time; break; } }
           if (this._walk(st, w, dt, sp)) {
-            w.state = 'work'; w.t = time + (w.job === 'type' ? 18 + Math.random() * 22 : w.job === 'sit' ? 12 + Math.random() * 15 : w.job === 'docs' ? 8 + Math.random() * 10 : w.job === 'tend' ? 7 + Math.random() * 6 : 3 + Math.random() * 6);
+            w.state = 'work'; w.t = time + (w.job === 'type' ? 18 + Math.random() * 22 : w.job === 'sit' ? 12 + Math.random() * 15 : w.job === 'docs' ? 8 + Math.random() * 10 : w.job === 'ward' ? 10 + Math.random() * 14 : w.job === 'tend' ? 7 + Math.random() * 6 : 3 + Math.random() * 6);
             if (w.post) { s.pos.set(w.post.x, w.post.y0 + NCU_SEAT_Y, w.post.z); s.yaw = st.yaw + w.post.face; }
           }
           break;
@@ -490,6 +528,12 @@ export class Hospital {
             s.ncuAct = j === 'type' ? NCU_ACT.TYPE : NCU_ACT.SIT;
             s.pos.set(w.post.x, w.post.y0 + NCU_SEAT_Y, w.post.z); s.yaw = st.yaw + w.post.face; s.vx = s.vz = 0; s.speed = 0;
             s.pitch = j === 'type' ? -0.55 + Math.sin(time * 0.3 + s.id) * 0.08 : -0.25 + Math.sin(time * 0.21 + s.id) * 0.2;
+          } else if (j === 'ward') {
+            // at a cot: a nurse kneels and works at it, the others read the chart
+            if (!w.cot) { w.state = 'pick'; w.t = time; break; }
+            const kneel = w.kind === 'NURSE';
+            s.ncuAct = kneel ? NCU_ACT.TEND : NCU_ACT.DOCS; s.stance = kneel ? 3 : 0; s.pitch = kneel ? -0.6 : -0.75;
+            this._settle(s, st.yaw + w.face, dt);
           } else if (j === 'docs') { s.ncuAct = NCU_ACT.DOCS; s.pitch = -0.75; this._settle(s, st.yaw + w.face, dt); }
           else if (j === 'tend') {
             const c = S[w.tend];
@@ -762,7 +806,7 @@ export class Hospital {
     const L = this._ncuOf(st);
     for (let k = 0; k < PILOT_K; k++) {
       const s = L[k];
-      if (s && s.alive && !st.staff[k]) st.staff[k] = { s, k, kind: NCU_STAFF[k].kind, state: 'pick', t: time, job: '', path: [], pi: 0, post: null, face: 0, cas: -1, carry: false, tend: -1 };
+      if (s && s.alive && !st.staff[k]) st.staff[k] = { s, k, kind: NCU_STAFF[k].kind, state: 'pick', t: time, job: '', path: [], pi: 0, post: null, cot: null, face: 0, cas: -1, carry: false, tend: -1 };
     }
     const p = L[PILOT_K];
     if (p && p.alive && !st.heli.crew) this._crewOff(st);
@@ -922,17 +966,30 @@ export class Hospital {
 
   _push(st, s) {
     if (!s || !s.alive || s.vehicle || s.pinned) return;
-    const dx = s.pos.x - st.x, dz = s.pos.z - st.z, lu = dx * st.c - dz * st.s, lv = dx * st.s + dz * st.c, m = 0.3;
-    if (Math.abs(lu) > 24 || Math.abs(lv) > 13) return;
+    const dx = s.pos.x - st.x, dz = s.pos.z - st.z, m = 0.32;
+    let lu = dx * st.c - dz * st.s, lv = dx * st.s + dz * st.c;
+    if (Math.abs(lu) > 25 || Math.abs(lv) > 14) return;
+    let moved = false;
     for (const t of TENTS) {
-      const hu = t.su / 2 + m, hv = t.sv / 2 + m, ou = lu - t.u, ov = lv - t.v;
-      if (Math.abs(ou) > hu || Math.abs(ov) > hv) continue;
-      const pu = hu - Math.abs(ou), pv = hv - Math.abs(ov);
-      let nu = lu, nv = lv;
-      if (pu < pv) nu = t.u + Math.sign(ou || 1) * hu; else nv = t.v + Math.sign(ov || 1) * hv;
-      s.pos.x = st.x + nu * st.c + nv * st.s; s.pos.z = st.z - nu * st.s + nv * st.c;
-      return;
+      const hu = t.su / 2, hv = t.sv / 2, ou = lu - t.u, ov = lv - t.v;
+      if (Math.abs(ou) > hu + m || Math.abs(ov) > hv + m) continue;
+      const du = hu - Math.abs(ou), dv = hv - Math.abs(ov), su = Math.sign(ou || 1), sv = Math.sign(ov || 1);
+      // (the open door of a ward: a gap in its outer gable)
+      const doorGap = t.door && sv === t.door && Math.abs(ou) < 0.75;
+      if (t.door && du > 0 && dv > 0) {
+        // inside a ward: kept off its walls
+        if (du < m) { lu = t.u + su * (hu - m); moved = true; }
+        if (dv < m && !doorGap) { lv = t.v + sv * (hv - m); moved = true; }
+        continue;
+      }
+      if (doorGap && du > 0) continue;
+      // outside (or inside the closed spine): out past the nearest wall
+      const pu = m + du, pv = m + dv;
+      if (du > 0 && dv > 0 ? pu < pv : dv > 0 || (du <= 0 && pu < pv)) lu = t.u + su * (hu + m);
+      else lv = t.v + sv * (hv + m);
+      moved = true;
     }
+    if (moved) { s.pos.x = st.x + lu * st.c + lv * st.s; s.pos.z = st.z - lu * st.s + lv * st.c; }
   }
 
   _draw(dt) {

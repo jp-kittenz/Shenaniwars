@@ -48,7 +48,7 @@ export const FACTIONS = {
       { type: 'pimshoraa', count: 1, site: 'base' }, { type: 'vengeance', count: 1, site: 'base' },
       { type: 'pim270', count: 1, site: 'base' }, { type: 'pim270a2', count: 1, site: 'base' },
       { type: 'pim1150', count: 1, site: 'base' },
-      { type: 'pim997', count: 2, site: 'base' },
+      { type: 'pim997', count: 5, site: 'hospital' },
       // Roster part 2: artillery and the air arm (each in its class's garage bay, pad or hangar).
       { type: 'pim142', count: 1, site: 'base' }, { type: 'pim109a7', count: 2, site: 'base' },
       { type: 'pha64', count: 2, site: 'helipad' }, { type: 'phut60', count: 1, site: 'helipad' }, { type: 'phu72', count: 1, site: 'helipad' },
@@ -90,8 +90,8 @@ export const FACTIONS = {
       { type: 'gunship', count: 1, site: 'helipad' }, { type: 'reconheli', count: 1, site: 'helipad' },
       { type: 'mi8r', count: 1, site: 'helipad' },
       { type: 'heavyheli', count: 1, site: 'helipad' },
-      // Milestone 4: ZSA-T Linza armoured ambulances (MEDEVAC shuttles).
-      { type: 'linza', count: 2, site: 'base' },
+      // Milestone 4: ZSA-T Linza armoured ambulances (MEDEVAC shuttles), parked at the field hospital, NCU drivers.
+      { type: 'linza', count: 5, site: 'hospital' },
       { type: 'lightattack', count: 1, site: 'runway' }, { type: 'transportplane', count: 1, site: 'runway' },
       { type: 'fighter2', count: 1, site: 'runway' }, { type: 'fighter3', count: 1, site: 'runway' },
     ],
@@ -138,6 +138,7 @@ const TWO_CREW = new Set(['tank', 'mbt', 'ht', 'jeep', 'linza']);
 export function crewCounts(f, perTeam) {
   let crew = 0, pilots = 0;
   for (const r of f.roster) {
+    if (r.site === 'hospital') continue; // (the field hospital's ambulances: NCU drivers, hospital.js)
     if (isAircraft(r.type)) pilots += r.count;
     else crew += r.count * (TWO_CREW.has(classOf(r.type)) ? 2 : 1);
   }
@@ -212,7 +213,7 @@ export function loadoutFor(f, index, isPlayer, cls = CLASS.RIFLEMAN, role = 0, s
 export function crewPlan(f, perTeam) {
   const { crew, pilots } = crewCounts(f, perTeam);
   const g = [], a = [];
-  for (const r of f.roster) for (let i = 0; i < r.count; i++) {
+  for (const r of f.roster) for (let i = 0; i < r.count && r.site !== 'hospital'; i++) {
     const c = classOf(r.type);
     if (isAircraft(r.type)) a.push(c);
     else { g.push(c); if (TWO_CREW.has(c)) g.push(c); }

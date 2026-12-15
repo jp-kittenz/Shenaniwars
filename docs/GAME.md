@@ -1561,18 +1561,29 @@ extreme hits and blasts.
   STOP (off to the hospital). Bots choose 55 % fight.
 - Extreme but alive: straight to the hospital.
 
-**Hospital loop** (`src/systems/hospital.js`). Each base has a field hospital 80–340 m from the flag, placed on
-flat ground: a grid of ridge tents (some with red crosses) along a spine tent, an admin canopy and a triage canopy
-with desks, laptops and chairs, a waiting bench, containers, generators, a water tank, ambulances and a ground
-helipad with an H, edge lights and a windsock.
+**Hospital loop** (`src/systems/hospital.js`). Each base has a field hospital on an open lawn inside the base (between
+the office and the side-gate road; `world/base.js` reserves it): a grid of ridge tents in the side's building
+colours (some with red crosses) along a spine tent, an admin canopy and a triage canopy with desks, laptops and
+chairs, a waiting bench, containers, generators, a water tank and a concrete helipad with an H, edge lights and a
+windsock. The wards can be entered by their doors: cots with blankets and IV stands, a supply table and lamps;
+three tents are offices (desks, laptops, filing cabinets, a map board).
 
 *NCU staff.* The hospital is run by NCUs (non-combat units): real soldiers with the soldier model, in a medical
 design (no helmet, red-cross headband, armbands, medical pack), who can be shot, downed or captured. Only their
 behaviour is light: no combat AI, just a job state machine (pick → go → work) with procedural poses. Jobs: roam
 the hospital, sit at a desk, type on a laptop, check documents on a clipboard at a ward door, stand, and tend a
-waiting casualty or a downed friendly nearby (they treat and lift him). Staff: a doctor, two nurses, two
-orderlies and a clerk. An enemy within 16 m makes them surrender (they become prisoners). Dead staff respawn at
+waiting casualty or a downed friendly nearby (they treat and lift him), and ward rounds at the cots (nurses kneel
+and work, the others read the chart). Staff (20 per side): 3 doctors, 7 nurses, 6 orderlies (they carry the
+casualties to the medevac) and 4 clerks. An enemy within 16 m makes them surrender (they become prisoners). Dead staff respawn at
 the hospital entry.
+
+*Ambulances.* Five per side (Torsa ZSA-T Linza, Pampalona PiM997A3) stand beside the helipad. Their drivers are
+NCUs too (VeOp, Amb.: soldier model, ambulance crew kit; they drive only these ambulances and no combat crew takes
+them, and they redeploy at the stands). An ambulance waits at its stand, drives out to casualty incidents (medic
+calls, downed men who will still be alive when it gets there), loads them and brings them to the field hospital,
+where they come out at 90 %.
+
+NCUs are not part of the 250 combat bots per side: 26 more per side (20 staff, the medevac pilot, 5 drivers).
 
 *Medevac.* Casualties walk or are carried there and wait on the bench. With 5 waiting, the faction's own
 transport helicopter (a copy, not from the base vehicle roster: Torsa transport heli, Pampalona PHUT-60) spawns

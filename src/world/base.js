@@ -235,6 +235,14 @@ export function buildBase(ctx, b, B) {
   { const p = W(112, 22); ctx.lampAbs(p.x, ctx.groundAt(p.x, p.z) + 36.1, p.z, 'beacon', -1); }
   bld('office', 112, 66, SEA, { w: 22, d: 12, floors: 2, doors: [{ side: 0 }, { side: 1 }] });
   garageRow('transport', 140, 0, 3, 2, 7.5, 15, 1);
+  // Field hospital (systems/hospital.js builds it): the open lawn between the office and the side-gate road
+  // (u 96..144, v 85..170). Its frame: +u along the coast (+v here), +v toward the inner road (−u here). Five
+  // ambulance stands beside the helipad, noses to the road.
+  {
+    const hu = 126, hv = 112, at = (lu, lv) => W(hu - lv, hv + lu), c = at(0, 0);
+    rec.hospital = { x: c.x, z: c.z, yaw: -Math.PI / 2 * b.inland, amb: [] };
+    for (let k = 0; k < 5; k++) { const p = at(31 + k * 5.5, 25); rec.hospital.amb.push({ x: p.x, z: p.z, yaw: SEA }); }
+  }
   sam(140, -46); sam(140, 46);
   // Tank garages (bottom-left), backs against the inland wall (no blind alley behind them), facing the assembly area.
   garageRow('tanks', 227, -211, 3, 3, 7.5, 15, -1);

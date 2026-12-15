@@ -241,6 +241,9 @@ export class Medical {
     let best = null, bd = 1e12;
     const tents = !hqOnly && this.fo.medicalTents ? this.fo.medicalTents(team) : [];
     for (const t of tents) { const d = (t.x - v.pos.x) ** 2 + (t.z - v.pos.z) ** 2; if (d < bd) { bd = d; best = t; } }
+    // the field hospital (its triage yard): where the casualties are taken in
+    const fh = g.hospital && g.hospital.siteOf(team);
+    if (fh) { const p = fh.unload, d = (p.x - v.pos.x) ** 2 + (p.z - v.pos.z) ** 2; return hqOnly || d < bd ? { x: p.x, z: p.z, name: 'the field hospital', hq: true } : best; }
     const base = g.map.bases && g.map.bases[team];
     if (base) { const f = g.capture.flags[base.flag], d = (f.x - v.pos.x) ** 2 + (f.z - v.pos.z) ** 2; if (d < bd) { bd = d; best = { x: f.x, z: f.z, name: 'HQ hospital bay', hq: true }; } }
     return best;
@@ -346,7 +349,7 @@ export class Medical {
       if (d < bd) { bd = d; best = f; }
     }
     M.stageX = NaN; M.stageZ = NaN;
-    if (!best) return;
+    if (!best || v.spawn.hospital) return;  // (the field hospital's ambulances wait at the hospital)
     const base = g.map.bases[team], hb = base ? flags[base.flag] : best;
     const dx = hb.x - best.x, dz = hb.z - best.z, d = Math.hypot(dx, dz) || 1;
     M.stageX = best.x + dx / d * 60; M.stageZ = best.z + dz / d * 60;

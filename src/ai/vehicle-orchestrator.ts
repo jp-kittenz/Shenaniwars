@@ -820,6 +820,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         const s = soldiers[q.members[i]];
         if (!s.alive || s.isPlayer || !s.ai || s.vehicle || this.st.ticket[s.id] >= 0) continue;
         if (this.noSeatV[s.id] === v.id && time < this.noSeatUntil[s.id]) continue;
+        // The field hospital's ambulances: their NCU drivers (VeOp Amb.) take the wheel, and drive nothing else.
+        if (!!(s as any).ncuAmb !== (seat === 0 && !!(v as any).spawn.hospital) && ((s as any).ncuAmb || seat === 0)) continue;
         let aff = this.affinity(s.cls, role, man.archetype);
         // Milestone 4: the ambulance's attendant seat is a medic's; operators prefer the family they trained on.
         if (man.archetype === A.MEDEVAC && role === SeatRole.COMMANDER) aff = (s as any).role === Role.MEDIC ? 1 : (s as any).profile === 8 ? 0.9 : 0;
@@ -845,6 +847,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     for (let k = 0; k < order.length; k++) {
       const v = list[order[k]], man = this.manifests[order[k]];
       if (!v.alive || this.locked[v.id] || v.seats[0] || man.ticket[0] >= 0 || v.isAircraft !== pilot || man.archetype === A.TURRET) continue;
+      if (!!(v as any).spawn.hospital !== !!(s as any).ncuAmb) continue;
       if (v.health < v.def.health * AI_TUNING.criticalBurn * 1.6) continue;
       if ((v.occupied ? v.team : v.spawn.team) !== s.team) continue;
       const d = (v.pos.x - s.pos.x) ** 2 + (v.pos.z - s.pos.z) ** 2;
@@ -5090,6 +5093,13 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (run && run.state > 0) {
       this.drive(a, run.x, run.z); a.arriveR = 5;
       if (run.hold) { a.holdVehicle = true; a.speedCap = 0; }
+      return;
+    }
+    // A field-hospital ambulance: back to its stand beside the hospital's helipad, waiting there for a call.
+    const sp = (v as any).spawn;
+    if (sp && sp.hospital) {
+      this.drive(a, sp.x, sp.z); a.arriveR = 3;
+      if (Math.hypot(sp.x - v.pos.x, sp.z - v.pos.z) < 4.5) { a.holdVehicle = true; a.speedCap = 0; }
       return;
     }
     // Idle: forward staging point behind the front (field-ops medical), engine running.

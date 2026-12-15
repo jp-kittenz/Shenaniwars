@@ -215,6 +215,13 @@ export class Game {
         const s = this._addSoldier(team, false, faction, 1, pilot ? CLASS.PILOT : CLASS.RIFLEMAN, Role.MEDIC, pilot ? SKIN_AIRCREW : SKIN_AMBULANCE, -1, 0, pilot ? Profile.VEOP_PILOT : Profile.VEOP_MEDICAL, '', false);
         s.ncu = k + 1; s.callsign = st.callsign; s.goggle = 0; s.gear = packInstance(0, 0, st.kit || 0, 0);
       }
+      // VeOp, Amb.: the five ambulance drivers of the field hospital. Their one job is the wheel of an ambulance
+      // (the MEDEVAC runs: vehicle-orchestrator ctlMedevac, medical.js); they drive nothing else and redeploy at the
+      // hospital's ambulance stands.
+      for (let k = 0; k < 5; k++) {
+        const s = this._addSoldier(team, false, faction, 1, CLASS.CREWMAN, Role.OPERATOR, SKIN_AMBULANCE, -1, 0, Profile.VEOP_MEDICAL, faction.code === 'T' ? 'linza' : 'pim997', false);
+        s.ncuAmb = true; s.callsign = 'VeOp, Amb.'; s.goggle = 0; s.gear = packInstance(0, 0, 0, 0);
+      }
     }
     this.player = /** @type {Soldier} */ (this.soldiers.find((s) => s.isPlayer));
     /** M2 pose / impulse buffers (1,000 slots; written in M1, integrated from M2). */
@@ -429,6 +436,7 @@ export class Game {
   spawnSoldier(s) {
     // NCUs come back to their job (the hospital staff at the hospital; the pilot when his next flight leaves)
     if (s.ncu) { if (this.hospital) this.hospital.respawnNcu(s); else s.respawnTimer = 5; return; }
+    if (s.ncuAmb && this.hospital && this.hospital.spawnAmb(s)) return;
     const flags = this.capture.flags, objective = s.squad ? s.squad.objective : null;
     let best = null, bestScore = 1e9;
     // Without an objective: the frontline flag (ours, closest to a flag we do not hold) rather than the far HQ.

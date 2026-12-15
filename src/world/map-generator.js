@@ -756,6 +756,14 @@ export function generateMap(seed = CONFIG.seed) {
       vehicleSpawns.push({ type: it.type, team, x: pd.x, z: pd.z, yaw: pd.along ? Math.atan2(0, rec.inland) : Math.atan2(-rec.inland, 0) });
       slots.push({ x: pd.x, z: pd.z, r: it.r });
     }
+    // The field hospital's ambulances: on their stands beside its helipad (NCU drivers; hospital.js).
+    let ambK = 0;
+    for (const it of items.filter((i) => i.site === 'hospital')) {
+      const sl = rec.hospital && rec.hospital.amb[ambK++];
+      if (!sl) { it.site = 'base'; continue; }
+      vehicleSpawns.push({ type: it.type, team, x: sl.x, z: sl.z, yaw: sl.yaw, hospital: true });
+      slots.push({ x: sl.x, z: sl.z, r: 4.2 });
+    }
     // Ground vehicles: into the bays of their garage; air defence and overflow to the assembly area, then the
     // harbour's reserve garage. Every bay and assembly slot is also a parking slot for returning vehicles.
     const parkSlots = [];
