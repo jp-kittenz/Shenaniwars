@@ -19,6 +19,9 @@ const MOUSE_LOOK = 0.0023;
  *    as a second stick (yaw + collective)
  *  - FIRE button doubles as a look pad so you can track targets while shooting
  */
+/** Organic Anatomy buttons (shown by setContext's `cond`). */
+const COND_BTNS = ['feign', 'grab', 'giveup', 'drag', 'pat', 'beat', 'fight', 'quit'];
+
 export class InputSystem {
   /** @param {HTMLElement} layer  full-screen element that receives touches */
   constructor(layer) {
@@ -118,6 +121,14 @@ export class InputSystem {
     if (b.freecam) b.freecam.classList.remove('latched');
     // FPV drone: its own controls (stick = pitch / roll, right thumb = yaw or gimbal, UP / DOWN throttle)
     const dr = c.drone;
+    const cd = !dr && c.cond;
+    if (b.feign) {
+      show(b.feign, !!cd && cd.downed); if (cd && b.feign.classList.contains('latched') !== cd.feign) b.feign.classList.toggle('latched', cd.feign);
+      show(b.grab, !!cd && cd.rope); show(b.giveup, !!cd && cd.downed && !cd.beat);
+      show(b.drag, !!cd && cd.corpse && !cd.downed); if (cd && b.drag.classList.contains('latched') !== cd.dragging) b.drag.classList.toggle('latched', cd.dragging);
+      show(b.pat, !!cd && cd.burning); show(b.beat, !!cd && cd.beat);
+      show(b.fight, !!cd && cd.choice); show(b.quit, !!cd && cd.choice);
+    }
     for (const k of ['dUp', 'dDown', 'dMode', 'dCam', 'dRec', 'dZin', 'dZout', 'dLock']) if (b[k]) show(b[k], !!dr && (((k === 'dUp' || k === 'dDown') && (dr.cursor || !this.isTouch)) || k === 'dMode' || (k === 'dCam' && dr.kind === 'bomber') || (k === 'dRec' && dr.kind === 'recon') || ((k === 'dZin' || k === 'dZout' || k === 'dLock') && dr.kind === 'recon' && dr.rec)));
     if (dr) {
       this.setJet(false);
@@ -273,6 +284,9 @@ export class InputSystem {
       // FPV drone
       ['dUp', 'UP ▲', 'held'], ['dDown', 'DOWN ▼', 'held'], ['dMode', 'ANGLE', 'edge'], ['dCam', 'CAM', 'edge'], ['dRec', 'REC', 'edge'],
       ['dZin', '+', 'held'], ['dZout', '−', 'held'], ['dLock', 'LOCK', 'edge'],
+      // Organic Anatomy (condition-hud.js): downed, burning, the heartbeat, the arm choice, bodies
+      ['feign', 'PLAY DEAD', 'edge'], ['grab', 'GRAB LINE', 'edge'], ['giveup', 'GIVE UP', 'edge'], ['drag', 'DRAG', 'edge'],
+      ['pat', 'PAT OUT', 'edge'], ['beat', '♥ BEAT', 'edge'], ['fight', 'KEEP FIGHTING', 'edge'], ['quit', 'STOP', 'edge'],
     ];
     for (const [name, label, mode] of defs) {
       const el = document.createElement('button');
@@ -328,7 +342,7 @@ export class InputSystem {
       el.addEventListener('pointercancel', up);
     }
     if (!this.isTouch) for (const k in this.buttons) if (k !== 'pause' && k !== 'freecam') this.buttons[k].style.visibility = 'hidden';
-    for (const k of ['dUp', 'dDown', 'dMode', 'dCam', 'dRec', 'dZin', 'dZout', 'dLock']) this.buttons[k].style.display = 'none';
+    for (const k of ['dUp', 'dDown', 'dMode', 'dCam', 'dRec', 'dZin', 'dZout', 'dLock', ...COND_BTNS]) this.buttons[k].style.display = 'none';
 
     layer.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' || !this.enabled) return;
@@ -405,7 +419,7 @@ export class InputSystem {
   // --- Keyboard / mouse ---------------------------------------------------------
 
   _bindKeyboardMouse() {
-    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', KeyX: 'flares', KeyN: 'sensor', KeyM: 'sensorLong', KeyJ: 'helmetcam', KeyC: 'stance', KeyZ: 'stanceDown', KeyT: 'grip', KeyY: 'gripLong', KeyK: 'angle', KeyI: 'gunLong', KeyO: 'gun', KeyU: 'gunSwipe', Tab: 'bag', Digit3: 'q0', Digit4: 'q1', Digit5: 'q2', Digit6: 'q3', Escape: 'pause', KeyP: 'pause', Space: 'jump' };
+    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', KeyX: 'flares', KeyN: 'sensor', KeyM: 'sensorLong', KeyJ: 'helmetcam', KeyC: 'stance', KeyZ: 'stanceDown', KeyT: 'grip', KeyY: 'gripLong', KeyK: 'angle', KeyI: 'gunLong', KeyO: 'gun', KeyU: 'gunSwipe', Tab: 'bag', Digit3: 'q0', Digit4: 'q1', Digit5: 'q2', Digit6: 'q3', Escape: 'pause', KeyP: 'pause', Space: 'jump', Digit7: 'feign', Digit8: 'grab', Digit9: 'giveup', Digit0: 'drag', Minus: 'pat', Enter: 'fight', Backspace: 'quit' };
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this._keys[e.code] = true;

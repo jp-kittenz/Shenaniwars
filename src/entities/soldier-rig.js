@@ -141,6 +141,11 @@ export function holdWeapon(model, p, outW, outMag, rightHand, leftHand) {
     const f = aT < 0.25 ? smoothstep(0, 0.25, aT) : aT < 0.7 ? 1 : 1 - smoothstep(0.7, 1, aT);
     py -= 0.6 * f; pitch -= 1.2 * f; roll -= 0.6 * f; pz -= 0.1 * f;
     handOff = aT < 0.25 ? smoothstep(0, 0.12, aT) : aT < 0.7 ? 1 - smoothstep(0.5, 0.7, aT) : 0;
+  } else if (act === 7) {
+    // patting out burning clothes: the gun swings down, both hands slap at the chest and thighs
+    const e = smoothstep(0, 0.15, aT) * (1 - smoothstep(0.85, 1, aT));
+    py -= 0.35 * e; pitch -= 1.1 * e; roll += 0.4 * e;
+    handOff = e;
   }
   const dr = p.drop || 0;
   if (dr > 0) {
@@ -195,8 +200,15 @@ export function holdWeapon(model, p, outW, outMag, rightHand, leftHand) {
   }
   if (handOff > 0) {
     // hands off the gun: they hang by the sides (first person: low in the view)
-    rightHand.lerp(KEY[8].set(p.fp ? 0.2 : 0.18, p.fp ? -0.55 : -0.45, p.fp ? 0.1 : 0.05), handOff);
-    leftHand.lerp(KEY[9].set(p.fp ? -0.2 : -0.18, p.fp ? -0.55 : -0.45, p.fp ? 0.1 : 0.05), handOff);
+    let ry = p.fp ? -0.55 : -0.45, ly = ry, rz = p.fp ? 0.1 : 0.05, lz = rz;
+    if (act === 7) {
+      // alternating slaps, high (chest) and low (thighs), ~5 a second
+      const ph = aT * 6 * Math.PI;
+      ry = -0.32 - 0.18 * Math.max(0, Math.sin(ph)); ly = -0.32 - 0.18 * Math.max(0, -Math.sin(ph));
+      rz = 0.22 + 0.06 * Math.cos(ph); lz = 0.22 - 0.06 * Math.cos(ph);
+    }
+    rightHand.lerp(KEY[8].set(p.fp ? 0.2 : 0.18, ry, rz), handOff);
+    leftHand.lerp(KEY[9].set(p.fp ? -0.2 : -0.18, ly, lz), handOff);
   }
   if (state === 'attached') outMag.copy(outW).multiply(_t2.makeTranslation(wellX, wellY, wellZ));
   else if (state === 'hand') {
@@ -440,6 +452,9 @@ export function poseSoldier(s, faction, time, out, off, joints) {
     _hold.kick = s.muzzleFlash > 0 ? 1 : 0;
     _hold.fp = false;
     _hold.ads = 0;
+    // third person: patting out burning clothes (fires.js sets patT on bots; the player's PAT too)
+    const pat = s.burning && s.patT > 0 && !s.downed ? 1 : 0;
+    _hold.act = pat ? 7 : 0; _hold.actT = pat ? 0.5 + 0.35 * Math.sin((s.patT || 0) * 3) : 0;
     const st = holdWeapon(model, _hold, _w, _mag, rightHand, leftHand);
     rightHand.applyMatrix4(_aim); leftHand.applyMatrix4(_aim);
     _w.premultiply(_aim); _mag.premultiply(_aim);

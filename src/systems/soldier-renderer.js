@@ -25,6 +25,24 @@ const HI_MAX = 20;
 const JOINTS = 15;
 const MAT_FLOATS = BONE_COUNT * 16;
 
+/**
+ * Organic Anatomy dismemberment: the bones of the lost parts (anatomy.ts lostMask, by region) are hidden (zero
+ * matrices) after posing. Regions: HEAD 0, CHEST 2 (with the head and arms), UARM_L 5, FARM_L 6, UARM_R 7, FARM_R 8,
+ * THIGH_L 9, SHIN_L 10, THIGH_R 11, SHIN_R 12, HAND 13/14 and FOOT 15/16 (the hand / foot ends of the forearm / shin
+ * mesh). Every region lost (red mist): nothing left to draw.
+ */
+export function amputate(lost, d, off) {
+  if (!lost) return;
+  if ((lost & 0x1ffff) === 0x1ffff) { for (let b = 0; b <= 10; b++) d.fill(0, off + b * 16, off + b * 16 + 16); return; }
+  const z = (b) => d.fill(0, off + b * 16, off + b * 16 + 16);
+  if (lost & ((1 << 0) | (1 << 2))) z(BONE.HEAD);
+  if (lost & (1 << 2)) { z(BONE.TORSO); z(BONE.UARM_L); z(BONE.FARM_L); z(BONE.UARM_R); z(BONE.FARM_R); }
+  if (lost & (1 << 5)) { z(BONE.UARM_L); z(BONE.FARM_L); } else if (lost & ((1 << 6) | (1 << 13))) z(BONE.FARM_L);
+  if (lost & (1 << 7)) { z(BONE.UARM_R); z(BONE.FARM_R); } else if (lost & ((1 << 8) | (1 << 14))) z(BONE.FARM_R);
+  if (lost & (1 << 9)) { z(BONE.THIGH_L); z(BONE.SHIN_L); } else if (lost & ((1 << 10) | (1 << 15))) z(BONE.SHIN_L);
+  if (lost & (1 << 11)) { z(BONE.THIGH_R); z(BONE.SHIN_R); } else if (lost & ((1 << 12) | (1 << 16))) z(BONE.SHIN_R);
+}
+
 // Ragdoll distance constraints between joints (see poseSoldier joint layout).
 const LINKS = [
   [0, 1], [1, 3], [1, 6], [3, 6], [0, 3], [0, 6], [0, 9], [0, 12], [9, 12], [3, 9], [6, 12], [1, 9], [1, 12],
@@ -208,6 +226,8 @@ export class SoldierRenderer {
   constructor(render, soldiers, terrain) {
     /** First person: draw the player's own body (torso and legs; head, arms and the gun in hand are the view model's). */
     this.drawSelf = true;
+    /** Organic Anatomy (lost parts hidden after posing); set by the game. @type {any} */
+    this.anatomy = null;
     this.render = render;
     this.soldiers = soldiers;
     this.terrain = terrain;
@@ -352,6 +372,7 @@ export class SoldierRenderer {
     for (let i = 0; i < this.ragdolls.active; i++) { const it = this.ragdolls.items[i]; if (it !== r && it.team === s.team) taken.add(it.slot); }
     let slot = 0;
     while (taken.has(slot)) slot++;
+    r.lost = this.anatomy && s.id >= 0 && s.id < this.anatomy.lostMask.length ? this.anatomy.lostMask[s.id] : 0;
     r.slot = slot; r.team = s.team; r.skin = (s.skin || 0) | s.gear; r.weap = weapCode(s, this.teams[s.team].faction); r.life = RAGDOLL_LIFE;
     s.ragdollPose = true;
     poseSoldier(s, team.faction, this._time, r.pose, 0, _tmpJoints);
@@ -465,6 +486,7 @@ export class SoldierRenderer {
     if (fade >= 0) this._blendFade(fade, s, d, off);
     s.poseT = this._time; s.poseRow = s.row; this.posed++;
     for (const b of SELF_HIDDEN) d.fill(0, off + b * 16, off + b * 16 + 16);
+    if (this.anatomy && s.id >= 0) amputate(this.anatomy.lostMask[s.id], d, off);
     const wb = weaponBones(team.faction, s.weapon.id);
     d.fill(0, off + wb[0] * 16, off + wb[0] * 16 + 16); d.fill(0, off + wb[1] * 16, off + wb[1] * 16 + 16);
     const by = s.bodyYaw !== undefined ? s.bodyYaw : yaw, bx = -Math.sin(by) * SELF_BACK, bz = -Math.cos(by) * SELF_BACK;
@@ -526,6 +548,7 @@ export class SoldierRenderer {
         _m2.toArray(out, off + r.magBone * 16);
       }
     }
+    if (r.lost) amputate(r.lost, out, off);
   }
 
   /**
@@ -595,6 +618,7 @@ export class SoldierRenderer {
         // injury tier: every body bone where the physics has it (the procedural pose only places the kit it carries)
         if (tk >= 0) { const wb = weaponBones(team.faction, s.weapon.id); this.bipeds.writeBones(tk, team.data, s.row * MAT_FLOATS, wb[0], wb[1]); s._physT = this._time; }
         else if (fade >= 0) this._blendFade(fade, s, team.data, s.row * MAT_FLOATS);
+        if (this.anatomy && s.id >= 0) amputate(this.anatomy.lostMask[s.id], team.data, s.row * MAT_FLOATS);
       }
       l.skins.array[l.count] = (s.skin || 0) | s.gear | s.opticBits;
       l.weaps.array[l.count] = weapCode(s, team.faction);
@@ -613,6 +637,7 @@ export class SoldierRenderer {
         const team = this.teams[s.team];
         const wb = weaponBones(team.faction, s.weapon.id);
         T.writeBones(k, team.data, s.row * MAT_FLOATS, wb[0], wb[1]);
+        if (this.anatomy && s.id >= 0) amputate(this.anatomy.lostMask[s.id], team.data, s.row * MAT_FLOATS);
         // about to age out: the settled body stays (frozen) as a kept body
         if (T.corpse[k] < 0.3 && !s._kept) { s._kept = 1; this._keep(s.team, s.row, X[kp], X[kp + 1], X[kp + 2], (s.skin || 0) | s.gear, weapCode(s, team.faction)); }
         const d2 = (X[kp] - cx) ** 2 + (X[kp + 1] - cy) ** 2 + (X[kp + 2] - cz) ** 2;

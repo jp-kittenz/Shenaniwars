@@ -445,7 +445,8 @@ export class PlayerController {
    */
   _updateDowned(dt, adsScale) {
     const g = this.game, s = this.s, input = g.input, D = g.downed;
-    for (const e of ['stance', 'stanceUp', 'stanceDown', 'jump', 'interact']) input.take(e);
+    for (const e of ['stance', 'stanceUp', 'stanceDown', 'interact']) input.take(e);
+    if (!s.heartGame) input.take('jump');
     s.sprinting = false; s.alert = true;
     this.adsT = damp(this.adsT, 0, 14, dt);
     if (s.bodyYaw === undefined || Number.isNaN(s.bodyYaw)) s.bodyYaw = s.yaw;
@@ -494,7 +495,7 @@ export class PlayerController {
     // forward = (sin, cos), right = (-cos, sin)
     s.moveX = (sy * input.moveY - cy * input.moveX) * speed;
     s.moveZ = (cy * input.moveY + sy * input.moveX) * speed;
-    if (input.take('jump')) { if (low === 0) s.jump(); else s.stance = low === 2 ? 1 : 0; }
+    if (!s.heartGame && input.take('jump')) { if (low === 0) s.jump(); else s.stance = low === 2 ? 1 : 0; }
     // The body turns after the view (drawn below the camera: renderer _poseSelf): a short lag, quicker on the move,
     // never more than ~40° behind.
     if (s.bodyYaw === undefined || Number.isNaN(s.bodyYaw)) s.bodyYaw = s.yaw;

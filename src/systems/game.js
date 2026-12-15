@@ -70,6 +70,8 @@ import { Hud } from '../ui/hud.js';
 import { WorldBundle, factionOf } from '../core/manifests.ts';
 import { RadioDialogue } from '../ai/radio-dialogue.ts';
 import { Crowd } from './crowd.js';
+import { TraumaFx } from './trauma-fx.js';
+import { ConditionHud } from '../ui/condition-hud.js';
 import { Downed } from './downed.js';
 
 const _v = new THREE.Vector3();
@@ -223,6 +225,9 @@ export class Game {
     this.soldierRenderer.pose = this.pose;
     this.soldierRenderer.ragdoll = this.ragdoll;
     this.soldierRenderer.bipeds = this.bipeds;
+    this.soldierRenderer.anatomy = this.anatomy;
+    /** Blood and gore (combat.damageSoldier → onHit); gore level from the menu. */
+    this.traumaFx = new TraumaFx(this);
     this.soldierRenderer.recoil = this.recoil;
     this.vehicles = new VehicleSystem(this);
     /** Time of day and weather (lighting, lamps, rain, sight for the AI). */
@@ -293,6 +298,7 @@ export class Game {
     this.optics = new InfantryOptics(this);
     this.staging = new RespawnStaging(this);
     this.hud = new Hud(this);
+    this.conditionHud = new ConditionHud(this);
     /** G2 / G3: kits, the bag and looting; the loadout / bag / loot panels. */
     this.inventory = new Inventory(this);
     this.kitUI = new KitUI(this);
@@ -735,6 +741,7 @@ export class Game {
     this.rocketFX.update(dt, this.atmosphere);
     this.chunks.update(dt, cam.position);
     this.optics.update(dt);
+    this.traumaFx.update(dt);
     this.soldierRenderer.update(dt, cam, this.playerCtl.firstPerson && playing ? player : null);
     this.audio.setListener(cam.position.x, cam.position.y, cam.position.z, player.yaw);
     this.audio.ambient(dt, this.map.zones, this.atmosphere);
@@ -761,8 +768,10 @@ export class Game {
         canGrip: this.playerCtl.gripList.length > 1, canCant: this.playerCtl.canCant, canLoot: !!this.playerCtl.lootTarget, canThrow: this.utilities.canThrow(player.kit),
         optic: !player.alive ? '' : v ? this.sensors.buttonLabel() : this.optics.buttonLabel(),
         drone: this.utilities.piloting ? this._droneCtx(this.utilities.piloting) : null,
+        cond: this.conditionHud.ctx,
       });
       this.hud.update(dt);
+      this.conditionHud.update(dt);
       this.kitUI.update();
     }
   }

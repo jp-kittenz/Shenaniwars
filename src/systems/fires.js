@@ -152,6 +152,7 @@ export class FireSystem {
       if (grid && k > 0.2) grid.mark(f.x + (fx ? fx.wind.x : 1) * 3, f.z + (fx ? fx.wind.z : 0.5) * 3, 4 + f.size * 3, 0.35 + 0.4 * f.inc);
     }
     if (removed) this._assignPlumes();
+    this._burnStep(dt, rain);
     this._embersStep(dt);
     this._glowStep(t, cam);
     // EnvironmentState: at night a fire lights up whoever stands near it (AI detection, like a searchlight beam).
@@ -165,6 +166,51 @@ export class FireSystem {
         for (let k = 0; k < n; k++) { const s = g.soldiers[ids[k]]; if (s.alive) s.spotted = Math.max(s.spotted, 0.6); }
       }
     }
+  }
+
+  /**
+   * BURNS (Organic Anatomy): standing in a fire drains pain tolerance and can set the clothes alight; burning clothes
+   * spread fast (a small flame does not count yet), and a man downed while burning burns to death. Bots pat it out;
+   * the player presses PAT (condition-hud.js). 4 Hz.
+   */
+  _burnStep(dt, rain) {
+    const g = this.game, A = g.anatomy, t = g.time;
+    if (!A || (this._bAcc = (this._bAcc || 0) + dt) < 0.25) return;
+    const h = this._bAcc; this._bAcc = 0;
+    const ids = this._bids || (this._bids = new Int32Array(64)), S = g.soldiers, n = S.length;
+    if (g.ai && g.ai.grid) for (const f of this.list) {
+      const life = f.until - f.t0, k = Math.min(1, (t - f.t0) / 4) * Math.min(1, (f.until - t) / (life * 0.25));
+      if (k < 0.2) continue;
+      const r = f.size * 0.9 + 0.5, m = g.ai.grid.queryRadius(f.x, f.z, r, ids, 0, n);
+      for (let q = 0; q < m; q++) {
+        const s = S[ids[q]];
+        if (!s || !s.alive || s.vehicle || Math.abs(s.pos.y - f.y) > 2) continue;
+        s._inFire = t;
+        this._burnOut(s, A.burnTick(s, k * Math.min(1, f.size), h));
+      }
+    }
+    const P = g.particles;
+    for (let i = 0; i < n; i++) {
+      const s = S[i];
+      if (!s.burning) continue;
+      if (!s.alive || s.vehicle) { s.burning = false; A.burn[s.id] = 0; continue; }
+      if (rain) A.patOut(s, 0.04);
+      if (s._inFire !== t) this._burnOut(s, A.burnTick(s, 0, h));
+      const b = A.burn[s.id];
+      if (b > 0 && P) {
+        // the player in first person: the flames lick up from below the view, not over the eyes
+        if (s.isPlayer && g.playerCtl && g.playerCtl.firstPerson) P.fire(s.pos.x + Math.sin(s.yaw) * 0.45, s.pos.y + 0.3, s.pos.z + Math.cos(s.yaw) * 0.45, 0.12 + b * 0.2);
+        else P.fire(s.pos.x, s.pos.y + (s.downed ? 0.3 : 1.0), s.pos.z, 0.25 + b * 0.5);
+      }
+      // a bot pats it out (or rolls on the ground once down) — the player has PAT
+      if (!s.isPlayer && b > 0 && !s.feign) { s.moveX *= 0.3; s.moveZ *= 0.3; s.patT = t; A.patOut(s, (s.downed ? 0.05 : 0.12) * (s.noArms ? 0.3 : 1)); }
+    }
+  }
+
+  _burnOut(s, out) {
+    const g = this.game;
+    if (out === 3) g.combat.kill(s, s.lastAttacker || null, 0, 0, 0, 'BURNED TO DEATH');
+    else if (out === 2 && !s.downed) g.anatomy.goDown(s, 'BURNS');
   }
 
   /** The rising flame glow above every burning fire (one instanced draw), flickering. */

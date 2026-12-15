@@ -146,6 +146,13 @@ export class Soldier {
   /** Eye position (accounts for vehicle seating). @param {THREE.Vector3} out */
   eye(out) {
     if (this.vehicle) return out.set(this.pos.x, this.pos.y + 0.9, this.pos.z);
+    // downed (downed.js modes) or knocked flat: from the ground — sitting / scooting up a little, carried over a shoulder
+    if (this.downed || this.knocked) {
+      const m = this.downed ? this.downMode | 0 : 0;
+      if (m === 4) return out.set(this.pos.x, this.pos.y + 1.35, this.pos.z);
+      const h = m === 2 || m === 6 ? 0.78 : m === 1 ? 0.4 : 0.3, f = m === 1 ? 0.5 : 0.2;
+      return out.set(this.pos.x + Math.sin(this.yaw) * f, this.pos.y + h, this.pos.z + Math.cos(this.yaw) * f);
+    }
     if (this.stance === 2) return out.set(this.pos.x + Math.sin(this.yaw) * 0.6, this.pos.y + 0.42, this.pos.z + Math.cos(this.yaw) * 0.6);
     return out.set(this.pos.x, this.pos.y + (this.stance === 1 ? S.eyeHeight - 0.45 : this.stance === 3 ? S.eyeHeight - 0.5 : S.eyeHeight), this.pos.z);
   }
@@ -257,7 +264,7 @@ export class Soldier {
     const wl = CONFIG.world.waterLevel, depth0 = wl - ground0;
     let wade = !_onStructure && depth0 > 0.1 ? (depth0 > 0.8 ? 0.45 : 0.75) : 1;
     // M2-3 anatomy: a leg wound limps (mobility), both legs (or a shattered femur) leave him crawling.
-    wade *= this.mobility;
+    wade *= (this.downed ? 1 : this.mobility) * (this.dragLoad ? 0.45 : 1);
     if (this.crawl && this.grounded) this.stance = 2;
     // Acceleration: the body speeds up, slows down and turns over a few tenths of a second instead of snapping to
     // the commanded velocity (walk → run, stop, about-turn); the human is quicker on his feet than the bots' ease-in.

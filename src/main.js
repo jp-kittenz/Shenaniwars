@@ -118,6 +118,20 @@ async function boot() {
     E.autoWeather = env.weather === 'auto';
     if (snap) A.set(env.time === 'auto' ? A.time : env.time, env.weather === 'auto' ? A.weather : env.weather);
   }
+  // Gore (trauma-fx.js): OFF / LOW / NORMAL / UNRESTRICTED, remembered (?gore=0..3 overrides).
+  {
+    const GORE_KEY = 'shenaniwars.gore', names = ['OFF', 'LOW', 'NORMAL', 'UNRESTRICTED'];
+    let lvl = 2;
+    try { const v = localStorage.getItem(GORE_KEY); if (v !== null) lvl = +v; } catch { /* storage unavailable */ }
+    if (params.get('gore')) lvl = +(/** @type {string} */ (params.get('gore')));
+    game.traumaFx.setLevel(lvl);
+    const row = $('gore-row'), btns = names.map((nm, k) => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = nm;
+      b.addEventListener('click', () => { game.traumaFx.setLevel(k); try { localStorage.setItem(GORE_KEY, String(k)); } catch { /* ignore */ } btns.forEach((x, j) => x.classList.toggle('sel', j === k)); });
+      row.appendChild(b); return b;
+    });
+    btns.forEach((x, j) => x.classList.toggle('sel', j === game.traumaFx.level));
+  }
   envRow('time-row', TIME_KEYS, TIMES, 'time');
   envRow('weather-row', WEATHER_KEYS, WEATHERS, 'weather');
   game.atmosphere.set(env.time === 'auto' ? 'morning' : env.time, env.weather === 'auto' ? 'clear' : env.weather);

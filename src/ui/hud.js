@@ -218,10 +218,12 @@ export class Hud {
 
     // Per-frame essentials (cheap, value-cached).
     const v = s.vehicle;
-    const hp = Math.max(0, Math.ceil(s.health));
-    this._set('hp', e.healthNum, 'text', hp);
-    this._set('hpb', e.healthBar, 'scale', (hp / CONFIG.soldier.health).toFixed(2));
-    this._set('hpl', e.health, 'class', hp < 35 ? 'low' : '');
+    // Organic Anatomy: no HP — the BLOOD left (condition-hud.js shows pain and what is wrong)
+    const A = g.anatomy, bl = A && s.id >= 0 ? Math.max(0, Math.round(A.bloodVolume[s.id])) : Math.max(0, Math.ceil(s.health));
+    const hp = s.alive ? bl : 0;
+    this._set('hp', e.healthNum, 'text', `${hp}%`);
+    this._set('hpb', e.healthBar, 'scale', (hp / 100).toFixed(2));
+    this._set('hpl', e.health, 'class', hp < 45 ? 'low' : '');
     const ctl = g.playerCtl;
     let w = s.weapon;
     if (v) w = ctl.mount >= 0 ? v.weapons[ctl.mount] : /** @type {any} */ (null);

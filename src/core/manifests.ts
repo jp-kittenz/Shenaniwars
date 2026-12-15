@@ -253,7 +253,7 @@ export class WorldBundle {
   resetTransient(): number {
     const g = this.game; let n = 0;
     const tryReset = (o: Releasable | undefined | null) => { if (!o) return; if (o.reset) { o.reset(); n++; } else if (o.clear) { o.clear(); n++; } };
-    tryReset(g.replay); tryReset(g.radioLog); tryReset(g.radioDialogue); tryReset(g.pose); tryReset(g.ragdoll); tryReset(g.recoil); tryReset(g.anatomy); tryReset(g.downed); tryReset(g.sensors); tryReset(g.optics); tryReset(g.staging);
+    tryReset(g.replay); tryReset(g.radioLog); tryReset(g.radioDialogue); tryReset(g.pose); tryReset(g.ragdoll); tryReset(g.recoil); tryReset(g.anatomy); tryReset(g.downed); tryReset(g.conditionHud); tryReset(g.traumaFx); tryReset(g.sensors); tryReset(g.optics); tryReset(g.staging);
     if (g.ai) tryReset(g.ai.board);
     return n;
   }

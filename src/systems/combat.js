@@ -334,7 +334,7 @@ export class CombatSystem {
       flown += best;
       const leth = energy * waterLethality(A, water);
       if (victim) {
-        g.particles.impact(hx, hy, hz, -dx, 0.4, -dz, 0.45, 0.06, 0.05);
+        if (!g.traumaFx) g.particles.impact(hx, hy, hz, -dx, 0.4, -dz, 0.45, 0.06, 0.05);
         this._hpx = hx; this._hpy = hy; this._hpz = hz; this._hpSet = true;
         this.damageSoldier(victim, def.damage * (head ? def.headMul : 1) * leth, shooter, dx, dy, dz, head, def.name);
         this._hpSet = false;
