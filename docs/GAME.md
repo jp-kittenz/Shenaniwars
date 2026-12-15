@@ -682,10 +682,12 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
     hold DOWN. The same physics fly it (the autopilot sets tilt and throttle), so it still banks and leans.
   - *Kinds*: **suicide** (7", an RPG warhead reaching forward under it — its nose is at the bottom of the picture;
     impact fused, a shaped charge into vehicles), **bomber** (10" on legs, two grenades on a release: DROP; CAM pans
-    the camera smoothly from the nose down to straight at the ground and back), **recon** (folding camera quad, a
+    the camera smoothly from the nose down to straight at the ground and back; down there it is held level and turned
+    with the heading, so tilting the drone does not swing the picture), **recon** (folding camera quad, a
     stabilised gimbal under the nose, the longest link: REC frees the gimbal to look anywhere but up into the
-    airframe, + / − zoom up to 20×, LOCK holds the camera on what is under the cross — a vehicle or a person is
-    followed as they move, else the spot — VISION: TV → THERMAL → NIGHT, MARK spots the enemies in view),
+    airframe, + / − zoom up to 20×, LOCK holds the camera on what is under the cross or just off it — a vehicle or a
+    person is followed as they move, else the spot; NO TARGET when there is nothing. Locked, the gimbal tracks by
+    itself and the sticks fly the drone again (orbit, close in); only LOCK lets go — VISION: TV → THERMAL → NIGHT, MARK spots the enemies in view),
     **interceptor** (5" racer that rams enemy drones).
   - *The OSD* (Betaflight style): flight mode and timer, altitude, pack and cell voltage, the dotted artificial horizon
     and centre cross, link state and RX / TX gain, firmware, video frame rate, serial, current, mAh used, battery %,

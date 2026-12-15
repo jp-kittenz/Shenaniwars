@@ -11,9 +11,10 @@
  *    climb and descend. Let go and it brakes to a hover and holds its height. Flown through the autopilot.
  *  - With REC on (recon), the right stick (or thumb) moves the gimbal instead (the drone hovers on its heading).
  *  - FIRE: detonate / release / mark. EXIT (E): hand the drone back.
- *  - Bomber: CAM (V) pans the camera smoothly between the nose and straight down at the ground.
+ *  - Bomber: CAM (V) pans the camera smoothly between the nose and straight down at the ground (held level there).
  *  - Recon: REC (V) frees the gimbal camera under the drone (any direction but up into the airframe), + / −
- *    (= / -) zoom, LOCK (L) locks the camera onto what is under the crosshair (a vehicle or a soldier is followed
+ *    (= / -) zoom, LOCK (L) locks the camera onto what is under (or near) the crosshair; locked, the sticks fly the drone
+ *    and only LOCK lets go (a vehicle or a soldier is followed
  *    as it moves, else the spot on the ground), VISION (N) TV → THERMAL → NIGHT.
  *
  * The camera: a fixed FPV camera on the nose, tilted up (suicide, interceptor, bomber), or the recon's
@@ -99,7 +100,8 @@ export class DroneControl {
       // ---- CURSOR: the view follows the thumb / mouse, the drone faces it; the stick flies it, it holds its height
       const gim = recon && d.rec;
       if (gim) {
-        if (L.x || L.y) { d.lock = null; const zs = 1 / d.zoom; d.gy -= L.x * zs; d.gp = clamp(d.gp - L.y * zs, GIMBAL_DOWN, GIMBAL_UP); }
+        // (locked: the gimbal tracks on its own; a stray thumb does not break the lock, LOCK does)
+        if (!d.lock && (L.x || L.y)) { const zs = 1 / d.zoom; d.gy -= L.x * zs; d.gp = clamp(d.gp - L.y * zs, GIMBAL_DOWN, GIMBAL_UP); }
       } else {
         d.ay -= L.x; d.ap = clamp(d.ap - L.y, -1.4, 0.9);
         while (d.ay - f.heading > Math.PI) d.ay -= 2 * Math.PI;
@@ -122,13 +124,16 @@ export class DroneControl {
       const sticks = input.droneSticks;
       f.sp = sticks ? input.dPitch : input.moveY; f.sr = sticks ? input.dRoll : input.moveX;
       const yawIn = sticks ? input.dYaw : (k.ArrowRight ? 1 : 0) - (k.ArrowLeft ? 1 : 0);
-      if (recon && d.rec) {
+      if (recon && d.rec && d.lock) {
+        // locked: the gimbal holds the target by itself, so the sticks fly the drone as usual (orbit, close in)
+        f.sy = clamp(-yawIn, -1, 1);
+      } else if (recon && d.rec) {
         // the gimbal follows the right stick (rates) or the dragged thumb / mouse; the drone hovers on its heading
         f.sp = 0; f.sr = 0;
         const zs = 1 / d.zoom;
         let gx = L.x, gy = L.y;
         if (sticks) { gx += input.dRoll * 1.5 * dt; gy -= input.dPitch * 1.1 * dt; }
-        if (gx || gy) { d.lock = null; d.gy -= gx * zs; d.gp = clamp(d.gp - gy * zs, GIMBAL_DOWN, GIMBAL_UP); }
+        if (gx || gy) { d.gy -= gx * zs; d.gp = clamp(d.gp - gy * zs, GIMBAL_DOWN, GIMBAL_UP); }
         f.sy = clamp(-yawIn, -1, 1);
       } else f.sy = clamp(-yawIn - (dt > 0 && !sticks ? L.x / dt * 0.22 : 0), -1, 1);
       // throttle: the stick's height (it stays), or the keys walk it; centre = hover
@@ -178,18 +183,28 @@ export class DroneControl {
     if (d.lock) { d.lock = null; this.game.bus.emit('notice', 'UNLOCKED'); return; }
     const g = this.game, P = this.pos, F = this.fwd;
     const r = g.physics.castRay(P.x, P.y, P.z, F.x, F.y, F.z, 2500, MASK_SHOT, null);
-    if (!r.hit) return;
+    if (!r.hit) { g.bus.emit('notice', 'NO TARGET'); return; }
     const hx = P.x + F.x * r.toi, hy = P.y + F.y * r.toi, hz = P.z + F.z * r.toi;
     let ent = null, kind = '';
     if (r.target && r.target.kind === 'vehicle') { ent = r.target.ref; kind = 'vehicle'; }
     else {
+      // a vehicle the crosshair is just off (a few metres from the spot hit, more when far)
+      const vl = g.vehicles && g.vehicles.list, reach = 4 + r.toi * 0.02;
+      let bv = reach * reach;
+      if (vl) for (const v of vl) {
+        if (!v.alive) continue;
+        const ex = v.pos.x - hx, ey = v.pos.y + 1 - hy, ez = v.pos.z - hz, e2 = ex * ex + ey * ey + ez * ez;
+        if (e2 < bv) { bv = e2; ent = v; kind = 'vehicle'; }
+      }
+    }
+    if (!ent) {
       // a soldier near the line (they are not in the physics world)
       let best = Infinity;
       for (const s of g.soldiers) {
         if (!s.alive) continue;
         const sx = s.pos.x - P.x, sy = s.pos.y + 1 - P.y, sz = s.pos.z - P.z, t = sx * F.x + sy * F.y + sz * F.z;
         if (t < 0 || t > r.toi + 2) continue;
-        const ex = sx - F.x * t, ey = sy - F.y * t, ez = sz - F.z * t, e2 = ex * ex + ey * ey + ez * ez, lim = 0.8 + t * 0.012;
+        const ex = sx - F.x * t, ey = sy - F.y * t, ez = sz - F.z * t, e2 = ex * ex + ey * ey + ez * ez, lim = 1.2 + t * 0.02;
         if (e2 < lim * lim && e2 < best) { best = e2; ent = s; kind = 'soldier'; }
       }
     }
@@ -264,16 +279,26 @@ export class DroneControl {
         this.up.set(-Math.sin(y) * sp, cp, -Math.cos(y) * sp);
         d.cam = p;
       } else {
-        // fixed mount on the airframe; the bomber's pans smoothly to straight down and back
+        // fixed mount on the airframe; the bomber's pans smoothly to straight down and back, and down there it is
+        // on a stabilised mount (level to the ground, turned with the heading): a body-fixed downward camera swings
+        // the whole picture around with every tilt of the right stick, which is no way to aim a drop
+        let e = 0;
         if (d.kind === 'bomber') {
           d.camT = clamp((d.camT || 0) + (d.camDown ? 1 : -1) * dt / 0.9, 0, 1);
-          const e = d.camT * d.camT * (3 - 2 * d.camT);
+          e = d.camT * d.camT * (3 - 2 * d.camT);
           d.cam = spec.camTilt + (-Math.PI / 2 - spec.camTilt) * e;
         } else d.cam = spec.camTilt;
         const s = Math.sin(d.cam), c = Math.cos(d.cam);
         // body (0, s, c) forward and (0, c, -s) up → world
         this.fwd.set(R[1] * s + R[2] * c, R[4] * s + R[5] * c, R[7] * s + R[8] * c);
         this.up.set(R[1] * c - R[2] * s, R[4] * c - R[5] * s, R[7] * c - R[8] * s);
+        if (e > 0) {
+          const h = f.heading, p = -Math.PI / 2 + 0.001 + (spec.camTilt + Math.PI / 2) * (1 - e), cp = Math.cos(p), sp = Math.sin(p);
+          const sh = Math.sin(h), ch = Math.cos(h);
+          this.fwd.multiplyScalar(1 - e).add(_a.set(sh * cp, sp, ch * cp).multiplyScalar(e)).normalize();
+          this.up.multiplyScalar(1 - e).add(_a.set(-sh * sp, cp, -ch * sp).multiplyScalar(e));
+          this.up.addScaledVector(this.fwd, -this.up.dot(this.fwd)).normalize();
+        }
       }
       const co = C.camera;
       this.pos.set(f.p[0] + R[0] * co[0] + R[1] * co[1] + R[2] * co[2], f.p[1] + R[3] * co[0] + R[4] * co[1] + R[5] * co[2], f.p[2] + R[6] * co[0] + R[7] * co[1] + R[8] * co[2]);
