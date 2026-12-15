@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { WeaponState } from './weapons.js';
 import { seaHeight } from '../systems/water.js';
+import { SHIPS } from '../naval/ship-hook.js';
 
 const S = CONFIG.soldier;
 const PARACHUTE_FALL = 5.5;
@@ -15,6 +16,8 @@ const SWIM_K = 0.32;
 const _seat = new THREE.Vector3();
 
 let _onStructure = false;
+/** The ship whose deck won in the last groundAt (null if none). */
+let _onShip = null;
 /**
  * Ground under a soldier: the terrain (bridges excluded) or the highest
  * building floor, stair, roof or deck he can stand on from height `y`.
@@ -22,7 +25,7 @@ let _onStructure = false;
  */
 export function groundAt(terrain, st, x, z, y) {
   let h = terrain.baseHeight(x, z);
-  _onStructure = false;
+  _onStructure = false; _onShip = null;
   // A parked cargo aircraft's ramp and hold floor (deck surfaces): stood on when within a step of his feet (from
   // the ramp's lip up, not from under the belly).
   if (terrain.decks.length) {
@@ -32,9 +35,12 @@ export function groundAt(terrain, st, x, z, y) {
       if (dy > h && dy <= y + 0.6) { h = dy; _onStructure = true; }
     }
   }
+  // Ships: decks, passageways, ladders and compartments (they move: their layout in the ship's frame)
+  const sh = SHIPS.sys;
+  if (sh) { const sy = sh.surface(x, z, y); if (sy > h) { h = sy; _onStructure = true; _onShip = sh._hit; } }
   if (!st) return h;
   const s = st.surface(x, z, y);
-  if (s > h) { _onStructure = true; return s; }
+  if (s > h) { _onStructure = true; _onShip = null; return s; }
   return h;
 }
 
@@ -140,6 +146,8 @@ export class Soldier {
     this.pow = 0;
     /** In deep water: swimming at the surface (soldier.js movement; stance held at 2 meanwhile). */
     this.swimming = false; this._preSwim = 0;
+    /** The ship he stands aboard (carried with her), or null. */
+    this.ship = null;
   }
 
   /** @param {string[]} loadout */
@@ -322,8 +330,10 @@ export class Soldier {
     pos.z = Math.max(-lim, Math.min(lim, nz));
     if (this.grounded || pos.y - ground0 < 3) physics.pushOut(pos, S.radius);
     if (st) st.pushOut(pos, S.radius);
+    if (SHIPS.sys) SHIPS.sys.pushOut(pos, S.radius);
 
     let ground = groundAt(terrain, st, pos.x, pos.z, pos.y);
+    const onShip = _onShip;
     // Deep water: the surface holds him up (a fall into it costs nothing below ~25 m/s).
     const deep = !_onStructure && wl - ground > SWIM_DEPTH;
     if (deep) ground = wl + seaHeight(pos.x, pos.z) - SWIM_SINK;
@@ -340,6 +350,8 @@ export class Soldier {
         pos.y = ground; this.velY = 0; this.grounded = true; this.parachute = false; this.rappel = false;
       }
     } else pos.y = ground;
+    // aboard a ship: carried with her between frames (ShipSystem.carry)
+    this.ship = onShip && this.grounded && pos.y < ground + 0.4 ? onShip : null;
 
     // Swimming: face down at the surface (prone height and hit volumes), back on his feet where it shallows.
     const swimming = deep && this.grounded && !this.vehicle;

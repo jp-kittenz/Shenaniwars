@@ -311,8 +311,10 @@ export class Hud {
     if (ctl.soreShown > 0) { this._set('sob', e.soreBar, 'scale', ctl.sore.toFixed(2)); this._set('soo', e.sore, 'opacity', Math.min(1, ctl.soreShown).toFixed(2)); }
     const near = g.playerCtl.nearVehicle;
     const loot = !near && !v && g.playerCtl.lootTarget;
-    this._set('pr', e.prompt, 'hidden', (!near && !loot) || !s.alive);
-    if (near) this._set('prt', e.prompt, 'text', `${g.input.isTouch ? 'ENTER' : '[E] ENTER'} ${near.def.label}${!g.input.isTouch && near.doorOpen.length ? ' · [G] DOORS' : ''}`);
+    const sa = !v && g.playerCtl.shipAct;
+    this._set('pr', e.prompt, 'hidden', (!near && !loot && !sa) || !s.alive);
+    if (sa) this._set('prt', e.prompt, 'text', `${g.input.isTouch ? sa.label : `[E] ${sa.label}`} ${sa.act === 'door' ? (sa.d.ship.L.doors[sa.d.i].watertight ? 'WATERTIGHT DOOR' : 'DOOR') : sa.act === 'doc' ? 'CLASSIFIED DOCUMENTS' : 'LIFEBOAT'}`);
+    else if (near) this._set('prt', e.prompt, 'text', `${g.input.isTouch ? 'ENTER' : '[E] ENTER'} ${near.def.label}${!g.input.isTouch && near.doorOpen.length ? ' · [G] DOORS' : ''}`);
     else if (loot) this._set('prt', e.prompt, 'text', `${g.input.isTouch ? 'LOOT' : '[E] LOOT'} ${loot.team === s.team ? 'FRIENDLY' : 'ENEMY'} BODY`);
     this._set('rs', e.respawn, 'hidden', s.alive || cap.over || g.mode !== 'playing');
     if (!s.alive) this._set('rsn', e.respawnNum, 'text', Math.max(0, Math.ceil(s.respawnTimer)));

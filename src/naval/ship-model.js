@@ -1,0 +1,1334 @@
+import * as THREE from 'three';
+import { box, cyl, paint, merge, smoothNormals, DARK, STEEL, GLASS, LENS } from '../entities/models/kit.js';
+import { SHIP_PAINT, ANTIFOUL, BOOT } from './ship-defs.js';
+
+/**
+ * Procedural ship models with walkable layouts.
+ *
+ * Every ship is generated from its def (ship-defs.js) in the ship-local frame (+z bow, +x port, y = 0 waterline):
+ *
+ *  - hull: lofted stations (flat-bottomed U sections amidships, V forward, a raked stem, a transom), painted by height
+ *    (antifouling below the waterline, a black boot-top, hull grey), the hull number on both bows;
+ *  - decks: the main deck (with holes for the companion ladders), railings, the flight deck of carriers and the LHD
+ *    (angled deck, ski-jump, markings), helicopter pads;
+ *  - superstructure: blocks of 3 m levels with real rooms — walls with doors and windows, floors, internal ladders,
+ *    the bridge on top (consoles, helm, chart table), roof railings, masts, radars, funnels;
+ *  - interior below deck: decks of rooms either side of a central passageway (berthing, mess, galley, sickbay, CIC,
+ *    wardroom, captain's cabin, radio room, magazines, engine room, stores), furnished; watertight doors in the
+ *    passageway bulkheads, ladders between the decks;
+ *  - boats (lifeboats in davits), boarding ladders, weapon pedestals; turrets are built separately (shipMountGeo).
+ *
+ * The layout returned with the geometry is what the game walks on: walk rectangles (floors, decks, stair ramps),
+ * wall segments (with gaps for doors), doors (the leaves are animated, a closed door blocks), rooms (with flooding
+ * sections), a waypoint graph for crews and raiders, job stations, document spots, boats, mounts, aircraft spots and
+ * the hull's collision boxes. Nothing floats: every part stands on a deck, a wall or the hull.
+ */
+
+const FH = 3;          // floor-to-floor height (m)
+const SLAB = 0.2;      // floor slab thickness
+const WT = 0.14;       // wall thickness
+const DOOR_W = 0.95, DOOR_H = 2.0;
+const INT_WALL = 0xc4c8c3, INT_WALL2 = 0xb3b9b5, FLOOR = 0x5b6a62, FLOOR2 = 0x4f5d66, CORR_FLOOR = 0x6c6f62;
+const RED = 0xa8302a, WHITE = 0xe4e2da, YELLOW = 0xd2b13a, SCREEN = 0x3fa27c, SCREEN2 = 0x4a86c4, BUNK = 0x6d7366, MATT = 0x395066;
+const WOODISH = 0x6e5136, ORANGE = 0xd86a1f, CANOPY = 0xe07a24, DECKLINE = 0xe8e3d2, PADLINE = 0xe9d14a;
+
+/** Segment-shaped wall for the walker: (ax, az) → (bx, bz), from y0 to y1, half thickness t. */
+function seg(L, ax, az, bx, bz, y0, y1, t = WT / 2) { L.walls.push({ ax, az, bx, bz, y0, y1, t }); }
+/** Walk rectangle: x0..x1, z0..z1 at height y0 (at z0 or x0) rising to y1 (at z1 or x1); ax 1 = slope along x. */
+function walk(L, x0, x1, z0, z1, y0, y1 = y0, ax = 0, tag = 0) { if (x1 - x0 > 0.05 && z1 - z0 > 0.05) L.walk.push({ x0, x1, z0, z1, y0, y1, ax, tag }); }
+/** Waypoint node; returns its index. */
+function node(L, x, y, z, room = -1) { L.nodes.push({ x, y, z, room }); L.adj.push([]); return L.nodes.length - 1; }
+function link(L, a, b, door = -1) { if (a < 0 || b < 0 || a === b) return; L.adj[a].push(b, door); L.adj[b].push(a, door); }
+
+/** A box from two points (thin beams, rails, braces). */
+function beam(P, a, b, t, color) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], len = Math.hypot(dx, dy, dz);
+  const g = paint(new THREE.BoxGeometry(t, t, len), color);
+  g.normalizeNormals?.();
+  const m = new THREE.Matrix4().lookAt(new THREE.Vector3(0, 0, 0), new THREE.Vector3(dx, dy, dz), Math.abs(dy) > len * 0.99 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0));
+  m.setPosition((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  g.applyMatrix4(m);
+  P.push(g);
+}
+
+// =====================================================================================================================
+// Hull
+// =====================================================================================================================
+
+/** Hull shape functions of a def: waterline / deck half-beam, keel and deck heights, station z, by t (stern 0 → bow 1). */
+export function hullShape(def) {
+  const B = def.B / 2, T = def.T, L = def.L, rake = def.rake || 0, fine = def.fine || 2.4, tw = def.transom ?? 0.7, flare = def.flare ?? 1.06;
+  const fd = def.flightDeck && !def.flightDeck.aftOnly ? def.flightDeck : null;
+  const mid0 = 0.3, mid1 = 0.56;
+  const wl = (t) => {
+    if (t < mid0) { const v = (mid0 - t) / mid0; return B * (tw + (1 - tw) * (1 - v ** 2.2)); }
+    if (t <= mid1) return B;
+    const u = (t - mid1) / (1 - mid1);
+    return B * Math.max(0, 1 - u ** fine) ** 0.9;
+  };
+  const deckW = (t) => {
+    if (t < mid0) { const v = (mid0 - t) / mid0; return B * flare * (tw + (1 - tw) * (1 - v ** 2.6)); }
+    if (t <= mid1) return B * flare;
+    const u = (t - mid1) / (1 - mid1);
+    return B * flare * Math.max(0, 1 - u ** fine) ** 0.78;
+  };
+  const keel = (t) => {
+    if (t < 0.16) return -T * (0.32 + 0.68 * smooth(0, 0.16, t));
+    if (t > 0.84) return -T * (1 - 0.82 * smooth(0.84, 1, t) ** 1.3);
+    return -T;
+  };
+  const deckY = (t) => (fd ? fd.y - 0.6 : def.D + (def.bowRise || 0) * smooth(0.5, 1, t) ** 1.6);
+  const zAt = (t, y) => {
+    // stem rake above the waterline, a rounded forefoot below it
+    const bow = smooth(0.82, 1, t);
+    const top = deckY(t);
+    return -L / 2 + t * (L - rake) + (y > 0 ? rake * (y / top) * bow : -rake * 0.25 * (-y / T) ** 2 * bow * bow);
+  };
+  return { B, T, L, wl, deckW, keel, deckY, zAt, fd };
+}
+
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+/** Half-beam of the hull at height y and local z (walls and rooms are fitted inside it). */
+export function hullWidthAt(S, z, y) {
+  // invert z → t on the waterline (good to a few cm away from the stem)
+  const t = Math.min(1, Math.max(0, (z + S.L / 2) / (S.L - 0)));
+  return sectionWidth(S, t, y);
+}
+
+function sectionWidth(S, t, y) {
+  const yK = S.keel(t), wW = S.wl(t), wD = S.deckW(t), yD = S.deckY(t);
+  if (y <= 0) {
+    const r = Math.min(1, Math.max(0, (y - yK) / (0 - yK)));
+    const p = 1.25 + 2.2 * (1 - Math.abs(t - 0.45) / 0.55) ** 1.5;
+    const wK = wW * 0.5 * (1 - smooth(0.6, 0.95, t)) * (t < 0.1 ? 0.8 + t * 2 : 1);
+    return wK + (wW - wK) * (1 - (1 - r) ** p);
+  }
+  const r = Math.min(1, y / yD);
+  return wW + (wD - wW) * r ** 1.3;
+}
+
+function buildHull(def, S, P, col) {
+  const NS = Math.round(Math.min(110, 30 + def.L / 4));
+  const ts = [];
+  for (let i = 0; i < NS; i++) { const u = i / (NS - 1); ts.push(u < 0.5 ? u : u + (Math.sin((u - 0.5) * Math.PI) * 0.0)); }
+  // section heights (keel → deck) with the paint band lines on them
+  const sec = (t) => {
+    const yK = S.keel(t), yD = S.deckY(t);
+    const ys = [yK, yK * 0.96, yK * 0.88, yK * 0.76, yK * 0.6, yK * 0.42, yK * 0.24, yK * 0.1];
+    ys.push(-0.35, -0.12, 0, 0.45);
+    for (const f of [0.3, 0.55, 0.78, 0.92, 1]) ys.push(0.45 + (yD - 0.45) * f);
+    const pts = ys.filter((y, i) => i === 0 || y > ys[i - 1] + 0.02).map((y) => [sectionWidth(S, t, y), y, S.zAt(t, y)]);
+    pts.unshift([0, yK, S.zAt(t, yK)]);
+    return pts;
+  };
+  const rows = ts.map(sec);
+  const m = Math.min(...rows.map((r) => r.length));
+  const R = rows.map((r) => r.slice(r.length - m)); // same count per row (the keel end trims)
+  const pos = [], cols = [];
+  const colorFor = (y) => (y < -0.2 ? ANTIFOUL : y < 0.42 ? BOOT : col.hull);
+  const tri = (a, b, c) => {
+    pos.push(...a, ...c, ...b);
+    const cy = (a[1] + b[1] + c[1]) / 3;
+    const k = new THREE.Color(colorFor(cy));
+    for (let i = 0; i < 3; i++) cols.push(k.r, k.g, k.b);
+  };
+  for (let i = 0; i < R.length - 1; i++) {
+    for (let j = 0; j < m - 1; j++) {
+      const a = R[i][j], b = R[i][j + 1], c = R[i + 1][j + 1], d = R[i + 1][j];
+      // port (+x) and starboard (−x) sides, outward winding
+      tri(a, d, c); tri(a, c, b);
+      const A = [-a[0], a[1], a[2]], Bq = [-b[0], b[1], b[2]], C = [-c[0], c[1], c[2]], Dq = [-d[0], d[1], d[2]];
+      tri(A, Bq, C); tri(A, C, Dq);
+    }
+  }
+  // transom: fan over the stern section
+  const st = R[0];
+  for (let j = 0; j < m - 1; j++) {
+    const a = st[j], b = st[j + 1];
+    tri([0, a[1], a[2]], [a[0], a[1], a[2]], [b[0], b[1], b[2]]);
+    tri([0, a[1], a[2]], [-b[0], b[1], b[2]], [-a[0], a[1], a[2]]);
+    if (b[0] > 0) { tri([0, a[1], a[2]], [b[0], b[1], b[2]], [0, b[1], b[2]]); tri([0, a[1], a[2]], [0, b[1], b[2]], [-b[0], b[1], b[2]]); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  g.computeVertexNormals();
+  smoothNormals(g, 0.5);
+  g.userData.noInflate = true;
+  P.push(g);
+  // deck edge outline (for the deck cap, rails, walkway)
+  return R.map((r) => r[r.length - 1]);
+}
+
+/** Deck edge half-width at local z, interpolated along the edge outline. */
+function edgeAt(E, z) {
+  if (z <= E[0][2]) return E[0][0];
+  for (let i = 0; i < E.length - 1; i++) if (z <= E[i + 1][2]) { const k = (z - E[i][2]) / (E[i + 1][2] - E[i][2] || 1); return E[i][0] + (E[i + 1][0] - E[i][0]) * k; }
+  return 0;
+}
+function edgeY(E, z) {
+  if (z <= E[0][2]) return E[0][1];
+  for (let i = 0; i < E.length - 1; i++) if (z <= E[i + 1][2]) { const k = (z - E[i][2]) / (E[i + 1][2] - E[i][2] || 1); return E[i][1] + (E[i + 1][1] - E[i][1]) * k; }
+  return E[E.length - 1][1];
+}
+
+/**
+ * Main deck cap (non-skid grey) over the hull, leaving out holes (ladder openings), plus its walk strips, rails and
+ * deck-edge walls for the walker.
+ */
+function buildDeck(def, E, P, L, col, holes, noWalk) {
+  const zs = new Set(E.map((e) => +e[2].toFixed(3)));
+  for (const h of holes) { zs.add(h.z0); zs.add(h.z1); }
+  const Z = [...zs].sort((a, b) => a - b).filter((z) => z >= E[0][2] && z <= E[E.length - 1][2]);
+  const pos = [], cols = [], k = new THREE.Color(col.deck);
+  const quad = (x0, x1, z0, z1, ya, yb, wa0, wa1) => {
+    // x0..x1 clipped to each end's half-width
+    const a0 = Math.max(x0, -wa0), a1 = Math.min(x1, wa0), b0 = Math.max(x0, -wa1), b1 = Math.min(x1, wa1);
+    if (a1 <= a0 && b1 <= b0) return;
+    pos.push(a0, ya, z0, b0, yb, z1, b1, yb, z1, a0, ya, z0, b1, yb, z1, a1, ya, z0);
+    for (let i = 0; i < 6; i++) cols.push(k.r, k.g, k.b);
+  };
+  for (let i = 0; i < Z.length - 1; i++) {
+    const z0 = Z[i], z1 = Z[i + 1], w0 = edgeAt(E, z0), w1 = edgeAt(E, z1), y0 = edgeY(E, z0), y1 = edgeY(E, z1);
+    const zm = (z0 + z1) / 2;
+    const cut = holes.filter((h) => h.z0 <= zm && h.z1 >= zm).sort((a, b) => a.x0 - b.x0);
+    let x = -Math.max(w0, w1) - 1;
+    for (const h of cut) { quad(x, h.x0, z0, z1, y0, y1, w0, w1); x = h.x1; }
+    quad(x, Math.max(w0, w1) + 1, z0, z1, y0, y1, w0, w1);
+    // walk strips: inside the rails, around the holes
+    if (!noWalk) {
+      const wm = Math.min(w0, w1) - 0.45;
+      if (wm > 0.6) {
+        let xa = -wm;
+        for (const h of cut) { walk(L, xa, h.x0, z0, z1, y0, y1, 0, 1); xa = h.x1; }
+        walk(L, xa, wm, z0, z1, y0, y1, 0, 1);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  g.computeVertexNormals();
+  g.userData.noInflate = true;
+  P.push(g);
+}
+
+/** Guard rails along the deck edge (stanchions, two rails) and the matching wall segments; gaps where noted. */
+function buildRails(E, P, L, gaps, yOff = 0, inset = 0.25, color = 0x9aa1a6, from = 0, to = 1) {
+  const n = E.length;
+  const i0 = Math.max(1, Math.floor(from * (n - 1))), i1 = Math.min(n - 1, Math.ceil(to * (n - 1)));
+  for (const s of [1, -1]) {
+    let last = null;
+    for (let i = i0; i <= i1; i++) {
+      const e = E[i], w = Math.max(0, e[0] - inset);
+      if (w < 0.5) { last = null; continue; }
+      const p = [s * w, e[1] + yOff, e[2]];
+      const inGap = gaps.some((g) => g.side === s && p[2] > g.z0 && p[2] < g.z1);
+      if (last && !inGap) {
+        for (const h of [0.55, 1.05]) beam(P, [last[0], last[1] + h, last[2]], [p[0], p[1] + h, p[2]], 0.045, color);
+        seg(L, last[0], last[2], p[0], p[2], Math.min(last[1], p[1]) - 0.2, Math.max(last[1], p[1]) + 1.1, 0.06);
+      }
+      if (!inGap && i % 2 === 0) P.push(box(0.05, 1.08, 0.05, p[0], p[1] + 0.54, p[2], color));
+      last = inGap ? null : p;
+    }
+  }
+}
+
+// =====================================================================================================================
+// Walls, rooms, doors
+// =====================================================================================================================
+
+/**
+ * A straight wall from (ax, az) to (bx, bz) (axis-aligned), floor y, height h, with openings [{u, w, y0, y1, door}]
+ * (u = distance along the wall to the opening's centre). Builds the wall pieces, glazing, door frames, the walker's
+ * wall segments (doors leave a gap, windows do not) and registers door leaves.
+ */
+function wall(B, L, ax, az, bx, bz, y, h, openings = [], color = INT_WALL, ext = false) {
+  const len = Math.hypot(bx - ax, bz - az);
+  if (len < 0.05) return;
+  const ux = (bx - ax) / len, uz = (bz - az) / len;
+  const along = Math.abs(ux) > 0.5; // wall runs along x
+  const P = ext ? B.ext : B.int;
+  const piece = (u0, u1, y0, y1, c = color) => {
+    if (u1 - u0 < 0.02 || y1 - y0 < 0.02) return;
+    const cx = ax + ux * (u0 + u1) / 2, cz = az + uz * (u0 + u1) / 2;
+    P.push(along ? box(u1 - u0, y1 - y0, WT, cx, y + (y0 + y1) / 2, cz, c) : box(WT, y1 - y0, u1 - u0, cx, y + (y0 + y1) / 2, cz, c));
+  };
+  const ops = openings.filter((o) => o.u - o.w / 2 > 0.1 && o.u + o.w / 2 < len - 0.1).sort((a, b) => a.u - b.u);
+  let u = 0;
+  for (const o of ops) {
+    const o0 = o.u - o.w / 2, o1 = o.u + o.w / 2;
+    piece(u, o0, 0, h);
+    piece(o0, o1, o.y1, h);
+    if (o.y0 > 0) piece(o0, o1, 0, o.y0);
+    if (o.door) {
+      // frame (coaming) and the leaf (instanced)
+      const fx = ax + ux * o0, fz = az + uz * o0, gx = ax + ux * o1, gz = az + uz * o1;
+      for (const [px, pz] of [[fx, fz], [gx, gz]]) P.push(box(along ? 0.06 : WT + 0.06, o.y1, along ? WT + 0.06 : 0.06, px, y + o.y1 / 2, pz, o.frame || 0x5f666b));
+      const di = L.doors.length;
+      L.doors.push({ x: (fx + gx) / 2, z: (fz + gz) / 2, y, ux, uz, w: o.w, h: o.y1, hx: fx, hz: fz, open: 0, want: 0, ext: !!ext, watertight: !!o.watertight, room: o.room ?? -1, t: 0 });
+      o.doorIndex = di;
+      seg(L, ax + ux * u, az + uz * u, fx, fz, y - 0.1, y + h);
+    } else {
+      // glazing in the window opening
+      const cx = ax + ux * o.u, cz = az + uz * o.u;
+      (B.glass || P).push(along ? box(o.w, o.y1 - o.y0, 0.04, cx, y + (o.y0 + o.y1) / 2, cz, o.tint || 0x2d4552) : box(0.04, o.y1 - o.y0, o.w, cx, y + (o.y0 + o.y1) / 2, cz, o.tint || 0x2d4552));
+      seg(L, ax + ux * u, az + uz * u, ax + ux * o1, az + uz * o1, y - 0.1, y + h);
+      u = o1; continue;
+    }
+    u = o1;
+  }
+  piece(u, len, 0, h);
+  // the last solid run (doors split the segment list above)
+  const sx = ax + ux * u, sz = az + uz * u;
+  seg(L, sx, sz, bx, bz, y - 0.1, y + h);
+}
+
+/** Furniture and fittings for a room of `kind` occupying x0..x1, z0..z1 on floor y (interior geometry). */
+function furnish(B, L, kind, x0, x1, z0, z1, y, rng) {
+  const P = B.int, w = x1 - x0, d = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  const block = (bx0, bx1, bz0, bz1, h) => { seg(L, bx0, bz0, bx1, bz0, y, y + h, 0.05); seg(L, bx1, bz0, bx1, bz1, y, y + h, 0.05); seg(L, bx1, bz1, bx0, bz1, y, y + h, 0.05); seg(L, bx0, bz1, bx0, bz0, y, y + h, 0.05); };
+  const lamp = () => P.push(box(Math.min(1.6, w * 0.4), 0.06, 0.3, cx, y + FH - SLAB - 0.05, cz, 0xf2efe0));
+  lamp();
+  // the side of the room away from the passageway (x farther from 0)
+  const far = Math.abs(x0) > Math.abs(x1) ? x0 : x1, fs = Math.sign(far) || 1;
+  if (kind === 'berth') {
+    for (let z = z0 + 0.4; z + 2.0 <= z1 - 1.3; z += 2.3) {
+      const bx = far - fs * 0.5;
+      for (const lv of [0.35, 1.15, 1.95]) P.push(box(0.9, 0.12, 2.0, bx, y + lv, z + 1.0, BUNK), box(0.82, 0.1, 1.9, bx, y + lv + 0.11, z + 1.0, MATT));
+      P.push(box(0.9, 2.25, 0.06, bx, y + 1.125, z + 0.03, BUNK), box(0.9, 2.25, 0.06, bx, y + 1.125, z + 1.97, BUNK));
+      block(Math.min(bx - 0.45, bx + 0.45), Math.max(bx - 0.45, bx + 0.45), z, z + 2.0, 2.2);
+      if (w > 4.6) { const bx2 = bx - fs * 1.9; for (const lv of [0.35, 1.15]) P.push(box(0.9, 0.12, 2.0, bx2, y + lv, z + 1.0, BUNK), box(0.82, 0.1, 1.9, bx2, y + lv + 0.11, z + 1.0, MATT)); P.push(box(0.9, 1.5, 0.06, bx2, y + 0.75, z + 0.03, BUNK), box(0.9, 1.5, 0.06, bx2, y + 0.75, z + 1.97, BUNK)); block(bx2 - 0.45, bx2 + 0.45, z, z + 2.0, 1.4); }
+    }
+    for (let z = z0 + 0.5; z < z1 - 0.6; z += 0.65) P.push(box(0.5, 1.8, 0.6, (x0 + x1) / 2 + fs * 0.0 - fs * (w / 2 - 0.4) * -1 * 0, y + 0.9, z + 0.3, 0x6b7a6e).translate(0, 0, 0) && box(0.45, 1.8, 0.58, far - fs * (w - 0.35), y + 0.9, z + 0.3, 0x6b7a6e));
+  } else if (kind === 'mess') {
+    for (let z = z0 + 1.6; z < z1 - 1.4; z += 2.6) {
+      P.push(box(w * 0.55, 0.06, 0.9, cx, y + 0.74, z, 0xb7b4a8), box(0.1, 0.72, 0.1, cx, y + 0.36, z, STEEL));
+      for (const s of [-0.75, 0.75]) P.push(box(w * 0.55, 0.05, 0.32, cx, y + 0.45, z + s, 0x3d6f8f), box(0.08, 0.43, 0.08, cx, y + 0.22, z + s, STEEL));
+    }
+  } else if (kind === 'galley') {
+    P.push(box(0.8, 0.92, d - 1.2, far - fs * 0.4, y + 0.46, cz, 0xb9bcb8), box(0.8, 0.04, d - 1.2, far - fs * 0.4, y + 0.94, cz, 0xd8d8d2));
+    for (let z = z0 + 1; z < z1 - 1; z += 1.6) P.push(box(0.7, 0.5, 0.7, far - fs * 0.4, y + 1.3, z, 0x8f9496));
+    block(Math.min(far, far - fs * 0.8), Math.max(far, far - fs * 0.8), z0 + 0.6, z1 - 0.6, 0.95);
+  } else if (kind === 'sickbay') {
+    for (let z = z0 + 0.8; z + 2.0 < z1; z += 2.6) { P.push(box(0.95, 0.5, 2.0, far - fs * 0.6, y + 0.45, z + 1, 0xd6d9d6), box(0.9, 0.12, 1.9, far - fs * 0.6, y + 0.76, z + 1, 0xeeeeea)); }
+    P.push(box(0.5, 1.6, 1.2, cx, y + 0.8, z0 + 0.4, WHITE), box(0.3, 0.3, 0.02, cx, y + 1.4, z0 + 1.01, RED));
+  } else if (kind === 'cic' || kind === 'radio') {
+    for (let z = z0 + 1.2; z < z1 - 1; z += 1.8) {
+      for (const xs of [x0 + 0.5, x1 - 0.5]) {
+        P.push(box(0.7, 1.1, 1.2, xs, y + 0.55, z, 0x2f3437), box(0.06, 0.55, 0.9, xs + (xs < cx ? 0.37 : -0.37), y + 1.35, z, kind === 'cic' ? SCREEN2 : SCREEN));
+        P.push(box(0.5, 0.06, 0.5, xs + (xs < cx ? 0.95 : -0.95), y + 0.48, z, 0x272a2c), box(0.08, 0.46, 0.08, xs + (xs < cx ? 0.95 : -0.95), y + 0.23, z, STEEL));
+      }
+    }
+    if (kind === 'cic' && w > 3) P.push(box(1.4, 0.9, 2.2, cx, y + 0.45, cz, 0x2b2f33), box(1.3, 0.04, 2.1, cx, y + 0.92, cz, 0x2f6f8f));
+  } else if (kind === 'wardroom' || kind === 'captain' || kind === 'office') {
+    P.push(box(Math.min(2.4, w * 0.5), 0.06, Math.min(3.6, d * 0.5), cx, y + 0.76, cz, WOODISH), box(0.12, 0.74, 0.12, cx, y + 0.37, cz, 0x3a2b1d));
+    for (const s of [-1, 1]) P.push(box(0.45, 0.45, 0.45, cx + s * (Math.min(2.4, w * 0.5) / 2 + 0.35), y + 0.23, cz, 0x5a3c2a));
+    if (kind === 'captain') { P.push(box(0.95, 0.5, 2.0, far - fs * 0.55, y + 0.25, z1 - 1.3, 0x4c5a6a), box(0.9, 0.1, 1.9, far - fs * 0.55, y + 0.55, z1 - 1.3, 0x7c8c9c)); P.push(box(0.5, 1.9, 1.2, far - fs * 0.3, y + 0.95, z0 + 0.8, 0x45392c)); }
+    if (kind === 'office') P.push(box(0.5, 1.9, 2.0, far - fs * 0.3, y + 0.95, cz, 0x6a6f70));
+  } else if (kind === 'engine') {
+    // gas turbine / diesel modules, pipes, control console
+    for (let z = z0 + 2.5; z < z1 - 2.5; z += 6) {
+      P.push(cyl(1.0, 1.0, 4.2, 12, cx, y + 1.15, z, 0x8a9a8f, Math.PI / 2), box(2.4, 0.4, 4.6, cx, y + 0.2, z, 0x4b5150));
+      P.push(cyl(0.18, 0.18, 2.2, 8, cx, y + 2.3 + 0.0, z, 0x9b7b3a));
+      block(cx - 1.2, cx + 1.2, z - 2.3, z + 2.3, 2.2);
+    }
+    for (const xs of [x0 + 0.25, x1 - 0.25]) P.push(cyl(0.12, 0.12, d - 0.6, 8, xs, y + 2.3, cz, 0xb08a3a, Math.PI / 2), cyl(0.09, 0.09, d - 0.6, 8, xs, y + 2.0, cz, 0x3f6f9f, Math.PI / 2));
+  } else if (kind === 'magazine') {
+    for (let z = z0 + 0.8; z < z1 - 0.8; z += 1.6) {
+      P.push(box(0.9, 1.8, 1.2, far - fs * 0.5, y + 0.9, z, 0x5f6a4f));
+      for (let k = 0; k < 4; k++) P.push(cyl(0.09, 0.09, 1.0, 8, far - fs * 0.5, y + 0.3 + k * 0.42, z, 0xb59a4a, 0, 0, Math.PI / 2));
+    }
+    block(Math.min(far, far - fs), Math.max(far, far - fs), z0 + 0.2, z1 - 0.2, 1.9);
+  } else if (kind === 'store') {
+    for (let z = z0 + 0.6; z < z1 - 0.8; z += 1.5) P.push(box(1.0, 0.9, 1.0, far - fs * 0.6, y + 0.45, z + 0.5, 0x7a6a4a), box(0.8, 0.7, 0.8, far - fs * 0.6, y + 1.25, z + 0.5, 0x8a7a5a));
+  } else if (kind === 'damage') {
+    P.push(box(0.4, 1.8, 2.0, far - fs * 0.2, y + 0.9, cz, RED));
+    for (let k = 0; k < 4; k++) P.push(cyl(0.12, 0.12, 0.7, 8, far - fs * 0.6, y + 0.35, z0 + 1 + k * 0.4, RED));
+  }
+  // fire extinguisher and a bulkhead lamp in every room
+  if (kind !== 'engine') P.push(cyl(0.09, 0.09, 0.55, 8, x0 + (x0 < 0 ? 0.25 : 0.25), y + 0.6, z0 + 0.35, RED));
+}
+
+// =====================================================================================================================
+// Builder
+// =====================================================================================================================
+
+class Builder {
+  constructor(def) {
+    this.def = def;
+    /** exterior / interior / glass geometry */
+    this.ext = []; this.int = []; this.glass = [];
+    this.L = {
+      walk: [], walls: [], doors: [], rooms: [], nodes: [], adj: [], stations: [], docs: [], boats: [], mounts: [], pads: [], spots: [],
+      colliders: [], decks: [], ladders: [], holes: [], hatches: [], deckNodes: [],
+    };
+    this.rng = mulberry(hashStr(def.key));
+  }
+}
+
+function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; }
+function mulberry(a) { return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+/** Stair ramp (along +z from (x, y0, z0) rising to y1 at z1) with treads, stringers and side rails. */
+function stair(Bd, x, w, z0, z1, y0, y1, P = Bd.int, color = 0x6f7579) {
+  const L = Bd.L;
+  walk(L, x - w / 2, x + w / 2, z0, z1, y0, y1, 0, 2);
+  const n = Math.max(3, Math.round((y1 - y0) / 0.22)), dz = (z1 - z0) / n, dy = (y1 - y0) / n;
+  for (let i = 0; i < n; i++) P.push(box(w, 0.05, dz * 0.9, x, y0 + dy * (i + 1) - 0.03, z0 + dz * (i + 0.5), color));
+  for (const s of [-1, 1]) {
+    beam(P, [x + s * w / 2, y0 + 0.02, z0], [x + s * w / 2, y1 + 0.02, z1], 0.07, color);
+    beam(P, [x + s * (w / 2 + 0.03), y0 + 0.95, z0], [x + s * (w / 2 + 0.03), y1 + 0.95, z1], 0.04, YELLOW);
+    P.push(box(0.04, 0.95, 0.04, x + s * (w / 2 + 0.03), y0 + 0.47, z0 + 0.02, YELLOW), box(0.04, 0.95, 0.04, x + s * (w / 2 + 0.03), y1 + 0.47, z1 - 0.02, YELLOW));
+    seg(L, x + s * (w / 2 + 0.06), z0 + 0.3, x + s * (w / 2 + 0.06), z1, Math.min(y0, y1), Math.max(y0, y1) + 1.2, 0.05);
+  }
+  const a = node(L, x, y0, z0 - 0.6), b = node(L, x, y1, z1 + 0.6);
+  link(L, a, b);
+  L.ladders.push({ x, z0, z1, y0, y1, a, b });
+  return [a, b];
+}
+
+/**
+ * Builds a ship. Returns geometry lists (exterior, interior, glass), turret specs for the mounts and the layout.
+ * @param {any} def
+ */
+export function buildShipModel(def) {
+  const Bd = new Builder(def), L = Bd.L, col = SHIP_PAINT[def.faction], S = hullShape(def), rng = Bd.rng;
+  const fd = def.flightDeck;
+  const fullFD = fd && !fd.aftOnly;
+  const D = def.D;
+  const E = buildHull(def, S, Bd.ext, col);
+  const zStern = E[0][2], zBow = E[E.length - 1][2];
+  Bd.zStern = zStern; Bd.zBow = zBow; Bd.S = S; Bd.E = E;
+
+  // ------------------------------------------------------------------ interior below the main deck
+  const mainY = fullFD ? (def.hangar ? def.hangar.y0 : D) : D;
+  const levels = [];
+  for (let k = 1; k <= 3; k++) {
+    const y = mainY - FH * k;
+    if (y < -def.T + 2.0) break;
+    levels.push(y);
+  }
+  if (!levels.length) levels.push(mainY - FH);
+  // interior extent along the hull: a window of the hull where it is wide enough
+  const span = Math.min(def.L * 0.62, fullFD ? 150 : 999);
+  const zc = fullFD ? -10 : (zStern + zBow) / 2 - def.L * 0.04;
+  const zI0 = Math.max(zStern + 6, zc - span / 2), zI1 = Math.min(zBow - def.L * 0.16, zc + span / 2);
+  const intRooms = buildInterior(Bd, levels, zI0, zI1, mainY, col);
+
+  // ------------------------------------------------------------------ superstructure blocks (rooms, doors, bridge)
+  const access = []; // deck nodes at block doors
+  // (deckhouses built end to end would share a wall plane: the after one stops short, leaving a 1.2 m passage across
+  // the deck between them, and the forward one has no after door into it)
+  const blockDefs = (def.blocks || []).map((b) => ({ ...b }));
+  for (const a of blockDefs) for (const c of blockDefs) {
+    if (a === c || a.base || c.base || Math.abs(c.z0 - a.z1) > 1.0 || Math.abs((a.x || 0) - (c.x || 0)) > (a.w + c.w) / 2) continue;
+    a.z1 = c.z0 - 1.2; c.noAft = true;
+  }
+  const blocks = blockDefs.map((b, bi) => buildBlock(Bd, b, bi, col, fullFD ? fd.y : D));
+
+  // ------------------------------------------------------------------ main deck or carrier decks
+  const holes = L.holes;
+  if (!fullFD) {
+    buildDeck(def, E, Bd.ext, L, col, holes, false);
+    const gaps = [];
+    // the aft flight deck of the LPD sits above the main deck: no rails under it
+    buildRails(E, Bd.ext, L, gaps, 0, 0.25, 0x9aa1a6, 0.0, 1);
+  } else {
+    // the hull top under the flight deck is the hangar's ceiling: closed by the slab; the hangar deck is inside
+    buildDeck(def, E, Bd.ext, L, { deck: col.deck }, [], true);
+  }
+  if (fd) buildFlightDeck(Bd, fd, col, S);
+  if (def.hangar && fullFD) buildHangar(Bd, def.hangar, col, S);
+  if (def.wellDeck) buildWellDeck(Bd, def.wellDeck, col, S, fd);
+
+  // ------------------------------------------------------------------ masts, radars, funnels
+  for (const m of def.masts || []) buildMast(Bd, m, col);
+  for (const r of def.radars || []) buildRadar(Bd, r, col);
+  for (const f of def.funnels || []) if (!f.skip) buildFunnel(Bd, f, col);
+
+  // ------------------------------------------------------------------ mounts (pedestals here, turrets separate)
+  for (const m of def.mounts) {
+    const spon = fullFD && (m.deck || 0) >= 8;
+    const base = spon ? m.deck : deckYAt(Bd, m.z, m.x), y = spon ? m.deck : base + (m.deck || 0);
+    const mm = { ...m, y, base, spon };
+    L.mounts.push(mm);
+    pedestal(Bd, mm, col);
+  }
+  // ------------------------------------------------------------------ helicopter pads and aircraft spots
+  for (const p of def.pads || []) {
+    const y = deckYAt(Bd, p.z, p.x);
+    L.pads.push({ x: p.x, y, z: p.z });
+    padMarks(Bd.ext, p.x, y, p.z, 7.5);
+  }
+  for (const s of def.spots || []) L.spots.push({ ...s, y: deckYAt(Bd, s.z, s.x) });
+
+  // ------------------------------------------------------------------ boats, ladders, hull number
+  buildBoats(Bd, def, col, S);
+  buildBoardingLadders(Bd, def, S);
+  hullNumber(Bd, def, S);
+
+  // ------------------------------------------------------------------ open-deck waypoints and links to doors
+  deckGraph(Bd, def, fullFD ? fd.y : D);
+
+  // ------------------------------------------------------------------ collision boxes (thin plates: fights inside work)
+  hullColliders(Bd, def, S, levels, mainY);
+
+  // ------------------------------------------------------------------ documents (8) and job stations
+  placeDocs(Bd);
+  return { ext: Bd.ext, int: Bd.int, glass: Bd.glass, layout: L, shape: S, zStern, zBow, mainY, levels, rooms: intRooms, blocks };
+}
+
+/** Height of the deck surface (the highest walk surface) at local (z, x). */
+export function deckYAt(Bd, z, x) {
+  let best = -1e9;
+  for (const w of Bd.L.walk) {
+    if (x < w.x0 - 0.01 || x > w.x1 + 0.01 || z < w.z0 - 0.01 || z > w.z1 + 0.01) continue;
+    const y = w.ax ? w.y0 + (w.y1 - w.y0) * ((x - w.x0) / (w.x1 - w.x0 || 1)) : w.y0 + (w.y1 - w.y0) * ((z - w.z0) / (w.z1 - w.z0 || 1));
+    if (y > best && w.tag !== 2) best = y;
+  }
+  if (best < -1e8) best = edgeY(Bd.E, z);
+  return best;
+}
+
+// ---------------------------------------------------------------------------------------------------- interior
+
+const ROOM_PLAN = [
+  // level 1 (just below the main deck): living spaces
+  ['berth', 'mess', 'galley', 'sickbay', 'cic', 'wardroom', 'office', 'berth', 'radio', 'damage', 'store', 'berth'],
+  // level 2: berthing, machinery control, magazines forward
+  ['magazine', 'berth', 'store', 'engine', 'engine', 'damage', 'berth', 'store', 'magazine', 'berth'],
+  // level 3: engines, magazines, stores
+  ['magazine', 'store', 'engine', 'engine', 'store', 'magazine', 'store'],
+];
+
+function buildInterior(Bd, levels, zI0, zI1, mainY, col) {
+  const L = Bd.L, S = Bd.S, out = [];
+  const nSec = Bd.def.sections || 6, secOf = (z) => Math.max(0, Math.min(nSec - 1, Math.floor((z - Bd.zStern) / ((Bd.zBow - Bd.zStern) / nSec))));
+  const CW = 0.95; // passageway half width
+  let prevStairs = []; // stair landings of the level above (to connect)
+  for (let li = 0; li < levels.length; li++) {
+    const y = levels[li], top = y + FH - SLAB;
+    // rooms along z
+    const segs = [];
+    let z = zI0;
+    const plan = ROOM_PLAN[Math.min(li, ROOM_PLAN.length - 1)];
+    let k = 0;
+    while (z < zI1 - 6) {
+      const len = Math.min(zI1 - z, 9 + Math.floor(Bd.rng() * 4));
+      const z1 = z + len;
+      const wHull = Math.min(hullWidthAt(S, z, y + 0.05), hullWidthAt(S, z1, y + 0.05), hullWidthAt(S, z, top), hullWidthAt(S, z1, top)) - 0.45;
+      if (wHull < 3.4) { z = z1; continue; }
+      const W = Math.min(wHull, 14);
+      segs.push({ z0: z, z1, W, kind: plan[k % plan.length], kind2: plan[(k + 3) % plan.length] });
+      z = z1; k++;
+    }
+    if (!segs.length) continue;
+    const za = segs[0].z0, zb = segs[segs.length - 1].z1;
+    // stairwells: a starboard room slot near each end and the middle becomes a ladder trunk
+    const stairIdx = new Set([0, Math.floor(segs.length / 2), segs.length - 1].filter((i, j, a) => a.indexOf(i) === j));
+    // passageway floor + ceiling (under the main deck on the top level)
+    const floorPart = (x0, x1, z0, z1, c, holeZ) => {
+      if (holeZ) {
+        // a floor with a ladder hole (x0..x1 spans the hole's x)
+        Bd.int.push(box(x1 - x0, SLAB, holeZ[0] - z0, (x0 + x1) / 2, y - SLAB / 2, (z0 + holeZ[0]) / 2, c));
+        Bd.int.push(box(x1 - x0, SLAB, z1 - holeZ[1], (x0 + x1) / 2, y - SLAB / 2, (holeZ[1] + z1) / 2, c));
+        walk(Bd.L, x0, x1, z0, holeZ[0], y); walk(Bd.L, x0, x1, holeZ[1], z1, y);
+      } else { Bd.int.push(box(x1 - x0, SLAB, z1 - z0, (x0 + x1) / 2, y - SLAB / 2, (z0 + z1) / 2, c)); walk(Bd.L, x0, x1, z0, z1, y); }
+    };
+    // ceiling under the main deck on the top level (the deck cap is one-sided)
+    if (li === 0) Bd.int.push(box(2 * CW, 0.1, zb - za, 0, top + 0.05 - 0.02, (za + zb) / 2, 0xd6d8d2));
+    floorPart(-CW, CW, za, zb, CORR_FLOOR);
+    // passageway nodes every ~5 m
+    const corr = [];
+    for (let zz = za + 1; zz <= zb - 1; zz += 5) corr.push(node(L, 0, y, zz));
+    for (let i = 0; i < corr.length - 1; i++) link(L, corr[i], corr[i + 1]);
+    const corrNear = (zz) => { let best = corr[0], bd = 1e9; for (const c of corr) { const d = Math.abs(L.nodes[c].z - zz); if (d < bd) { bd = d; best = c; } } return best; };
+    // end walls of the passageway
+    wall(Bd, L, -CW, za, CW, za, y, top - y); wall(Bd, L, -CW, zb, CW, zb, y, top - y);
+    const myStairs = [];
+    for (let si = 0; si < segs.length; si++) {
+      const s = segs[si];
+      for (const side of [1, -1]) {
+        const xIn = side * CW, xOut = side * s.W, x0 = Math.min(xIn, xOut), x1 = Math.max(xIn, xOut);
+        const isStair = side === -1 && stairIdx.has(si) && li < levels.length;
+        const kind = isStair ? 'stair' : side === 1 ? s.kind : s.kind2;
+        const zm = (s.z0 + s.z1) / 2;
+        // floor (a hole where the ladder from the level below comes up)
+        const hole = prevStairs.find((p) => p.side === side && p.z0 >= s.z0 - 0.01 && p.z1 <= s.z1 + 0.01);
+        floorPart(x0, x1, s.z0, s.z1, kind === 'engine' ? 0x4c524f : side === 1 ? FLOOR : FLOOR2, hole ? [hole.hz0, hole.hz1] : null);
+        if (hole) {
+          // guard rails round the opening
+          const hx = hole.x;
+          for (const s2 of [-1, 1]) Bd.int.push(box(0.04, 0.04, hole.hz1 - hole.hz0, hx + s2 * 0.75, y + 1.0, (hole.hz0 + hole.hz1) / 2, YELLOW));
+        }
+        // ceiling under the deck (top level)
+        if (li === 0) Bd.int.push(box(x1 - x0, 0.1, s.z1 - s.z0, (x0 + x1) / 2, top + 0.03, zm, 0xd6d8d2));
+        // outer lining (the hull side) and the passageway wall with the room's door
+        wall(Bd, L, xOut, s.z0, xOut, s.z1, y, top - y, [], INT_WALL2);
+        const ri = L.rooms.length;
+        const doorZ = isStair ? s.z1 - 1.2 : zm;
+        const ops = [{ u: doorZ - s.z0, w: DOOR_W, y0: 0, y1: DOOR_H, door: true, room: ri }];
+        wall(Bd, L, xIn, s.z0, xIn, s.z1, y, top - y, ops);
+        // transverse walls (one per boundary; the aft end of the first room too)
+        if (si === 0) wall(Bd, L, xIn, s.z0, xOut, s.z0, y, top - y);
+        const next = segs[si + 1];
+        const wNext = next && Math.abs(next.z0 - s.z1) < 0.01 ? next.W : 0;
+        wall(Bd, L, xIn, s.z1, side * Math.max(s.W, wNext), s.z1, y, top - y);
+        const room = { id: ri, kind, level: li, y, h: top - y, x0, x1, z0: s.z0, z1: s.z1, section: secOf(zm), side, door: ops[0].doorIndex, interior: true };
+        L.rooms.push(room); out.push(room);
+        // room node, door nodes either side of the door
+        const dn = node(L, xIn - side * 0.6, y, doorZ), dr = node(L, xIn + side * 0.6, y, doorZ), rn = node(L, (x0 + x1) / 2, y, zm, ri);
+        room.node = rn;
+        link(L, dn, dr, ops[0].doorIndex); link(L, dr, rn); link(L, dn, corrNear(doorZ));
+        if (isStair) {
+          // ladder up to the level above (or to the main deck / the superstructure on the top level)
+          const sx = (x0 + x1) / 2, sz0 = s.z0 + 0.8, sz1 = Math.min(s.z1 - 2.2, sz0 + 4.6);
+          const yUp = li === 0 ? mainY : levels[li - 1];
+          const [a, b] = stair(Bd, sx, 1.1, sz0, sz1, y, yUp);
+          link(L, a, rn);
+          myStairs.push({ side, x: sx, z0: s.z0, z1: s.z1, hz0: sz0 - 0.2, hz1: sz1 + 0.4, top: b, upY: yUp });
+          if (li === 0) L.holes.push({ x0: sx - 0.8, x1: sx + 0.8, z0: sz0 - 0.2, z1: sz1 + 0.4, node: b });
+        } else furnish(Bd, L, kind, x0, x1, s.z0, s.z1, y, Bd.rng);
+      }
+      // watertight bulkhead with a door across the passageway every third boundary
+      if (si % 3 === 2 && si < segs.length - 1) {
+        const zz = s.z1;
+        wall(Bd, L, -CW, zz, CW, zz, y, top - y, [{ u: CW, w: DOOR_W, y0: 0.25, y1: DOOR_H, door: true, watertight: true, frame: 0x8a3a2a }]);
+        // (the passageway nodes either side are linked through the door)
+        const di = L.doors.length - 1, a = node(L, 0, y, zz - 0.7), b = node(L, 0, y, zz + 0.7);
+        link(L, a, b, di); link(L, a, corrNear(zz - 2.5)); link(L, b, corrNear(zz + 2.5));
+        // break the plain link across the bulkhead
+        cutLink(L, corr, zz);
+      }
+    }
+    // connect the stair tops of this level to the landings above
+    for (const st of myStairs) {
+      if (li === 0) continue;
+      const up = prevStairs.length ? null : null; void up;
+      // the top of a ladder lands in the room above (same slot): link to that room's node
+      const above = L.rooms.find((r) => r.level === li - 1 && r.side === st.side && r.z0 <= (st.z0 + st.z1) / 2 && r.z1 >= (st.z0 + st.z1) / 2);
+      if (above) link(L, st.top, above.node);
+    }
+    prevStairs = myStairs;
+    // a deck plate collider per level
+    L.colliders.push({ x: 0, y: y - SLAB / 2, z: (za + zb) / 2, hx: Math.max(...segs.map((s) => s.W)), hy: SLAB / 2, hz: (zb - za) / 2 });
+  }
+  return out;
+}
+
+/** Removes the passageway link that crosses a bulkhead at z. */
+function cutLink(L, corr, zz) {
+  for (let i = 0; i < corr.length - 1; i++) {
+    const a = corr[i], b = corr[i + 1];
+    if ((L.nodes[a].z - zz) * (L.nodes[b].z - zz) < 0) {
+      const A = L.adj[a], B = L.adj[b];
+      for (let k = 0; k < A.length; k += 2) if (A[k] === b) { A.splice(k, 2); break; }
+      for (let k = 0; k < B.length; k += 2) if (B[k] === a) { B.splice(k, 2); break; }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------- superstructure
+
+function buildBlock(Bd, b, bi, col, deckBase) {
+  const L = Bd.L, def = Bd.def, out = { levels: [] };
+  // (built before the main deck: its height comes from the deck edge line. Where the sheer rises under a block the
+  // block stands level on its highest point, on a plinth that closes the gap down to the deck)
+  let base0 = b.base || 0;
+  if (!b.base) {
+    let lo = 1e9, hi = -1e9;
+    for (let z = b.z0; z <= b.z1 + 1e-6; z += Math.max(0.5, (b.z1 - b.z0) / 24)) { const y = edgeY(Bd.E, z); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+    base0 = hi;
+    if (hi - lo > 0.01) Bd.ext.push(box(b.w, hi - lo + 0.3, b.z1 - b.z0, b.x || 0, (hi + lo - 0.3) / 2, (b.z0 + b.z1) / 2, col.super));
+  }
+  const isHangar = b.kind === 'hangar';
+  const hLev = isHangar ? 6 : FH;
+  for (let i = 0; i < b.levels; i++) {
+    const ins = (b.inset || 0) * i, x0 = (b.x || 0) - b.w / 2 + ins, x1 = (b.x || 0) + b.w / 2 - ins, z0 = b.z0 + ins * 1.4, z1 = b.z1 - ins * 1.4;
+    const y = base0 + hLev * i, top = y + hLev - SLAB;
+    const bridge = b.bridgeLevel === i;
+    const ri = L.rooms.length;
+    const kind = bridge ? 'bridge' : isHangar ? 'hangar' : i === 0 ? 'ops' : ['radio', 'cic', 'office', 'captain', 'wardroom'][(i + bi) % 5];
+    // floor: the level-0 floor is the deck itself; upper floors are slabs over the level below (its ceiling)
+    if (i > 0) {
+      const p = out.levels[i - 1];
+      Bd.ext.push(box(p.x1 - p.x0, SLAB, p.z1 - p.z0, (p.x0 + p.x1) / 2, y - SLAB / 2, (p.z0 + p.z1) / 2, col.super));
+      // the slab's top beyond this level's walls is a walkable ledge (bridge wings, roofs)
+    } else if (b.base) {
+      // islands on the flight deck stand on it; the floor inside is the slab top
+    }
+    // walls: windows all round on the bridge, portholes elsewhere; doors on the sides (and aft)
+    const ops = (len, side) => {
+      const o = [];
+      if (bridge) { for (let u = 1.2; u < len - 1.2; u += 1.5) o.push({ u, w: 1.1, y0: 1.05, y1: 2.35, tint: 0x24414f }); }
+      else if (!isHangar) for (let u = 2.5; u < len - 2.5; u += 4.5) o.push({ u, w: 0.5, y0: 1.3, y1: 1.8, tint: 0x2a3a44 });
+      return o;
+    };
+    const midZ = (z0 + z1) / 2;
+    // side doors on level 0 (to the deck) and on the bridge (to the wings); an aft door on level 0
+    const sideDoor = (len) => (i === 0 || bridge) && !isHangar ? [{ u: len * 0.3, w: DOOR_W, y0: 0, y1: DOOR_H, door: true, room: ri }] : [];
+    // (an island at the flight deck's edge has no door on its outboard face, over the sea; the bridge has wings)
+    const fdk = def.flightDeck;
+    const sideOk = (xw, sd) => bridge || !b.base || !fdk || Math.abs(xw + sd * 0.8) < (sd > 0 ? fdk.port : fdk.stbd) - 0.3;
+    const portOps = ops(z1 - z0, 1).filter((o) => Math.abs(o.u - (z1 - z0) * 0.3) > 1.2).concat(sideOk(x1, 1) ? sideDoor(z1 - z0) : []);
+    const stbdOps = ops(z1 - z0, -1).filter((o) => Math.abs(o.u - (z1 - z0) * 0.3) > 1.2).concat(sideOk(x0, -1) ? sideDoor(z1 - z0) : []);
+    const fwdOps = ops(x1 - x0, 0);
+    const aftOps = isHangar ? [] : ops(x1 - x0, 0).filter((o) => Math.abs(o.u - (x1 - x0) / 2) > 1.2).concat(i === 0 && !b.noAft ? [{ u: (x1 - x0) / 2, w: DOOR_W, y0: 0, y1: DOOR_H, door: true, room: ri }] : []);
+    // (walls run z0 → z1 on the sides so u measures from the stern end)
+    wall(Bd, L, x1, z0, x1, z1, y, top - y, portOps, col.super, true);
+    wall(Bd, L, x0, z0, x0, z1, y, top - y, stbdOps, col.super, true);
+    wall(Bd, L, x0, z1, x1, z1, y, top - y, fwdOps, col.super, true);
+    if (isHangar) {
+      // hangar: roller door aft (open), walls inside lined
+      Bd.ext.push(box(x1 - x0 - 1.2, 1.0, WT, (x0 + x1) / 2, top - 0.5, z0, col.trim));
+      for (const xs of [x0 + 0.3, x1 - 0.3]) Bd.ext.push(box(0.6, top - y, WT, xs, (y + top) / 2, z0, col.super));
+      seg(L, x0, z0, x0 + 0.6, z0, y, top); seg(L, x1 - 0.6, z0, x1, z0, y, top);
+      for (let k = 0; k < 4; k++) Bd.int.push(box(0.5, 1.8, 1.0, x0 + 0.6, y + 0.9, z0 + 2 + k * 1.6, 0x6b7a5e));
+    } else wall(Bd, L, x0, z0, x1, z0, y, top - y, aftOps, col.super, true);
+    // interior lining (light) just inside the exterior walls: from inside the room you see a finished room
+    const inner = 0.12;
+    Bd.int.push(box(0.04, top - y - 0.1, z1 - z0 - 0.4, x1 - WT / 2 - inner, (y + top) / 2, midZ, INT_WALL));
+    Bd.int.push(box(0.04, top - y - 0.1, z1 - z0 - 0.4, x0 + WT / 2 + inner, (y + top) / 2, midZ, INT_WALL));
+    walk(L, x0 + WT, x1 - WT, z0 + WT, z1 - WT, y);
+    // roof slab on the top level
+    if (i === b.levels - 1) {
+      Bd.ext.push(box(x1 - x0, SLAB, z1 - z0, (x0 + x1) / 2, top + SLAB / 2, midZ, col.super));
+      walk(L, x0 + 0.3, x1 - 0.3, z0 + 0.3, z1 - 0.3, top + SLAB);
+      roofRail(Bd, x0, x1, z0, z1, top + SLAB);
+      Bd.int.push(box(x1 - x0 - 2 * WT - 0.1, 0.06, z1 - z0 - 2 * WT - 0.1, (x0 + x1) / 2, top - 0.04, midZ, 0xd6d8d2));
+    } else {
+      // ledge between this level's walls and the next level's (walkable roof)
+      const ni = (b.inset || 0) * (i + 1);
+      if (ni > 0.5) { walk(L, x0, x1, z0, z1, top + SLAB); }
+    }
+    const room = { id: ri, kind, level: -1 - i, block: bi, y, h: top - y, x0, x1, z0, z1, section: 0, side: 0, interior: false, door: L.doors.length - 1 };
+    L.rooms.push(room);
+    room.node = node(L, (x0 + x1) / 2, y, midZ, ri);
+    // door nodes: inside / outside each door of this level
+    for (const o of [...portOps, ...stbdOps, ...aftOps]) {
+      if (!o.door || o.doorIndex === undefined) continue;
+      const d = L.doors[o.doorIndex];
+      const nx = -d.uz, nz = d.ux; // wall normal
+      const a = node(L, d.x + nx * 0.7, y, d.z + nz * 0.7), c = node(L, d.x - nx * 0.7, y, d.z - nz * 0.7);
+      // which side is inside: the one nearer the room centre
+      const ai = Math.hypot(L.nodes[a].x - (x0 + x1) / 2, L.nodes[a].z - midZ) < Math.hypot(L.nodes[c].x - (x0 + x1) / 2, L.nodes[c].z - midZ);
+      const ins2 = ai ? a : c, outs = ai ? c : a;
+      link(L, ins2, outs, o.doorIndex); link(L, ins2, room.node);
+      if (i === 0 || bridge) L.deckNodes.push(outs);
+    }
+    // bridge wings: a railed platform outboard of each bridge door, out from the level below's ledge
+    if (bridge && i > 0) {
+      const p = out.levels[i - 1], dz = z0 + (z1 - z0) * 0.3, wl = 4.2, ww = 2.2;
+      for (const sd of [1, -1]) {
+        const xa = sd > 0 ? p.x1 : p.x0, xb = xa + sd * ww, xl = Math.min(xa, xb), xh = Math.max(xa, xb);
+        Bd.ext.push(box(ww, SLAB, wl, (xa + xb) / 2, y - SLAB / 2, dz, col.super));
+        // knee braces under it, back to the wall below
+        for (const zz of [dz - wl / 2 + 0.3, dz + wl / 2 - 0.3]) beam(Bd.ext, [xa, y - 1.6, zz], [xb - sd * 0.2, y - SLAB, zz], 0.09, col.super);
+        walk(L, xl, xh, dz - wl / 2, dz + wl / 2, y);
+        const rc = 0x9aa1a6, ry = y + 1.0;
+        for (const [ax, az, bx, bz] of [[xb, dz - wl / 2, xb, dz + wl / 2], [xa, dz - wl / 2, xb, dz - wl / 2], [xa, dz + wl / 2, xb, dz + wl / 2]]) {
+          beam(Bd.ext, [ax, ry, az], [bx, ry, bz], 0.045, rc); beam(Bd.ext, [ax, y + 0.5, az], [bx, y + 0.5, bz], 0.04, rc);
+          seg(L, ax, az, bx, bz, y - 0.1, y + 1.1, 0.05);
+        }
+        for (const zz of [dz - wl / 2, dz + wl / 2]) Bd.ext.push(box(0.05, 1.0, 0.05, xb, y + 0.5, zz, rc));
+      }
+    }
+    // a plinth under a level-0 door (where the sheer rises under the block): steps down to the deck
+    if (i === 0 && !b.base) {
+      for (const [o, nx, nz] of [...portOps.map((o) => [o, 1, 0]), ...stbdOps.map((o) => [o, -1, 0]), ...aftOps.map((o) => [o, 0, -1])]) {
+        if (!o.door || o.doorIndex === undefined) continue;
+        const d = L.doors[o.doorIndex], dy = y - edgeY(Bd.E, d.z + nz * 0.8);
+        if (dy < 0.25) continue;
+        const n = Math.ceil(dy / 0.22), rise = dy / n, run = 0.3, wdt = DOOR_W + 0.4, len = (n - 1) * run + 0.4;
+        for (let k = 1; k < n; k++) {
+          const tY = y - k * rise, bY = edgeY(Bd.E, d.z + nz * (k * run)) - 0.05, mid = (k - 0.5) * run + 0.2;
+          const cx = d.x + nx * mid, cz = d.z + nz * mid;
+          Bd.ext.push(box(nx ? run : wdt, tY - bY, nx ? wdt : run, cx, (tY + bY) / 2, cz, col.super));
+        }
+        // landing strip at the door, then the ramp walk down the treads
+        if (nx) { const xa = d.x, xb = d.x + nx * len; walk(L, Math.min(xa, xb), Math.max(xa, xb), d.z - wdt / 2, d.z + wdt / 2, nx > 0 ? y : y - dy, nx > 0 ? y - dy : y, 1); }
+        else { const za = d.z + nz * len; walk(L, d.x - wdt / 2, d.x + wdt / 2, za, d.z, y - dy, y); }
+      }
+    }
+    // stairs between levels (inside, along the fore wall end)
+    if (i < b.levels - 1 && !isHangar) {
+      const sx = x0 + 1.1, sz1 = z1 - 0.9, sz0 = Math.max(z0 + 1, sz1 - 4.6);
+      const [a, c] = stair(Bd, sx, 1.0, sz0, sz1, y, y + hLev);
+      link(L, a, room.node);
+      out.levels.push({ x0, x1, z0, z1, y, top, room: ri, stairTop: c, hole: [sx - 0.7, sx + 0.7, sz0 - 0.2, sz1 + 0.3] });
+    } else out.levels.push({ x0, x1, z0, z1, y, top, room: ri });
+    if (i > 0) { const p = out.levels[i - 1]; if (p.stairTop !== undefined) link(L, p.stairTop, room.node); }
+    // fittings
+    if (bridge) bridgeFit(Bd, x0, x1, z0, z1, y);
+    else if (!isHangar) furnish(Bd, L, kind === 'ops' ? 'office' : kind, x0 + 0.3, x1 - 0.3, z0 + 0.3, z1 - 0.3, y, Bd.rng);
+    // colliders: wall plates and the roof
+    const hy = (top - y) / 2;
+    L.colliders.push({ x: x1 - WT / 2, y: y + hy, z: midZ, hx: WT / 2, hy, hz: (z1 - z0) / 2 }, { x: x0 + WT / 2, y: y + hy, z: midZ, hx: WT / 2, hy, hz: (z1 - z0) / 2 });
+    L.colliders.push({ x: (x0 + x1) / 2, y: y + hy, z: z1 - WT / 2, hx: (x1 - x0) / 2, hy, hz: WT / 2 });
+    if (!isHangar) L.colliders.push({ x: (x0 + x1) / 2, y: y + hy, z: z0 + WT / 2, hx: (x1 - x0) / 2, hy, hz: WT / 2 });
+    L.colliders.push({ x: (x0 + x1) / 2, y: top + SLAB / 2, z: midZ, hx: (x1 - x0) / 2, hy: SLAB / 2, hz: (z1 - z0) / 2 });
+  }
+  // the ground floor's ladder down into the hull (escorts: the block stands on the main deck over the interior)
+  const g0 = out.levels[0];
+  if (!isHangar && !b.base) {
+    const hole = Bd.L.holes.find((h) => h.x0 >= g0.x0 - 0.5 && h.x1 <= g0.x1 + 0.5 && h.z0 >= g0.z0 - 0.5 && h.z1 <= g0.z1 + 0.5);
+    if (hole) link(L, hole.node, Bd.L.rooms[g0.room].node);
+  }
+  // spaces for the bridge crew
+  if (b.bridgeLevel !== undefined && out.levels[b.bridgeLevel]) {
+    const lv = out.levels[b.bridgeLevel], zf = lv.z1 - 1.4;
+    Bd.L.stations.push({ kind: 'helm', x: (lv.x0 + lv.x1) / 2, y: lv.y, z: zf - 0.4, yaw: 0, room: lv.room });
+    Bd.L.stations.push({ kind: 'captain', x: (lv.x0 + lv.x1) / 2 + 1.6, y: lv.y, z: zf - 1.8, yaw: 0, room: lv.room });
+    Bd.L.stations.push({ kind: 'bridge', x: lv.x0 + 1.4, y: lv.y, z: zf - 0.4, yaw: 0.3, room: lv.room });
+    Bd.L.stations.push({ kind: 'bridge', x: lv.x1 - 1.4, y: lv.y, z: zf - 0.4, yaw: -0.3, room: lv.room });
+    out.bridge = lv;
+  }
+  return out;
+}
+
+function roofRail(Bd, x0, x1, z0, z1, y) {
+  const P = Bd.ext, c = 0x9aa1a6, L = Bd.L;
+  const pts = [[x0 + 0.1, z0 + 0.1], [x1 - 0.1, z0 + 0.1], [x1 - 0.1, z1 - 0.1], [x0 + 0.1, z1 - 0.1]];
+  for (let k = 0; k < 4; k++) {
+    const a = pts[k], b = pts[(k + 1) % 4];
+    beam(P, [a[0], y + 1.0, a[1]], [b[0], y + 1.0, b[1]], 0.045, c);
+    beam(P, [a[0], y + 0.5, a[1]], [b[0], y + 0.5, b[1]], 0.04, c);
+    P.push(box(0.05, 1.0, 0.05, a[0], y + 0.5, a[1], c));
+    seg(L, a[0], a[1], b[0], b[1], y - 0.1, y + 1.1, 0.05);
+  }
+}
+
+function bridgeFit(Bd, x0, x1, z0, z1, y) {
+  const P = Bd.int, cx = (x0 + x1) / 2, zf = z1 - 1.0;
+  // console row under the windows, helm, captain's chair, chart table, radar repeaters
+  P.push(box(x1 - x0 - 1.0, 1.0, 0.8, cx, y + 0.5, zf, 0x2e3337));
+  for (let x = x0 + 1.2; x < x1 - 1; x += 1.6) P.push(box(0.9, 0.5, 0.05, x, y + 1.25, zf - 0.38, SCREEN2), box(0.9, 0.02, 0.55, x, y + 1.01, zf - 0.1, 0x3a8f6a));
+  P.push(cyl(0.35, 0.4, 1.1, 10, cx, y + 0.55, zf - 1.3, 0x3b4145), cyl(0.3, 0.3, 0.06, 12, cx, y + 1.1, zf - 1.3, 0x222426, Math.PI / 2 - 0.4));
+  P.push(box(0.6, 0.12, 0.6, cx + 1.6, y + 0.95, zf - 2.4, 0x3d4a5a), box(0.6, 0.7, 0.1, cx + 1.6, y + 1.35, zf - 2.7, 0x3d4a5a), cyl(0.06, 0.06, 0.9, 8, cx + 1.6, y + 0.45, zf - 2.4, STEEL));
+  P.push(box(1.4, 0.06, 1.0, cx - 1.8, y + 0.95, z0 + 2.0, 0xb7b39f), box(1.3, 0.9, 0.9, cx - 1.8, y + 0.45, z0 + 2.0, 0x4a4f52));
+  seg(Bd.L, x0 + 0.4, zf - 0.4, x1 - 0.4, zf - 0.4, y, y + 1.0, 0.05);
+}
+
+// ---------------------------------------------------------------------------------------------------- flight deck, hangar, well deck
+
+function fdOutline(fd, S) {
+  // half-width per side along z: the slab overhangs to port (angled deck) and starboard (island sponson)
+  const pts = [];
+  const z0 = fd.z0, z1 = fd.ski ? fd.ski.z0 : fd.z1;
+  const ang = fd.angle || 0;
+  const port = (z) => {
+    let w = fd.port;
+    if (ang) { const az0 = fd.angleZ0, az1 = fd.angleZ1; if (z > az1) w = Math.max(S.deckW(Math.min(1, (z + S.L / 2) / S.L)) + 1, fd.port - (z - az1) * 0.32); }
+    if (z < z0 + 12) w *= 0.92 + 0.08 * (z - z0) / 12;
+    if (fd.bow === 'square' && z > z1 - 30) w = Math.min(w, fd.port * 0.6 + (z1 - z) * 0.4);
+    if (fd.bow === 'round' && z > z1 - 40) w = Math.min(w, fd.port * Math.sqrt(Math.max(0.05, 1 - ((z - (z1 - 40)) / 44) ** 2)));
+    return Math.max(4, w);
+  };
+  const stbd = (z) => {
+    let w = fd.stbd;
+    if (z < z0 + 12) w *= 0.92 + 0.08 * (z - z0) / 12;
+    if (fd.bow === 'square' && z > z1 - 30) w = Math.min(w, fd.stbd * 0.5 + (z1 - z) * 0.5);
+    if (fd.bow === 'round' && z > z1 - 40) w = Math.min(w, fd.stbd * Math.sqrt(Math.max(0.05, 1 - ((z - (z1 - 40)) / 44) ** 2)));
+    return Math.max(4, w);
+  };
+  void pts;
+  return { z0, z1, port, stbd };
+}
+
+function buildFlightDeck(Bd, fd, col, S) {
+  const L = Bd.L, O = fdOutline(fd, S), y = fd.y, th = 0.6;
+  const n = Math.max(8, Math.round((O.z1 - O.z0) / 6));
+  const pos = [], cols = [], kD = new THREE.Color(col.flight), kS = new THREE.Color(col.hull);
+  const push = (a, b, c, k) => { pos.push(...a, ...c, ...b); for (let i = 0; i < 3; i++) cols.push(k.r, k.g, k.b); };
+  for (let i = 0; i < n; i++) {
+    const za = O.z0 + (O.z1 - O.z0) * i / n, zb = O.z0 + (O.z1 - O.z0) * (i + 1) / n;
+    const pa = O.port(za), pb = O.port(zb), sa = -O.stbd(za), sb = -O.stbd(zb);
+    // top
+    push([sa, y, za], [pb, y, zb], [sb, y, zb], kD); push([sa, y, za], [pa, y, za], [pb, y, zb], kD);
+    // edges (port, starboard) and the underside
+    push([pa, y, za], [pa, y - th, za], [pb, y - th, zb], kS); push([pa, y, za], [pb, y - th, zb], [pb, y, zb], kS);
+    push([sa, y, za], [sb, y - th, zb], [sa, y - th, za], kS); push([sa, y, za], [sb, y, zb], [sb, y - th, zb], kS);
+    push([sa, y - th, za], [sb, y - th, zb], [pb, y - th, zb], kS); push([sa, y - th, za], [pb, y - th, zb], [pa, y - th, za], kS);
+    // walk strips and the deck-edge catwalk wall (low lip: soldiers cannot walk off)
+    walk(L, sa + 0.4, pa - 0.4, za, zb, y, y, 0, 3);
+    seg(L, pa - 0.3, za, pb - 0.3, zb, y - 0.2, y + 1.0, 0.1); seg(L, sa + 0.3, za, sb + 0.3, zb, y - 0.2, y + 1.0, 0.1);
+    // sponson bracing under the overhang down to the hull side
+    const hw = S.deckW(Math.min(1, Math.max(0, (za + S.L / 2) / S.L)));
+    for (const [xe, s] of [[pa, 1], [sa, -1]]) {
+      if (Math.abs(xe) - hw > 2.5 && i % 2 === 0) beam(Bd.ext, [s * (hw - 0.2), y - 6.5, za], [xe - s * 0.6, y - th, za], 0.35, col.trim);
+    }
+  }
+  // stern and bow edges
+  const pz = O.z0, bz = O.z1;
+  push([-O.stbd(pz), y, pz], [-O.stbd(pz), y - th, pz], [O.port(pz), y - th, pz], kS); push([-O.stbd(pz), y, pz], [O.port(pz), y - th, pz], [O.port(pz), y, pz], kS);
+  if (!fd.ski) { push([-O.stbd(bz), y, bz], [O.port(bz), y - th, bz], [-O.stbd(bz), y - th, bz], kS); push([-O.stbd(bz), y, bz], [O.port(bz), y, bz], [O.port(bz), y - th, bz], kS); }
+  seg(L, -O.stbd(pz) + 0.3, pz + 0.3, O.port(pz) - 0.3, pz + 0.3, y - 0.2, y + 1.0, 0.1);
+  if (!fd.ski) seg(L, -O.stbd(bz) + 0.3, bz - 0.3, O.port(bz) - 0.3, bz - 0.3, y - 0.2, y + 1.0, 0.1);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  g.computeVertexNormals(); g.userData.noInflate = true;
+  Bd.ext.push(g);
+  // ski-jump: a curved ramp over the bow
+  if (fd.ski) {
+    const sk = fd.ski, m = 10, spos = [], scol = [];
+    const yAt = (z) => y + sk.h * ((z - sk.z0) / (sk.z1 - sk.z0)) ** 1.7;
+    const wAt = (z) => Math.max(S.deckW(Math.min(1, (z + S.L / 2) / S.L)) + 1.2, Math.min(O.port(sk.z0), O.stbd(sk.z0)) * (1 - 0.6 * ((z - sk.z0) / (sk.z1 - sk.z0)) ** 1.2));
+    const sp = (a, b, c, k) => { spos.push(...a, ...c, ...b); for (let i = 0; i < 3; i++) scol.push(k.r, k.g, k.b); };
+    for (let i = 0; i < m; i++) {
+      const za = sk.z0 + (sk.z1 - sk.z0) * i / m, zb = sk.z0 + (sk.z1 - sk.z0) * (i + 1) / m;
+      const ya = yAt(za), yb = yAt(zb), wa = wAt(za), wb = wAt(zb);
+      sp([-wa, ya, za], [wb, yb, zb], [-wb, yb, zb], kD); sp([-wa, ya, za], [wa, ya, za], [wb, yb, zb], kD);
+      for (const s of [1, -1]) {
+        const A = [s * wa, ya, za], Bp = [s * wb, yb, zb], C = [s * wb, y - th, zb], Dp = [s * wa, y - th, za];
+        if (s > 0) { sp(A, Dp, C, kS); sp(A, C, Bp, kS); } else { sp(A, C, Dp, kS); sp(A, Bp, C, kS); }
+      }
+      walk(L, -wa + 0.4, wa - 0.4, za, zb, ya, yb, 0, 3);
+      seg(L, wa - 0.3, za, wb - 0.3, zb, ya - 0.2, yb + 1.0, 0.1); seg(L, -wa + 0.3, za, -wb + 0.3, zb, ya - 0.2, yb + 1.0, 0.1);
+    }
+    const wz = wAt(sk.z1), yz = yAt(sk.z1);
+    sp([-wz, yz, sk.z1], [wz, y - th, sk.z1], [-wz, y - th, sk.z1], kS); sp([-wz, yz, sk.z1], [wz, yz, sk.z1], [wz, y - th, sk.z1], kS);
+    seg(L, -wz, sk.z1 - 0.3, wz, sk.z1 - 0.3, yz - 0.2, yz + 1.0, 0.1);
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.Float32BufferAttribute(spos, 3)); sg.setAttribute('color', new THREE.Float32BufferAttribute(scol, 3));
+    sg.computeVertexNormals(); sg.userData.noInflate = true; Bd.ext.push(sg);
+    L.decks.push({ kind: 'ski', z0: sk.z0, z1: sk.z1, hw: wAt(sk.z1), y0: y, y1: y + sk.h });
+  }
+  // markings: centreline dashes, angled deck lines, the foul line, the island's safe parking line
+  const mk = (x, z, w, d, c = DECKLINE, rot = 0) => Bd.ext.push(box(w, 0.03, d, x, y + 0.016, z, c, 0, rot, 0));
+  for (let z = O.z0 + 8; z < O.z1 - 8; z += 9) mk(0, z, 0.3, 4.5);
+  if (fd.angle) {
+    const a = fd.angle, len = fd.angleZ1 - fd.angleZ0;
+    for (let k = 0; k < len; k += 9) { const z = fd.angleZ0 + k, x = 6 + (z - fd.angleZ0) * Math.tan(a); mk(x, z, 0.3, 4.5, DECKLINE, a); }
+    for (const s of [-1, 1]) { const zc = (fd.angleZ0 + fd.angleZ1) / 2, xc = 6 + (zc - fd.angleZ0) * Math.tan(a) + s * 13; mk(xc, zc, 0.22, len, PADLINE, a); }
+  }
+  for (const c of fd.cats || []) mk(c[0], (c[1] + c[2]) / 2, 0.6, c[2] - c[1], 0x2a2c2e);
+  // the main dynamic deck for aircraft (one big rectangle; the ski-jump has its own)
+  L.decks.push({ kind: 'flight', z0: O.z0 + 2, z1: O.z1 - 2, x0: -Math.min(O.stbd(0), fd.stbd) + 1, x1: Math.min(O.port(0), fd.port) - 1, y });
+  L.colliders.push({ x: (fd.port - fd.stbd) / 2, y: y - th / 2, z: (O.z0 + O.z1) / 2, hx: (fd.port + fd.stbd) / 2, hy: th / 2, hz: (O.z1 - O.z0) / 2 });
+  // deck nodes on the flight deck
+  for (let z = O.z0 + 10; z < O.z1 - 6; z += 18) for (const x of [-O.stbd(z) * 0.45, 0, O.port(z) * 0.45]) L.deckNodes.push(node(L, x, y, z));
+  L.fd = { y, O };
+}
+
+function buildHangar(Bd, hg, col, S) {
+  const L = Bd.L, y = hg.y0, top = y + hg.h, x0 = -hg.w / 2, x1 = hg.w / 2;
+  // floor (the hangar deck), side and end walls, overhead lights, the hangar bays' fire curtains
+  Bd.int.push(box(hg.w, SLAB, hg.z1 - hg.z0, 0, y - SLAB / 2, (hg.z0 + hg.z1) / 2, 0x55595a));
+  walk(L, x0, x1, hg.z0, hg.z1, y);
+  for (const s of [-1, 1]) wall(Bd, L, s * hg.w / 2, hg.z0, s * hg.w / 2, hg.z1, y, hg.h, [], INT_WALL2);
+  wall(Bd, L, x0, hg.z0, x1, hg.z0, y, hg.h, [], INT_WALL2); wall(Bd, L, x0, hg.z1, x1, hg.z1, y, hg.h, [], INT_WALL2);
+  Bd.int.push(box(hg.w, 0.1, hg.z1 - hg.z0, 0, top - 0.05, (hg.z0 + hg.z1) / 2, 0xbfc3c0));
+  for (let z = hg.z0 + 8; z < hg.z1 - 4; z += 10) Bd.int.push(box(hg.w * 0.7, 0.06, 0.3, 0, top - 0.14, z, 0xf2efe0));
+  for (let z = hg.z0 + 20; z < hg.z1 - 10; z += 40) Bd.int.push(box(hg.w, 0.5, 0.2, 0, top - 0.35, z, YELLOW));
+  // ladder trunks from the flight deck down into the hangar (stbd side, inside the hull)
+  const nodes = [];
+  for (const zt of [hg.z0 + 14, (hg.z0 + hg.z1) / 2, hg.z1 - 14]) {
+    const sx = -hg.w / 2 + 1.6;
+    const [a, b] = stair(Bd, sx, 1.1, zt - 4, zt + 3.2, y, top + 1.0 + 0.6 + 0.0 > 0 ? Bd.def.flightDeck.y : top);
+    L.holes.push({ x0: sx - 0.8, x1: sx + 0.8, z0: zt - 4.2, z1: zt + 3.6, node: b, fd: true });
+    // a hatch coaming on the flight deck around the opening
+    const fy = Bd.def.flightDeck.y;
+    for (const s of [-1, 1]) Bd.ext.push(box(0.08, 1.0, 7.6, sx + s * 0.85, fy + 0.5, zt - 0.4, 0x9aa1a6));
+    Bd.ext.push(box(1.78, 1.0, 0.08, sx, fy + 0.5, zt - 4.2, 0x9aa1a6));
+    seg(L, sx - 0.85, zt - 4.2, sx - 0.85, zt + 3.4, fy - 0.2, fy + 1.0); seg(L, sx + 0.85, zt - 4.2, sx + 0.85, zt + 3.4, fy - 0.2, fy + 1.0); seg(L, sx - 0.85, zt - 4.2, sx + 0.85, zt - 4.2, fy - 0.2, fy + 1.0);
+    nodes.push(a, b);
+    L.deckNodes.push(b);
+  }
+  // hangar nodes
+  const hn = [];
+  for (let z = hg.z0 + 6; z < hg.z1 - 4; z += 12) hn.push(node(L, 0, y, z));
+  for (let i = 0; i < hn.length - 1; i++) link(L, hn[i], hn[i + 1]);
+  for (let k = 0; k < nodes.length; k += 2) { let best = hn[0], bd = 1e9; for (const h of hn) { const d = Math.abs(L.nodes[h].z - L.nodes[nodes[k]].z); if (d < bd) { bd = d; best = h; } } link(L, nodes[k], best); }
+  const ri = L.rooms.length;
+  L.rooms.push({ id: ri, kind: 'hangar', level: 0, y, h: hg.h, x0, x1, z0: hg.z0, z1: hg.z1, section: 0, side: 0, interior: true, node: hn[Math.floor(hn.length / 2)] });
+  // (the flight deck's holes are cut by leaving walk strips: the slab mesh stays whole; the hatch coaming fences it)
+  L.colliders.push({ x: 0, y: y - SLAB / 2, z: (hg.z0 + hg.z1) / 2, hx: hg.w / 2, hy: SLAB / 2, hz: (hg.z1 - hg.z0) / 2 });
+  // aircraft maintenance spot for Mech, Air.
+  L.stations.push({ kind: 'hangar', x: 4, y, z: (hg.z0 + hg.z1) / 2, yaw: 0, room: ri });
+  L.stations.push({ kind: 'hangar', x: -4, y, z: hg.z0 + 20, yaw: Math.PI, room: ri });
+  // tool cabinets, a tractor, fuel line
+  for (let z = hg.z0 + 6; z < hg.z1 - 6; z += 14) Bd.int.push(box(0.6, 1.8, 1.4, hg.w / 2 - 0.5, y + 0.9, z, 0x8a3a2a));
+  Bd.int.push(box(2.0, 1.1, 3.0, 6, y + 0.55, hg.z0 + 30, YELLOW), box(1.2, 0.6, 1.2, 6, y + 1.4, hg.z0 + 29, 0x2a2c2e));
+}
+
+function buildWellDeck(Bd, wd, col, S, fd) {
+  const L = Bd.L, x0 = -wd.w / 2, x1 = wd.w / 2, y = wd.y;
+  // a flooded dock in the stern (the stern gate down): landing craft float in and out; side wing walls with walkways
+  const roof = fd ? fd.y - 0.6 : Bd.def.D;
+  for (const s of [-1, 1]) {
+    Bd.int.push(box(WT, roof - y, wd.z1 - wd.z0, s * wd.w / 2, (y + roof) / 2, (wd.z0 + wd.z1) / 2, 0x6f7478));
+    // wing-wall walkway (catwalk) 2 m above the water
+    Bd.int.push(box(1.4, 0.15, wd.z1 - wd.z0 - 2, s * (wd.w / 2 - 0.7), 2.6, (wd.z0 + wd.z1) / 2 + 1, 0x5a5f62));
+    walk(L, s > 0 ? wd.w / 2 - 1.4 : -wd.w / 2, s > 0 ? wd.w / 2 : -wd.w / 2 + 1.4, wd.z0 + 1, wd.z1 - 1, 2.68);
+  }
+  Bd.int.push(box(wd.w, 0.1, wd.z1 - wd.z0, 0, roof - 0.65, (wd.z0 + wd.z1) / 2, 0xbfc3c0));
+  // dock floor below the water and the stern gate (lowered)
+  Bd.int.push(box(wd.w, 0.3, wd.z1 - wd.z0, 0, y - 0.15, (wd.z0 + wd.z1) / 2, 0x3c4144));
+  Bd.ext.push(box(wd.w - 0.4, 0.4, 6, 0, y - 0.6, wd.z0 - 3, 0x55595b, -0.12, 0, 0));
+  L.well = { x0, x1, z0: wd.z0, z1: wd.z1, y };
+  L.hole = true;
+}
+
+// ---------------------------------------------------------------------------------------------------- masts, radars, funnels
+
+function buildMast(Bd, m, col) {
+  const P = Bd.ext, y0 = m.base, h = m.h, x = m.x, z = m.z;
+  if (m.type === 'lattice' || m.type === 'tripod') {
+    const s = 1.0;
+    if (m.type === 'tripod') {
+      for (const [a, b] of [[1, 1], [-1, 1], [0, -1]]) beam(P, [x + a * 2.2, y0, z + b * 1.8], [x, y0 + h, z], 0.35, col.trim);
+    } else {
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) beam(P, [x + sx * s * 1.6, y0, z + sz * s * 1.6], [x + sx * s * 0.4, y0 + h, z + sz * s * 0.4], 0.18, col.trim);
+      for (let k = 1; k < 5; k++) { const yy = y0 + h * k / 5, r = s * (1.6 - 1.2 * k / 5); P.push(box(r * 2, 0.1, r * 2, x, yy, z, col.trim)); }
+    }
+    P.push(box(3.4, 0.12, 1.4, x, y0 + h * 0.72, z, DARK));
+    P.push(cyl(0.08, 0.08, 6, 6, x, y0 + h + 3, z, STEEL), box(4.0, 0.08, 0.08, x, y0 + h * 0.9, z, STEEL));
+  } else if (m.type === 'pyramid' || m.type === 'stealth') {
+    P.push(cyl(0.6, 2.8, h, 4, x, y0 + h / 2, z, col.super, 0, Math.PI / 4));
+    P.push(cyl(0.08, 0.08, 6, 6, x, y0 + h + 3, z, STEEL));
+  } else if (m.type === 'aem') {
+    // enclosed advanced mast: an octagonal tapering tower
+    P.push(cyl(2.2, 3.4, h, 8, x, y0 + h / 2, z, col.super));
+    P.push(cyl(0.08, 0.08, 4, 6, x, y0 + h + 2, z, STEEL));
+  } else {
+    P.push(cyl(0.3, 0.45, h, 8, x, y0 + h / 2, z, col.trim), cyl(0.06, 0.06, 4, 6, x, y0 + h + 2, z, STEEL));
+  }
+}
+
+function buildRadar(Bd, r, col) {
+  const P = Bd.ext, s = r.size;
+  if (r.type === 'spy' || r.type === 'faces') {
+    // fixed array faces on the superstructure (four quadrants)
+    const blk = (Bd.def.blocks || []).reduce((best, b) => (Math.abs((b.z0 + b.z1) / 2 - r.z) < Math.abs((best.z0 + best.z1) / 2 - r.z) ? b : best), Bd.def.blocks[0]);
+    const lvl = Math.max(0, Math.min(blk.levels - 1, Math.floor((r.y - (blk.base || Bd.def.D)) / FH)));
+    const ins = (blk.inset || 0) * lvl, hw = blk.w / 2 - ins, zf = blk.z1 - ins * 1.4, za = blk.z0 + ins * 1.4;
+    const bx = blk.x || 0;
+    const face = (x, z, ry) => P.push(box(s * 1.6, s * 1.5, 0.12, x, r.y, z, r.type === 'spy' ? 0x6b7680 : 0x5e6870, 0, ry, 0));
+    if (Math.abs(r.z - zf) < Math.abs(r.z - za)) { face(bx + hw * 0.45, zf + 0.08, Math.PI / 4 * 0 + 0.0); }
+    else face(bx, za - 0.08, 0);
+    for (const sgn of [1, -1]) P.push(box(0.12, s * 1.5, s * 1.6, bx + sgn * (hw + 0.07), r.y, r.z, r.type === 'spy' ? 0x6b7680 : 0x5e6870));
+  } else if (r.type === 'rot') {
+    P.push(cyl(0.3, 0.4, 1.0, 8, r.x, r.y - 0.5, r.z, DARK), box(s * 2.2, s * 0.7, 0.35, r.x, r.y + s * 0.35, r.z, 0x5b6268));
+  } else if (r.type === 'dome') {
+    P.push(cyl(0.4, 0.5, 0.9, 8, r.x, r.y - 0.45, r.z, DARK));
+    const g = new THREE.SphereGeometry(s, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+    P.push(paintTr(g, 0xe2e0d8, r.x, r.y, r.z));
+  }
+}
+function paintTr(g, c, x, y, z) { paint(g, c); g.translate(x, y, z); return g; }
+
+function buildFunnel(Bd, f, col) {
+  const P = Bd.ext;
+  P.push(box(f.w, f.h, f.d, f.x, f.base + f.h / 2, f.z, col.super));
+  P.push(box(f.w - 0.4, 0.3, f.d - 0.4, f.x, f.base + f.h + 0.15, f.z, 0x1d1f20));
+  for (const s of [-1, 1]) P.push(cyl(0.45, 0.45, 0.8, 10, f.x + s * f.w * 0.2, f.base + f.h + 0.4, f.z, 0x3b3d3e));
+}
+
+// ---------------------------------------------------------------------------------------------------- mounts
+
+function pedestal(Bd, m, col) {
+  const P = Bd.ext, L = Bd.L, x = m.x, z = m.z, y0 = m.base, y = m.y;
+  const t = m.type;
+  if (t === 'vls') {
+    // cell hatches flush on the deck (2 cm proud), a fence round the module
+    const n = m.cells, cols2 = Math.ceil(Math.sqrt(n * 2)), rows = Math.ceil(n / cols2), cw = 1.05;
+    const w = cols2 * cw, d = rows * cw;
+    P.push(box(w + 0.3, 0.06, d + 0.3, x, y0 + 0.03, z, 0x60676c));
+    if (m.round) for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; P.push(cyl(0.45, 0.45, 0.06, 10, x + Math.cos(a) * 1.6 * Math.sqrt(n / 8), y0 + 0.09, z + Math.sin(a) * 1.6 * Math.sqrt(n / 8), 0x4c5257)); }
+    else for (let i = 0; i < n; i++) P.push(box(cw * 0.86, 0.05, cw * 0.86, x - w / 2 + cw * ((i % cols2) + 0.5), y0 + 0.085, z - d / 2 + cw * (Math.floor(i / cols2) + 0.5), 0x4c5257));
+    m.static = true;
+    return;
+  }
+  if (t === 'ashm') {
+    // canister launchers on a stand, angled up 30°, facing abeam
+    const n = m.n || 4, s = Math.sign(m.face) || 1;
+    for (let i = 0; i < n; i++) {
+      const g = box(0.75, 0.75, 6.2, 0, 0, 0, 0x7d8a6b);
+      g.rotateX(-0.42); g.rotateY(m.face); g.translate(x + (i % 2 - 0.5) * 0.85, y + 1.4 + Math.floor(i / 2) * 0.82, z + (i < 2 ? 0 : 0));
+      P.push(g);
+    }
+    if (m.deck > 0.5) P.push(box(2.4, m.deck, 3.0, x, y0 + m.deck / 2, z, col.super));
+    P.push(box(2.0, 1.2, 1.6, x, y + 0.6, z, col.trim));
+    void s;
+    m.static = true;
+    return;
+  }
+  // sponson (carriers, LHD): a platform out from the hull side under the flight deck, braced to the hull
+  if (m.spon) {
+    const s = Math.sign(m.x) || 1, hw = hullWidthAt(Bd.S, z, y - 2) - 0.3, xa = s * hw, xb = x + s * 2.6, w = Math.abs(xb - xa);
+    P.push(box(w, 0.5, 6.4, (xa + xb) / 2, y - 0.25, z, col.trim));
+    beam(P, [xa, y - 5.5, z], [x + s * 1.6, y - 0.5, z], 0.4, col.trim);
+    for (const dz of [-3.1, 3.1]) { beam(P, [x + s * 2.5, y, z + dz], [x + s * 2.5, y + 1.0, z + dz], 0.05, 0x9aa1a6); }
+    beam(P, [x + s * 2.5, y + 1.0, z - 3.1], [x + s * 2.5, y + 1.0, z + 3.1], 0.045, 0x9aa1a6);
+    walk(L, Math.min(xa, xb), Math.max(xa, xb), z - 3.1, z + 3.1, y);
+    seg(L, x + s * 2.5, z - 3.1, x + s * 2.5, z + 3.1, y - 0.1, y + 1.1, 0.06);
+  } else if (m.deck > 0.5) {
+    // raised platform (tub) for mounts above the deck
+    P.push(cyl(1.9, 1.9, m.deck, 12, x, y0 + m.deck / 2, z, col.super));
+    // its top is walkable
+    walk(L, x - 1.6, x + 1.6, z - 1.6, z + 1.6, y);
+  }
+  const r = t === 'gun127' || t === 'gun130x2' || t === 'gun130' ? 2.4 : t === 'gun100' || t === 'gun76' ? 1.8 : 1.3;
+  P.push(cyl(r, r + 0.15, 0.5, 16, x, y + 0.25, z, col.trim));
+}
+
+/**
+ * Turret geometry for a mount type (yaw part at the mount, pitch part about the trunnion). +z is the barrel's direction.
+ * @returns {{yaw: THREE.BufferGeometry[], pitch: THREE.BufferGeometry[], trunnion: number[], barrel: number}}
+ */
+export function shipMountGeo(type, faction, col) {
+  const Y = [], Pp = [], c = col.super, d = col.trim;
+  switch (type) {
+    case 'gun127': case 'gun130': {
+      // stealthy faceted gunhouse, one long barrel
+      Y.push(box(3.6, 2.0, 5.2, 0, 1.5, -0.4, c), box(3.0, 0.5, 4.0, 0, 2.7, -0.6, c), box(2.4, 1.0, 0.6, 0, 1.3, 2.4, d));
+      Pp.push(cyl(0.16, 0.2, 6.4, 10, 0, 0, 3.4, STEEL, Math.PI / 2), cyl(0.3, 0.3, 1.0, 10, 0, 0, 0.6, d, Math.PI / 2));
+      return { yaw: Y, pitch: Pp, trunnion: [0, 1.6, 2.0], barrel: 6.8 };
+    }
+    case 'gun130x2': {
+      Y.push(box(5.4, 2.6, 7.0, 0, 1.6, -0.6, c), box(4.6, 0.6, 5.6, 0, 3.2, -0.8, c));
+      for (const s of [-1, 1]) Pp.push(cyl(0.17, 0.22, 7.2, 10, s * 1.0, 0, 3.8, STEEL, Math.PI / 2), cyl(0.32, 0.32, 1.0, 10, s * 1.0, 0, 0.6, d, Math.PI / 2));
+      return { yaw: Y, pitch: Pp, trunnion: [0, 1.8, 2.7], barrel: 7.6 };
+    }
+    case 'gun100': case 'gun76': {
+      Y.push(box(2.8, 1.7, 3.8, 0, 1.2, -0.3, c), box(2.2, 0.4, 2.8, 0, 2.2, -0.5, c));
+      Pp.push(cyl(0.12, 0.15, type === 'gun100' ? 5 : 4.2, 10, 0, 0, 2.6, STEEL, Math.PI / 2));
+      return { yaw: Y, pitch: Pp, trunnion: [0, 1.3, 1.6], barrel: type === 'gun100' ? 5.2 : 4.4 };
+    }
+    case 'gun57': {
+      Y.push(box(2.4, 1.5, 3.2, 0, 1.0, -0.3, c), box(1.8, 0.35, 2.4, 0, 1.9, -0.4, c));
+      Pp.push(cyl(0.1, 0.12, 3.8, 10, 0, 0, 2.2, STEEL, Math.PI / 2));
+      return { yaw: Y, pitch: Pp, trunnion: [0, 1.1, 1.3], barrel: 4.0 };
+    }
+    case 'ciws': {
+      if (faction === 'pampalona') {
+        // white radome over the gun (Phalanx-like)
+        Y.push(cyl(0.7, 0.8, 1.0, 12, 0, 0.5, 0, 0xd8d6cf));
+        Pp.push(cyl(0.55, 0.62, 1.6, 12, 0, 0.6, -0.2, 0xe4e2dc), new THREE.SphereGeometry(0.55, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 1.4, -0.2) && paint(new THREE.SphereGeometry(0.55, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), 0xe4e2dc).translate(0, 1.4, -0.2));
+        Pp.push(cyl(0.18, 0.18, 1.6, 8, 0, 0.1, 1.0, STEEL, Math.PI / 2), box(0.9, 0.6, 0.8, 0, -0.1, -0.3, 0xd0cec6));
+        return { yaw: Y, pitch: Pp, trunnion: [0, 1.1, 0], barrel: 1.9 };
+      }
+      Y.push(cyl(0.8, 0.9, 0.9, 10, 0, 0.45, 0, c), box(1.4, 0.9, 1.6, 0, 1.1, -0.2, c));
+      Pp.push(cyl(0.16, 0.16, 2.0, 8, 0, 0, 1.2, STEEL, Math.PI / 2), cyl(0.28, 0.28, 0.5, 10, 0, 0, 0.1, d, Math.PI / 2));
+      return { yaw: Y, pitch: Pp, trunnion: [0, 1.2, 0.5], barrel: 2.3 };
+    }
+    case 'ram': case 'sam': {
+      // launcher box on a yoke
+      Y.push(cyl(0.7, 0.8, 0.8, 10, 0, 0.4, 0, d), box(0.3, 1.4, 1.0, 1.1, 1.2, 0, d), box(0.3, 1.4, 1.0, -1.1, 1.2, 0, d));
+      Pp.push(box(1.8, type === 'sam' ? 1.6 : 1.2, 2.6, 0, 0, 0.2, type === 'sam' ? 0x6f7a60 : 0xb8b6ae));
+      for (let i = 0; i < (type === 'sam' ? 8 : 10); i++) Pp.push(cyl(0.12, 0.12, 0.04, 8, -0.6 + (i % 5) * 0.3, -0.3 + Math.floor(i / 5) * 0.5, 1.52, 0x2c2f31, Math.PI / 2));
+      return { yaw: Y, pitch: Pp, trunnion: [0, 1.7, 0], barrel: 1.6 };
+    }
+    case 'hmg': default: {
+      Y.push(cyl(0.18, 0.22, 1.0, 8, 0, 0.5, 0, d), box(0.9, 0.6, 0.1, 0, 1.3, 0.25, d));
+      Pp.push(box(0.16, 0.18, 1.0, 0, 0, 0.3, DARK), cyl(0.03, 0.03, 0.9, 6, 0, 0, 1.2, STEEL, Math.PI / 2));
+      return { yaw: Y, pitch: Pp, trunnion: [0, 1.15, 0], barrel: 1.6 };
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------- pads, boats, ladders, markings
+
+function padMarks(P, x, y, z, r) {
+  const n = 16;
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2, b = (i + 1) / n * Math.PI * 2;
+    beam(P, [x + Math.cos(a) * r, y + 0.03, z + Math.sin(a) * r], [x + Math.cos(b) * r, y + 0.03, z + Math.sin(b) * r], 0.25, PADLINE);
+  }
+  P.push(box(0.4, 0.03, 4, x, y + 0.025, z, DECKLINE), box(3, 0.03, 0.4, x, y + 0.025, z, DECKLINE));
+}
+
+function buildBoats(Bd, def, col, S) {
+  const L = Bd.L, P = Bd.ext, n = def.boats || 0;
+  if (!n) return;
+  // davits along both sides, amidships (on the hangar-deck sponsons under the flight deck for carriers)
+  const fullFD = def.flightDeck && !def.flightDeck.aftOnly;
+  const per = Math.ceil(n / 2);
+  for (let k = 0; k < n; k++) {
+    const side = k % 2 === 0 ? 1 : -1, i = Math.floor(k / 2);
+    const z = (per === 1 ? 0 : -def.L * 0.12 + i * Math.min(14, def.L * 0.24 / Math.max(1, per - 1))) + (fullFD ? -30 : 0);
+    const w = fullFD ? (side > 0 ? def.flightDeck.port : def.flightDeck.stbd) - 2.5 : edgeAt(Bd.E, z) + 1.6;
+    const yDeck = fullFD ? def.flightDeck.y - 4.5 : edgeY(Bd.E, z);
+    const x = side * w, y = yDeck + 2.0;
+    // the boat (enclosed lifeboat: orange hull, white canopy) in its davit arms
+    P.push(box(2.6, 1.2, 7.6, x, y, z, ORANGE), box(2.3, 0.9, 6.0, x, y + 1.0, z, CANOPY), box(0.6, 0.6, 1.4, x, y + 1.5, z + 1.2, WHITE));
+    for (const dz of [-3.2, 3.2]) { beam(P, [side * (w - 1.8), yDeck, z + dz], [side * (w + 0.3), y + 2.4, z + dz], 0.22, col.trim); P.push(box(0.2, 0.2, 0.2, x, y + 2.3, z + dz, STEEL)); }
+    if (!fullFD) P.push(box(0.6, 0.6, 7.0, side * (w - 1.9), yDeck + 0.3, z, col.trim));
+    else P.push(box(3.6, 0.3, 9, side * (w - 0.5), yDeck - 0.15, z, col.trim), box(0.6, 4.6, 0.6, side * (w - 1.8), yDeck + 2.0, z, col.trim));
+    // boarding station on deck beside it
+    const st = { x: side * (w - 2.6), y: yDeck, z, side, boat: { x, y, z } };
+    L.boats.push(st);
+    if (fullFD) {
+      // gallery under the flight deck: a walkway out to the boat station from the hangar side
+      walk(L, Math.min(side * (w - 2.3), side * def.hangar.w / 2), Math.max(side * (w - 2.3), side * def.hangar.w / 2), z - 2, z + 2, yDeck);
+      P.push(box(Math.abs(w - 2.3 - def.hangar.w / 2), 0.2, 4, side * (w - 2.3 + def.hangar.w / 2) / 2, yDeck - 0.1, z, col.trim));
+    }
+  }
+  // liferaft canisters on the rails
+  if (!fullFD) for (let k = 0; k < 6; k++) { const s = k % 2 ? 1 : -1, z = -def.L * 0.3 + k * 6; const w = edgeAt(Bd.E, z) - 0.7; P.push(cyl(0.35, 0.35, 1.4, 10, s * w, edgeY(Bd.E, z) + 0.5, z, WHITE, Math.PI / 2)); }
+}
+
+function buildBoardingLadders(Bd, def, S) {
+  // accommodation ladder on each side amidships, from a platform at the waterline up to the deck (escorts) or the
+  // hangar gallery (carriers); swimmers and boat crews climb aboard here
+  const L = Bd.L, P = Bd.ext, fullFD = def.flightDeck && !def.flightDeck.aftOnly;
+  for (const s of [1, -1]) {
+    const z0 = -def.L * 0.06, len = fullFD ? 24 : Math.max(8, def.D * 1.5);
+    const yTop = fullFD ? def.hangar.y0 : edgeY(Bd.E, z0 + len);
+    const w = Math.max(edgeAt(Bd.E, z0), edgeAt(Bd.E, z0 + len)) + 1.2;
+    const x = s * w;
+    stair(Bd, x, 1.0, z0, z0 + len, 0.4, yTop, P, 0x9aa1a6);
+    P.push(box(1.8, 0.15, 2.2, x, 0.32, z0 - 1.1, 0x9aa1a6));
+    walk(L, x - 0.9, x + 0.9, z0 - 2.2, z0, 0.4);
+    // top landing onto the deck
+    const xe = s * (edgeAt(Bd.E, z0 + len) - 0.5);
+    walk(L, Math.min(x, xe) - 0.5, Math.max(x, xe) + 0.5, z0 + len, z0 + len + 1.6, yTop);
+    P.push(box(Math.abs(x - xe) + 1, 0.12, 1.6, (x + xe) / 2, yTop - 0.06, z0 + len + 0.8, 0x9aa1a6));
+    L.ladders[L.ladders.length - 1].boarding = s;
+    const bottom = node(L, x, 0.4, z0 - 1.2), top = node(L, xe, yTop, z0 + len + 0.8);
+    link(L, bottom, L.ladders[L.ladders.length - 1].a); link(L, L.ladders[L.ladders.length - 1].b, top);
+    L.deckNodes.push(top);
+    L.ladders[L.ladders.length - 1].water = bottom;
+  }
+}
+
+/** Seven-segment hull number on both bows (thin plates proud of the hull). */
+const SEG7 = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
+function hullNumber(Bd, def, S) {
+  const txt = String(def.hullNo || ''), P = Bd.ext;
+  const fullFD = def.flightDeck && !def.flightDeck.aftOnly;
+  const h = Math.min(4.5, Math.max(1.6, def.D * 0.42)), w = h * 0.55, st = h * 0.12;
+  const zC = fullFD ? def.L * 0.36 : def.L * 0.33, yC = fullFD ? def.flightDeck.y - h * 0.9 : Math.min(def.D * 0.62 + (def.bowRise || 0) * 0.3, edgeY(Bd.E, zC) - h * 0.7);
+  for (const s of [1, -1]) {
+    for (let ci = 0; ci < txt.length; ci++) {
+      const segs = SEG7[txt[ci]] || '';
+      // characters read bow → stern on the port side (left → right seen from outside) and stern → bow on starboard
+      const off = (ci - (txt.length - 1) / 2) * (w + h * 0.3) * (s > 0 ? -1 : 1);
+      const zc = zC + off;
+      for (const sgc of segs) {
+        let dz = 0, dy = 0, lz = w, ly = st;
+        switch (sgc) { case 'a': dy = h / 2; break; case 'g': dy = 0; break; case 'd': dy = -h / 2; break;
+          case 'b': dz = w / 2; dy = h / 4; lz = st; ly = h / 2; break; case 'c': dz = w / 2; dy = -h / 4; lz = st; ly = h / 2; break;
+          case 'e': dz = -w / 2; dy = -h / 4; lz = st; ly = h / 2; break; case 'f': dz = -w / 2; dy = h / 4; lz = st; ly = h / 2; break; }
+        const z = zc + dz * (s > 0 ? -1 : 1), y = yC + dy;
+        const hw = sectionWidth(S, Math.min(1, (z + S.L / 2) / S.L), y) + 0.03;
+        P.push(box(0.04, ly, lz, s * hw, y, z, WHITE));
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------- graph, colliders, docs
+
+function deckGraph(Bd, def, deckY) {
+  const L = Bd.L, fullFD = def.flightDeck && !def.flightDeck.aftOnly;
+  // open main deck nodes (escorts): a centreline path plus side paths, linked to block doors, holes and ladders
+  const deckN = [];
+  if (!fullFD) {
+    for (let z = Bd.zStern + 5; z < Bd.zBow - 6; z += 7) {
+      const w = edgeAt(Bd.E, z) - 1.6, y = deckYAt(Bd, z, 0);
+      if (w < 1) continue;
+      const row = [node(L, w, deckYAt(Bd, z, w), z), node(L, -w, deckYAt(Bd, z, -w), z)];
+      if (!insideBlock(def, 0, z)) row.push(node(L, 0, y, z));
+      deckN.push(row);
+    }
+    for (let i = 0; i < deckN.length; i++) {
+      const r = deckN[i];
+      for (let a = 0; a < r.length; a++) for (let b = a + 1; b < r.length; b++) if (!blocked(Bd, def, L.nodes[r[a]], L.nodes[r[b]])) link(L, r[a], r[b]);
+      if (i + 1 < deckN.length) for (const a of r) for (const b of deckN[i + 1]) if (Math.abs(L.nodes[a].x - L.nodes[b].x) < 1.5 && !blocked(Bd, def, L.nodes[a], L.nodes[b])) link(L, a, b);
+    }
+  }
+  const all = deckN.flat().concat(L.deckNodes.filter((n) => fullFD || true));
+  // join each door / hole / ladder top to its nearest open-deck nodes
+  const attach = (n) => {
+    const p = L.nodes[n];
+    let best = -1, bd = 1e9;
+    for (const m of all) { if (m === n) continue; const q = L.nodes[m]; if (Math.abs(q.y - p.y) > 1.2) continue; const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < bd && !blocked(Bd, def, p, q)) { bd = d; best = m; } }
+    if (best >= 0 && bd < 26) link(L, n, best);
+  };
+  for (const n of L.deckNodes) attach(n);
+  for (const h of L.holes) if (!h.fd) attach(h.node);
+  L.openDeck = all;
+}
+
+function insideBlock(def, x, z) { return (def.blocks || []).some((b) => !b.base && z > b.z0 - 1 && z < b.z1 + 1 && Math.abs(x - (b.x || 0)) < b.w / 2 + 1); }
+function blocked(Bd, def, a, b) {
+  const n = 6;
+  for (let i = 1; i < n; i++) { const t = i / n; if (insideBlock(def, a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)) return true; }
+  return false;
+}
+
+function hullColliders(Bd, def, S, levels, mainY) {
+  const L = Bd.L, n = 12, z0 = Bd.zStern, z1 = Bd.zBow;
+  const fullFD = def.flightDeck && !def.flightDeck.aftOnly;
+  for (let i = 0; i < n; i++) {
+    const za = z0 + (z1 - z0) * i / n, zb = z0 + (z1 - z0) * (i + 1) / n, zm = (za + zb) / 2;
+    const t = Math.min(1, Math.max(0, (zm + S.L / 2) / S.L));
+    const yD = fullFD ? def.flightDeck.y - 0.6 : S.deckY(t), yK = S.keel(t);
+    const w = Math.max(0.8, (sectionWidth(S, t, 0) + sectionWidth(S, t, yD)) / 2 - 0.2);
+    const hy = (yD - yK) / 2, yc = (yD + yK) / 2;
+    for (const s of [1, -1]) L.colliders.push({ x: s * (w - 0.2), y: yc, z: zm, hx: 0.25, hy, hz: (zb - za) / 2, hull: true });
+    L.colliders.push({ x: 0, y: yK + 0.3, z: zm, hx: Math.max(0.5, w * 0.6), hy: 0.3, hz: (zb - za) / 2, hull: true });
+    if (!fullFD) L.colliders.push({ x: 0, y: yD - 0.1, z: zm, hx: w, hy: 0.12, hz: (zb - za) / 2, hull: true, deck: true });
+  }
+}
+
+const DOC_ROOMS = ['captain', 'bridge', 'cic', 'radio', 'wardroom', 'office', 'ops', 'damage', 'sickbay', 'mess'];
+function placeDocs(Bd) {
+  const L = Bd.L, out = [];
+  const rooms = L.rooms.filter((r) => r.kind !== 'stair' && r.kind !== 'hangar');
+  const pri = (r) => { const k = DOC_ROOMS.indexOf(r.kind); return k < 0 ? 50 : k; };
+  rooms.sort((a, b) => pri(a) - pri(b));
+  const used = new Set();
+  for (const r of rooms) {
+    if (out.length >= 8) break;
+    if (used.has(r.id) && out.length < rooms.length) continue;
+    used.add(r.id);
+    const x = r.x0 + (r.x1 - r.x0) * (0.3 + 0.4 * Bd.rng()), z = r.z0 + 0.6 + (r.z1 - r.z0 - 1.2) * Bd.rng();
+    out.push({ x, y: r.y, z, room: r.id, kind: r.kind });
+  }
+  // (a ship with few rooms puts several folders in one)
+  while (out.length < 8 && rooms.length) { const r = rooms[out.length % rooms.length]; out.push({ x: (r.x0 + r.x1) / 2 + 0.5, y: r.y, z: (r.z0 + r.z1) / 2, room: r.id, kind: r.kind }); }
+  L.docs = out;
+  // job stations in rooms
+  for (const r of L.rooms) {
+    const kind = r.kind === 'engine' ? 'engine' : r.kind === 'sickbay' ? 'sickbay' : r.kind === 'damage' ? 'fire' : r.kind === 'cic' ? 'cic' : r.kind === 'berth' ? 'berth' : r.kind === 'mess' ? 'mess' : r.kind === 'radio' ? 'radio' : null;
+    if (kind) L.stations.push({ kind, x: (r.x0 + r.x1) / 2, y: r.y, z: (r.z0 + r.z1) / 2, yaw: 0, room: r.id });
+  }
+}
+
+/** Small craft (lifeboat, landing craft): an open boat with thwarts / a well, walk surfaces and seats. */
+export function buildCraftModel(cd, team) {
+  const P = [], L = { walk: [], walls: [], doors: [], rooms: [], nodes: [], adj: [], stations: [], seats: [] };
+  const hw = cd.B / 2, hl = cd.L / 2, h = cd.D;
+  const c = cd.cls === 'lifeboat' ? ORANGE : 0x6a7466;
+  // hull: a box-ish boat with a pointed bow (lifeboat) or a bow ramp (landing craft)
+  P.push(box(cd.B, h, cd.L * 0.82, 0, h / 2 - cd.T, -cd.L * 0.09, c));
+  if (cd.cls === 'lifeboat') {
+    P.push(box(cd.B * 0.7, h * 0.9, cd.L * 0.18, 0, h / 2 - cd.T, hl - cd.L * 0.13, c));
+    P.push(box(cd.B * 0.9, 1.0, cd.L * 0.5, 0, h - cd.T + 0.5, -cd.L * 0.05, CANOPY));
+    P.push(box(0.6, 0.6, 1.2, 0, h - cd.T + 1.2, hl - cd.L * 0.3, WHITE));
+  } else {
+    // ramp at the bow (hinged; down when beached), well walls
+    P.push(box(cd.B, h, 0.25, 0, h / 2 - cd.T, hl - 0.2, 0x5d665a));
+    P.push(box(cd.B * 0.5, 2.2, 3, 0, h - cd.T + 1.1, -hl + 2.2, 0x5d665a));
+  }
+  const floor = -cd.T + 0.5;
+  L.walk.push({ x0: -hw + 0.3, x1: hw - 0.3, z0: -hl + 0.5, z1: hl - 0.6, y0: floor, y1: floor, ax: 0, tag: 0 });
+  // gunwales
+  for (const s of [-1, 1]) L.walls.push({ ax: s * (hw - 0.1), az: -hl, bx: s * (hw - 0.1), bz: hl, y0: floor - 0.2, y1: floor + 1.1, t: 0.1 });
+  L.walls.push({ ax: -hw, az: -hl + 0.1, bx: hw, bz: -hl + 0.1, y0: floor - 0.2, y1: floor + 1.1, t: 0.1 });
+  L.bowWall = { ax: -hw, az: hl - 0.3, bx: hw, bz: hl - 0.3, y0: floor - 0.2, y1: floor + 1.1, t: 0.1 };
+  L.walls.push(L.bowWall);
+  // seats (rows across)
+  const n = cd.seats || 20, rows = Math.ceil(n / 4);
+  for (let i = 0; i < n; i++) {
+    const r = Math.floor(i / 4), k = i % 4;
+    L.seats.push({ x: (k - 1.5) * (cd.B - 0.8) / 3.2, y: floor, z: -hl + 1.4 + r * (cd.L - 3) / Math.max(1, rows) });
+  }
+  L.colliders = [{ x: 0, y: h / 2 - cd.T, z: 0, hx: hw, hy: h / 2, hz: hl }];
+  return { ext: P, layout: L };
+}

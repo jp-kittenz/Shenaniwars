@@ -1,0 +1,955 @@
+import * as THREE from 'three';
+import { CONFIG, GROUP } from '../core/config.js';
+import { groups } from '../systems/physics.js';
+import { merge } from '../entities/models/kit.js';
+import { BASES, baseToWorld, BASE } from '../world/layout.js';
+import { SHIP_DEFS, SHIP_PAINT, shipsOfTeam } from './ship-defs.js';
+import { buildShipModel, shipMountGeo } from './ship-model.js';
+import { seaHeight } from '../systems/water.js';
+import { SHIPS } from './ship-hook.js';
+
+/**
+ * Naval vessels in the running game (non-respawnable).
+ *
+ *  - Handling: displacement hulls — slow to gather way, slow to answer the helm (the rudder only bites with way on, the
+ *    turn rate lags by tens of seconds on the big ships), a tactical radius of several ship lengths. They heave, pitch
+ *    and roll with the swell, less the bigger they are.
+ *  - Sea routing: a 40 m depth grid of the sea with a clearance transform; each ship plans round the islands on it
+ *    (A*), keeps its keel off the bottom and its hull off other ships.
+ *  - Aboard: decks, ladders, rooms and doors are the generated layout (ship-model.js) moved with the ship; soldiers
+ *    stand on them (Soldier groundAt → surface()), are held by the walls (pushOut()), and are carried with the ship
+ *    between frames; aircraft and vehicles ride the flight deck / helicopter pads (dynamic terrain decks).
+ *  - Damage: module based — hull sections flood when holed below the waterline (damage control slows and pumps it),
+ *    fires burn and spread, the engine room, bridge, radar and magazines can be knocked out; a magazine that goes up
+ *    breaks the ship's back (a blast at the magazine, a fast sinking) — only the men near the explosion die. Enough
+ *    water and the ship founders: she settles, lists and goes down over minutes, time for the crew to take to the
+ *    boats. A sunk ship never comes back.
+ */
+
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _v = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
+const _l = new THREE.Vector3(), _q2 = new THREE.Quaternion();
+const CELL = 4;          // layout grid cell (m)
+const STEP = 0.65;       // step-up height for walkers
+const NAV = 40;          // sea routing grid (m)
+
+/** Layout spatial index (built once per def). */
+function indexLayout(L) {
+  let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+  const grow = (a, b, c, d) => { x0 = Math.min(x0, a); x1 = Math.max(x1, b); z0 = Math.min(z0, c); z1 = Math.max(z1, d); };
+  for (const w of L.walk) grow(w.x0, w.x1, w.z0, w.z1);
+  for (const w of L.walls) grow(Math.min(w.ax, w.bx), Math.max(w.ax, w.bx), Math.min(w.az, w.bz), Math.max(w.az, w.bz));
+  x0 -= 2; z0 -= 2; x1 += 2; z1 += 2;
+  const nx = Math.ceil((x1 - x0) / CELL), nz = Math.ceil((z1 - z0) / CELL);
+  const W = new Array(nx * nz).fill(null), S = new Array(nx * nz).fill(null), D = new Array(nx * nz).fill(null);
+  const put = (G, a, b, c, d, item) => {
+    const ia = Math.max(0, Math.floor((a - x0) / CELL)), ib = Math.min(nx - 1, Math.floor((b - x0) / CELL));
+    const ja = Math.max(0, Math.floor((c - z0) / CELL)), jb = Math.min(nz - 1, Math.floor((d - z0) / CELL));
+    for (let j = ja; j <= jb; j++) for (let i = ia; i <= ib; i++) { const k = j * nx + i; (G[k] || (G[k] = [])).push(item); }
+  };
+  for (const w of L.walk) put(W, w.x0, w.x1, w.z0, w.z1, w);
+  for (const w of L.walls) put(S, Math.min(w.ax, w.bx) - w.t, Math.max(w.ax, w.bx) + w.t, Math.min(w.az, w.bz) - w.t, Math.max(w.az, w.bz) + w.t, w);
+  // (door cells cover the reach of the interact prompt, 1.8 m round the doorway)
+  L.doors.forEach((d, i) => { const hw = Math.max(d.w / 2 + 0.4, 1.8); put(D, d.x - hw, d.x + hw, d.z - hw, d.z + hw, i); });
+  return { x0, z0, nx, nz, W, S, D, x1, z1 };
+}
+const cellOf = (I, x, z) => {
+  const i = Math.floor((x - I.x0) / CELL), j = Math.floor((z - I.z0) / CELL);
+  return i < 0 || j < 0 || i >= I.nx || j >= I.nz ? -1 : j * I.nx + i;
+};
+
+function walkY(w, x, z) {
+  if (x < w.x0 || x > w.x1 || z < w.z0 || z > w.z1) return -Infinity;
+  return w.ax ? w.y0 + (w.y1 - w.y0) * ((x - w.x0) / (w.x1 - w.x0 || 1)) : w.y0 + (w.y1 - w.y0) * ((z - w.z0) / (w.z1 - w.z0 || 1));
+}
+
+/** Push (x, z) out of a segment wall; returns the corrected point or null. */
+function pushSeg(w, x, z, r, out) {
+  const dx = w.bx - w.ax, dz = w.bz - w.az, l2 = dx * dx + dz * dz || 1e-6;
+  let t = ((x - w.ax) * dx + (z - w.az) * dz) / l2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const px = w.ax + dx * t, pz = w.az + dz * t, ex = x - px, ez = z - pz, d2 = ex * ex + ez * ez, R = r + w.t;
+  if (d2 >= R * R) return false;
+  const d = Math.sqrt(d2);
+  if (d < 1e-5) { const l = Math.sqrt(l2); out.x = px - dz / l * R; out.z = pz + dx / l * R; return true; }
+  out.x = px + ex / d * R; out.z = pz + ez / d * R;
+  return true;
+}
+
+const _o = { x: 0, z: 0 };
+
+// =====================================================================================================================
+
+export class Ship {
+  constructor(sys, def, x, z, yaw, id) {
+    this.sys = sys; this.def = def; this.id = id; this.team = def.team; this.kind = 'ship';
+    this.name = def.name; this.label = def.label;
+    this.model = sys.models.get(def.key);
+    this.L = this.model.layout; this.I = this.model.index;
+    this.pos = new THREE.Vector3(x, 0, z);
+    this.yaw = yaw; this.pitch = 0; this.roll = 0; this.heave = 0;
+    this.speed = 0; this.yawRate = 0; this.throttle = 0; this.rudder = 0;
+    this.vel = new THREE.Vector3();
+    this.mat = new THREE.Matrix4(); this.inv = new THREE.Matrix4(); this.prev = new THREE.Matrix4(); this.frame0 = new THREE.Matrix4(); this.delta = new THREE.Matrix4(); this.dYaw = 0;
+    this.alive = true;           // afloat and fighting
+    this.sinking = 0;            // 0 afloat … 1 gone
+    this.sunk = false;
+    this.hp = def.hp; this.maxHp = def.hp;
+    const nS = def.sections || 6;
+    this.flood = new Float32Array(nS); this.leak = new Float32Array(nS);
+    this.fires = [];              // {x,y,z (local), t, size}
+    this.modules = { engine: 1, bridge: 1, radar: 1, steering: 1, magazine: 1, aviation: 1 };
+    this.order = { kind: 'moor', x, z, t: 0 };
+    this.route = null; this.routeI = 0; this._replan = 0;
+    this.doorOpen = new Float32Array(this.L.doors.length);
+    this.doorWant = new Float32Array(this.L.doors.length);
+    this.doorHold = new Float32Array(this.L.doors.length);
+    this._doorDirty = true;
+    this.radius = Math.hypot(def.L / 2, (def.flightDeck ? Math.max(def.flightDeck.port, def.flightDeck.stbd) : def.B)) + 4;
+    this.docs = this.L.docs.map((d, i) => ({ ...d, i, taken: -1 }));
+    this.abandon = false; this.abandonT = 0;
+    this.lastHitBy = null; this.deathCause = '';
+    this.mounts = [];            // filled by the weapons system
+    this.decks = [];             // dynamic terrain decks (flight deck, pads)
+    this.moored = true;
+    this._updateMatrix();
+    this.prev.copy(this.mat); this.frame0.copy(this.mat);
+  }
+
+  /** Local → world (point). */
+  toWorld(lx, ly, lz, out) { return out.set(lx, ly, lz).applyMatrix4(this.mat); }
+  toLocal(x, y, z, out) { return out.set(x, y, z).applyMatrix4(this.inv); }
+  get forwardX() { return Math.sin(this.yaw); }
+  get forwardZ() { return Math.cos(this.yaw); }
+
+  _updateMatrix() {
+    _e.set(this.pitch, this.yaw, this.roll, 'YXZ');
+    _q.setFromEuler(_e);
+    this.mat.compose(_v.set(this.pos.x, this.heave, this.pos.z), _q, _s);
+    this.inv.copy(this.mat).invert();
+    this.pos.y = this.heave;
+  }
+}
+
+export class ShipSystem {
+  /** @param {any} game */
+  constructor(game) {
+    this.game = game;
+    const T = game.map.terrain;
+    this.terrain = T;
+    /** built models (one per def) */
+    this.models = new Map();
+    for (const def of Object.values(SHIP_DEFS)) {
+      const m = buildShipModel(def);
+      m.index = indexLayout(m.layout);
+      // hull walls: the waterline outline, so swimmers and boats meet the hull side
+      this._hullWalls(def, m);
+      m.index = indexLayout(m.layout);
+      this.models.set(def.key, m);
+    }
+    this._navGrid();
+    /** @type {Ship[]} */
+    this.list = [];
+    let id = 0;
+    for (let team = 0; team < 2; team++) {
+      const placed = [];
+      for (const def of shipsOfTeam(team)) {
+        const at = this._anchorage(def, team, placed);
+        const s = new Ship(this, def, at.x, at.z, at.yaw, id++);
+        placed.push(s);
+        this.list.push(s);
+      }
+    }
+    this._visuals();
+    this._physics();
+    this._decks();
+    this.stats = { sunk: [0, 0], hits: 0, floods: 0 };
+    this._hit = null;
+    this.time = 0;
+    SHIPS.sys = this;
+  }
+
+  // ------------------------------------------------------------------------------------------------ build helpers
+
+  _hullWalls(def, m) {
+    const S = m.shape, L = m.layout, n = 40;
+    for (const s of [1, -1]) {
+      let last = null;
+      for (let i = 0; i <= n; i++) {
+        const t = i / n, z = -S.L / 2 + t * S.L, w = Math.max(0.2, S.wl(Math.min(1, t))) + 0.15;
+        const p = [s * w, z];
+        if (last) L.walls.push({ ax: last[0], az: last[1], bx: p[0], bz: p[1], y0: -def.T, y1: Math.min(def.D, 2.5) - 0.6, t: 0.2, hull: true });
+        last = p;
+      }
+    }
+    const w0 = S.wl(0) + 0.15, zs = -S.L / 2;
+    L.walls.push({ ax: -w0, az: zs, bx: w0, bz: zs, y0: -def.T, y1: 1.8, t: 0.2, hull: true });
+  }
+
+  /** Sea routing grid: depth at 40 m, a clearance (distance to shallow water) per depth class. */
+  _navGrid() {
+    const T = this.terrain, half = T.seaHalf, n = Math.ceil(2 * half / NAV);
+    this.nav = { n, half, depth: new Float32Array(n * n), clear: new Float32Array(n * n) };
+    const N = this.nav;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const x = -half + (i + 0.5) * NAV, z = -half + (j + 0.5) * NAV;
+      let d = 1e9;
+      for (const [ox, oz] of [[0, 0], [-15, -15], [15, -15], [-15, 15], [15, 15]]) d = Math.min(d, -T.baseHeight(x + ox, z + oz));
+      N.depth[j * n + i] = d;
+    }
+  }
+
+  /** Clearance grid for a draft (metres from water shallower than draft + 3), cached per draft. */
+  _clearFor(T) {
+    const key = Math.round(T);
+    this._clr = this._clr || new Map();
+    let c = this._clr.get(key);
+    if (c) return c;
+    const N = this.nav, n = N.n;
+    c = new Float32Array(n * n).fill(1e6);
+    const q = [];
+    for (let k = 0; k < n * n; k++) if (N.depth[k] < T + 3) { c[k] = 0; q.push(k); }
+    // grassfire (8-neighbour, chamfer)
+    for (let pass = 0; pass < 2; pass++) {
+      const order = pass === 0 ? [0, n, 1] : [n - 1, -1, -1];
+      for (let j = order[0]; j !== order[1]; j += order[2]) for (let i = order[0]; i !== order[1]; i += order[2]) {
+        const k = j * n + i;
+        for (const [di, dj, w] of pass === 0 ? [[-1, 0, 1], [0, -1, 1], [-1, -1, 1.41], [1, -1, 1.41]] : [[1, 0, 1], [0, 1, 1], [1, 1, 1.41], [-1, 1, 1.41]]) {
+          const ii = i + di, jj = j + dj;
+          if (ii < 0 || jj < 0 || ii >= n || jj >= n) continue;
+          const v = c[jj * n + ii] + w * NAV;
+          if (v < c[k]) c[k] = v;
+        }
+      }
+    }
+    this._clr.set(key, c);
+    return c;
+  }
+
+  /** A* over the sea grid from (ax, az) to (bx, bz) for a ship; returns world points or null. */
+  route(ship, bx, bz) {
+    const N = this.nav, n = N.n, half = N.half, def = ship.def;
+    const C = this._clearFor(def.T), need = Math.max(def.B, def.flightDeck ? 50 : 0) * 0.5 + 25;
+    const cell = (x, z) => { const i = Math.max(0, Math.min(n - 1, Math.floor((x + half) / NAV))), j = Math.max(0, Math.min(n - 1, Math.floor((z + half) / NAV))); return j * n + i; };
+    let s = cell(ship.pos.x, ship.pos.z), g = cell(bx, bz);
+    // goal on a navigable cell nearby
+    if (C[g] < need) { let best = -1, bd = 1e9; const gi = g % n, gj = (g / n) | 0; for (let r = 1; r < 12 && best < 0; r++) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) { const ii = gi + di, jj = gj + dj; if (ii < 0 || jj < 0 || ii >= n || jj >= n) continue; const k = jj * n + ii; if (C[k] >= need && di * di + dj * dj < bd) { bd = di * di + dj * dj; best = k; } } if (best < 0) return null; g = best; }
+    const G = new Float32Array(n * n).fill(1e9), F = new Int32Array(n * n).fill(-1), closed = new Uint8Array(n * n);
+    const open = [s]; G[s] = 0;
+    const h = (k) => Math.hypot((k % n) - (g % n), ((k / n) | 0) - ((g / n) | 0));
+    let iter = 0;
+    while (open.length && iter++ < 40000) {
+      let bi = 0, bf = 1e18;
+      for (let i = 0; i < open.length; i++) { const f = G[open[i]] + h(open[i]) * 1.05; if (f < bf) { bf = f; bi = i; } }
+      const k = open[bi]; open[bi] = open[open.length - 1]; open.pop();
+      if (k === g) break;
+      if (closed[k]) continue; closed[k] = 1;
+      const i = k % n, j = (k / n) | 0;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue;
+        const ii = i + di, jj = j + dj;
+        if (ii < 0 || jj < 0 || ii >= n || jj >= n) continue;
+        const kk = jj * n + ii;
+        if (closed[kk] || (C[kk] < need && kk !== s)) continue;
+        const ng = G[k] + (di && dj ? 1.414 : 1) + (C[kk] < need * 2 ? 0.6 : 0);
+        if (ng < G[kk]) { G[kk] = ng; F[kk] = k; open.push(kk); }
+      }
+    }
+    if (F[g] < 0 && g !== s) return null;
+    const pts = [];
+    for (let k = g; k >= 0 && k !== s; k = F[k]) pts.push([-half + (k % n + 0.5) * NAV, -half + (((k / n) | 0) + 0.5) * NAV]);
+    pts.reverse();
+    // string-pull: drop points with a clear straight line
+    const out = [];
+    let a = [ship.pos.x, ship.pos.z];
+    for (let i = 0; i < pts.length; i++) {
+      const next = pts[i + 1];
+      if (next && this._lineClear(a[0], a[1], next[0], next[1], C, need)) continue;
+      out.push(pts[i]); a = pts[i];
+    }
+    if (!out.length || out[out.length - 1][0] !== bx) out.push([bx, bz]);
+    return out;
+  }
+
+  _lineClear(ax, az, bx, bz, C, need) {
+    const N = this.nav, n = N.n, half = N.half, d = Math.hypot(bx - ax, bz - az), steps = Math.ceil(d / (NAV * 0.5));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      const ii = Math.floor((x + half) / NAV), jj = Math.floor((z + half) / NAV);
+      if (ii < 0 || jj < 0 || ii >= n || jj >= n || C[jj * n + ii] < need) return false;
+    }
+    return true;
+  }
+
+  /** Water depth (m) at a world point (sea routing grid resolution plus the exact terrain). */
+  depthAt(x, z) { return -this.terrain.baseHeight(x, z); }
+
+  /** Anchorage for a ship off its side's base: deep enough under the whole hull, clear of the others. */
+  _anchorage(def, team, placed) {
+    const b = BASES.find((q) => q.team === team) || BASES[team];
+    const C = this._clearFor(def.T), need = Math.max(def.B, def.flightDeck ? 55 : 0) * 0.5 + 20;
+    const N = this.nav, n = N.n, half = N.half;
+    // along the coast (bow toward −v: south for the west base), stepping out to sea
+    const coastYaw = team === 0 ? Math.PI : 0;
+    let best = null, bs = 1e18;
+    for (let u = BASE.coast - 140; u > BASE.coast - 700; u -= 30) {
+      for (let v = -900; v <= 700; v += 30) {
+        const p = baseToWorld(b, u, v);
+        if (Math.abs(p.x) > half - def.L / 2 - 30 || Math.abs(p.z) > half - def.L / 2 - 30) continue;
+        // hull footprint clear (bow, stern, both beams)
+        let ok = true;
+        for (const k of [-0.5, -0.25, 0, 0.25, 0.5]) {
+          const x = p.x + Math.sin(coastYaw) * def.L * k, z = p.z + Math.cos(coastYaw) * def.L * k;
+          const ii = Math.floor((x + half) / NAV), jj = Math.floor((z + half) / NAV);
+          if (ii < 0 || jj < 0 || ii >= n || jj >= n || C[jj * n + ii] < need) { ok = false; break; }
+        }
+        if (!ok) continue;
+        for (const o of placed) {
+          // capsule distance between hull axes
+          const dl = Math.abs((p.z - o.pos.z) * Math.cos(coastYaw) + (p.x - o.pos.x) * Math.sin(coastYaw)), dw = Math.abs((p.x - o.pos.x) * Math.cos(coastYaw) - (p.z - o.pos.z) * Math.sin(coastYaw));
+          if (dl < (def.L + o.def.L) / 2 + 40 && dw < (o.radius > 100 || def.flightDeck ? 110 : 60)) { ok = false; break; }
+        }
+        if (!ok) continue;
+        // near the base's harbour end, small ships nearer the coast
+        const score = Math.abs(v + 260) * 1.0 + Math.abs(u - BASE.coast) * (def.L > 200 ? 0.5 : 1.6);
+        if (score < bs) { bs = score; best = { x: p.x, z: p.z, yaw: coastYaw }; }
+      }
+    }
+    if (!best) { const p = baseToWorld(b, BASE.coast - 500 - placed.length * 60, -200 + placed.length * 120); best = { x: p.x, z: p.z, yaw: coastYaw }; }
+    return best;
+  }
+
+  // ------------------------------------------------------------------------------------------------ visuals
+
+  _visuals() {
+    const g = this.game, R = g.render;
+    const stylize = R.stylize ? (m) => R.stylize(R.setupMaterial(m), 0.26, 0.55) : R.setupMaterial;
+    this.material = stylize(new THREE.MeshLambertMaterial({ vertexColors: true }));
+    this.glassMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.75 });
+    this.doorGeo = new THREE.BoxGeometry(1, 1, 1); this.doorGeo.translate(0.5, 0.5, 0);
+    this.doorMat = stylize(new THREE.MeshLambertMaterial({ color: 0x7c868c }));
+    const geoCache = new Map();
+    const geos = (def) => {
+      let c = geoCache.get(def.key);
+      if (c) return c;
+      const m = this.models.get(def.key);
+      const prep = (list) => list.map((x) => { if (!x.attributes.normal) x.computeVertexNormals(); return x; });
+      // (the generator's parts are cloned so a second build stays possible; merge() disposes what it eats)
+      c = {
+        ext: merge(prep(m.ext.map((x) => x.clone())), 0, true),
+        int: merge(prep(m.int.map((x) => x.clone())), 0, true),
+        glass: m.glass.length ? merge(prep(m.glass.map((x) => x.clone())), 0, false) : null,
+      };
+      geoCache.set(def.key, c);
+      return c;
+    };
+    for (const s of this.list) {
+      const G = geos(s.def);
+      const root = new THREE.Group();
+      root.matrixAutoUpdate = false;
+      const ext = new THREE.Mesh(G.ext, this.material); ext.castShadow = true; ext.receiveShadow = true;
+      const int = new THREE.Mesh(G.int, this.material); int.receiveShadow = true; int.visible = false;
+      root.add(ext, int);
+      if (G.glass) { const gl = new THREE.Mesh(G.glass, this.glassMat); gl.renderOrder = 2; root.add(gl); }
+      const nd = s.L.doors.length;
+      const doors = new THREE.InstancedMesh(this.doorGeo, this.doorMat, Math.max(1, nd));
+      doors.count = nd; doors.frustumCulled = false;
+      root.add(doors);
+      s.visual = { root, ext, int, doors, turrets: [] };
+      // turrets (yaw / pitch nodes) for every trainable mount
+      for (const mt of s.L.mounts) {
+        if (mt.static) { s.visual.turrets.push(null); continue; }
+        const tg = shipMountGeo(mt.type, s.def.faction, SHIP_PAINT[s.def.faction]);
+        const yawN = new THREE.Object3D(), pitchN = new THREE.Object3D();
+        yawN.position.set(mt.x, mt.y, mt.z); yawN.rotation.y = mt.face || 0;
+        pitchN.position.fromArray(tg.trunnion);
+        const prep = (list) => list.map((x) => { if (!x.attributes.normal) x.computeVertexNormals(); return x; });
+        const ym = new THREE.Mesh(merge(prep(tg.yaw), 0, true), this.material), pm = new THREE.Mesh(merge(prep(tg.pitch), 0, true), this.material);
+        ym.castShadow = pm.castShadow = true;
+        yawN.add(ym); pitchN.add(pm); yawN.add(pitchN); root.add(yawN);
+        s.visual.turrets.push({ yaw: yawN, pitch: pitchN, barrel: tg.barrel, trunnion: tg.trunnion });
+      }
+      g.render.scene.add(root);
+      this._syncVisual(s);
+      this._syncDoors(s);
+    }
+  }
+
+  _syncVisual(s) {
+    const r = s.visual.root;
+    r.matrix.copy(s.mat); r.matrixWorldNeedsUpdate = true;
+  }
+
+  _syncDoors(s) {
+    const D = s.L.doors, im = s.visual.doors;
+    for (let i = 0; i < D.length; i++) {
+      const d = D[i], a = Math.atan2(d.uz, d.ux), open = s.doorOpen[i];
+      // leaf hinged at (hx, hz), swinging up to 100° (outward for exterior doors)
+      _e.set(0, -a + (d.ext ? -1 : 1) * open * 1.75, 0, 'YXZ');
+      _q.setFromEuler(_e);
+      _m.compose(_v.set(d.hx, d.y, d.hz), _q, _l.set(d.w - 0.04, d.h - 0.02, 0.06));
+      im.setMatrixAt(i, _m);
+    }
+    im.instanceMatrix.needsUpdate = true;
+    s._doorDirty = false;
+  }
+
+  // ------------------------------------------------------------------------------------------------ physics bodies
+
+  _physics() {
+    const ph = this.game.physics, R = ph.R, world = ph.world;
+    for (const s of this.list) {
+      const body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(s.pos.x, s.heave, s.pos.z)
+        .setRotation({ x: 0, y: Math.sin(s.yaw / 2), z: 0, w: Math.cos(s.yaw / 2) }));
+      s.body = body;
+      s.colliders = [];
+      for (const c of s.L.colliders) {
+        const col = world.createCollider(R.ColliderDesc.cuboid(Math.max(0.05, c.hx), Math.max(0.05, c.hy), Math.max(0.05, c.hz)).setTranslation(c.x, c.y, c.z)
+          .setCollisionGroups(groups(GROUP.WORLD, 0xffff)).setFriction(0.9), body);
+        ph.userData.set(col.handle, { kind: 'ship', ref: s, part: c });
+        s.colliders.push(col);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------ dynamic decks
+
+  _decks() {
+    const T = this.terrain;
+    for (const s of this.list) {
+      for (const d of s.L.decks) {
+        const deck = { alive: true, group: 'ship' + s.id, ship: s, kind: d.kind, lx: d.x0 !== undefined ? (d.x0 + d.x1) / 2 : 0, lz: (d.z0 + d.z1) / 2,
+          hw: d.x0 !== undefined ? (d.x1 - d.x0) / 2 : d.hw, hl: (d.z1 - d.z0) / 2, ly0: d.y0 ?? d.y, ly1: d.y1 ?? d.y, x: 0, z: 0, c: 1, s: 0, y0: 0, y1: 0, minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+        s.decks.push(deck); T.decks.push(deck);
+      }
+      for (const p of s.L.pads) {
+        if (s.L.decks.some((d) => d.kind === 'flight' && p.z > d.z0 && p.z < d.z1)) continue;
+        const deck = { alive: true, group: 'ship' + s.id, ship: s, kind: 'pad', lx: p.x, lz: p.z, hw: 8, hl: 8, ly0: p.y, ly1: p.y, x: 0, z: 0, c: 1, s: 0, y0: 0, y1: 0, minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+        s.decks.push(deck); T.decks.push(deck);
+      }
+      this._placeDecks(s);
+    }
+  }
+
+  _placeDecks(s) {
+    const c = Math.cos(s.yaw), sn = Math.sin(s.yaw);
+    for (const d of s.decks) {
+      s.toWorld(d.lx, (d.ly0 + d.ly1) / 2, d.lz, _v);
+      const r = Math.hypot(d.hw, d.hl) + 1;
+      // (the deck's own slope plus the ship's pitch along it)
+      // (positive pitch puts the bow down)
+      const dp = Math.sin(s.pitch) * d.hl;
+      d.x = _v.x; d.z = _v.z; d.c = c; d.s = sn;
+      d.y0 = _v.y - (d.ly1 - d.ly0) / 2 + dp; d.y1 = _v.y + (d.ly1 - d.ly0) / 2 - dp;
+      d.minX = d.x - r; d.maxX = d.x + r; d.minZ = d.z - r; d.maxZ = d.z + r;
+      d.alive = s.sinking < 0.35;
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------ queries (walkers)
+
+  /** The ship whose hull bounds hold (x, z) (null if none). */
+  shipAt(x, z, margin = 0) {
+    for (let i = 0; i < this.list.length; i++) {
+      const s = this.list[i];
+      if (s.sunk) continue;
+      const dx = x - s.pos.x, dz = z - s.pos.z, r = s.radius + margin;
+      if (dx * dx + dz * dz < r * r) return s;
+    }
+    return null;
+  }
+
+  /**
+   * Highest ship walk surface at world (x, z) at most a step above height y; -Infinity if none. Sets `this._hit` to
+   * the ship (or null).
+   */
+  surface(x, z, y) {
+    this._hit = null;
+    let best = -Infinity;
+    for (let i = 0; i < this.list.length; i++) {
+      const s = this.list[i];
+      if (s.sunk) continue;
+      const dx = x - s.pos.x, dz = z - s.pos.z;
+      if (dx * dx + dz * dz > s.radius * s.radius) continue;
+      s.toLocal(x, y, z, _l);
+      const k = cellOf(s.I, _l.x, _l.z);
+      if (k < 0) continue;
+      const W = s.I.W[k];
+      if (!W) continue;
+      let ly = -Infinity;
+      for (let j = 0; j < W.length; j++) {
+        const h = walkY(W[j], _l.x, _l.z);
+        if (h > ly && h <= _l.y + STEP) ly = h;
+      }
+      if (ly === -Infinity) continue;
+      s.toWorld(_l.x, ly, _l.z, _v);
+      // a flooded deck of a sinking ship holds nobody up (he swims)
+      if (s.sinking > 0 && _v.y < CONFIG.world.waterLevel - 1.0) continue;
+      if (_v.y > best) { best = _v.y; this._hit = s; }
+    }
+    return best;
+  }
+
+  /** Pushes a walker at feet height pos.y out of ship walls and closed doors. */
+  pushOut(pos, radius) {
+    let moved = false;
+    for (let i = 0; i < this.list.length; i++) {
+      const s = this.list[i];
+      if (s.sunk) continue;
+      const dx = pos.x - s.pos.x, dz = pos.z - s.pos.z;
+      if (dx * dx + dz * dz > (s.radius + 2) * (s.radius + 2)) continue;
+      s.toLocal(pos.x, pos.y, pos.z, _l);
+      let lx = _l.x, lz = _l.z, hit = false;
+      const fy = _l.y;
+      for (let pass = 0; pass < 2; pass++) {
+        const k = cellOf(s.I, lx, lz);
+        if (k < 0) break;
+        const Sg = s.I.S[k];
+        if (Sg) for (let j = 0; j < Sg.length; j++) {
+          const w = Sg[j];
+          if (w.y1 < fy + 0.45 || w.y0 > fy + 1.7) continue;
+          if (pushSeg(w, lx, lz, radius, _o)) { lx = _o.x; lz = _o.z; hit = true; }
+        }
+        const Dg = s.I.D[k];
+        if (Dg) for (let j = 0; j < Dg.length; j++) {
+          const di = Dg[j], d = s.L.doors[di];
+          if (s.doorOpen[di] > 0.6 || d.y > fy + 1.0 || d.y + d.h < fy + 0.45) continue;
+          const seg = { ax: d.hx, az: d.hz, bx: d.hx + d.ux * d.w, bz: d.hz + d.uz * d.w, t: 0.05 };
+          if (pushSeg(seg, lx, lz, radius, _o)) { lx = _o.x; lz = _o.z; hit = true; }
+        }
+      }
+      if (hit) { s.toWorld(lx, _l.y, lz, _v); pos.x = _v.x; pos.z = _v.z; moved = true; }
+    }
+    return moved;
+  }
+
+  /** Nearest door of any ship within `r` of a world point at feet height y: {ship, i, d}. */
+  doorNear(x, y, z, r = 1.7) {
+    let best = null, bd = r;
+    for (const s of this.list) {
+      if (s.sunk) continue;
+      const dx = x - s.pos.x, dz = z - s.pos.z;
+      if (dx * dx + dz * dz > (s.radius + 3) ** 2) continue;
+      s.toLocal(x, y, z, _l);
+      const k = cellOf(s.I, _l.x, _l.z);
+      if (k < 0 || !s.I.D[k]) continue;
+      for (const di of s.I.D[k]) {
+        const d = s.L.doors[di];
+        if (Math.abs(_l.y - d.y) > 1.2) continue;
+        const dd = Math.hypot(_l.x - d.x, _l.z - d.z);
+        if (dd < bd) { bd = dd; best = { ship: s, i: di, d: dd }; }
+      }
+    }
+    return best;
+  }
+
+  /** Opens (want 1) or closes (want 0) a door; `hold` seconds before it may swing shut by itself (bots). */
+  setDoor(s, i, want, hold = 0) {
+    s.doorWant[i] = want;
+    s.doorHold[i] = hold;
+  }
+
+  /**
+   * Player prompt aboard: a door within reach (OPEN / CLOSE), a classified folder (COLLECT), or a lifeboat station
+   * of a sinking ship (LIFEBOAT). Returns {label, act} or null.
+   */
+  playerAction(s) {
+    if (!s.alive || s.vehicle) return null;
+    const doc = this.docNear(s);
+    if (doc) return { label: 'COLLECT', act: 'doc', doc };
+    if (this.game.shipCrew) { const b = this.game.shipCrew.boatNear(s); if (b) return { label: 'LIFEBOAT', act: 'boat', b }; }
+    const d = this.doorNear(s.pos.x, s.pos.y, s.pos.z);
+    if (d) return { label: d.ship.doorWant[d.i] > 0.5 ? 'CLOSE' : 'OPEN', act: 'door', d };
+    return null;
+  }
+
+  doPlayerAction(s, a) {
+    if (a.act === 'door') { const d = a.d; this.setDoor(d.ship, d.i, d.ship.doorWant[d.i] > 0.5 ? 0 : 1, 1e9); this.game.bus.emit('sound', 'clank', s.pos.x, s.pos.y, s.pos.z); }
+    else if (a.act === 'doc') this.collectDoc(s, a.doc.ship, a.doc.i);
+    else if (a.act === 'boat' && this.game.shipCrew) this.game.shipCrew.boardBoat(s, a.b);
+  }
+
+  /** An uncollected folder of an enemy ship within reach of a soldier. */
+  docNear(sol, r = 1.8) {
+    for (const s of this.list) {
+      if (s.sunk || s.team === sol.team) continue;
+      const dx = sol.pos.x - s.pos.x, dz = sol.pos.z - s.pos.z;
+      if (dx * dx + dz * dz > s.radius * s.radius) continue;
+      s.toLocal(sol.pos.x, sol.pos.y, sol.pos.z, _l);
+      for (const d of s.docs) {
+        if (d.taken >= 0) continue;
+        if (Math.abs(_l.y - d.y) < 1.2 && Math.hypot(_l.x - d.x, _l.z - d.z) < r) return { ship: s, i: d.i };
+      }
+    }
+    return null;
+  }
+
+  collectDoc(sol, s, i) {
+    const d = s.docs[i];
+    if (!d || d.taken >= 0) return false;
+    d.taken = sol.team;
+    this.game.bus.emit('ship:doc', sol, s, i);
+    return true;
+  }
+
+  // ------------------------------------------------------------------------------------------------ damage
+
+  /** A projectile struck ship `s` at world (x, y, z): module damage, holing, fire. */
+  onHit(s, def, dmg, shooter, x, y, z) {
+    if (s.sunk || dmg <= 0) return;
+    // small arms barely scratch a warship; shells, rockets and missiles do the work
+    const big = def.splash || dmg >= 120;
+    const k = big ? 1 : dmg >= 40 ? 0.08 : 0.01;
+    this._damage(s, dmg * k, shooter, x, y, z, big ? (def.splash || 2) : 0, def.name || '');
+  }
+
+  /** Blast (shell, missile, bomb) near ships. */
+  blast(x, y, z, radius, damage, shooter, cause) {
+    for (const s of this.list) {
+      if (s.sunk) continue;
+      const dx = x - s.pos.x, dz = z - s.pos.z;
+      if (dx * dx + dz * dz > (s.radius + radius) ** 2) continue;
+      s.toLocal(x, y, z, _l);
+      // distance to the hull's bounding box in local space
+      const S = s.model.shape, hw = (s.def.flightDeck ? Math.max(s.def.flightDeck.port, s.def.flightDeck.stbd) : S.B * 1.1);
+      const ex = Math.max(0, Math.abs(_l.x) - hw), ez = Math.max(0, Math.abs(_l.z) - S.L / 2), ey = Math.max(0, _l.y - 40, -s.def.T - _l.y);
+      const d = Math.hypot(ex, ey, ez);
+      if (d > radius) continue;
+      this._damage(s, damage * (1 - d / radius) * 0.8, shooter, x, y, z, radius, cause || 'BLAST');
+    }
+  }
+
+  _damage(s, amount, shooter, x, y, z, splash, cause) {
+    if (amount <= 0 || s.sunk) return;
+    this.stats.hits++;
+    if (shooter) s.lastHitBy = shooter;
+    s.hp = Math.max(0, s.hp - amount);
+    s.toLocal(x, y, z, _l);
+    const L = s.L, nS = s.flood.length;
+    const sec = Math.max(0, Math.min(nS - 1, Math.floor((_l.z - s.model.zStern) / ((s.model.zBow - s.model.zStern) / nS))));
+    // holed at or below the waterline: that section takes water
+    if (splash > 0 && _l.y < 1.2) { s.leak[sec] += amount / s.maxHp * 2.4; this.stats.floods++; }
+    // fire where a shell / missile burst inside or on deck
+    if (splash >= 2 && s.fires.length < 12 && Math.random() < 0.55) s.fires.push({ x: _l.x, y: Math.max(_l.y, -1), z: _l.z, size: Math.min(3, 0.6 + amount / 300), t: 0 });
+    // modules: the room struck (engine, bridge, magazine, radar spaces)
+    for (const r of L.rooms) {
+      if (_l.x < r.x0 - splash || _l.x > r.x1 + splash || _l.z < r.z0 - splash || _l.z > r.z1 + splash || _l.y < r.y - splash || _l.y > r.y + r.h + splash) continue;
+      const k = Math.min(1, amount / (s.maxHp * 0.12));
+      if (r.kind === 'engine') s.modules.engine = Math.max(0, s.modules.engine - k);
+      else if (r.kind === 'bridge') { s.modules.bridge = Math.max(0, s.modules.bridge - k); s.modules.steering = Math.max(0.2, s.modules.steering - k * 0.5); }
+      else if (r.kind === 'cic' || r.kind === 'radio') s.modules.radar = Math.max(0, s.modules.radar - k * 0.7);
+      else if (r.kind === 'magazine') {
+        s.modules.magazine = Math.max(0, s.modules.magazine - k);
+        // a magazine set off: the ship's back is broken
+        if (s.modules.magazine <= 0 && !s._magGone) this._magazine(s, r, shooter);
+      } else if (r.kind === 'hangar') s.modules.aviation = Math.max(0, s.modules.aviation - k * 0.6);
+    }
+    // mounts close to the hit are disabled
+    for (const m of s.mounts) if (m && Math.hypot(m.lx - _l.x, m.lz - _l.z) < 3 + splash && Math.abs(m.ly - _l.y) < 4 + splash) m.hp = Math.max(0, m.hp - amount * 1.5);
+    if (s.hp <= 0 && s.alive) this._founder(s, cause || 'DAMAGE');
+    this.game.bus.emit('ship:hit', s, amount, shooter);
+  }
+
+  _magazine(s, r, shooter) {
+    s._magGone = true;
+    const cx = (r.x0 + r.x1) / 2, cy = r.y + 1.5, cz = (r.z0 + r.z1) / 2;
+    s.toWorld(cx, cy, cz, _v);
+    const g = this.game;
+    // the blast kills those near it — not the whole crew
+    if (g.combat) g.combat.blast(_v.x, _v.y, _v.z, 26, 900, shooter || null, 'MAGAZINE', true);
+    for (let i = 0; i < s.flood.length; i++) s.leak[i] += Math.max(0, 1 - Math.abs(i - r.section) * 0.5) * 0.6;
+    s.hp = 0;
+    this._founder(s, 'MAGAZINE');
+    g.bus.emit('notice', `${s.name.toUpperCase()} — MAGAZINE DETONATION`);
+  }
+
+  /** The ship is lost: she founders (sinks over minutes); abandon ship. */
+  _founder(s, cause) {
+    if (!s.alive) return;
+    s.alive = false; s.deathCause = cause;
+    s.abandon = true; s.abandonT = this.time;
+    for (let i = 0; i < s.leak.length; i++) s.leak[i] = Math.max(s.leak[i], 0.05);
+    this.game.bus.emit('ship:lost', s, cause);
+    this.game.bus.emit('notice', `${s.name.toUpperCase()} IS SINKING`);
+  }
+
+  // ------------------------------------------------------------------------------------------------ simulation
+
+  /** Per frame, before the fixed steps: damage, flooding, fires, doors; the frame's start pose for carrying. */
+  update(dt) {
+    this.time += dt;
+    for (const s of this.list) {
+      if (s.sunk) continue;
+      s.frame0.copy(s.mat);
+      this._damageStep(s, dt);
+      this._doors(s, dt);
+    }
+  }
+
+  /** Fixed physics step: helm, engines, sea-keeping; the kinematic hull and its decks; vehicles parked aboard ride. */
+  fixedUpdate(h) {
+    for (const s of this.list) {
+      if (s.sunk) continue;
+      s.prev.copy(s.mat);
+      this._control(s, h);
+      this._dynamics(s, h);
+      s._updateMatrix();
+      this._placeDecks(s);
+      if (s.body) {
+        s.body.setNextKinematicTranslation({ x: s.pos.x, y: s.heave, z: s.pos.z });
+        _q.setFromEuler(_e.set(s.pitch, s.yaw, s.roll, 'YXZ'));
+        s.body.setNextKinematicRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
+      }
+    }
+    this._carryVehicles();
+  }
+
+  /** After the fixed steps, before the soldiers move: those aboard ride with the ship's motion over the frame. */
+  carry() {
+    for (const s of this.list) {
+      if (s.sunk) continue;
+      s.delta.multiplyMatrices(s.mat, _m.copy(s.frame0).invert());
+      const e0 = s.frame0.elements;
+      s.dYaw = s.yaw - Math.atan2(e0[8], e0[10]);
+      s.dYaw = Math.atan2(Math.sin(s.dYaw), Math.cos(s.dYaw));
+    }
+    const so = this.game.soldiers;
+    for (let i = 0; i < so.length; i++) {
+      const u = so[i], s = u.ship;
+      if (!s || !u.alive || u.vehicle) continue;
+      if (s.sunk) { u.ship = null; continue; }
+      u.pos.applyMatrix4(s.delta);
+      u.yaw += s.dYaw;
+    }
+  }
+
+  _carryVehicles() {
+    const list = this.game.vehicles.list;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      if (!v.alive || !v.body) continue;
+      const s = this._deckShip(v);
+      if (!s) continue;
+      const t = v.body.translation();
+      _l.set(t.x, t.y, t.z).applyMatrix4(_m.copy(s.prev).invert()).applyMatrix4(s.mat);
+      v.body.setTranslation({ x: _l.x, y: _l.y, z: _l.z }, true);
+      const pe = s.prev.elements;
+      let dy = s.yaw - Math.atan2(pe[8], pe[10]); dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      if (Math.abs(dy) > 1e-7) {
+        const r = v.body.rotation();
+        _q.set(r.x, r.y, r.z, r.w).premultiply(_q2.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, dy));
+        v.body.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }, true);
+      }
+    }
+  }
+
+  /** Presentation (after the camera has moved). */
+  render(dt, cam) {
+    for (const s of this.list) {
+      if (s.sunk) { if (s.visual.root.visible) s.visual.root.visible = false; continue; }
+      this._syncVisual(s);
+      if (s._doorDirty) this._syncDoors(s);
+      // interior geometry near the camera only
+      const dx = cam.x - s.pos.x, dz = cam.z - s.pos.z, near = dx * dx + dz * dz < (s.radius + 40) ** 2;
+      if (s.visual.int.visible !== near) s.visual.int.visible = near;
+      this._fx(s, dt, cam);
+    }
+  }
+
+  _control(s, dt) {
+    // orders → throttle / rudder (the naval AI and moorings set s.order; a dead bridge or engine room limits them)
+    const o = s.order;
+    if (!s.alive) { s.throttle = Math.max(0, s.throttle - dt * 0.05); s.rudder *= 0.99; return; }
+    if (o.kind === 'moor' || o.kind === 'hold') { s.throttle = 0; s.rudder = 0; return; }
+    if ((s._replan -= dt) <= 0 || !s.route) {
+      s._replan = 20;
+      const r = this.route(s, o.x, o.z);
+      if (r) { s.route = r; s.routeI = 0; }
+    }
+    if (!s.route || !s.route.length) { s.throttle = 0; return; }
+    let p = s.route[Math.min(s.routeI, s.route.length - 1)];
+    const dist = Math.hypot(p[0] - s.pos.x, p[1] - s.pos.z);
+    const last = s.routeI >= s.route.length - 1;
+    if (!last && dist < Math.max(120, s.def.turnR * 0.5)) { s.routeI++; p = s.route[s.routeI]; }
+    const want = Math.atan2(p[0] - s.pos.x, p[1] - s.pos.z);
+    let err = want - s.yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
+    s.rudder = Math.max(-1, Math.min(1, err * 2.2 - s.yawRate * s.def.turnR / Math.max(2, s.def.vmax) * 0.9));
+    const goalD = Math.hypot(o.x - s.pos.x, o.z - s.pos.z);
+    let thr = o.speed ?? 1;
+    // slow for a hard turn, and ease in to the goal (a big ship carries her way a long time)
+    thr *= 1 - Math.min(0.6, Math.abs(err) * 0.5);
+    const stopD = s.speed * s.speed / (2 * s.def.acc * 0.7) + s.def.L * 0.4;
+    if (last && goalD < stopD) thr = Math.min(thr, Math.max(0, (goalD - s.def.L * 0.3) / stopD));
+    if (last && goalD < s.def.L * 0.6) { thr = 0; if (o.kind === 'goto') o.kind = 'hold'; }
+    // keel clearance ahead: shallow water — hard over and slow
+    const look = s.def.L * 0.6 + s.speed * 25;
+    const ax = s.pos.x + Math.sin(s.yaw) * look, az = s.pos.z + Math.cos(s.yaw) * look;
+    if (this.depthAt(ax, az) < s.def.T + 2) { thr = Math.min(thr, 0.15); s.rudder = s._shoalTurn || (s._shoalTurn = Math.random() < 0.5 ? -1 : 1); } else s._shoalTurn = 0;
+    // other ships ahead
+    for (const o2 of this.list) {
+      if (o2 === s || o2.sunk) continue;
+      const rx = o2.pos.x - s.pos.x, rz = o2.pos.z - s.pos.z, d = Math.hypot(rx, rz);
+      const lim = (s.def.L + o2.def.L) * 0.5 + 60;
+      if (d > lim + s.speed * 30) continue;
+      const ahead = (rx * Math.sin(s.yaw) + rz * Math.cos(s.yaw)) / (d || 1);
+      if (ahead > 0.3) { thr = Math.min(thr, d < lim ? 0 : 0.4); const side = rx * Math.cos(s.yaw) - rz * Math.sin(s.yaw); s.rudder = side > 0 ? -1 : 1; }
+    }
+    s.throttle = thr;
+  }
+
+  _dynamics(s, dt) {
+    const def = s.def;
+    const engine = s.alive ? 0.25 + 0.75 * s.modules.engine : 0;
+    const flooded = this._floodFrac(s);
+    const vmax = def.vmax * engine * (1 - flooded * 0.7);
+    const target = s.throttle * vmax;
+    const acc = def.acc * (target > s.speed ? 1 : 1.6);
+    s.speed += Math.max(-acc * dt, Math.min(acc * dt, target - s.speed));
+    if (s.speed < 0.005 && target === 0) s.speed = 0;
+    // yaw rate: the rudder's command (needs way on) followed with the hull's lag
+    const steer = s.modules.steering;
+    const cmd = s.rudder * steer * s.speed / def.turnR;
+    const tau = 4 + def.L / 25;
+    s.yawRate += (cmd - s.yawRate) * Math.min(1, dt / tau);
+    s.yaw += s.yawRate * dt;
+    const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
+    s.vel.set(fx * s.speed, 0, fz * s.speed);
+    s.pos.x += s.vel.x * dt; s.pos.z += s.vel.z * dt;
+    const lim = this.terrain.seaHalf - def.L / 2 - 10;
+    s.pos.x = Math.max(-lim, Math.min(lim, s.pos.x)); s.pos.z = Math.max(-lim, Math.min(lim, s.pos.z));
+    // grounding: a ship driven onto a shoal stops dead
+    if (this.depthAt(s.pos.x + fx * def.L * 0.45, s.pos.z + fz * def.L * 0.45) < def.T * 0.8) { s.speed *= Math.max(0, 1 - dt * 2); }
+    // sea-keeping: heave, pitch and roll from the swell under the hull, heavy and slow (low-passed by size)
+    const t = this.game.time;
+    const hL = def.L * 0.4, k = Math.min(1, dt / (1.2 + def.L / 90));
+    const bow = seaHeight(s.pos.x + fx * hL, s.pos.z + fz * hL), stern = seaHeight(s.pos.x - fx * hL, s.pos.z - fz * hL);
+    const port = seaHeight(s.pos.x + fz * def.B * 0.5, s.pos.z - fx * def.B * 0.5), stbd = seaHeight(s.pos.x - fz * def.B * 0.5, s.pos.z + fx * def.B * 0.5);
+    const rollAmp = Math.max(0.2, 2.0 - def.L / 110) * Math.PI / 180;
+    // sinking: she settles, trims toward the flooded end and lists
+    const sinkY = -s.sinking * (def.D + def.T + 6), trim = this._trim(s);
+    const wantHeave = (bow + stern + port + stbd) / 4 * 0.6 + sinkY - flooded * def.T * 0.25;
+    const wantPitch = -Math.atan2(bow - stern, 2 * hL) * 0.5 + trim * s.sinking * 0.12 + trim * flooded * 0.03;
+    const wantRoll = Math.atan2(port - stbd, def.B) * 0.4 + Math.sin(t * (0.5 + 30 / def.L) + s.id) * rollAmp * 0.5 - s.yawRate * s.speed * 0.3
+      + (s.listDir || 0) * (s.sinking * 0.3 + flooded * 0.05);
+    s.heave += (wantHeave - s.heave) * k;
+    s.pitch += (wantPitch - s.pitch) * k;
+    s.roll += (wantRoll - s.roll) * k;
+  }
+
+  _floodFrac(s) { let f = 0; for (let i = 0; i < s.flood.length; i++) f += s.flood[i]; return f / s.flood.length; }
+  _trim(s) { const n = s.flood.length; let m = 0, t = 0; for (let i = 0; i < n; i++) { m += s.flood[i] * (i / (n - 1) - 0.5); t += s.flood[i]; } return t > 0 ? m / t * 2 : 0; }
+
+  _damageStep(s, dt) {
+    const crew = this.game.shipCrew;
+    // damage control: firefighters and mechanics aboard and alive slow leaks and put out fires
+    const dc = crew ? crew.damageControl(s) : 0.5;
+    let total = 0;
+    for (let i = 0; i < s.flood.length; i++) {
+      if (s.leak[i] > 0) {
+        s.flood[i] = Math.min(1, s.flood[i] + s.leak[i] * dt * 0.02);
+        s.leak[i] = Math.max(0, s.leak[i] - dt * 0.004 * dc * (s.alive ? 1 : 0.3));
+      } else if (s.alive) s.flood[i] = Math.max(0, s.flood[i] - dt * 0.0015 * dc);
+      total += s.flood[i];
+    }
+    if (s.listDir === undefined && total > 0.2) s.listDir = Math.random() < 0.5 ? -1 : 1;
+    // fires: burn the ship slowly, spread, go out under the hoses
+    for (let i = s.fires.length - 1; i >= 0; i--) {
+      const f = s.fires[i];
+      f.t += dt;
+      s.hp = Math.max(0, s.hp - f.size * dt * 1.5);
+      f.size += dt * (0.01 - dc * 0.03);
+      if (f.size <= 0.05) { s.fires.splice(i, 1); continue; }
+      if (f.size > 2 && s.fires.length < 12 && Math.random() < dt * 0.02) s.fires.push({ x: f.x + (Math.random() - 0.5) * 12, y: f.y, z: f.z + (Math.random() - 0.5) * 12, size: 0.5, t: 0 });
+    }
+    if (s.hp <= 0 && s.alive) this._founder(s, 'FIRE');
+    // too much water: she founders
+    const nS = s.flood.length;
+    let full = 0; for (let i = 0; i < nS; i++) if (s.flood[i] > 0.9) full++;
+    if (s.alive && (total / nS > 0.42 || full >= Math.ceil(nS / 3))) this._founder(s, 'FLOODING');
+    // sinking: down over minutes (fast after a magazine)
+    if (!s.alive) {
+      const rate = s.deathCause === 'MAGAZINE' ? 1 / 70 : 1 / (150 + s.def.L * 0.8);
+      s.sinking = Math.min(1, s.sinking + dt * rate * (0.4 + s.sinking));
+      if (s.sinking >= 1 && !s.sunk) this._sink(s);
+    }
+  }
+
+  _sink(s) {
+    s.sunk = true;
+    s.visual.root.visible = false;
+    const ph = this.game.physics;
+    for (const c of s.colliders) { ph.userData.delete(c.handle); ph.world.removeCollider(c, false); }
+    s.colliders.length = 0;
+    for (const d of s.decks) d.alive = false;
+    this.stats.sunk[s.team]++;
+    this.game.bus.emit('ship:sunk', s);
+    this.game.bus.emit('notice', `${s.name.toUpperCase()} HAS SUNK`);
+  }
+
+  _doors(s, dt) {
+    const D = s.L.doors;
+    for (let i = 0; i < D.length; i++) {
+      if (s.doorHold[i] > 0) s.doorHold[i] -= dt; else if (s.doorWant[i] > 0 && s.doorHold[i] <= 0 && s.doorHold[i] > -1) s.doorWant[i] = 0;
+      const w = s.doorWant[i], o = s.doorOpen[i];
+      if (o !== w) { s.doorOpen[i] = w > o ? Math.min(w, o + dt * 1.6) : Math.max(w, o - dt * 1.3); s._doorDirty = true; }
+    }
+  }
+
+  /** The ship whose deck a vehicle rests on (null if none). */
+  _deckShip(v) {
+    const t = v.body.translation(), d = this.terrain.deckAt(t.x, t.z);
+    if (!d || !d.ship) return null;
+    const lz = (t.x - d.x) * d.s + (t.z - d.z) * d.c, dy = d.y0 + (d.y1 - d.y0) * (lz / d.hl * 0.5 + 0.5);
+    return Math.abs(t.y - (v.def.ride || 0) - dy) < 2.5 ? d.ship : null;
+  }
+
+  // ------------------------------------------------------------------------------------------------ effects
+
+  _fx(s, dt, cam) {
+    const P = this.game.particles;
+    if (!P) return;
+    const dx = cam.x - s.pos.x, dz = cam.z - s.pos.z, far = dx * dx + dz * dz > 2500 * 2500;
+    s._fxT = (s._fxT || 0) - dt;
+    if (s._fxT > 0 || far) return;
+    s._fxT = 0.12;
+    for (const f of s.fires) {
+      s.toWorld(f.x, f.y + 0.5, f.z, _v);
+      if (_v.y < -0.5) continue;
+      P.emit(_v.x, _v.y, _v.z, (Math.random() - 0.5), 2 + Math.random() * 2, (Math.random() - 0.5), 1.2, 0.8 * f.size, 2.2 * f.size, 1, 0.55, 0.15, 0.9, true, -1, 0.5);
+      P.emit(_v.x, _v.y + 2, _v.z, 0, 4 + Math.random() * 2, 0, 6, 2 * f.size, 9 * f.size, 0.12, 0.12, 0.12, 0.5, false, -0.3, 0.2);
+    }
+    // funnel haze under way, bow wave and wake foam
+    if (s.speed > 1.5 && this.game.water) {
+      const w = this.game.water, fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), L = s.def.L;
+      w.splat(s.pos.x + fx * L * 0.48, s.pos.z + fz * L * 0.48, Math.max(4, s.def.B * 0.4), Math.min(1, s.speed / 10), 0);
+      for (const sd of [1, -1]) w.splat(s.pos.x - fx * L * 0.3 + fz * sd * s.def.B * 0.55, s.pos.z - fz * L * 0.3 - fx * sd * s.def.B * 0.55, s.def.B * 0.35, Math.min(1, s.speed / 12) * 0.8, 0);
+      w.splat(s.pos.x - fx * L * 0.52, s.pos.z - fz * L * 0.52, s.def.B * 0.6, Math.min(1, s.speed / 8), 0);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------ orders (naval AI)
+
+  /** Sends a ship to a point (sea routing). */
+  goTo(s, x, z, speed = 1) {
+    if (!s.alive) return;
+    s.order = { kind: 'goto', x, z, speed, t: this.time };
+    s.route = null; s._replan = 0; s.moored = false;
+  }
+
+  hold(s) { s.order = { kind: 'hold', x: s.pos.x, z: s.pos.z, t: this.time }; }
+
+  serialize() {
+    return this.list.map((s) => [s.pos.x, s.pos.z, s.yaw, s.speed, s.hp, s.sinking, s.sunk ? 1 : 0, Array.from(s.flood), s.docs.map((d) => d.taken)]);
+  }
+
+  deserialize(a) {
+    if (!Array.isArray(a)) return;
+    a.forEach((r, i) => {
+      const s = this.list[i];
+      if (!s || !r) return;
+      s.pos.x = r[0]; s.pos.z = r[1]; s.yaw = r[2]; s.speed = r[3]; s.hp = r[4]; s.sinking = r[5];
+      if (r[6] && !s.sunk) { s.alive = false; this._sink(s); }
+      (r[7] || []).forEach((f, k) => { s.flood[k] = f; });
+      (r[8] || []).forEach((t, k) => { if (s.docs[k]) s.docs[k].taken = t; });
+      s._updateMatrix(); s.prev.copy(s.mat);
+    });
+  }
+}

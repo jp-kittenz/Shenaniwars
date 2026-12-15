@@ -147,10 +147,10 @@ export class InputSystem {
     if (b.fire.textContent !== 'FIRE') b.fire.textContent = 'FIRE';
     this.setJet(!!c.jetPilot, c.jetThrottle);
     if (b.jump.textContent !== 'JUMP') b.jump.textContent = 'JUMP';
-    show(b.interact, c.canEnter || c.inVehicle || c.canSupply || !!c.canLoot);
+    show(b.interact, c.canEnter || c.inVehicle || c.canSupply || !!c.canLoot || !!c.shipAct);
     if (b.bag) show(b.bag, c.onFoot);
     if (b.throw) show(b.throw, c.onFoot && !!c.canThrow);
-    const label = c.inVehicle ? 'EXIT' : c.canEnter ? 'ENTER' : c.canSupply ? 'SUPPLY' : 'LOOT';
+    const label = c.inVehicle ? 'EXIT' : c.shipAct ? c.shipAct : c.canEnter ? 'ENTER' : c.canSupply ? 'SUPPLY' : 'LOOT';
     if (b.interact.textContent !== label) b.interact.textContent = label;
     show(b.seat, c.inVehicle && c.canSwitchSeat);
     if (b.view) show(b.view, c.inVehicle);

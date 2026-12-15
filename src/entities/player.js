@@ -238,6 +238,8 @@ export class PlayerController {
     this.dropped = false; this.dropAmt = 0; this.viewDip = 0;
     /** The body in reach he looks at (loot, inventory.js). */
     this.lootTarget = null;
+    /** What the interact button does aboard a ship (door, folder, lifeboat), or null. */
+    this.shipAct = null;
     this.shake = 0;
     this.adsT = 0;
     this.bob = 0;
@@ -536,7 +538,10 @@ export class PlayerController {
       if (nv.inHold(s.pos)) seatPick = nv.nearestFreeSeat(s.pos);
       else { seatPick = !nv.seats[0] ? 0 : !nv.seats[1] ? 1 : -2; }
     }
-    const pressed = input.take('interact');
+    let pressed = input.take('interact');
+    // Aboard (or alongside) a ship: a door within reach opens / closes, an enemy folder is taken, a lifeboat boarded.
+    this.shipAct = !nv && g.ships ? g.ships.playerAction(s) : null;
+    if (pressed && this.shipAct) { g.ships.doPlayerAction(s, this.shipAct); pressed = false; }
     const interact = pressed && nv;
     // Looting: the body he looks at, within reach (no vehicle or crate at hand).
     this.lootTarget = null;

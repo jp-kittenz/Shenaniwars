@@ -370,6 +370,13 @@ export class CombatSystem {
         if (def.splash) this.blast(hx, hy, hz, def.splash, def.damage * 0.6 * leth, shooter, def.name, false);
         return;
       }
+      if (target.kind === 'ship') {
+        // a warship's plating: small arms spark off it; cannon rounds hole it (splash rounds through the blast below)
+        g.particles.sparks(hx, hy, hz, 3);
+        if (!def.splash && g.ships) g.ships.onHit(target.ref, def, def.damage * leth, shooter, hx, hy, hz);
+        if (def.splash) this.blast(hx, hy, hz, def.splash, def.damage * 0.6 * leth, shooter, def.name, false);
+        return;
+      }
       const prop = target.kind === 'prop', bld = target.kind === 'building';
       if (!def.splash) g.particles.impact(hx, hy, hz, nx, ny, nz, prop || bld ? 0.35 : 0.3, prop || bld ? 0.33 : 0.24, prop || bld ? 0.3 : 0.14);
       if (prop && target.ref.destructible) this.damageProp(target.ref, def.damage * leth * (def.splash ? 1 : 0.3));
@@ -686,6 +693,8 @@ export class CombatSystem {
     }
     // Structures: damage states (persist until the match resets), shattered windows, the bridge.
     if (g.structures) g.structures.blast(x, y, z, radius, damage);
+    // Warships: holing, flooding, fires, knocked-out compartments and mounts.
+    if (g.ships) g.ships.blast(x, y, z, radius, damage, shooter, cause);
   }
 
   /**

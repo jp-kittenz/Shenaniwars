@@ -45,6 +45,7 @@ import { Conversation } from '../ai/conversation.ts';
 import { RespawnStaging } from './respawn-staging.ts';
 import { InfantryOptics } from '../render/infantry-optics.ts';
 import { VehicleSystem } from './vehicles.js';
+import { ShipSystem } from '../naval/ships.js';
 import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
 import { AudioSystem } from './audio.js';
@@ -264,6 +265,8 @@ export class Game {
     this.environment = new EnvironmentState(this);
     this.bus.on('atmosphere', () => this.environment.syncFromAtmosphere());
     this.combat = new CombatSystem(this);
+    /** Naval vessels: six per side, module damage, flooding, sinking; never respawned (naval/ships.js). */
+    this.ships = new ShipSystem(this);
     /** Milestone 5: module damage, crew seats, cook-offs, fires, flooding, smoke launchers, tows (vehicle-damage.ts). */
     this.vdmg = new VehicleDamageSystem(this);
     /** Air operations ledger: whether air activity worked (air-ledger.js). */
@@ -684,13 +687,16 @@ export class Game {
     // 2) Fixed-step rigid-body simulation, interpolated for rendering.
     const h = CONFIG.fixedDt;
     this._acc = Math.min(this._acc + dt, h * 4);
+    this.ships.update(dt);
     while (this._acc >= h) {
+      this.ships.fixedUpdate(h);
       this.vehicles.fixedUpdate(h);
       this.physics.step();
       this.vehicles.capture();
       this._acc -= h;
     }
     this.vehicles.interpolate(this._acc / h);
+    this.ships.carry();
 
     // 3) Kinematic soldiers (seated ones follow their interpolated vehicle).
     const terrain = this.map.terrain;
@@ -775,6 +781,7 @@ export class Game {
     this.rocketFX.update(dt, this.atmosphere);
     this.chunks.update(dt, cam.position);
     this.water.update(dt, cam.position, this.time);
+    this.ships.render(dt, cam.position);
     this.water.interact(this, dt, cam.position);
     this.optics.update(dt);
     this.traumaFx.update(dt);
@@ -801,7 +808,7 @@ export class Game {
         hasWeapon: player.alive && (!v || this.playerCtl.mount >= 0), onFoot: player.alive && !v,
         canAim: player.alive && ((!!v && v.def.kind === 'jet' && player.seat === 0) || (aimable && (!v || this.playerCtl.mount >= 0))),
         canSwap: player.alive && (v ? !!seatMounts && seatMounts.length > 1 : player.weapons.length > 1),
-        canGrip: this.playerCtl.gripList.length > 1, canCant: this.playerCtl.canCant, canLoot: !!this.playerCtl.lootTarget, canThrow: this.utilities.canThrow(player.kit),
+        canGrip: this.playerCtl.gripList.length > 1, canCant: this.playerCtl.canCant, canLoot: !!this.playerCtl.lootTarget, shipAct: this.playerCtl.shipAct ? this.playerCtl.shipAct.label : '', canThrow: this.utilities.canThrow(player.kit),
         optic: !player.alive ? '' : v ? this.sensors.buttonLabel() : this.optics.buttonLabel(),
         drone: this.utilities.piloting ? this._droneCtx(this.utilities.piloting) : null,
         cond: this.conditionHud.ctx,
