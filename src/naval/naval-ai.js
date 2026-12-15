@@ -30,7 +30,12 @@ export class NavalTasking {
     this.sys = game.ships;
     this.time = 0;
     this._t = 0;
-    for (const s of this.sys.list) { s.home = { x: s.pos.x, z: s.pos.z }; s.task = 'station'; s.taskUntil = 30 + Math.random() * 90; s.leg = 0; s.op = null; }
+    // in harbour at the start; the escorts' first sorties staggered (not all at once), the carrier out to her flying box
+    let k = 0;
+    for (const s of this.sys.list) {
+      s.home = { x: s.pos.x, z: s.pos.z }; s.task = 'port'; s.leg = 0; s.op = null;
+      s.taskUntil = s.def.cls === 'carrier' ? 90 : s.def.cls === 'amphib' ? 1e9 : 45 + (k++ % 4) * 70 + Math.random() * 40;
+    }
     /** amphibious operation per side */
     this.ops = [null, null];
     this.lastOp = [-1e9, -1e9];
@@ -66,34 +71,87 @@ export class NavalTasking {
     const flooded = s.flood.reduce((a, b) => a + b, 0) / s.flood.length;
     // badly hurt: back to her station and stay there
     if (s.hp < s.maxHp * 0.35 || flooded > 0.25 || s.modules.engine < 0.35) {
-      if (s.task !== 'retire') { s.task = 'retire'; this.stats.retired++; sys.goTo(s, s.home.x, s.home.z, 0.7); }
+      if (s.task !== 'retire') { s.task = 'retire'; this.stats.retired++; this._home(s, 0.7); }
       return;
     }
-    if (!ESCORT.has(s.def.cls)) return;
-    // an enemy warship close: in to gun range
+    const carrier = s.def.cls === 'carrier';
+    if (!ESCORT.has(s.def.cls) && !carrier) return;
+    // an enemy warship close: in to gun range (escorts; the carrier keeps clear and lets her aircraft fight)
     let foe = null, fd = DETECT;
     for (const o of sys.list) {
       if (!o.alive || o.team === s.team) continue;
       const d = Math.hypot(o.pos.x - s.pos.x, o.pos.z - s.pos.z);
       if (d < fd) { fd = d; foe = o; }
     }
-    if (foe) {
+    if (foe && !carrier && !(s.atBerth && fd > DETECT * 0.8)) {
       if (s.task !== 'action' || s.foe !== foe || this.time > s.taskUntil) {
         if (s.task !== 'action') this.stats.actions++;
         s.task = 'action'; s.foe = foe; s.taskUntil = this.time + 40;
         const k = STANDOFF / Math.max(1, fd);
-        sys.goTo(s, foe.pos.x + (s.pos.x - foe.pos.x) * k, foe.pos.z + (s.pos.z - foe.pos.z) * k, fd > STANDOFF + 300 ? 1 : 0.4);
+        // (a firing position with sea room: the standoff point moved off any shoal)
+        const p = sys.seaRoomNear(s.def.T, foe.pos.x + (s.pos.x - foe.pos.x) * k, foe.pos.z + (s.pos.z - foe.pos.z) * k, s.def.L * 0.3 + 60);
+        if (p) sys.goTo(s, p.x, p.z, fd > STANDOFF + 300 ? 1 : 0.4);
       }
       return;
     }
-    // patrol legs off her own coast
-    if (s.task === 'action') { s.task = 'station'; s.taskUntil = this.time + 20; }
-    if (this.time < s.taskUntil || (s.order.kind === 'goto' && this.time - s.order.t < 240)) return;
-    const sea = s.team === 0 ? -1 : 1, leg = s.leg++ % 3;
-    const x = s.home.x + sea * (leg === 1 ? 260 : 120), z = s.home.z + (leg === 0 ? 520 : leg === 1 ? 0 : -520);
-    sys.goTo(s, x, z, 0.45);
-    s.task = 'patrol'; s.taskUntil = this.time + 150 + Math.random() * 120;
-    this.stats.patrols++;
+    if (s.task === 'action') { s.task = 'patrol'; s.taskUntil = this.time + 120; s.station = s.station || this._station(s); s.leg = 0; }
+    // the sortie cycle: in port (alongside, brow down) → out to a station → a racetrack on it → home again
+    if (s.task === 'port') {
+      if (this.time < s.taskUntil || !s.atBerth) return;
+      // (no more than two escorts of a side at sea on routine patrol at once)
+      const out = sys.list.filter((o) => o.team === s.team && o.alive && ESCORT.has(o.def.cls) && (o.task === 'patrol' || o.task === 'transit')).length;
+      if (!carrier && out >= 2) { s.taskUntil = this.time + 40; return; }
+      s.station = this._station(s); s.leg = 0;
+      sys.goTo(s, s.station.ax, s.station.az, carrier ? 0.55 : 0.75);
+      s.task = 'transit'; s.taskUntil = this.time + (carrier ? 900 + Math.random() * 300 : 420 + Math.random() * 240);
+      this.stats.patrols++;
+      return;
+    }
+    if (s.task === 'transit' || s.task === 'patrol') {
+      if (this.time > s.taskUntil) { s.task = 'home'; this._home(s, 0.7); return; }
+      // on station: steam between its two ends, slow (the carrier into the wind for her aircraft)
+      if (s.order.kind === 'hold' || (s.order.kind === 'goto' && Math.hypot(s.order.x - s.pos.x, s.order.z - s.pos.z) < Math.max(120, s.def.L * 0.7))) {
+        s.task = 'patrol';
+        const st = s.station, a = s.leg++ % 2;
+        sys.goTo(s, a ? st.ax : st.bx, a ? st.az : st.bz, carrier ? 0.4 : 0.5);
+      }
+      return;
+    }
+    if (s.task === 'home' && s.atBerth) { s.task = 'port'; s.taskUntil = this.time + 180 + Math.random() * 200; }
+  }
+
+  /** Back alongside her berth (tugs, astern up the line); or to her anchorage if she has no berth. */
+  _home(s, speed) {
+    if (s.berth) this.sys.returnToBerth(s, speed);
+    else this.sys.goTo(s, s.home.x, s.home.z, speed);
+  }
+
+  /**
+   * A patrol station for her: two ends ~1 km apart across the threat axis. The carrier's is her flying box well out
+   * off the base; escorts take the harbour approaches picket or the screen toward PAPA (alternately by hull).
+   */
+  _station(s) {
+    const B = s.berth, sys = this.sys, def = s.def, carrier = def.cls === 'carrier';
+    const b = BASES.find((q) => q.team === s.team) || BASES[s.team];
+    const ox = B ? B.ax : s.home.x, oz = B ? B.az : s.home.z;
+    const lane = baseToWorld(b, 0, 1), lx = lane.x - b.x, lz = lane.z - b.z;
+    const papa = this.flags()[this.papa];
+    let cx, cz;
+    const pick = s.id + (s.leg2 = (s.leg2 || 0) + 1);
+    if (carrier && papa) { cx = ox + (papa.x - ox) * 0.45; cz = oz + (papa.z - oz) * 0.45; }
+    else if (papa && pick % 3 === 0) { cx = ox + (papa.x - ox) * 0.4; cz = oz + (papa.z - oz) * 0.4; }
+    else { const k = pick % 3 === 1 ? 1 : -1; cx = ox + lx * k * 1100; cz = oz + lz * k * 1100; }
+    // sea room for her racetrack: the centre where there is plenty, the two ends along the roomiest bearing
+    const need = def.L / 2 + def.turnR * 0.6, h = carrier ? 650 : 480;
+    const c = sys.seaRoomNear(def.T, cx, cz, need) || sys.seaRoomNear(def.T, cx, cz, need * 0.5) || { x: ox, z: oz };
+    let best = null, bs = -1;
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 8, dx = Math.sin(a), dz = Math.cos(a);
+      const r = Math.min(sys.clearAt(def.T, c.x + dx * h, c.z + dz * h), sys.clearAt(def.T, c.x - dx * h, c.z - dz * h));
+      if (r > bs) { bs = r; best = [dx, dz]; }
+    }
+    const [dx, dz] = best;
+    return { ax: c.x + dx * h, az: c.z + dz * h, bx: c.x - dx * h, bz: c.z - dz * h };
   }
 
   // ------------------------------------------------------------------------------------------------ amphibious ops
@@ -213,8 +271,8 @@ export class NavalTasking {
     const sys = this.sys, g = this.game;
     for (const sh of [op.ship, op.escort]) {
       if (!sh) continue;
-      sh.op = null; sh.task = 'station'; sh.taskUntil = this.time + 60;
-      if (sh.alive) sys.goTo(sh, sh.home.x, sh.home.z, 0.7);
+      sh.op = null; sh.task = 'home';
+      if (sh.alive) this._home(sh, 0.7);
     }
     for (const q of op.squads) if (q.navalLanding === op) q.navalLanding = null;
     this.ops[op.team] = null;

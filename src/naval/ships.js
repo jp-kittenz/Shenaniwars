@@ -4,9 +4,10 @@ import { groups } from '../systems/physics.js';
 import { merge, box } from '../entities/models/kit.js';
 import { BASES, baseToWorld, BASE } from '../world/layout.js';
 import { SHIP_DEFS, SHIP_PAINT, shipsOfTeam } from './ship-defs.js';
-import { buildShipModel, shipMountGeo } from './ship-model.js';
+import { buildShipModel, shipMountGeo, beam } from './ship-model.js';
 import { seaHeight } from '../systems/water.js';
 import { SHIPS } from './ship-hook.js';
+import { berthFor, PIER, PIERS } from './harbour.js';
 
 /**
  * Naval vessels in the running game (non-respawnable).
@@ -151,10 +152,13 @@ export class ShipSystem {
     this.list = [];
     let id = 0;
     for (let team = 0; team < 2; team++) {
-      const placed = [];
-      for (const def of shipsOfTeam(team)) {
-        const at = this._anchorage(def, team, placed);
+      const placed = [], defs = shipsOfTeam(team);
+      for (const def of defs) {
+        // her berth alongside a pier of the side's harbour (else an anchorage off the base)
+        const berth = berthFor(def, defs);
+        const at = berth || this._anchorage(def, team, placed);
         const s = new Ship(this, def, at.x, at.z, at.yaw, id++);
+        s.berth = berth; s.atBerth = !!berth;
         placed.push(s);
         this.list.push(s);
       }
@@ -162,6 +166,7 @@ export class ShipSystem {
     this._visuals();
     this._physics();
     this._decks();
+    this._gangways();
     this.stats = { sunk: [0, 0], hits: 0, floods: 0 };
     this._hit = null;
     this.time = 0;
@@ -196,6 +201,41 @@ export class ShipSystem {
       for (const [ox, oz] of [[0, 0], [-15, -15], [15, -15], [-15, 15], [15, 15]]) d = Math.min(d, -T.baseHeight(x + ox, z + oz));
       N.depth[j * n + i] = d;
     }
+    // the harbour basins (piers, berthed ships) are no sea room for routing: ships come and go along their berth lines
+    // under the berthing manoeuvre; and the edge of the sea area is no thoroughfare
+    for (const b of BASES) {
+      const v0 = PIERS[0].v - 85, v1 = PIERS[PIERS.length - 1].v + 65, u0 = BASE.coast - PIER.len - 30;
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const x = -half + (i + 0.5) * NAV, z = -half + (j + 0.5) * NAV;
+        const u = (x - b.x) * b.inland, v = (z - b.z) * b.inland;
+        if (u > u0 && u < BASE.coast + 60 && v > v0 && v < v1) N.depth[j * n + i] = 0;
+      }
+    }
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (i < 2 || j < 2 || i >= n - 2 || j >= n - 2) N.depth[j * n + i] = 0;
+  }
+
+  /** Sea room (metres to water too shallow for draft T, or the harbour / edge) at a world point. */
+  clearAt(T, x, z) {
+    const N = this.nav, n = N.n, C = this._clearFor(T);
+    const i = Math.floor((x + N.half) / NAV), j = Math.floor((z + N.half) / NAV);
+    return i < 0 || j < 0 || i >= n || j >= n ? 0 : C[j * n + i];
+  }
+
+  /** The nearest point to (x, z) with at least `need` metres of sea room for draft T (null if none within ~2 km). */
+  seaRoomNear(T, x, z, need) {
+    const N = this.nav, n = N.n, C = this._clearFor(T);
+    const gi = Math.floor((x + N.half) / NAV), gj = Math.floor((z + N.half) / NAV);
+    for (let r = 0; r < 50; r++) {
+      let best = -1, bd = 1e9;
+      for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+        if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue;
+        const ii = gi + di, jj = gj + dj;
+        if (ii < 0 || jj < 0 || ii >= n || jj >= n || C[jj * n + ii] < need) continue;
+        const d = di * di + dj * dj; if (d < bd) { bd = d; best = jj * n + ii; }
+      }
+      if (best >= 0) return { x: -N.half + ((best % n) + 0.5) * NAV, z: -N.half + (((best / n) | 0) + 0.5) * NAV };
+    }
+    return null;
   }
 
   /** Clearance grid for a draft (metres from water shallower than draft + 3), cached per draft. */
@@ -228,7 +268,7 @@ export class ShipSystem {
   /** A* over the sea grid from (ax, az) to (bx, bz) for a ship; returns world points or null. */
   route(ship, bx, bz) {
     const N = this.nav, n = N.n, half = N.half, def = ship.def;
-    const C = this._clearFor(def.T), need = Math.max(def.B, def.flightDeck ? 50 : 0) * 0.5 + 25;
+    const C = this._clearFor(def.T), need = Math.max(Math.max(def.B, def.flightDeck ? 50 : 0) * 0.5 + 25, def.L * 0.3 + 20);
     const cell = (x, z) => { const i = Math.max(0, Math.min(n - 1, Math.floor((x + half) / NAV))), j = Math.max(0, Math.min(n - 1, Math.floor((z + half) / NAV))); return j * n + i; };
     let s = cell(ship.pos.x, ship.pos.z), g = cell(bx, bz);
     // goal on a navigable cell nearby
@@ -398,6 +438,138 @@ export class ShipSystem {
       this._syncVisual(s);
       this._syncDoors(s);
       this._syncDocs(s);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------ harbour
+
+  /**
+   * Gangways (brows) and mooring lines of the berthed ships: a brow from the pier deck up (or down) to the landing on
+   * the ship's pier side, swung out flat along the pier while she is away, lowered onto her when she is alongside
+   * (a walkable dynamic deck then); head, stern and spring lines to the pier's bollards while she is berthed.
+   */
+  _gangways() {
+    const g = this.game, T = this.terrain;
+    this.gangways = [];
+    for (const s of this.list) {
+      const B = s.berth, brows = s.L.brows || [];
+      if (!B || !brows.length) continue;
+      // her pier side (local x sign): the pier's centre line relative to her centre, across her heading
+      const px = B.x + B.lx * (B.pierV - B.v), pz = B.z + B.lz * (B.pierV - B.v);
+      const lxw = Math.cos(s.yaw), lzw = -Math.sin(s.yaw);
+      const side = ((px - B.x) * lxw + (pz - B.z) * lzw) > 0 ? 1 : -1;
+      const br = brows.find((b) => b.side === side) || brows[0];
+      s.toWorld(br.x, br.y, br.z, _v);
+      const tx = _v.x, ty = _v.y, tz = _v.z;
+      // the pier end: 1.6 m in from the pier edge facing her, landward along the pier far enough for a ≤ 0.32 slope
+      const toPier = Math.sign(B.pierV - B.v), edgeV = B.pierV - toPier * (PIER.w / 2 - 1.6);
+      const dl = Math.abs((tx - B.x) * B.lx + (tz - B.z) * B.lz - (edgeV - B.v));
+      const qy = T.height(px, pz);
+      const dy = ty - qy, da = Math.max(2.5, Math.sqrt(Math.max(0, (Math.abs(dy) / 0.32) ** 2 - dl * dl)));
+      // the pier point: across to the edge line, then landward (−seaward) by da
+      const ex = tx + B.lx * ((edgeV - B.v) - ((tx - B.x) * B.lx + (tz - B.z) * B.lz)), ez = tz + B.lz * ((edgeV - B.v) - ((tx - B.x) * B.lx + (tz - B.z) * B.lz));
+      const bx = ex - B.sx * da, bz = ez - B.sz * da;
+      const hx = tx - bx, hz = tz - bz, hlen = Math.hypot(hx, hz), len = Math.hypot(hlen, dy);
+      const rot = Math.atan2(hx, hz), pitch = Math.atan2(dy, hlen);
+      // the brow's mesh, built flat along +z from its hinge on the pier
+      const P = [box(1.3, 0.08, len, 0, 0.04, len / 2, 0x8b9196)];
+      for (let k = 0.3; k < len - 0.2; k += 0.4) P.push(box(1.2, 0.03, 0.05, 0, 0.095, k, 0x6d7478));
+      for (const sd of [-1, 1]) {
+        P.push(box(0.08, 0.25, len, sd * 0.68, 0.1, len / 2, 0x6d7478), box(0.05, 0.05, len, sd * 0.68, 1.12, len / 2, 0xc9c2b0), box(0.04, 0.04, len, sd * 0.68, 0.65, len / 2, 0xc9c2b0));
+        for (let k = 0.2; k <= len; k += 1.5) P.push(box(0.05, 1.0, 0.05, sd * 0.68, 0.62, Math.min(len - 0.05, k), 0x9aa1a6));
+      }
+      P.push(box(1.5, 0.12, 0.6, 0, 0.06, len - 0.3, 0x2c2d2e), box(1.6, 0.05, 0.8, 0, 0.025, 0.4, 0xd8b23a));
+      const inner = new THREE.Mesh(merge(P, 0, false), this.material);
+      inner.castShadow = true;
+      const hinge = new THREE.Group();
+      hinge.position.set(bx, qy + 0.02, bz); hinge.add(inner);
+      g.render.scene.add(hinge);
+      // mooring lines: bow and stern lines out ahead / astern, two springs, to bollards on the pier edge
+      const S = s.model.shape, L = [];
+      const edgeV2 = B.pierV - toPier * (PIER.w / 2 - 0.8);
+      for (const [t, along] of [[0.93, s.def.L * 0.62], [0.06, -s.def.L * 0.62], [0.62, -s.def.L * 0.18], [0.38, s.def.L * 0.18]]) {
+        const lz = -S.L / 2 + t * S.L, lw = S.deckW(t) - 0.4, ly = Math.min(S.deckY(t), s.def.D) + 0.3;
+        s.toWorld(side * lw, ly, lz, _v);
+        const ax = _v.x, ay = _v.y, az = _v.z;
+        const c = (ax - B.x) * B.sx + (az - B.z) * B.sz + along;
+        const qx = B.x + B.sx * c + B.lx * (edgeV2 - B.v), qz = B.z + B.sz * c + B.lz * (edgeV2 - B.v);
+        beam(L, [ax, ay, az], [qx, qy + 0.6, qz], 0.09, 0xcfc6a8);
+        L.push(box(0.6, 0.6, 0.6, qx, qy + 0.3, qz, 0x2c2d2e));
+      }
+      const lines = new THREE.Mesh(merge(L, 0, false), this.material);
+      g.render.scene.add(lines);
+      const deck = { alive: false, group: 'gangway', x: (bx + tx) / 2, z: (bz + tz) / 2, c: Math.cos(rot), s: Math.sin(rot), hw: 0.62, hl: hlen / 2, y0: qy + 0.1, y1: ty, minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+      const R = hlen / 2 + 1;
+      deck.minX = deck.x - R; deck.maxX = deck.x + R; deck.minZ = deck.z - R; deck.maxZ = deck.z + R;
+      T.decks.push(deck);
+      // stowed: lying flat along the pier, swung landward about the hinge
+      const stowYaw = Math.atan2(-B.sx, -B.sz);
+      const gw = { ship: s, hinge, inner, lines, deck, t: s.atBerth ? 1 : 0, rot, pitch, stowYaw };
+      this.gangways.push(gw);
+      this._poseGangway(gw);
+    }
+  }
+
+  _poseGangway(gw) {
+    const e = gw.t * gw.t * (3 - 2 * gw.t);
+    let dy = gw.rot - gw.stowYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    gw.hinge.rotation.set(0, gw.stowYaw + dy * e, 0);
+    // (raised a little mid-swing, clear of the bollards)
+    gw.inner.rotation.x = -(gw.pitch * e + Math.sin(Math.PI * e) * 0.12);
+    gw.deck.alive = gw.t > 0.98 && gw.ship.atBerth && !gw.ship.sunk;
+    gw.lines.visible = gw.ship.atBerth && !gw.ship.sunk;
+  }
+
+  _gangwayStep(dt) {
+    for (const gw of this.gangways || []) {
+      const want = gw.ship.atBerth && gw.ship.moored && !gw.ship.sunk ? 1 : 0;
+      if (gw.t === want) { if (gw.deck.alive !== (want === 1 && gw.ship.atBerth)) this._poseGangway(gw); continue; }
+      gw.t = want > gw.t ? Math.min(1, gw.t + dt / 9) : Math.max(0, gw.t - dt / 7);
+      this._poseGangway(gw);
+    }
+  }
+
+  /** Sends a ship home to her berth: to her turning point, swung round by tugs, astern up the line, made fast. */
+  returnToBerth(s, speed = 0.8) {
+    if (!s.alive || !s.berth) return;
+    if (s.atBerth) return;
+    s.order = { kind: 'berth', phase: 'transit', x: s.berth.ax, z: s.berth.az, speed, t: this.time };
+    s.route = null; s._replan = 0; s.moored = false; s.depart = null;
+  }
+
+  /** Berthing manoeuvre (order.kind 'berth'): the tugs hold her on the line once she is at her turning point. */
+  _berthing(s, o, dt) {
+    const B = s.berth, def = s.def;
+    if (o.phase === 'transit') {
+      s.tug = false;
+      this._steer(s, o, dt);
+      const d = Math.hypot(o.x - s.pos.x, o.z - s.pos.z);
+      if (d < Math.max(70, def.L * 0.55) && Math.abs(s.speed) < 1.6) o.phase = 'turn';
+      return;
+    }
+    s.tug = true; s.rudder = 0;
+    let err = B.yaw - s.yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
+    const along = (s.pos.x - B.x) * B.sx + (s.pos.z - B.z) * B.sz, across = (s.pos.x - B.x) * B.lx + (s.pos.z - B.z) * B.lz;
+    if (o.phase === 'turn') {
+      // stop, swing her round to the berth heading, and walk her over onto the berth line
+      s.throttle = 0;
+      s.tugYaw = Math.max(-0.02, Math.min(0.02, err * 0.06));
+      const k = Math.max(-0.5, Math.min(0.5, -across * 0.03)), ka = Math.max(-0.5, Math.min(0.5, (B.reach - along) * 0.02));
+      s.tugVx = B.lx * k + B.sx * ka; s.tugVz = B.lz * k + B.sz * ka;
+      if (Math.abs(err) < 0.012 && Math.abs(s.yawRate) < 0.003 && Math.abs(across) < 4) o.phase = 'astern';
+      return;
+    }
+    // astern up the line: slowing as she closes her berth, held on the line by the tugs
+    const want = -Math.min(2.4, 0.3 + Math.max(0, along) * 0.015);
+    s.throttle = Math.max(-0.3, want / Math.max(1, def.vmax));
+    s.tugYaw = Math.max(-0.01, Math.min(0.01, err * 0.08));
+    const k = Math.max(-0.4, Math.min(0.4, -across * 0.06));
+    s.tugVx = B.lx * k; s.tugVz = B.lz * k;
+    if (along < 0.4) {
+      s.speed = 0; s.throttle = 0; s.yawRate = 0; s.tug = false;
+      s.pos.x = B.x; s.pos.z = B.z; s.yaw = B.yaw;
+      s.order = { kind: 'moor', x: B.x, z: B.z, t: this.time };
+      s.moored = true; s.atBerth = true;
     }
   }
 
@@ -743,6 +915,7 @@ export class ShipSystem {
       this._damageStep(s, dt);
       this._doors(s, dt);
     }
+    this._gangwayStep(dt);
   }
 
   /** Fixed physics step: helm, engines, sea-keeping; the kinematic hull and its decks; vehicles parked aboard ride. */
@@ -819,11 +992,39 @@ export class ShipSystem {
     // orders → throttle / rudder (the naval AI and moorings set s.order; a dead bridge or engine room limits them)
     const o = s.order;
     if (!s.alive) { s.throttle = Math.max(0, s.throttle - dt * 0.05); s.rudder *= 0.99; return; }
-    if (o.kind === 'moor' || o.kind === 'hold') { s.throttle = 0; s.rudder = 0; return; }
+    if (o.kind === 'moor' || o.kind === 'hold') { s.throttle = 0; s.rudder = 0; s.tug = false; return; }
+    if (o.kind === 'berth') { this._berthing(s, o, dt); return; }
+    s.tug = false;
+    // leaving her berth: the brow comes in first, then straight out along the berth line past the pier heads
+    if (s.depart) {
+      const B = s.berth, D = s.depart;
+      if (this.time < D.at) { s.throttle = 0; s.rudder = 0; return; }
+      const along = (s.pos.x - B.x) * B.sx + (s.pos.z - B.z) * B.sz, across = (s.pos.x - B.x) * B.lx + (s.pos.z - B.z) * B.lz;
+      if (along > B.reach - s.def.L * 0.2) { s.depart = null; }
+      else {
+        // hold the line (a little rudder against any drift), easy ahead
+        const want = B.yaw + Math.max(-0.08, Math.min(0.08, -across * 0.01 * (B.lx * Math.cos(B.yaw) - B.lz * Math.sin(B.yaw) > 0 ? 1 : -1)));
+        let err = want - s.yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
+        s.rudder = Math.max(-1, Math.min(1, err * 4 - s.yawRate * 20));
+        s.throttle = 0.35;
+        return;
+      }
+    }
+    this._steer(s, o, dt);
+  }
+
+  /** Route following toward order point (o.x, o.z) at o.speed: A* legs, easing in to the goal, shoals and traffic. */
+  _steer(s, o, dt) {
     if ((s._replan -= dt) <= 0 || !s.route) {
       s._replan = 20;
       const r = this.route(s, o.x, o.z);
       if (r) { s.route = r; s.routeI = 0; }
+      else {
+        // no way from here (she has strayed into shoal water, or the goal is on it): out to the nearest sea room
+        // first, then try again
+        const need = s.def.L * 0.3 + 30, e = this.seaRoomNear(s.def.T, s.pos.x, s.pos.z, need);
+        s.route = e ? [[e.x, e.z]] : null; s.routeI = 0; s._replan = 8;
+      }
     }
     if (!s.route || !s.route.length) { s.throttle = 0; return; }
     let p = s.route[Math.min(s.routeI, s.route.length - 1)];
@@ -841,9 +1042,13 @@ export class ShipSystem {
     if (last && goalD < stopD) thr = Math.min(thr, Math.max(0, (goalD - s.def.L * 0.3) / stopD));
     if (last && goalD < s.def.L * 0.6) { thr = 0; if (o.kind === 'goto') o.kind = 'hold'; }
     // keel clearance ahead: shallow water — hard over and slow
-    const look = s.def.L * 0.6 + s.speed * 25;
+    const look = s.def.L * 0.5 + Math.max(0, s.speed) * 15;
     const ax = s.pos.x + Math.sin(s.yaw) * look, az = s.pos.z + Math.cos(s.yaw) * look;
-    if (this.depthAt(ax, az) < s.def.T + 2) { thr = Math.min(thr, 0.15); s.rudder = s._shoalTurn || (s._shoalTurn = Math.random() < 0.5 ? -1 : 1); } else s._shoalTurn = 0;
+    if (this.depthAt(ax, az) < s.def.T + 1) {
+      // shoaling ahead: hard over and slow; with no way on to turn, go astern (the stern swings the other way)
+      const turn = s._shoalTurn || (s._shoalTurn = err >= 0 ? 1 : -1);
+      if (s.speed > 1.2) { thr = Math.min(thr, 0.15); s.rudder = turn; } else { thr = -0.25; s.rudder = -turn; s._replan = Math.min(s._replan, 4); }
+    } else s._shoalTurn = 0;
     // other ships ahead
     for (const o2 of this.list) {
       if (o2 === s || o2.sunk) continue;
@@ -851,7 +1056,8 @@ export class ShipSystem {
       const lim = (s.def.L + o2.def.L) * 0.5 + 60;
       if (d > lim + s.speed * 30) continue;
       const ahead = (rx * Math.sin(s.yaw) + rz * Math.cos(s.yaw)) / (d || 1);
-      if (ahead > 0.3) { thr = Math.min(thr, d < lim ? 0 : 0.4); const side = rx * Math.cos(s.yaw) - rz * Math.sin(s.yaw); s.rudder = side > 0 ? -1 : 1; }
+      // (close aboard: keep a little way on so the rudder bites and she swings clear; never a dead stop bow to bow)
+      if (ahead > 0.3) { thr = Math.min(thr, d < lim * 0.55 ? 0.12 : 0.35); const side = rx * Math.cos(s.yaw) - rz * Math.sin(s.yaw); s.rudder = side > 0 ? -1 : 1; }
     }
     s.throttle = thr;
   }
@@ -862,17 +1068,22 @@ export class ShipSystem {
     const flooded = this._floodFrac(s);
     const vmax = def.vmax * engine * (1 - flooded * 0.7);
     const target = s.throttle * vmax;
-    const acc = def.acc * (target > s.speed ? 1 : 1.6);
+    const acc = def.acc * (Math.abs(target) > Math.abs(s.speed) && target * s.speed >= 0 ? 1 : 1.6);
     s.speed += Math.max(-acc * dt, Math.min(acc * dt, target - s.speed));
     if (s.speed < 0.005 && target === 0) s.speed = 0;
     // yaw rate: the rudder's command (needs way on) followed with the hull's lag
     const steer = s.modules.steering;
-    const cmd = s.rudder * steer * s.speed / def.turnR;
-    const tau = 4 + def.L / 25;
+    // (the rudder bites with way on; at low speed the bow thruster turns her a little on the spot)
+    const cmd = s.tug ? s.tugYaw || 0 : s.rudder * steer * (s.speed / def.turnR + 0.01 * Math.max(0, 1 - Math.abs(s.speed) / 3) * (s.speed < -0.2 ? -1 : 1));
+    const tau = s.tug ? 6 : 3 + def.L / 40;
     s.yawRate += (cmd - s.yawRate) * Math.min(1, dt / tau);
+    if (s.moored && s.atBerth) { s.yawRate = 0; s.speed = 0; }
     s.yaw += s.yawRate * dt;
     const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
     s.vel.set(fx * s.speed, 0, fz * s.speed);
+    // (tugs push her bodily: sideways onto the berth line, along it at the turning point)
+    if (s.tug) { s.tvx = (s.tvx || 0) + ((s.tugVx || 0) - (s.tvx || 0)) * Math.min(1, dt / 5); s.tvz = (s.tvz || 0) + ((s.tugVz || 0) - (s.tvz || 0)) * Math.min(1, dt / 5); s.vel.x += s.tvx; s.vel.z += s.tvz; }
+    else s.tvx = s.tvz = 0;
     s.pos.x += s.vel.x * dt; s.pos.z += s.vel.z * dt;
     const lim = this.terrain.seaHalf - def.L / 2 - 10;
     s.pos.x = Math.max(-lim, Math.min(lim, s.pos.x)); s.pos.z = Math.max(-lim, Math.min(lim, s.pos.z));
@@ -890,9 +1101,11 @@ export class ShipSystem {
     const wantPitch = -Math.atan2(bow - stern, 2 * hL) * 0.5 + trim * s.sinking * 0.12 + trim * flooded * 0.03;
     const wantRoll = Math.atan2(port - stbd, def.B) * 0.4 + Math.sin(t * (0.5 + 30 / def.L) + s.id) * rollAmp * 0.5 - s.yawRate * s.speed * 0.3
       + (s.listDir || 0) * (s.sinking * 0.3 + flooded * 0.05);
-    s.heave += (wantHeave - s.heave) * k;
-    s.pitch += (wantPitch - s.pitch) * k;
-    s.roll += (wantRoll - s.roll) * k;
+    // (alongside in the basin: the swell barely reaches her)
+    const calm = s.atBerth ? 0.25 : 1;
+    s.heave += (wantHeave * calm - s.heave) * k;
+    s.pitch += (wantPitch * calm - s.pitch) * k;
+    s.roll += (wantRoll * calm - s.roll) * k;
   }
 
   _floodFrac(s) { let f = 0; for (let i = 0; i < s.flood.length; i++) f += s.flood[i]; return f / s.flood.length; }
@@ -992,6 +1205,7 @@ export class ShipSystem {
   /** Sends a ship to a point (sea routing). */
   goTo(s, x, z, speed = 1) {
     if (!s.alive) return;
+    if (s.atBerth && s.berth) { s.depart = { at: this.time + 11 }; s.atBerth = false; }
     s.order = { kind: 'goto', x, z, speed, t: this.time };
     s.route = null; s._replan = 0; s.moored = false;
   }

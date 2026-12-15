@@ -2,6 +2,7 @@ import { TAU } from '../core/math.js';
 import { baseToWorld } from './layout.js';
 import { K, buildingParts } from './buildings.js';
 import { factionOf } from '../core/manifests.ts';
+import { PIERS, PIER } from '../naval/harbour.js';
 
 /**
  * Military base (one per side, point-symmetric), in four connected parts laid out from the design sketches.
@@ -368,10 +369,25 @@ export function buildBase(ctx, b, B) {
   }
   garageRow('reserve', 34, -254, 1, 4, 8, 16, 1);
   flood(30, -330); flood(30, -280);
-  // Naval jetty: a deep-water berth running out to sea between the harbour and the artillery block, floodlit.
-  { const p = W(B.coast + 2, -200); ctx.pier(p.x, p.z, SEA, 130, 14); }
-  pave(B.coast + 10, -200, 8, 12);
-  for (const u of [B.coast - 40, B.coast - 100]) flood(u, -192);
+  // Naval harbour: three long piers out over the dredged basin, every warship of the side berthed alongside them
+  // (naval/harbour.js), a concrete quay wall along the basin's head, an apron behind it.
+  {
+    const qy = ctx.groundAt(W(B.coast + 3, 0).x, W(B.coast + 3, 0).z), floor = -16;
+    for (const pr of PIERS) {
+      const p = W(B.coast, pr.v);
+      ctx.navalPier(p.x, p.z, SEA, PIER.len, PIER.w, qy, floor);
+      pave(B.coast + 9, pr.v, 9, PIER.w / 2 + 4);
+    }
+    const v0 = PIERS[0].v - 75, v1 = PIERS[PIERS.length - 1].v + 55, vm = (v0 + v1) / 2, hl = (v1 - v0) / 2;
+    const q = W(B.coast - 0.6, vm), parts = [
+      part(0, -(qy - floor) / 2, 0, 0.6, (qy - floor) / 2, hl, 0x8d8a82, K.WALL),
+      part(-0.05, 0.12, 0, 0.7, 0.12, hl, 0xd8b23a, K.TRIM, 0),
+    ];
+    // bollards along the quay edge, ladders down the wall
+    for (let v = -hl + 8; v < hl; v += 16) parts.push(part(-0.2, 0.45, v, 0.3, 0.45, 0.3, 0x2c2d2e, K.TRIM, 0));
+    for (let v = -hl + 20; v < hl; v += 40) for (let y = 0; y > -qy - 1; y -= 0.6) parts.push(part(-0.7, y - 0.3, v, 0.04, 0.03, 0.35, 0x9aa1a6, K.TRIM, 0));
+    ctx.structure('quay wall', q.x, q.z, face(0, 1), parts, { y: qy, w: 1.2, d: v1 - v0 });
+  }
   // Coastal battery: 152 mm guns at both ends of the shore, covering the approaches from the sea.
   for (const v of [-234, 352]) { const p = W(B.coast + 10, v); ctx.vehicle('coastgun', b.team, p.x, p.z, SEA); }
   return rec;

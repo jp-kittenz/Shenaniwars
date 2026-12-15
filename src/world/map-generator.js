@@ -7,6 +7,7 @@ import { FLAGS, BASES, BASE, ROADS, BASE_ROADS, BRIDGE_ROAD, RIVER, WADE, FIELDS
 import { createBuilding, resetBuildingIds } from './buildings.js';
 import { buildSite } from './sites.js';
 import { buildBase } from './base.js';
+import { PIERS } from '../naval/harbour.js';
 
 /**
  * @typedef {Object} Prop
@@ -239,6 +240,20 @@ export function generateMap(seed = CONFIG.seed) {
       });
     }
   });
+
+  // Naval basin (PT4): the berths alongside the three piers dredged to 16 m right up to a vertical quay wall.
+  {
+    const v0 = PIERS[0].v - 75, v1 = PIERS[PIERS.length - 1].v + 55, floor = waterLevel - 16;
+    BASES.forEach((b) => {
+      samples(b.x - 600, b.x + 600, b.z - 420, b.z + 420, (i, x, z) => {
+        const u = (x - b.x) * b.inland, v = (z - b.z) * b.inland;
+        if (u > BASE.coast - 1 || v < v0 - 30 || v > v1 + 30) return;
+        const w = smoothstep(v0 - 30, v0, v) * smoothstep(v1 + 30, v1, v);
+        const d = u > BASE.coast - 4 ? lerp(H[i], floor, (BASE.coast - 1 - u) / 3) : floor;
+        H[i] = lerp(H[i], Math.min(H[i], d), w);
+      });
+    });
+  }
 
   // ------------------------------------------------------------- 3) roads
   /** @type {{a: number, b: number, pts: number[][], bridge: boolean}[]} */
@@ -594,6 +609,47 @@ export function generateMap(seed = CONFIG.seed) {
       const b = createBuilding('custom', cx, y, cz, yaw, rng, { w, d: len, parts, invulnerable: true, deck: true, name: 'pier' });
       addBuilding(b);
       terrain.decks.push(deckOf(b, y, y, w / 2 - 0.4, len / 2));
+      return b;
+    },
+    /**
+     * Naval pier: a concrete deck at the quay's height on piles down to the dredged floor, fendered on both faces,
+     * bollards and lamp posts along it, a painted safety line inside each edge. (x, z) is its root on the quay edge.
+     */
+    navalPier(x, z, yaw, len, w, y, floor) {
+      const c = Math.sin(yaw), s = Math.cos(yaw);
+      const cx = x + c * len / 2, cz = z + s * len / 2, hl = len / 2, hw = w / 2, depth = y - floor;
+      const P = [{ x: 0, y: -0.45, z: 0, hx: hw, hy: 0.45, hz: hl, c: 0x8a877f, k: 1, lod: 1 }];
+      // edge beams (the deck's thickness seen from the water), safety lines, kerbs
+      for (const sd of [-1, 1]) {
+        P.push({ x: sd * (hw - 0.35), y: -1.35, z: 0, hx: 0.35, hy: 0.45, hz: hl, c: 0x77746d, k: 5, lod: 1 });
+        P.push({ x: sd * (hw - 1.1), y: 0.006, z: 0, hx: 0.08, hy: 0.006, hz: hl - 1, c: 0xd8b23a, k: 5, lod: 0 });
+        P.push({ x: sd * (hw - 0.2), y: 0.09, z: 0, hx: 0.2, hy: 0.09, hz: hl, c: 0xd8b23a, k: 5, lod: 0 });
+      }
+      // seaward end: kerb, a light beacon
+      P.push({ x: 0, y: 0.09, z: hl - 0.2, hx: hw, hy: 0.09, hz: 0.2, c: 0xd8b23a, k: 5, lod: 0 });
+      for (let k = -hl + 6; k <= hl - 2; k += 12) {
+        // pile bent: three piles to the floor, a cap beam under the deck
+        P.push({ x: 0, y: -1.5, z: k, hx: hw - 0.3, hy: 0.6, hz: 0.5, c: 0x6f6c66, k: 5, lod: 1 });
+        for (const px of [-(hw - 1.2), 0, hw - 1.2]) P.push({ x: px, y: -(depth + 0.9) / 2, z: k, hx: 0.4, hy: (depth - 0.9) / 2, hz: 0.4, c: 0x5f5d58, k: 5, lod: 1 });
+        // fenders: a timber-faced panel and a black rubber cylinder on each face
+        for (const sd of [-1, 1]) {
+          P.push({ x: sd * (hw + 0.25), y: -(y + 1.2) / 2 + 0.0, z: k, hx: 0.25, hy: (y + 1.2) / 2, hz: 1.2, c: 0x3b3328, k: 5, lod: 1 });
+          P.push({ x: sd * (hw + 1.1), y: -y * 0.45, z: k, hx: 0.6, hy: y * 0.35, hz: 0.6, c: 0x1b1c1d, k: 5, lod: 1 });
+          // bollard (between the fenders)
+          P.push({ x: sd * (hw - 0.8), y: 0.3, z: k + 6, hx: 0.3, hy: 0.3, hz: 0.3, c: 0x2c2d2e, k: 5, lod: 0 });
+          P.push({ x: sd * (hw - 0.8), y: 0.66, z: k + 6, hx: 0.42, hy: 0.06, hz: 0.42, c: 0x2c2d2e, k: 5, lod: 0 });
+        }
+      }
+      const lamps = [];
+      for (let k = 20; k < len; k += 48) for (const sd of [-1, 1]) {
+        const lx = sd * (hw - 2.2), lz = k - hl;
+        P.push({ x: lx, y: 5, z: lz, hx: 0.13, hy: 5, hz: 0.13, c: 0x5a5d60, k: 5, lod: 1 }, { x: lx - sd * 0.5, y: 9.9, z: lz, hx: 0.6, hy: 0.1, hz: 0.25, c: 0x3a3d40, k: 5, lod: 1 });
+        lamps.push({ x: x + c * k + s * lx, y: y + 9.6, z: z + s * k - c * lx, kind: 'flood', prop: -1, abs: true });
+      }
+      const b = createBuilding('custom', cx, y, cz, yaw, rng, { w, d: len, parts: P, invulnerable: true, deck: true, name: 'naval pier' });
+      addBuilding(b);
+      terrain.decks.push(deckOf(b, y, y, hw - 0.2, hl));
+      for (const L of lamps) lights.push({ ...L, building: b.id });
       return b;
     },
     tunnel(ax, az, bx, bz) {

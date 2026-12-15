@@ -74,6 +74,20 @@ export const gaitStats = { steps: 0, idleSteps: 0, resets: 0 };
 /** Forgets soldier i's gait (respawn, teleport): the next update stands him with his feet under him. */
 export function gaitReset(i: number): void { if (i >= 0 && i < GAIT_CAP) T[i] = NaN; }
 
+/** Soldier i stands on something that moved rigidly (a ship): his remembered foot points ride with it.
+ *  e: column-major 4×4 (three.js Matrix4 elements) of the motion since his last gait update. */
+export function gaitCarry(i: number, e: ArrayLike<number>): void {
+  if (i < 0 || i >= GAIT_CAP || Number.isNaN(T[i])) return;
+  const f6 = i * 6;
+  for (let k = 0; k < 6; k += 3) { mv(FEET, f6 + k, e); mv(LIFT, f6 + k, e); mv(IDLE_P, f6 + k, e); }
+}
+function mv(a: Float64Array, o: number, e: ArrayLike<number>): void {
+  const x = a[o], y = a[o + 1], z = a[o + 2];
+  a[o] = e[0] * x + e[4] * y + e[8] * z + e[12];
+  a[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+  a[o + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+}
+
 /** Is soldier i's foot `side` in the air (a swing or an idle step)? (tests) */
 export function gaitSwinging(i: number, side: number): boolean { return SW[i * 2 + side] === 1 || IDLE[i] === side; }
 

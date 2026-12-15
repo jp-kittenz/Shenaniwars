@@ -42,7 +42,7 @@ function node(L, x, y, z, room = -1) { L.nodes.push({ x, y, z, room }); L.adj.pu
 function link(L, a, b, door = -1) { if (a < 0 || b < 0 || a === b) return; L.adj[a].push(b, door); L.adj[b].push(a, door); }
 
 /** A box from two points (thin beams, rails, braces). */
-function beam(P, a, b, t, color) {
+export function beam(P, a, b, t, color) {
   const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], len = Math.hypot(dx, dy, dz);
   // (non-indexed like every other part: merge() reads the position list as triangles)
   const g0 = new THREE.BoxGeometry(t, t, len), g = paint(g0.toNonIndexed(), color);
@@ -376,11 +376,14 @@ export function buildShipModel(def) {
   const blocks = blockDefs.map((b, bi) => buildBlock(Bd, b, bi, col, fullFD ? fd.y : D));
   Bd.blocks = blocks;
 
+  // ------------------------------------------------------------------ brow (gangway) landings, one each side
+  Bd.brows = browSpots(Bd, def);
+
   // ------------------------------------------------------------------ main deck or carrier decks
   const holes = L.holes;
   if (!fullFD) {
     buildDeck(def, E, Bd.ext, L, col, holes, false);
-    const gaps = [];
+    const gaps = Bd.brows.map((b) => ({ side: b.side, z0: b.z - 1.3, z1: b.z + 1.3 }));
     // the aft flight deck of the LPD sits above the main deck: no rails under it
     buildRails(E, Bd.ext, L, gaps, 0, 0.25, 0x9aa1a6, 0.0, 1);
   } else {
@@ -414,7 +417,7 @@ export function buildShipModel(def) {
 
   // ------------------------------------------------------------------ boats, ladders, hull number
   buildBoats(Bd, def, col, S);
-  buildBoardingLadders(Bd, def, S);
+  buildBrows(Bd, def);
   hullNumber(Bd, def, S);
 
   // ------------------------------------------------------------------ open-deck waypoints and links to doors
@@ -1133,7 +1136,7 @@ function buildHangar(Bd, hg, col, S) {
   // floor (the hangar deck), side and end walls, overhead lights, the hangar bays' fire curtains
   Bd.int.push(box(hg.w, SLAB, hg.z1 - hg.z0, 0, y - SLAB / 2, (hg.z0 + hg.z1) / 2, 0x55595a));
   walk(L, x0, x1, hg.z0, hg.z1, y);
-  for (const s of [-1, 1]) wall(Bd, L, s * hg.w / 2, hg.z0, s * hg.w / 2, hg.z1, y, hg.h, [], INT_WALL2);
+  for (const s of [-1, 1]) wall(Bd, L, s * hg.w / 2, hg.z0, s * hg.w / 2, hg.z1, y, hg.h, Bd.brows.filter((b) => b.side === s).map((b) => ({ u: b.z - hg.z0, w: 1.6, y0: 0, y1: 2.2, door: true, room: L.rooms.length })), INT_WALL2);
   wall(Bd, L, x0, hg.z0, x1, hg.z0, y, hg.h, [], INT_WALL2); wall(Bd, L, x0, hg.z1, x1, hg.z1, y, hg.h, [], INT_WALL2);
   Bd.int.push(box(hg.w, 0.1, hg.z1 - hg.z0, 0, top - 0.05, (hg.z0 + hg.z1) / 2, 0xbfc3c0));
   for (let z = hg.z0 + 8; z < hg.z1 - 4; z += 10) Bd.int.push(box(hg.w * 0.7, 0.06, 0.3, 0, top - 0.14, z, 0xf2efe0));
@@ -1427,27 +1430,55 @@ function buildBoats(Bd, def, col, S) {
   }
 }
 
-function buildBoardingLadders(Bd, def, S) {
-  // accommodation ladder on each side amidships, from a platform at the waterline up to the deck (escorts) or the
-  // hangar gallery (carriers); swimmers and boat crews climb aboard here
-  const L = Bd.L, P = Bd.ext, fullFD = def.flightDeck && !def.flightDeck.aftOnly;
+/**
+ * Where the brows (the gangways from the pier) land: one each side, a clear stretch of the deck edge just aft of
+ * amidships (no deckhouse, mount, boat or ladder opening there); on a carrier the hangar deck's side opening.
+ */
+function browSpots(Bd, def) {
+  const fd = def.flightDeck, fullFD = fd && !fd.aftOnly, out = [];
   for (const s of [1, -1]) {
-    const z0 = -def.L * 0.06, len = fullFD ? 24 : Math.max(8, def.D * 1.5);
-    const yTop = fullFD ? def.hangar.y0 : edgeY(Bd.E, z0 + len);
-    const w = Math.max(edgeAt(Bd.E, z0), edgeAt(Bd.E, z0 + len)) + 1.2;
-    const x = s * w;
-    stair(Bd, x, 1.0, z0, z0 + len, 0.4, yTop, P, 0x9aa1a6);
-    P.push(box(1.8, 0.15, 2.2, x, 0.32, z0 - 1.1, 0x9aa1a6));
-    walk(L, x - 0.9, x + 0.9, z0 - 2.2, z0, 0.4);
-    // top landing onto the deck
-    const xe = s * (edgeAt(Bd.E, z0 + len) - 0.5);
-    walk(L, Math.min(x, xe) - 0.5, Math.max(x, xe) + 0.5, z0 + len, z0 + len + 1.6, yTop);
-    P.push(box(Math.abs(x - xe) + 1, 0.12, 1.6, (x + xe) / 2, yTop - 0.06, z0 + len + 0.8, 0x9aa1a6));
-    L.ladders[L.ladders.length - 1].boarding = s;
-    const bottom = node(L, x, 0.4, z0 - 1.2), top = node(L, xe, yTop, z0 + len + 0.8);
-    link(L, bottom, L.ladders[L.ladders.length - 1].a); link(L, L.ladders[L.ladders.length - 1].b, top);
-    L.deckNodes.push(top);
-    L.ladders[L.ladders.length - 1].water = bottom;
+    if (fullFD) {
+      const hg = def.hangar, z = hg.z1 - 22, y = hg.y0;
+      out.push({ side: s, z, y, x: s * (edgeAt(Bd.E, z) - 0.3), inner: s * hg.w / 2 });
+      continue;
+    }
+    const zc = (Bd.zStern + Bd.zBow) / 2 - def.L * 0.06;
+    let best = null;
+    for (let k = 0; k < 80 && !best; k++) {
+      const z = zc + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * 2.0;
+      const xe = edgeAt(Bd.E, z);
+      if (xe < 2.5 || Math.abs(edgeY(Bd.E, z + 1.5) - edgeY(Bd.E, z - 1.5)) > 0.05) continue;
+      const hitBlock = (def.blocks || []).some((b) => z > b.z0 - 2.5 && z < b.z1 + 2.5 && s * ((b.x || 0) + s * b.w / 2) > xe - 3.2);
+      const hitMount = (def.mounts || []).some((m) => Math.hypot(m.x - s * xe, m.z - z) < 6);
+      const hitHole = Bd.L.holes.some((h) => z > h.z0 - 2 && z < h.z1 + 2 && s * (s > 0 ? h.x1 : h.x0) > xe - 3);
+      const boatZ = (def.boats || 0) ? Array.from({ length: def.boats }, (_, i) => -def.L * 0.12 + Math.floor(i / 2) * Math.min(14, def.L * 0.24 / Math.max(1, Math.ceil(def.boats / 2) - 1))) : [];
+      const hitBoat = boatZ.some((bz) => Math.abs(bz - z) < 6.5);
+      if (Math.abs(z - zc) > def.L * 0.3) break;
+      if (!hitBlock && !hitMount && !hitHole && !hitBoat) best = { side: s, z, y: edgeY(Bd.E, z), x: s * (xe - 0.3) };
+    }
+    if (!best) { const z = zc; best = { side: s, z, y: edgeY(Bd.E, z), x: s * (edgeAt(Bd.E, z) - 0.3) }; }
+    out.push(best);
+  }
+  return out;
+}
+
+/** The brow landings: a gap in the rails (escorts) or a platform out through the hangar's side opening (carriers). */
+function buildBrows(Bd, def) {
+  const L = Bd.L, P = Bd.ext;
+  L.brows = [];
+  for (const b of Bd.brows) {
+    if (b.inner !== undefined) {
+      const xa = Math.min(b.inner, b.x), xb = Math.max(b.inner, b.x);
+      walk(L, xa, xb, b.z - 1.2, b.z + 1.2, b.y);
+      P.push(box(xb - xa, 0.2, 2.4, (xa + xb) / 2, b.y - 0.1, b.z, 0x6d7478));
+      for (const dz of [-1.2, 1.2]) { beam(P, [xa, b.y + 1.0, b.z + dz], [xb, b.y + 1.0, b.z + dz], 0.045, 0x9aa1a6); seg(L, xa, b.z + dz, xb, b.z + dz, b.y - 0.1, b.y + 1.1, 0.05); }
+    } else {
+      // stanchions either side of the gap, a chain across it at sea (drawn as a bar)
+      for (const dz of [-1.3, 1.3]) { const x = b.side * (edgeAt(Bd.E, b.z + dz) - 0.25), y = edgeY(Bd.E, b.z + dz); P.push(box(0.07, 1.1, 0.07, x, y + 0.55, b.z + dz, 0x9aa1a6)); }
+    }
+    const n = node(L, b.x - b.side * 1.0, b.y, b.z);
+    L.deckNodes.push(n);
+    L.brows.push({ side: b.side, x: b.x, y: b.y, z: b.z, node: n });
   }
 }
 

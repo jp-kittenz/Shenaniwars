@@ -72,7 +72,7 @@ export const SHIP_DEFS = {
     spots: [{ z: 120, x: -14, yaw: 0, kind: 'jet' }, { z: 100, x: -14, yaw: 0, kind: 'jet' }, { z: 80, x: -18, yaw: -0.4, kind: 'jet' }, { z: -20, x: -24, yaw: -0.5, kind: 'jet' }],
     wing: ['strikejet', 'fighter', 'fighter', 'transportheli', 'heli'],
     boats: 8, ncu: NCU_CARRIER, crewmen: 100,
-    vmax: 15, acc: 0.07, turnR: 900, hp: 9000, ecm: true, sections: 8,
+    vmax: 15, acc: 0.25, turnR: 500, hp: 9000, ecm: true, sections: 8,
   },
   t_carrier: {
     key: 't_carrier', faction: 'torsa', team: 1, cls: 'carrier', name: 'TP. 23000', hullNo: '230', label: 'AIRCRAFT CARRIER',
@@ -95,7 +95,7 @@ export const SHIP_DEFS = {
     spots: [{ z: 85, x: 6, yaw: 0, kind: 'jet' }, { z: 65, x: -12, yaw: 0, kind: 'jet' }, { z: 10, x: -22, yaw: -0.5, kind: 'jet' }, { z: -5, x: -22, yaw: -0.5, kind: 'jet' }],
     wing: ['strikejet', 'fighter', 'fighter', 'transportheli', 'heli'],
     boats: 8, ncu: NCU_CARRIER, crewmen: 100,
-    vmax: 14.5, acc: 0.07, turnR: 900, hp: 8800, ecm: true, sections: 8,
+    vmax: 14.5, acc: 0.25, turnR: 500, hp: 8800, ecm: true, sections: 8,
   },
   // ------------------------------------------------------------------------------------------------ cruisers
   p_cruiser: {
@@ -117,7 +117,7 @@ export const SHIP_DEFS = {
     ],
     pads: [{ z: -76, x: 0 }], wing: ['heli'],
     boats: 4, ncu: NCU_ESCORT, crewmen: 100,
-    vmax: 16, acc: 0.11, turnR: 520, hp: 4200, ecm: true, sections: 6,
+    vmax: 16, acc: 0.4, turnR: 290, hp: 4200, ecm: true, sections: 6,
   },
   t_cruiser: {
     key: 't_cruiser', faction: 'torsa', team: 1, cls: 'cruiser', name: 'TNN Lakovyan', hullNo: '099', label: 'CRUISER',
@@ -138,7 +138,7 @@ export const SHIP_DEFS = {
     ],
     pads: [{ z: -112, x: 0 }], wing: ['heli'],
     boats: 6, ncu: NCU_ESCORT, crewmen: 100,
-    vmax: 15.5, acc: 0.09, turnR: 700, hp: 6000, ecm: true, sections: 7,
+    vmax: 15.5, acc: 0.32, turnR: 390, hp: 6000, ecm: true, sections: 7,
   },
   // ------------------------------------------------------------------------------------------------ frigates
   p_frigate: {
@@ -157,7 +157,7 @@ export const SHIP_DEFS = {
     ],
     pads: [{ z: -60, x: 0 }], wing: ['heli'], hangar: { z0: -48, z1: -38, w: 13, h: 6 },
     boats: 4, ncu: NCU_ESCORT, crewmen: 100,
-    vmax: 13.5, acc: 0.1, turnR: 440, hp: 3200, ecm: true, sections: 6,
+    vmax: 13.5, acc: 0.36, turnR: 240, hp: 3200, ecm: true, sections: 6,
   },
   t_frigate: {
     key: 't_frigate', faction: 'torsa', team: 1, cls: 'frigate', name: 'TNN Vladimitz', hullNo: '461', label: 'FRIGATE',
@@ -176,7 +176,7 @@ export const SHIP_DEFS = {
     ],
     pads: [{ z: -55, x: 0 }], wing: ['heli'], hangar: { z0: -44, z1: -36, w: 12, h: 6 },
     boats: 4, ncu: NCU_ESCORT, crewmen: 100,
-    vmax: 14.5, acc: 0.11, turnR: 400, hp: 2900, ecm: true, sections: 6,
+    vmax: 14.5, acc: 0.4, turnR: 220, hp: 2900, ecm: true, sections: 6,
   },
   // ------------------------------------------------------------------------------------------------ destroyers
   p_destroyer: {
@@ -196,7 +196,7 @@ export const SHIP_DEFS = {
     ],
     pads: [{ z: -66, x: 0 }], wing: ['heli'],
     boats: 4, ncu: NCU_ESCORT, crewmen: 100,
-    vmax: 16, acc: 0.12, turnR: 460, hp: 3600, ecm: true, sections: 6,
+    vmax: 16, acc: 0.43, turnR: 250, hp: 3600, ecm: true, sections: 6,
   },
   t_destroyer: {
     key: 't_destroyer', faction: 'torsa', team: 1, cls: 'destroyer', name: 'TNN Skalanski', hullNo: '480', label: 'DESTROYER',
@@ -217,7 +217,7 @@ export const SHIP_DEFS = {
     ],
     pads: [{ z: -70, x: 0 }], wing: ['heli', 'heli'],
     boats: 4, ncu: NCU_ESCORT, crewmen: 100,
-    vmax: 15.5, acc: 0.11, turnR: 480, hp: 3700, ecm: true, sections: 6,
+    vmax: 15.5, acc: 0.4, turnR: 260, hp: 3700, ecm: true, sections: 6,
   },
   // ------------------------------------------------------------------------------------------------ corvettes
   p_corvette: {
@@ -236,7 +236,7 @@ export const SHIP_DEFS = {
     ],
     pads: [{ z: -44, x: 0 }], wing: ['heli'], hangar: { z0: -30, z1: -24, w: 14, h: 6 },
     boats: 3, ncu: NCU_ESCORT, crewmen: 100,
-    vmax: 20, acc: 0.16, turnR: 320, hp: 2200, ecm: true, sections: 5,
+    vmax: 20, acc: 0.55, turnR: 180, hp: 2200, ecm: true, sections: 5,
   },
   t_corvette: {
     key: 't_corvette', faction: 'torsa', team: 1, cls: 'corvette', name: 'TNN Zatziyana', hullNo: '530', label: 'CORVETTE',
@@ -255,7 +255,7 @@ export const SHIP_DEFS = {
     ],
     pads: [{ z: -42, x: 0 }], wing: ['heli'], hangar: { z0: -34, z1: -28, w: 10, h: 5.5 },
     boats: 3, ncu: NCU_ESCORT, crewmen: 100,
-    vmax: 14, acc: 0.14, turnR: 300, hp: 1900, ecm: true, sections: 5,
+    vmax: 14, acc: 0.5, turnR: 160, hp: 1900, ecm: true, sections: 5,
   },
   // ------------------------------------------------------------------------------------------------ amphibious
   p_amphib: {
@@ -279,7 +279,7 @@ export const SHIP_DEFS = {
     pads: [{ z: -60, x: 0 }, { z: -88, x: 0 }], wing: ['transportheli', 'attackheli'],
     landingCraft: 2, troops: 0,
     boats: 6, ncu: NCU_AMPHIB, crewmen: 100,
-    vmax: 11, acc: 0.07, turnR: 620, hp: 5200, ecm: true, sections: 7,
+    vmax: 11, acc: 0.25, turnR: 340, hp: 5200, ecm: true, sections: 7,
   },
   t_amphib: {
     key: 't_amphib', faction: 'torsa', team: 1, cls: 'amphib', name: 'TNN Dr. Tropoz', hullNo: '901', label: 'AMPHIBIOUS ASSAULT SHIP',
@@ -300,7 +300,7 @@ export const SHIP_DEFS = {
     wing: ['transportheli', 'transportheli', 'attackheli'],
     landingCraft: 2, troops: 0,
     boats: 6, ncu: NCU_AMPHIB, crewmen: 100,
-    vmax: 11, acc: 0.07, turnR: 640, hp: 5600, ecm: true, sections: 7,
+    vmax: 11, acc: 0.25, turnR: 350, hp: 5600, ecm: true, sections: 7,
   },
 };
 

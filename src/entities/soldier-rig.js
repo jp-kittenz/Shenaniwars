@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { angleDelta, clamp, smoothstep } from '../core/math.js';
 import { WEAPON_MODELS } from './models/weapon-models.js';
 import { CATS } from '../weapons/arsenal-data.js';
-import { gaitUpdate, GaitOut, GAIT_CAP } from './gait.ts';
+import { gaitUpdate, gaitCarry, GaitOut, GAIT_CAP } from './gait.ts';
 
 /** Bone slots of the soldier skeleton (body parts, carried kit, accessories). */
 export const BONE = {
@@ -250,6 +250,17 @@ export const NCU_ACT = { SIT: 1, TYPE: 2, PILOT: 3, DOCS: 4, SUPPORT: 5, CARRY: 
 export const NCU_SEAT_Y = 0.4;
 export const PoseCtx = { theta: null, awake: null, muzzle: null, act: null, terrain: null, ground: null, wounds: null, mobility: null };
 /** Procedural gait input (reused; gait.ts). */
+const _gd = new THREE.Matrix4(), _gdi = new THREE.Matrix4();
+/** The ship he stands on moved since his last pose: carry his planted feet with it (no walking in place). */
+function shipCarry(s, id) {
+  const sh = s.ship || (s.pinned ? s.navalShip : null);
+  if (!sh || !sh.mat) { s._gShip = null; return; }
+  if (s._gShip === sh) {
+    _gd.multiplyMatrices(sh.mat, _gdi.copy(s._gMat).invert());
+    gaitCarry(id, _gd.elements);
+  } else { s._gShip = sh; if (!s._gMat) s._gMat = new THREE.Matrix4(); }
+  s._gMat.copy(sh.mat);
+}
 const _gi = { id: 0, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, crouch: 0, sprint: false, limp: -1, limpK: 0 };
 const _groundT = (x, z) => PoseCtx.terrain.height(x, z);
 /** PhysAct values poseSoldier turns into postures (agent-state.ts). */
@@ -405,6 +416,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   const gait = !seated && !prone && !back && !kneel && !knee1 && !limpDead && s.grounded && !chute && !rope && id >= 0 && id < GAIT_CAP && (C.ground || C.terrain);
   const G = GaitOut;
   if (gait) {
+    shipCarry(s, id);
     _gi.id = id; _gi.x = s.pos.x; _gi.y = s.pos.y; _gi.z = s.pos.z; _gi.yaw = s.yaw; _gi.vx = s.vx || 0; _gi.vz = s.vz || 0;
     _gi.crouch = crouch ? 1 : 0; _gi.sprint = !!s.sprinting;
     // a leg wound (anatomy): limp on it
