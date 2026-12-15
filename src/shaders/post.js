@@ -64,6 +64,10 @@ uniform float far;
 uniform float bloomStrength;
 uniform float aoStrength;
 uniform float damage;
+// Organic Anatomy System: x the heart's closing vignette, y dazed (blur), z adrenaline (afterimage), w pain; uLens:
+// blood on the goggles / helmet camera (amount, age s, seed).
+uniform vec4 uTrauma;
+uniform vec3 uLens;
 uniform float exposure;
 // Diegetic sensors: the veil mask (r mode/3, g pixels inside the pane edge / 10, b damage, a outer glow), on/off; M2-4 infantry optics:
 // uOptic = (kind 0 none / 1 goggles / 2 helmet cam, tube circles 1|2|4, thermal 0 NVG / 1 WHOT / 2 BHOT, COTI edge),
@@ -157,6 +161,19 @@ void main() {
     }
   }
   vec3 col = texture2D(tScene, suv).rgb;
+  // dazed (a helmet hit, a blast): the picture swims and blurs for a moment
+  if (uTrauma.y > 0.001) {
+    float r = 0.007 * uTrauma.y;
+    vec3 b = col;
+    for (int k = 0; k < 6; k++) { float a = float(k) * 1.0472 + uTime * 3.0; b += texture2D(tScene, suv + vec2(cos(a), sin(a)) * r * vec2(1.0, uAspect)).rgb; }
+    col = mix(col, b / 7.0, clamp(uTrauma.y * 1.4, 0.0, 1.0));
+  }
+  // adrenaline: afterimages trailing the picture
+  if (uTrauma.z > 0.001) {
+    vec2 go = vec2(sin(uTime * 2.3), cos(uTime * 1.7)) * 0.011 * uTrauma.z;
+    vec3 gh = texture2D(tScene, suv + go).rgb + texture2D(tScene, suv - go * 1.7).rgb;
+    col = mix(col, max(col, gh * 0.5), 0.5 * uTrauma.z);
+  }
 
 #ifdef USE_SSAO
   float d0 = linDepth(vUv);
@@ -275,6 +292,32 @@ void main() {
   float vig = dot(q, q);
   col *= 1.0 - vig * 0.55;
   col = mix(col, vec3(0.75, 0.05, 0.03), clamp(damage * vig * 2.6, 0.0, 0.8));
+  // the heart: a dark red vignette closing in fast
+  if (uTrauma.x > 0.001) {
+    float rr = length(q * vec2(uAspect, 1.0)) * 1.3, edge = mix(1.25, -0.05, uTrauma.x);
+    float m = smoothstep(edge - 0.35, edge + 0.05, rr + 0.03 * sin(uTime * 7.5));
+    col = mix(col, vec3(0.08, 0.0, 0.0), clamp(m, 0.0, 1.0));
+  }
+  // pain: the edges grey out
+  if (uTrauma.w > 0.001) col = mix(col, vec3(dot(col, vec3(0.3, 0.5, 0.2))), clamp(uTrauma.w * vig * 3.0, 0.0, 0.7));
+  // blood on the lens (goggles / helmet camera): splats that run down
+  if (uLens.x > 0.001) {
+    vec2 p = vec2(vUv.x * uAspect, vUv.y);
+    float m = 0.0;
+    for (int k = 0; k < 7; k++) {
+      float fk = float(k);
+      vec2 c = vec2(h21(vec2(fk, uLens.z)) * uAspect, 0.25 + 0.7 * h21(vec2(uLens.z + 3.7, fk)));
+      float r = 0.025 + 0.06 * h21(vec2(fk * 1.3, uLens.z + 1.1));
+      float drip = min(uLens.y * (0.03 + 0.05 * h21(vec2(fk, 9.0))), 0.35);
+      vec2 d = p - c;
+      float t = clamp(-d.y / max(drip, 1e-4), 0.0, 1.0);
+      vec2 e = vec2(d.x, d.y + drip * t);
+      float rad = mix(r, r * 0.3, t);
+      m = max(m, smoothstep(rad, rad * 0.55, length(e)));
+    }
+    m *= uLens.x;
+    col = mix(col, col * vec3(0.5, 0.07, 0.05) + vec3(0.09, 0.0, 0.0), clamp(m * 0.9, 0.0, 0.9));
+  }
 
   gl_FragColor = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }`;

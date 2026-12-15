@@ -293,7 +293,10 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   const id = s.id, C = PoseCtx;
   const th = C.theta && id >= 0 && id < C.awake.length && C.awake[id] ? C.theta : null, tb = id * 48;
   const act = C.act && id >= 0 && id < C.act.length && !seated ? C.act[id] : 0;
-  const back = s.downed && !seated && !chute;                       // downed: on his back
+  // downed (downed.js picks how): on his back, crawling face down (the prone crawl), scooting / sitting up, rolling,
+  // in the recovery position, or carried across a rescuer's shoulders
+  const dm = s.downed ? s.downMode | 0 : 0;
+  const back = s.downed && !seated && !chute && dm !== 1;           // downed: on his back (or a variant of it)
   const limpDead = act === ACT.PLAY_DEAD && !back;                  // playing dead: face down, limp
   const cpr = act === ACT.CPR && s.grounded;
   const pow = (act === ACT.SURRENDER || act === ACT.ESCORTED || s.pow) && !seated && s.grounded;
@@ -342,7 +345,10 @@ export function poseSoldier(s, faction, time, out, off, joints) {
     gaitUpdate(_gi, time, C.ground && s.camDist2 < 3600 ? C.ground : _groundT);
   }
   _root.copy(_yawRoot);
-  if (back) { tr(_root, 0, 0.16, 0.86); rx(_root, -PRONE_PITCH); }
+  if (back && dm === 4) { tr(_root, 0, 1.42, 0.05); rz(_root, 1.52); rx(_root, -0.1); }           // carried (fireman's carry)
+  else if (back && (dm === 2 || dm === 6)) { tr(_root, 0, 0.08, 0.1); rx(_root, -0.35 - (dm === 2 ? Math.sin(time * 3 + id) * 0.08 : 0)); } // sat up / scooting
+  else if (back && (dm === 3 || dm === 8)) { tr(_root, 0, 0.22, 0.86); rx(_root, -PRONE_PITCH); ry(_root, dm === 3 ? time * 2.2 % 6.283 : 0); rz(_root, dm === 8 ? 1.2 : 0); } // rolling / recovery position
+  else if (back) { tr(_root, 0, 0.16, 0.86); rx(_root, -PRONE_PITCH); }
   else if (prone) { tr(_root, 0, 0.2, -0.86); rx(_root, PRONE_PITCH); }
   // Slope adaptation and COM foot placement (standing, near): each foot finds the ground; the pelvis drops for the
   // downhill foot, the uphill knee folds, and the body leans into the slope.

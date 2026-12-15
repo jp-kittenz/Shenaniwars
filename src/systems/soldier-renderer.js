@@ -13,8 +13,11 @@ import { factionById } from '../core/manifests.ts';
 
 const RAGDOLLS = 28;
 const RAGDOLL_LIFE = 10;
-/** Settled bodies kept per team (a frozen pose each: no simulation) until a blast disturbs them or they are recycled. */
-const KEPT = 48;
+/**
+ * Settled bodies kept per team (a frozen pose each: no simulation). Corpses are permanent (the Organic Anatomy
+ * System): a blast throws them, units drag them aside (downed.js); only past this many per team is the oldest reused.
+ */
+const KEPT = 384;
 const KEPT_DIST2 = 140 * 140;
 const LOD_DIST = 32;
 /** At most this many soldiers use the detailed body at once (nearest first). */
@@ -280,11 +283,50 @@ export class SoldierRenderer {
     k.on = true; k.x = x; k.y = y; k.z = z; k.skin = skin; k.weap = weap;
   }
 
-  /** A blast within `r` disturbs the kept bodies there (they are gone). */
+  /** A blast within `r` throws the kept bodies there outward (they stay: corpses never despawn). */
   disturb(x, z, r) {
     const r2 = r * r;
-    for (const T of this.teams) for (const k of T.kept) if (k.on && (k.x - x) ** 2 + (k.z - z) ** 2 < r2) k.on = false;
+    for (let t = 0; t < this.teams.length; t++) {
+      const T = this.teams[t];
+      for (let i = 0; i < KEPT; i++) {
+        const k = T.kept[i];
+        if (!k.on) continue;
+        const dx = k.x - x, dz = k.z - z, d2 = dx * dx + dz * dz;
+        if (d2 >= r2) continue;
+        const d = Math.sqrt(d2) || 0.5, push = (r - d) * 0.6;
+        this.moveKept(t, i, dx / d * push, dz / d * push);
+      }
+    }
   }
+
+  /** Moves kept body i of team t by (dx, dz) on the ground (its frozen pose shifted). */
+  moveKept(t, i, dx, dz) {
+    const T = this.teams[t], k = T.kept[i];
+    if (!k || !k.on) return;
+    const off = (T.members.length + RAGDOLLS + i) * MAT_FLOATS, d = T.data;
+    const ny = this.terrain ? this.terrain.height(k.x + dx, k.z + dz) : k.y, dy = ny - (this.terrain ? this.terrain.height(k.x, k.z) : k.y);
+    for (let b = 0; b < BONE_COUNT; b++) { const o = off + b * 16; if (d[o + 15] !== 0) { d[o + 12] += dx; d[o + 13] += dy; d[o + 14] += dz; } }
+    k.x += dx; k.y += dy; k.z += dz;
+    T.dirty = true;
+    if (T.tex) T.tex.needsUpdate = true;
+  }
+
+  /** The nearest kept body within r of (x, z): [team, index] written to out; false if none. */
+  keptNear(x, z, r, out) {
+    let bd = r * r, ok = false;
+    for (let t = 0; t < this.teams.length; t++) {
+      const T = this.teams[t];
+      for (let i = 0; i < KEPT; i++) {
+        const k = T.kept[i];
+        if (!k.on) continue;
+        const d2 = (k.x - x) ** 2 + (k.z - z) ** 2;
+        if (d2 < bd) { bd = d2; out[0] = t; out[1] = i; ok = true; }
+      }
+    }
+    return ok;
+  }
+
+  keptAt(t, i) { return this.teams[t].kept[i]; }
 
   /** Vertex counts per soldier for each LOD (diagnostics). */
   get stats() { return this.teams.map((t) => t.lods.map((l) => l.verts)); }

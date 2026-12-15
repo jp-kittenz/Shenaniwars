@@ -18,6 +18,7 @@ import { GunBody } from '../weapons/gun-body.ts';
 import { GaitSway } from '../weapons/gait-sway.ts';
 import { RecoilStats } from '../weapons/recoil-solver.ts';
 import { Brass } from '../render/brass.js';
+import { sidearmIdx, canWork } from '../systems/downed.js';
 
 /** Stance tap order (stand 0 → crouch 1 → kneel 3 → prone 2 → stand) and walking speed per stance. */
 const STANCE_NEXT = [1, 3, 0, 2];
@@ -423,8 +424,49 @@ export class PlayerController {
       if (s.stance === 0) s.stance = 3;
       return;
     }
+    // A gun knocked out of his hands (anatomy: an arm hit): it hangs on the sling, or is fumbled and picked back up.
+    if (s.dropGun) {
+      s.dropGun = false;
+      if (s.weapon.def.lslot !== 'secondary') { this.dropped = true; this.armAct = 0; } else { this.armAct = 6; this.armT = 0; this.armDur = 1.7; }
+    }
+    // One arm left (or a broken one): a two-handed gun is out of reach — the sidearm comes out.
+    if (s.oneArm && !s.vehicle && s.weapon.def.lslot !== 'secondary') {
+      const si = sidearmIdx(s);
+      if (si >= 0 && this.armAct !== 3) { this.armAct = 3; this.armT = 0; this.armDur = 0.55; this._swapTo = si; }
+    }
     if (s.vehicle) this._updateVehicle(dt, adsScale);
+    else if (s.downed || s.knocked) this._updateDowned(dt, adsScale);
     else this._updateFoot(dt, adsScale);
+  }
+
+  /**
+   * Down (anatomy) or knocked flat for a moment: no standing, no sprinting. Down, he crawls / scoots / rolls with
+   * the stick (downed.js picks how from his body) and fires what his arms can work; knocked, he only looks.
+   */
+  _updateDowned(dt, adsScale) {
+    const g = this.game, s = this.s, input = g.input, D = g.downed;
+    for (const e of ['stance', 'stanceUp', 'stanceDown', 'jump', 'interact']) input.take(e);
+    s.sprinting = false; s.alert = true;
+    this.adsT = damp(this.adsT, 0, 14, dt);
+    if (s.bodyYaw === undefined || Number.isNaN(s.bodyYaw)) s.bodyYaw = s.yaw;
+    s.bodyYaw += angleDelta(s.bodyYaw, s.yaw) * (1 - Math.exp(-dt * 3));
+    if (s.knocked && !s.downed) { s.moveX = s.moveZ = 0; return; }
+    const mode = D ? D.modeFor(s) : 1;
+    const sp = s.feign ? 0 : mode === 1 ? 0.6 : mode === 2 ? 0.4 : mode === 3 ? 0.25 : 0;
+    const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
+    s.moveX = (sy * input.moveY - cy * input.moveX) * sp;
+    s.moveZ = (cy * input.moveY + sy * input.moveX) * sp;
+    s.downMode = sp > 0 && (input.moveX || input.moveY) ? mode : mode === 1 ? 1 : 0;
+    const w = s.weapon;
+    if (input.take('reload') && !s.noArms && w.startReload()) g.bus.emit('sound', 'reload');
+    this._armActions(dt, w, input);
+    // fire back from the ground: what his arms can work, wilder than standing
+    if (input.fire && !s.feign && w.def.type !== 'tool' && canWork(s, w) && this.armAct === 0 && !this.dropped && (w.def.auto || !this._triggerHeld)) {
+      s.eye(_eye);
+      this._shotDir(_dir, false);
+      if (g.combat.fire(s, w, _eye, _dir, 2.4)) { s.downFireT = g.time; this.handling.onShot && this.handling.onShot(); }
+    }
+    this._triggerHeld = input.fire;
   }
 
   _updateFoot(dt, adsScale) {

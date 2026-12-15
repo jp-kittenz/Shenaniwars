@@ -17,7 +17,7 @@ import { Role } from '../ai/roles.ts';
 import { WEAPONS } from '../entities/weapons.js';
 
 export { UTILITY_CAP, BAG_CAP };
-const LOOT_CAP = 200;
+const LOOT_CAP = 768;
 const ART = Wound.ART_LEG_L | Wound.ART_LEG_R | Wound.ART_ARM_L | Wound.ART_ARM_R;
 
 /** Uses one pack of a bag item gives (tools that are not used up: 1). */
@@ -143,10 +143,16 @@ export class Inventory {
     if (this.loot.length > LOOT_CAP) this.loot.shift();
   }
 
-  /** A blast disturbs the bodies within `r`: they (and what they carried) are gone. */
+  /** A blast throws the bodies within `r` outward (corpses are permanent; what they carried stays with them). */
   disturb(x, z, r) {
     const r2 = r * r;
-    for (const L of this.loot) if (L.alive && (L.x - x) ** 2 + (L.z - z) ** 2 < r2) L.alive = false;
+    for (const L of this.loot) {
+      if (!L.alive) continue;
+      const dx = L.x - x, dz = L.z - z, d2 = dx * dx + dz * dz;
+      if (d2 >= r2) continue;
+      const d = Math.sqrt(d2) || 0.5, push = (r - d) * 0.6;
+      L.x += dx / d * push; L.z += dz / d * push;
+    }
     if (this.game.soldierRenderer && this.game.soldierRenderer.disturb) this.game.soldierRenderer.disturb(x, z, r);
   }
 

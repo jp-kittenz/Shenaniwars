@@ -70,6 +70,7 @@ import { Hud } from '../ui/hud.js';
 import { WorldBundle, factionOf } from '../core/manifests.ts';
 import { RadioDialogue } from '../ai/radio-dialogue.ts';
 import { Crowd } from './crowd.js';
+import { Downed } from './downed.js';
 
 const _v = new THREE.Vector3();
 const _qi = new THREE.Quaternion();
@@ -216,6 +217,8 @@ export class Game {
     this.anatomy = new Anatomy(this);
     for (const s of this.soldiers) if (s.id < this.anatomy.helmet.length) this.anatomy.armour(s);
     this.bus.on('spawn', (s) => { if (s && s.id !== undefined && s.id < this.anatomy.helmet.length) { this.anatomy.spawn(s); this.ragdoll.clear(s.id); } });
+    /** The downed state: crawl / scoot / roll, firing back, paracord, drag styles, playing dead, body checks (downed.js). */
+    this.downed = new Downed(this);
     this.soldierRenderer = new SoldierRenderer(this.render, this.soldiers, this.map.terrain);
     this.soldierRenderer.pose = this.pose;
     this.soldierRenderer.ragdoll = this.ragdoll;
@@ -682,6 +685,7 @@ export class Game {
     // 4) Combat resolution and match rules.
     this.combat.update(dt);
     this.anatomy.update(dt);
+    this.downed.update(dt);
     this.inventory.update(dt);
     this.utilities.update(dt);
     this.staging.update(dt);
@@ -866,10 +870,12 @@ export class Game {
         // floor is walkable (anyone standing on its decks is inside it, not in the way of the hull).
         const R = v.def.rampDeck;
         if (R && Math.abs(_v.x) < R.hw + 0.35 && _v.z < R.front + 0.5 && (v.rampDown || this.map.terrain.deckAt(s.pos.x, s.pos.z)?.group === v.id)) continue;
-        if (lethal && s.team !== v.team) {
-          const f = v.body.linvel();
-          this.combat.kill(s, v.driver, f.x * 0.25, 1.5, f.z * 0.25, v.def.label);
-          continue;
+        if (lethal && s.team !== v.team && !(s._rkT > this.time)) {
+          // run over (anatomy.trauma): ribs, a femur, crushed organs — a heavy hull at speed kills outright
+          const f = v.body.linvel(), sp = Math.hypot(f.x, f.z), heavy = (v.def.mass || 10000) > 20000 ? 1.6 : 1;
+          s._rkT = this.time + 1.5;
+          this.combat.damageSoldier(s, (18 + sp * 6) * heavy, v.driver, f.x * 0.05, 0.3, f.z * 0.05, false, 'RUN OVER');
+          if (!s.alive) continue;
         }
         // Push out through the nearest face of the hull's footprint.
         if (ox < oz) _v.set(Math.sign(_v.x || 1) * ox, 0, 0); else _v.set(0, 0, Math.sign(_v.z || 1) * oz);

@@ -88,6 +88,8 @@ export class RenderSystem {
     this._resTimer = 0;
     this.width = 1; this.height = 1;
     this.damage = 0;
+    /** Organic Anatomy System screen effects (condition-hud.js): heart vignette, daze, adrenaline, pain; blood on the lens. */
+    this.trauma = new THREE.Vector4(); this.lens = new THREE.Vector3();
     /** M2-4: the diegetic sensor veil (renderMask hook) and the infantry optic state (composite uOptic), or null. */
     this.veil = null;
     /** @type {THREE.Vector4|null} */
@@ -217,7 +219,7 @@ gl_FragColor.a = HEAT_A;`);
       compositeMat: mat(COMPOSITE_FRAG, {
         tScene: { value: sceneRT.texture }, tBloom: { value: null }, tDepth: { value: sceneRT.depthTexture || null }, tFx: { value: fxRT.texture },
         texel: { value: new THREE.Vector2() }, near: { value: 0.1 }, far: { value: 100 },
-        bloomStrength: { value: 0.55 }, aoStrength: { value: 0.85 }, damage: { value: 0 }, exposure: { value: 0.92 },
+        bloomStrength: { value: 0.55 }, aoStrength: { value: 0.85 }, damage: { value: 0 }, exposure: { value: 0.92 }, uTrauma: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector3() },
         tMask: { value: null }, uVeil: { value: 0 }, uOptic: { value: new THREE.Vector4() }, uAspect: { value: 1 }, uTime: { value: 0 },
         uLink: { value: new THREE.Vector3() },
         uPane: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
@@ -385,6 +387,7 @@ gl_FragColor.a = HEAT_A;`);
     cu.tBloom.value = p.blurB.texture;
     cu.near.value = cam.near; cu.far.value = cam.far;
     cu.damage.value = this.damage;
+    cu.uTrauma.value.copy(this.trauma); cu.uLens.value.copy(this.lens);
     if (L) cu.uLink.value.set(L.stat, L.noImage, L.analog || 0); else cu.uLink.value.set(0, 0, 0);
     pass(p.compositeMat, null);
   }

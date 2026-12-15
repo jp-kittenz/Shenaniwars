@@ -617,7 +617,8 @@ export class PerceptionAndUtilityEngine {
       const e = this.entity(t);
       if (!e.alive) { mem.clearSlot(i); continue; }
       // Prisoners and the downed are not engaged; nor is a man playing dead, until someone walks right up to him.
-      if (e.kind === 'soldier' && ((e as any).pow || (e as any).downed)) continue;
+      // (a casualty who fires back from the ground is a target again for a few seconds)
+      if (e.kind === 'soldier' && ((e as any).pow || ((e as any).downed && !((e as any).downFireT > time - 4)))) continue;
       if (e.kind === 'soldier' && (e as any).feignUntil > time) {
         if ((mem.lkpX[i] - s.pos.x) ** 2 + (mem.lkpZ[i] - s.pos.z) ** 2 > 36) continue;
         const FO = (g as any).fieldOps; if (FO) FO.medical.discovered(e);

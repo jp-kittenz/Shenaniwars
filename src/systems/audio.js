@@ -134,6 +134,23 @@ export class AudioSystem {
   }
 
   /** @param {number} level 0..1 loudness @param {number} pitch Hz @param {boolean} rotor */
+  /**
+   * Ear ringing (helmet hits, blasts): a high whine over everything else, the rest ducked.
+   * @param {number} level 0..1
+   */
+  setRinging(level) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (!this.ringOsc) {
+      this.ringOsc = ctx.createOscillator(); this.ringOsc.type = 'sine'; this.ringOsc.frequency.value = 3900;
+      this.ringGain = ctx.createGain(); this.ringGain.gain.value = 0;
+      this.ringOsc.connect(this.ringGain).connect(ctx.destination); this.ringOsc.start();
+    }
+    const t = ctx.currentTime;
+    this.ringGain.gain.setTargetAtTime(this.muted ? 0 : level * 0.05, t, 0.08);
+    this.master.gain.setTargetAtTime(0.7 * (1 - 0.75 * level), t, 0.08);
+  }
+
   setEngine(level, pitch, rotor = false) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
@@ -222,6 +239,9 @@ export class AudioSystem {
       case 'bird': { const f = 2600 + Math.random() * 1600; tone('sine', f, f * 1.35, 0.035, 0.09); tone('sine', f * 1.1, f * 0.8, 0.03, 0.12); break; }
       case 'cricket': tone('square', 4200, 4300, 0.012, 0.05); tone('square', 4250, 4250, 0.01, 0.05); break;
       case 'gull': tone('sawtooth', 1300, 820, 0.025, 0.45); break;
+      case 'heartbeat': tone('sine', 62, 40, 0.9, 0.16); tone('sine', 55, 36, 0.6, 0.12); break;
+      case 'splat': noise(700, 'lowpass', 0.8, 0.5, 0.12, 220); break;
+      case 'pat': noise(1400, 'bandpass', 1.2, 0.3, 0.06, 600); break;
       case 'clank': noise(900, 'bandpass', 4, 0.5, 0.25, 600); tone('triangle', 420, 380, 0.04, 0.3); break;
       default: noise(1500, 'bandpass', 1, 0.4, 0.1);
     }
