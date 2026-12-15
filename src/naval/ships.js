@@ -488,6 +488,15 @@ export class ShipSystem {
     return best;
   }
 
+  /** Highest walk surface of a ship at ship-local (lx, lz) at or below yMax; -Infinity if none. */
+  localGround(s, lx, lz, yMax) {
+    const k = cellOf(s.I, lx, lz);
+    if (k < 0 || !s.I.W[k]) return -Infinity;
+    let ly = -Infinity;
+    for (const w of s.I.W[k]) { const h = walkY(w, lx, lz); if (h > ly && h <= yMax) ly = h; }
+    return ly;
+  }
+
   /** Pushes a walker at feet height pos.y out of ship walls and closed doors. */
   pushOut(pos, radius) {
     let moved = false;
@@ -628,6 +637,8 @@ export class ShipSystem {
     // holed at or below the waterline: that section takes water
     if (splash > 0 && _l.y < 1.2) { s.leak[sec] += amount / s.maxHp * 2.4; this.stats.floods++; }
     // fire where a shell / missile burst inside or on deck
+    // crewmen near the burst are killed
+    if (splash > 0 && this.game.shipCrew) this.game.shipCrew.crewBlast(s, _l.x, _l.y, _l.z, Math.min(30, splash * 1.4));
     if (splash >= 2 && s.fires.length < 12 && Math.random() < 0.55) s.fires.push({ x: _l.x, y: Math.max(_l.y, -1), z: _l.z, size: Math.min(3, 0.6 + amount / 300), t: 0 });
     // modules: the room struck (engine, bridge, magazine, radar spaces)
     for (const r of L.rooms) {
@@ -667,6 +678,11 @@ export class ShipSystem {
     s.alive = false; s.deathCause = cause;
     s.abandon = true; s.abandonT = this.time;
     for (let i = 0; i < s.leak.length; i++) s.leak[i] = Math.max(s.leak[i], 0.05);
+    // she goes down by one end and lists to one side (the worse-holed end and side if there is one)
+    if (s.listDir === undefined) s.listDir = Math.random() < 0.5 ? -1 : 1;
+    let worst = 0; for (let i = 1; i < s.leak.length; i++) if (s.leak[i] > s.leak[worst]) worst = i;
+    if (s.leak[worst] <= 0.05) worst = Math.random() < 0.5 ? 0 : s.leak.length - 1;
+    s.leak[worst] += 0.25;
     this.game.bus.emit('ship:lost', s, cause);
     this.game.bus.emit('notice', `${s.name.toUpperCase()} IS SINKING`);
   }
@@ -855,7 +871,8 @@ export class ShipSystem {
       const f = s.fires[i];
       f.t += dt;
       s.hp = Math.max(0, s.hp - f.size * dt * 1.5);
-      f.size += dt * (0.01 - dc * 0.03);
+      // (a fire grows until the firefighters reach it: crew.js puts it out)
+      f.size = Math.min(3.5, f.size + dt * (0.012 - dc * 0.004));
       if (f.size <= 0.05) { s.fires.splice(i, 1); continue; }
       if (f.size > 2 && s.fires.length < 12 && Math.random() < dt * 0.02) s.fires.push({ x: f.x + (Math.random() - 0.5) * 12, y: f.y, z: f.z + (Math.random() - 0.5) * 12, size: 0.5, t: 0 });
     }

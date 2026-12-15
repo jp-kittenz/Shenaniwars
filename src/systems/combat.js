@@ -769,6 +769,8 @@ export class CombatSystem {
   }
 
   explode(x, y, z, def, shooter, direct = null, energy = 1) {
+    // (a warship is damaged by the blast itself: ShipSystem.blast)
+    if (direct && direct.kind === 'ship') direct = null;
     this._lastDirect = direct && direct.kind === 'vehicle' ? direct : null;
     this._lastDef = def;
     const g = this.game, radius = /** @type {number} */ (def.radius);

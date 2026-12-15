@@ -1154,7 +1154,7 @@ function buildBoats(Bd, def, col, S) {
     const yDeck = fullFD ? def.flightDeck.y - 4.5 : edgeY(Bd.E, z);
     const x = side * w, y = yDeck + 2.0;
     // the boat (enclosed lifeboat: orange hull, white canopy) in its davit arms
-    P.push(box(2.6, 1.2, 7.6, x, y, z, ORANGE), box(2.3, 0.9, 6.0, x, y + 1.0, z, CANOPY), box(0.6, 0.6, 1.4, x, y + 1.5, z + 1.2, WHITE));
+    // (the boat itself is drawn on its own, davitBoatGeo: it leaves the davits when it is launched)
     for (const dz of [-3.2, 3.2]) { beam(P, [side * (w - 1.8), yDeck, z + dz], [side * (w + 0.3), y + 2.4, z + dz], 0.22, col.trim); P.push(box(0.2, 0.2, 0.2, x, y + 2.3, z + dz, STEEL)); }
     if (!fullFD) P.push(box(0.6, 0.6, 7.0, side * (w - 1.9), yDeck + 0.3, z, col.trim));
     else P.push(box(3.6, 0.3, 9, side * (w - 0.5), yDeck - 0.15, z, col.trim), box(0.6, 4.6, 0.6, side * (w - 1.8), yDeck + 2.0, z, col.trim));
@@ -1298,6 +1298,11 @@ function placeDocs(Bd) {
     const kind = r.kind === 'engine' ? 'engine' : r.kind === 'sickbay' ? 'sickbay' : r.kind === 'damage' ? 'fire' : r.kind === 'cic' ? 'cic' : r.kind === 'berth' ? 'berth' : r.kind === 'mess' ? 'mess' : r.kind === 'radio' ? 'radio' : null;
     if (kind) L.stations.push({ kind, x: (r.x0 + r.x1) / 2, y: r.y, z: (r.z0 + r.z1) / 2, yaw: 0, room: r.id });
   }
+}
+
+/** A davit lifeboat (orange hull, white canopy), centred on its keel line at the hull's middle height. */
+export function davitBoatGeo() {
+  return [box(2.6, 1.2, 7.6, 0, 0, 0, ORANGE), box(2.3, 0.9, 6.0, 0, 1.0, 0, CANOPY), box(0.6, 0.6, 1.4, 0, 1.5, 1.2, WHITE)];
 }
 
 /** Small craft (lifeboat, landing craft): an open boat with thwarts / a well, walk surfaces and seats. */

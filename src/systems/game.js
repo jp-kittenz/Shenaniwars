@@ -46,6 +46,7 @@ import { RespawnStaging } from './respawn-staging.ts';
 import { InfantryOptics } from '../render/infantry-optics.ts';
 import { VehicleSystem } from './vehicles.js';
 import { ShipSystem } from '../naval/ships.js';
+import { ShipCrew, musterNavalCrews } from '../naval/crew.js';
 import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
 import { AudioSystem } from './audio.js';
@@ -230,6 +231,8 @@ export class Game {
         s.ncuAmb = true; s.callsign = 'VeOp, Amb.'; s.goggle = 0; s.gear = packInstance(0, 0, 0, 0);
       }
     }
+    // Ships' companies: the NCUs and a bot per weapon system of every warship (naval/crew.js; no combat AI).
+    musterNavalCrews((team, cls, role, skin, profile) => this._addSoldier(team, false, FACTIONS[CONFIG.teams[team].faction], 1, cls, role, skin, -1, 0, profile, '', false));
     this.player = /** @type {Soldier} */ (this.soldiers.find((s) => s.isPlayer));
     /** M2 pose / impulse buffers (1,000 slots; written in M1, integrated from M2). */
     this.pose = new SoldierPoseBuffers();
@@ -267,6 +270,7 @@ export class Game {
     this.combat = new CombatSystem(this);
     /** Naval vessels: six per side, module damage, flooding, sinking; never respawned (naval/ships.js). */
     this.ships = new ShipSystem(this);
+    this.shipCrew = new ShipCrew(this);
     /** Milestone 5: module damage, crew seats, cook-offs, fires, flooding, smoke launchers, tows (vehicle-damage.ts). */
     this.vdmg = new VehicleDamageSystem(this);
     /** Air operations ledger: whether air activity worked (air-ledger.js). */
@@ -444,6 +448,7 @@ export class Game {
    */
   spawnSoldier(s) {
     // NCUs come back to their job (the hospital staff at the hospital; the pilot when his next flight leaves)
+    if (s.naval) { this.shipCrew.spawn(s); return; }
     if (s.ncu) { if (this.hospital) this.hospital.respawnNcu(s); else s.respawnTimer = 5; return; }
     if (s.ncuAmb && this.hospital && this.hospital.spawnAmb(s)) return;
     const flags = this.capture.flags, objective = s.squad ? s.squad.objective : null;
@@ -688,6 +693,7 @@ export class Game {
     const h = CONFIG.fixedDt;
     this._acc = Math.min(this._acc + dt, h * 4);
     this.ships.update(dt);
+    this.shipCrew.update(dt);
     while (this._acc >= h) {
       this.ships.fixedUpdate(h);
       this.vehicles.fixedUpdate(h);
@@ -697,6 +703,7 @@ export class Game {
     }
     this.vehicles.interpolate(this._acc / h);
     this.ships.carry();
+    this.shipCrew.place();
 
     // 3) Kinematic soldiers (seated ones follow their interpolated vehicle).
     const terrain = this.map.terrain;
@@ -782,6 +789,7 @@ export class Game {
     this.chunks.update(dt, cam.position);
     this.water.update(dt, cam.position, this.time);
     this.ships.render(dt, cam.position);
+    this.shipCrew.render(dt, cam.position);
     this.water.interact(this, dt, cam.position);
     this.optics.update(dt);
     this.traumaFx.update(dt);

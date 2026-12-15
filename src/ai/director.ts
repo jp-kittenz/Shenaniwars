@@ -207,7 +207,7 @@ export class AIDirector {
     for (let i = 0; i < S; i++) {
       const s = game.soldiers[i];
       // (NCUs: no combat brain — their job's state machine drives them, hospital.js)
-      const a = s.isPlayer || (s as any).ncu ? null : makeAgent(s);
+      const a = s.isPlayer || (s as any).ncu || (s as any).naval ? null : makeAgent(s);
       s.ai = a;
       this.agents.push(a);
       this.st.resetSoldier(i, 0);
