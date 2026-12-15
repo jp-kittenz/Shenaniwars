@@ -603,7 +603,7 @@ export class ShipSystem {
 
   /** A projectile struck ship `s` at world (x, y, z): module damage, holing, fire. */
   onHit(s, def, dmg, shooter, x, y, z) {
-    if (s.sunk || dmg <= 0) return;
+    if (s.sunk || dmg <= 0 || (shooter && shooter.team === s.team)) return;
     // small arms barely scratch a warship; shells, rockets and missiles do the work
     const big = def.splash || dmg >= 120;
     const k = big ? 1 : dmg >= 40 ? 0.08 : 0.01;
@@ -612,8 +612,10 @@ export class ShipSystem {
 
   /** Blast (shell, missile, bomb) near ships. */
   blast(x, y, z, radius, damage, shooter, cause) {
+    // a gun shell's blast is mostly spent on plating and upperworks; heavy warheads (missiles, bombs) go deep
+    const mul = radius >= 14 ? 1 : 0.3;
     for (const s of this.list) {
-      if (s.sunk) continue;
+      if (s.sunk || (shooter && shooter.team === s.team && cause !== 'MAGAZINE')) continue;
       const dx = x - s.pos.x, dz = z - s.pos.z;
       if (dx * dx + dz * dz > (s.radius + radius) ** 2) continue;
       s.toLocal(x, y, z, _l);
@@ -622,7 +624,7 @@ export class ShipSystem {
       const ex = Math.max(0, Math.abs(_l.x) - hw), ez = Math.max(0, Math.abs(_l.z) - S.L / 2), ey = Math.max(0, _l.y - 40, -s.def.T - _l.y);
       const d = Math.hypot(ex, ey, ez);
       if (d > radius) continue;
-      this._damage(s, damage * (1 - d / radius) * 0.8, shooter, x, y, z, radius, cause || 'BLAST');
+      this._damage(s, damage * (1 - d / radius) * 0.8 * mul, shooter, x, y, z, radius, cause || 'BLAST');
     }
   }
 
@@ -641,9 +643,11 @@ export class ShipSystem {
     if (splash > 0 && this.game.shipCrew) this.game.shipCrew.crewBlast(s, _l.x, _l.y, _l.z, Math.min(30, splash * 1.4));
     if (splash >= 2 && s.fires.length < 12 && Math.random() < 0.55) s.fires.push({ x: _l.x, y: Math.max(_l.y, -1), z: _l.z, size: Math.min(3, 0.6 + amount / 300), t: 0 });
     // modules: the room struck (engine, bridge, magazine, radar spaces)
+    // (the burst reaches a room it is in or right against; a burst outside the hull is mostly stopped by the plating)
+    const reach = splash * 0.3, outside = Math.abs(_l.x) > s.model.shape.B * 0.5 + 0.5 || _l.y > s.def.D + 0.5;
     for (const r of L.rooms) {
-      if (_l.x < r.x0 - splash || _l.x > r.x1 + splash || _l.z < r.z0 - splash || _l.z > r.z1 + splash || _l.y < r.y - splash || _l.y > r.y + r.h + splash) continue;
-      const k = Math.min(1, amount / (s.maxHp * 0.12));
+      if (_l.x < r.x0 - reach || _l.x > r.x1 + reach || _l.z < r.z0 - reach || _l.z > r.z1 + reach || _l.y < r.y - reach || _l.y > r.y + r.h + reach) continue;
+      const k = Math.min(1, amount / (s.maxHp * (r.kind === 'magazine' ? 0.4 : 0.12)) * (outside && r.kind === 'magazine' ? 0.3 : 1));
       if (r.kind === 'engine') s.modules.engine = Math.max(0, s.modules.engine - k);
       else if (r.kind === 'bridge') { s.modules.bridge = Math.max(0, s.modules.bridge - k); s.modules.steering = Math.max(0.2, s.modules.steering - k * 0.5); }
       else if (r.kind === 'cic' || r.kind === 'radio') s.modules.radar = Math.max(0, s.modules.radar - k * 0.7);

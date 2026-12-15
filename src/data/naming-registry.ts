@@ -168,6 +168,9 @@ export const WeaponRegistry: Record<string, string> = {
   m134: '7.62MM M134 MINIGUN', gau21: '12.7MM GAU-21', gau19: '12.7MM GAU-19/B POD', hydra70: 'HYDRA 70 ROCKETS',
   hydra7: 'HYDRA 70 (7-TUBE)', apkws: 'APKWS LASER ROCKETS', mk82: 'MK 82 BOMBS', gbu32: 'GBU-32 JDAM',
   aim120: 'AIM-120 AMRAAM', aim9: 'AIM-9X SIDEWINDER',
+  navgun127: '127MM NAVAL GUN', navgun130x2: '130MM TWIN NAVAL GUN', navgun100: '100MM NAVAL GUN', navgun76: '76MM NAVAL GUN',
+  navgun57: '57MM NAVAL GUN', navciws: '20MM CIWS', navsam: 'NAVAL SAM', navpdm: 'POINT-DEFENCE MISSILE', navashm: 'ANTI-SHIP MISSILE',
+  navhmg: '12.7MM DECK MG',
 };
 // The infantry arsenal (src/weapons/arsenal-data.js) carries its own display names.
 for (const id in ARSENAL) WeaponRegistry[id] = (ARSENAL as Record<string, { name: string }>)[id].name;

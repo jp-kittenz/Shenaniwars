@@ -47,6 +47,7 @@ import { InfantryOptics } from '../render/infantry-optics.ts';
 import { VehicleSystem } from './vehicles.js';
 import { ShipSystem } from '../naval/ships.js';
 import { ShipCrew, musterNavalCrews } from '../naval/crew.js';
+import { NavalWeapons } from '../naval/naval-weapons.js';
 import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
 import { AudioSystem } from './audio.js';
@@ -271,6 +272,7 @@ export class Game {
     /** Naval vessels: six per side, module damage, flooding, sinking; never respawned (naval/ships.js). */
     this.ships = new ShipSystem(this);
     this.shipCrew = new ShipCrew(this);
+    this.navalWeapons = new NavalWeapons(this);
     /** Milestone 5: module damage, crew seats, cook-offs, fires, flooding, smoke launchers, tows (vehicle-damage.ts). */
     this.vdmg = new VehicleDamageSystem(this);
     /** Air operations ledger: whether air activity worked (air-ledger.js). */
@@ -694,6 +696,7 @@ export class Game {
     this._acc = Math.min(this._acc + dt, h * 4);
     this.ships.update(dt);
     this.shipCrew.update(dt);
+    this.navalWeapons.update(dt);
     while (this._acc >= h) {
       this.ships.fixedUpdate(h);
       this.vehicles.fixedUpdate(h);
@@ -790,6 +793,7 @@ export class Game {
     this.water.update(dt, cam.position, this.time);
     this.ships.render(dt, cam.position);
     this.shipCrew.render(dt, cam.position);
+    this.navalWeapons.render(cam.position);
     this.water.interact(this, dt, cam.position);
     this.optics.update(dt);
     this.traumaFx.update(dt);

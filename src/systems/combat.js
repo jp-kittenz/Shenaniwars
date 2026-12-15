@@ -472,7 +472,7 @@ export class CombatSystem {
     p.life = def.life || 6;
     p.age = 0;
     p.def = def; p.shooter = shooter; p.excludeBody = exclude || null;
-    p.target = (def.homing === 'air' || def.homing === 'arm') && opts ? opts.lock : null;
+    p.target = (def.homing === 'air' || def.homing === 'arm' || def.homing === 'ship' || def.homing === 'pd') && opts ? opts.lock : null;
     if (def.homing === 'arm' && p.target) {
       // Last emission point (an ARM flies there when the radar goes dark); the target crew may hear it coming.
       const t = p.target; p.armDark = false; p.ax = t.pos.x; p.ay = t.pos.y + 1; p.az = t.pos.z;
@@ -532,15 +532,19 @@ export class CombatSystem {
         if (dt2 < 7) { p.life = 0; p.proxHit = t; this.stats.armHits = (this.stats.armHits || 0) + 1; }
         else if (p.pos.distanceTo(goal) < 6) p.life = 0;
       } else {
-      const radarGuided = def.id === 'sam' || def.id === 'basesam';
+      const ship = def.homing === 'ship';
+      const radarGuided = def.id === 'sam' || def.id === 'basesam' || ship;
       const cm = radarGuided ? t.chaffUntil || 0 : t.flareUntil;
       if (cm > this.game.time && !p.flareChecked) {
         p.flareChecked = true;
-        if (Math.random() < (radarGuided ? 0.6 : 0.72)) { p.target = null; return; }
+        // (a warship's chaff and jamming against an anti-ship missile: its own launcher's ECCM halves the odds)
+        if (Math.random() < (ship ? (p.shooter && p.shooter.eccm ? 0.22 : 0.45) : radarGuided ? 0.6 : 0.72)) { p.target = null; return; }
       }
       const dist = p.pos.distanceTo(t.pos);
       const tof = dist / Math.max(40, p.vel.length());
       goal = _t.copy(t.pos).addScaledVector(t.vel || _s.set(0, 0, 0), Math.min(tof, 3));
+      // sea-skimming: low over the water, then into the hull side above the waterline
+      if (ship) goal.y = t.pos.y + (dist > 220 ? 5 : t.def.D * 0.55);
       if (dist < 7) { p.life = 0; p.proxHit = t; }
       }
     } else if (p.guide) {
@@ -771,6 +775,8 @@ export class CombatSystem {
   explode(x, y, z, def, shooter, direct = null, energy = 1) {
     // (a warship is damaged by the blast itself: ShipSystem.blast)
     if (direct && direct.kind === 'ship') direct = null;
+    // a point-defence missile meeting an inbound missile: both go up in the air
+    if (direct && direct.kind === 'missile') { direct.kill(); direct = null; }
     this._lastDirect = direct && direct.kind === 'vehicle' ? direct : null;
     this._lastDef = def;
     const g = this.game, radius = /** @type {number} */ (def.radius);

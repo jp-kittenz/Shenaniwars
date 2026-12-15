@@ -281,6 +281,18 @@ derive('bomb500', 'mk82', 'MK 82 BOMBS', { damage: 1250, radius: 12, mag: 4, rel
 derive('bomb500', 'gbu32', 'GBU-32 JDAM', { damage: 1700, radius: 15, mag: 2, reload: 25 });
 derive('aam', 'aim120', 'AIM-120 AMRAAM', { damage: 950, range: 1000, lockRange: 950, speed: 190, seeker: 'radar', burn: 4.2, vmax: 640, maxG: 32 });
 derive('aam', 'aim9', 'AIM-9X SIDEWINDER', { damage: 880, turn: 3.2, range: 850, burn: 2.6, maxG: 45 });
+// Naval weapons (src/naval/naval-weapons.js): ship guns (gun-artillery shells), CIWS, area / point-defence SAMs and
+// sea-skimming anti-ship missiles (homing 'ship': radar seeker, spoofed by chaff unless the launcher has ECCM).
+derive('howitzer', 'navgun127', '127MM NAVAL GUN', { damage: 950, radius: 11, speed: 165, gravity: 14, range: 1900, rpm: 16, spread: 0.009, life: 30, dangerClose: 60 });
+derive('navgun127', 'navgun130x2', '130MM TWIN NAVAL GUN', { damage: 980, rpm: 30 });
+derive('navgun127', 'navgun100', '100MM NAVAL GUN', { damage: 650, radius: 9, speed: 152, range: 1600, rpm: 20 });
+derive('navgun127', 'navgun76', '76MM NAVAL GUN', { damage: 480, radius: 8, speed: 140, range: 1400, rpm: 40, size: 1.1 });
+derive('navgun127', 'navgun57', '57MM NAVAL GUN', { damage: 300, radius: 6, speed: 125, range: 1100, rpm: 70, size: 0.9 });
+derive('aa30', 'navciws', '20MM CIWS', { damage: 36, rpm: 3000, mag: Infinity, range: 700, airRange: 1800, spread: 0.006, splash: 1.2 });
+derive('sam', 'navsam', 'NAVAL SAM', { damage: 1000, range: 1600, lockRange: 1500, life: 14, mag: Infinity, reload: 0 });
+derive('sam', 'navpdm', 'POINT-DEFENCE MISSILE', { homing: 'pd', damage: 300, radius: 6, speed: 260, turn: 4.5, life: 7, range: 1100, mag: Infinity, reload: 0, size: 0.9 });
+derive('atgm', 'navashm', 'ANTI-SHIP MISSILE', { homing: 'ship', damage: 2200, radius: 14, speed: 230, turn: 0.9, life: 16, range: 3200, mag: Infinity, reload: 0, size: 2.2, sound: 'missile', vsVehicle: V(2, 1.6, 1.2, 1, 1) });
+derive('kord', 'navhmg', '12.7MM DECK MG', { mag: Infinity });
 
 
 // --- Infantry arsenal (src/weapons/arsenal-data.js): every primary, secondary and heavy-utility item -----------------
