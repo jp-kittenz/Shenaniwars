@@ -290,7 +290,10 @@ export class LogisticsSystem {
   /** Whether soldier s needs anything a crate gives. */
   wants(s) {
     for (const w of s.weapons) if (w.reserve !== Infinity && w.reserve < w.def.reserve) return true;
-    return s.health < 70;
+    // Organic Anatomy: a worn vest / cracked helmet is swapped for a fresh one
+    const A = this.game.anatomy;
+    if (A && s.id >= 0 && s.id < A.helmetWear.length && (A.vestWear(s.id) > 0.05 || A.helmetWear[s.id] > 0.05)) return true;
+    return false;
   }
 
   /**
@@ -302,7 +305,8 @@ export class LogisticsSystem {
     if ((this.cx[i] - s.pos.x) ** 2 + (this.cz[i] - s.pos.z) ** 2 > CRATE_REACH * CRATE_REACH) return false;
     if (!this.wants(s)) return false;
     for (const w of s.weapons) if (w.reserve !== Infinity && w.reserve < w.def.reserve) w.reserve = w.def.reserve;
-    if (s.health < 70) s.health = Math.min(s.woundCap ?? 100, s.health + 25);
+    // a fresh vest and helmet (the worn zones gone); wounds are first aid's, not the crate's
+    if (this.game.anatomy && s.id >= 0) this.game.anatomy.refit(s);
     if (s.ai && s.ai.smokeLeft !== undefined) s.ai.smokeLeft = Math.max(s.ai.smokeLeft, 1);
     this.uses[i]--;
     this.stats.crateUses++;

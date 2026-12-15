@@ -758,8 +758,8 @@ export class Anatomy {
    */
   recomputeBleed(i: number): void {
     const w = this.wounds[i], b = i * REGIONS;
-    if (w & Wound.TQ) for (let r = 5; r < REGIONS; r++) if (this.regBleed[b + r] >= 1.0) this.tqMask[i] |= 1 << r;
-    if (w & Wound.DRESSED) for (let r = 0; r < REGIONS; r++) if (this.regBleed[b + r] > 0 && this.regBleed[b + r] < 1.0) this.dressMask[i] |= 1 << r;
+    // (the TQ / DRESSED summary bits are set by tourniquet() / dress() per region; they no longer spread to every wound)
+    void w;
     const fixed = this.organsFixed[i];
     let rate = 0;
     for (let r = 0; r < REGIONS; r++) {

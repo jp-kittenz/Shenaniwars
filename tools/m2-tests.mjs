@@ -18,6 +18,7 @@ import { GunBody } from '../src/weapons/gun-body.ts';
 import { GaitSway } from '../src/weapons/gait-sway.ts';
 import { DroneFlight, DRONE_SPEC, LINK_FLOOR } from '../src/systems/drone-flight.ts';
 import { Brass } from '../src/render/brass.js';
+import { Inventory } from '../src/systems/inventory.js';
 
 let failures = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${info}`); if (!ok) failures++; };
@@ -118,6 +119,68 @@ const game = (n = 8) => {
   A.spawn(c); A.breakBone(c, Bone.SPINE);
   check('anatomy: a broken spine keeps him down until a medic (tier 3)', A.mustBeDown(11) && A.tierNeeded(11) === 3 && (A.treat(c, false, 2), A.mustBeDown(11)) && (A.treat(c, true, 3), !A.mustBeDown(11)));
   check('anatomy: vitality mirrors the body (100 whole)', (A.spawn(c), A.vitality(11) > 99));
+}
+
+// ---------------------------------------------------------------- organic anatomy: first aid tiers, burns, losses
+
+{
+  const g = game(12); const A = new Anatomy(g); g.anatomy = A;
+  g.recoil = new RecoilSolver(g);
+  g.combat = { kill(s, a, x, y, z, why) { s.alive = false; s.why = why; } };
+  const I = new Inventory(g);
+  const kit = () => ({ util: {}, bag: { tourniquet: 2, gauze: 5, bandageRoll: 5, splint: 2, npa: 2, txa: 1, morphine: 1 }, quick: [] });
+  const me = g.soldiers[0], buddy = g.soldiers[1], medic = g.soldiers[2];
+  medic.role = Role.MEDIC;
+  for (const s of [me, buddy, medic]) { A.spawn(s); s.kit = kit(); }
+  // an arterial thigh wound and a chest wound on `me`
+  A.regBleed[0 * 17 + Reg.THIGH_L] = 1.5; A.regBleed[0 * 17 + Reg.CHEST] = 0.5; A.hurtMask[0] |= (1 << Reg.THIGH_L) | (1 << Reg.CHEST); A.recomputeBleed(0);
+  const b0 = A.bleedRate[0];
+  const t1 = I.use(me, me, 'tourniquet');
+  check('first aid: tier 1 — a tourniquet on yourself stops the arterial limb bleed', t1 === 'TOURNIQUET ON' && A.bleedRate[0] < b0 && (A.tqMask[0] & (1 << Reg.THIGH_L)), `${t1} ${b0.toFixed(2)} → ${A.bleedRate[0].toFixed(2)}`);
+  I.use(me, me, 'gauze');
+  check('first aid: self-packing reaches the limbs, not the trunk', !(A.dressMask[0] & (1 << Reg.CHEST)), `dress ${A.dressMask[0].toString(2)}`);
+  const t2 = I.use(buddy, me, 'gauze');
+  check('first aid: tier 2 — a friend packs the chest wound too', /TRUNK/.test(t2) && (A.dressMask[0] & (1 << Reg.CHEST)), t2);
+  A.airwayPatency[0] = 0.4;
+  const t3 = I.use(me, me, 'npa');
+  check('first aid: an airway is not something you put in yourself (needs buddy aid, not spent)', t3 === 'NEEDS BUDDY AID' && me.kit.bag.npa === 2, t3);
+  const t4 = I.use(buddy, me, 'npa');
+  check('first aid: a friend opens the airway', t4 !== '' && A.airwayPatency[0] >= 0.89, `${t4} ${A.airwayPatency[0]}`);
+  check('first aid: TXA is a medic\'s (tier 3)', I.use(buddy, me, 'txa') === 'NEEDS A MEDIC' && /TXA/.test(I.use(medic, me, 'txa')));
+  A.breakBone(me, Bone.SHIN_L);
+  const s1 = I.use(me, me, 'splint');
+  check('first aid: you can splint your own leg (two hands)', s1 === 'SPLINTED' && (A.splinted[0] & Bone.SHIN_L), s1);
+  A.breakBone(me, Bone.FARM_R);
+  const s2 = I.use(me, me, 'splint');
+  check('first aid: a broken forearm leaves one hand — your own arm needs a friend', s2 === 'NEEDS TWO HANDS' && me.oneArm, s2);
+  check('first aid: a friend splints the arm', I.use(buddy, me, 'splint') === 'SPLINTED (T-000)' && (A.splinted[0] & Bone.FARM_R));
+  // no hands, one hand
+  const h = g.soldiers[3]; A.spawn(h); h.kit = kit(); A.regBleed[3 * 17 + Reg.SHIN_R] = 1.2; A.recomputeBleed(3);
+  h.noArms = true;
+  check('first aid: no hands, no self aid', I.use(h, h, 'tourniquet') === 'NO HANDS TO WORK WITH' && h.kit.bag.tourniquet === 2);
+  h.noArms = false; h.oneArm = true;
+  check('first aid: one hand still works a tourniquet, not a roll bandage', I.use(h, h, 'tourniquet') === 'TOURNIQUET ON' && I.use(h, h, 'bandageRoll') === 'NEEDS TWO HANDS');
+  // burns
+  const f = g.soldiers[4]; A.spawn(f);
+  for (let k = 0; k < 40 && !f.burning; k++) { g.time += 0.25; A.burnTick(f, 1, 0.25); }
+  const p0 = A.pain[4];
+  for (let k = 0; k < 12; k++) { g.time += 0.25; A.burnTick(f, 0, 0.25); }
+  check('burns: standing in fire sets the clothes alight; it spreads and drains pain', f.burning && A.burn[4] > 0.3 && A.pain[4] < p0, `burn ${A.burn[4].toFixed(2)} pain ${p0.toFixed(2)} → ${A.pain[4].toFixed(2)}`);
+  let out = false; for (let k = 0; k < 10 && !out; k++) out = A.patOut(f, 0.22);
+  check('burns: patting puts it out', out && !f.burning && A.burn[4] === 0);
+  const fd = g.soldiers[5]; A.spawn(fd); fd.downed = true; A.burn[5] = 0.8; fd.burning = true;
+  let res = 0; for (let k = 0; k < 80 && res !== Out.DEATH; k++) { g.time += 0.25; res = A.burnTick(fd, 0, 0.25); }
+  check('burns: down and burning, he burns to death', res === Out.DEATH);
+  // losses, the body handed over
+  const am = g.soldiers[6]; A.spawn(am); A.dismember(am, Reg.FARM_R, false);
+  check('dismemberment: a forearm is a minor loss (one arm)', A.lossClass(6) === 'minor' && am.oneArm, A.lossClass(6));
+  const lg = g.soldiers[7]; A.spawn(lg); A.dismember(lg, Reg.THIGH_L, true);
+  check('dismemberment: a leg is extreme', A.lossClass(7) === 'extreme');
+  const npc = g.soldiers[8]; A.spawn(npc); A.copyState(am, npc);
+  check('STOP FIGHTING: the body handed to an NPC keeps its losses and blood', A.lostMask[8] === A.lostMask[6] && A.bloodVolume[8] === A.bloodVolume[6] && npc.oneArm);
+  // heart minigame result
+  const hp = g.soldiers[9]; A.spawn(hp); hp.heartGame = g.time; A.heartResult(hp, false);
+  check('adrenaline: failing the heartbeat minigame is a heart attack', !hp.alive && hp.why === 'HEART ATTACK' && !hp.heartGame);
 }
 
 // ---------------------------------------------------------------- PD active ragdoll + 70-30 recoil

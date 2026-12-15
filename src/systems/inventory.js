@@ -13,7 +13,7 @@
 import { ITEMS, UTILITY_CAP, BAG_CAP } from '../weapons/arsenal-data.js';
 import { Wound } from './anatomy.ts';
 import { CLASS } from '../entities/factions.js';
-import { Role } from '../ai/roles.ts';
+import { Role, Cap, can } from '../ai/roles.ts';
 import { WEAPONS } from '../entities/weapons.js';
 
 export { UTILITY_CAP, BAG_CAP };
@@ -224,41 +224,64 @@ export class Inventory {
     if (!kit || !it || !(kit.bag[id] > 0)) return '';
     if (SELF_ONLY[id] === 1) target = user;
     const A = g.anatomy, i = target.id, time = g.time;
-    let msg = '';
-    const w = A ? A.wounds[i] : 0;
+    // Organic Anatomy first aid: TIER 1 on yourself (what your hands still allow), TIER 2 on a friend, TIER 3 a medic
+    const self = target === user, tier = self ? 1 : can(user.role, Cap.HEAL) ? 3 : 2;
+    const hands = user.noArms ? 0 : user.oneArm ? 1 : 2;
+    let msg = '', spend = true;
+    const need = (minTier, minHands) => {
+      if (hands < minHands) { msg = hands ? 'NEEDS TWO HANDS' : 'NO HANDS TO WORK WITH'; spend = false; return false; }
+      if (tier < minTier) { msg = minTier >= 3 ? 'NEEDS A MEDIC' : 'NEEDS BUDDY AID'; spend = false; return false; }
+      return true;
+    };
     switch (it.med || it.food || it.tool) {
       case 'tourniquet':
-        if (A && (w & ART) && !(w & Wound.TQ)) { A.wounds[i] = w | Wound.TQ; A.recomputeBleed(i); msg = 'TOURNIQUET ON'; }
+        // one-handed (a windlass): every arterial limb and stump; it hurts
+        if (A && need(1, 1) && A.tourniquet(i)) { A.drainPain(target, 0.15); msg = 'TOURNIQUET ON'; }
         break;
       case 'gauze':
-        if (A && (w & (Wound.THORAX | Wound.ABDOMEN | Wound.HEAD | ART)) && !(w & Wound.DRESSED)) { A.wounds[i] = w | Wound.DRESSED; A.recomputeBleed(i); msg = 'WOUND PACKED'; }
+        // haemostatic packing: deep wounds — the junctions and trunk need a second pair of hands
+        if (A && need(1, 1) && A.dress(i, !self)) { A.bleedRate[i] *= 0.8; msg = self ? 'WOUND PACKED' : 'WOUNDS PACKED (TRUNK TOO)'; }
         break;
       case 'bandage':
-        if (A && A.bleedRate[i] > 0) { A.wounds[i] = w | Wound.DRESSED; A.recomputeBleed(i); A.bleedRate[i] *= 0.7; msg = 'BANDAGED'; }
-        else if (target.health < 100) msg = 'BANDAGED';
-        if (msg) target.health = Math.min(target.woundCap || 100, target.health + 8);
+        if (A && need(1, self ? 2 : 1) && A.dress(i, false)) msg = 'BANDAGED';
         break;
       case 'sling':
-        if (A && (w & (Wound.ARM_L | Wound.ARM_R))) { target.slingT = time + 600; msg = 'ARM IN A SLING'; }
+        if (A && need(1, self ? 2 : 1) && (A.bones[i] & (8 | 16 | 32 | 64) || A.hurtMask[i] & ((1 << 5) | (1 << 6) | (1 << 7) | (1 << 8)))) { target.slingT = time + 600; A.derive(target); msg = 'ARM IN A SLING'; }
         break;
       case 'seal':
-        if (A && (w & Wound.THORAX)) { A.wounds[i] = w | Wound.DRESSED; A.airwayPatency[i] = Math.min(1, A.airwayPatency[i] + 0.35); A.recomputeBleed(i); msg = 'CHEST SEALED'; }
+        // a sucking chest wound: sealed, breathing better (the lung itself is a medic's job)
+        if (A && need(1, self ? 2 : 1) && (A.organs[i] & (4 | 8) || A.regBleed[i * 17 + 2] > 0)) {
+          A.dressMask[i] |= 1 << 2; A.recomputeBleed(i); A.airwayPatency[i] = Math.min(1, A.airwayPatency[i] + 0.35); msg = 'CHEST SEALED';
+        }
         break;
       case 'airway':
-        if (A && A.airwayPatency[i] < 0.95) { A.wounds[i] = w | Wound.AIRWAY_MANAGED; A.airwayPatency[i] = Math.max(A.airwayPatency[i], 0.9); msg = 'AIRWAY OPEN'; }
+        // an NPA: only into someone else's nose
+        if (A && need(2, 1) && A.airwayPatency[i] < 0.95) { A.wounds[i] |= Wound.AIRWAY_MANAGED; A.airwayPatency[i] = Math.max(A.airwayPatency[i], 0.9); msg = 'AIRWAY OPEN'; }
         break;
       case 'txa':
-        if (A && A.bleedRate[i] > 0) { A.bleedRate[i] *= 0.5; msg = 'TXA GIVEN'; }
+        // an IV drug: a medic's
+        if (A && need(3, 1) && A.bleedRate[i] > 0) { for (let r = 0; r < 17; r++) A.regBleed[i * 17 + r] *= 0.5; A.recomputeBleed(i); msg = 'TXA GIVEN'; }
         break;
       case 'morphine':
-        if (A) A.shockLevel[i] *= 0.5;
-        target.painT = time + 120; target.health = Math.min(target.woundCap || 100, target.health + 6); msg = 'MORPHINE';
+        // an autoinjector: the pain eases (drains slower, refills), shock less — anyone, one-handed
+        if (A && need(1, 1)) { A.shockLevel[i] *= 0.5; A.pain[i] = Math.min(1, A.pain[i] + 0.4); target.painT = time + 120; A.derive(target); msg = 'MORPHINE'; }
         break;
       case 'pain':
-        target.painT = Math.max(target.painT || 0, time + 60); msg = 'PAINKILLERS';
+        if (need(1, 1)) { target.painT = Math.max(target.painT || 0, time + 60); if (A) A.pain[i] = Math.min(1, A.pain[i] + 0.15); msg = 'PAINKILLERS'; }
         break;
       case 'splint':
-        if (A && A.mobilityPenalty[i] > 0.05) { A.mobilityPenalty[i] *= 0.4; msg = 'SPLINTED'; }
+        // a broken limb set and splinted (a friend for arms, two hands for your own legs); spine and ribs: a medic
+        if (A && need(1, self ? 2 : 1)) {
+          const ARMS = 8 | 16 | 32 | 64 | 128 | 256, LEGS = 512 | 1024 | 2048 | 4096 | 8192 | 16384;
+          const open = A.bones[i] & ~A.splinted[i];
+          const ok = (open & LEGS) || (!self && (open & ARMS)) || (tier >= 3 && (open & (1 | 4)));
+          if (ok) {
+            const pick = (open & LEGS) ? (open & LEGS) : (open & ARMS) && !self ? (open & ARMS) : (open & 5);
+            const bit = pick & -pick;
+            if (A.splint(i, bit)) { A.derive(target); msg = bit & 4 ? 'SPINE BOARDED' : bit & 1 ? 'RIBS STRAPPED' : 'SPLINTED'; }
+          } else if (open & ARMS) { msg = 'NEEDS BUDDY AID'; spend = false; }
+          else if (open & 5) { msg = 'NEEDS A MEDIC'; spend = false; }
+        }
         break;
       case 'ration': case 'water':
         target.boostT = Math.max(target.boostT || 0, time) + (it.food === 'ration' ? 60 : 40); msg = it.food === 'ration' ? 'ATE' : 'DRANK';
@@ -275,21 +298,27 @@ export class Inventory {
         return '';
     }
     if (!msg) return '';
+    if (!spend) return msg;
     if (!keeps(id)) { kit.bag[id]--; if (kit.bag[id] <= 0) delete kit.bag[id]; }
     this.stats.used++;
-    return target === user ? msg : `${msg} (${target.name || 'ALLY'})`;
+    if (A && it.med) { this.stats.aid = this.stats.aid || [0, 0, 0, 0]; this.stats.aid[tier]++; }
+    return self ? msg : `${msg} (${target.name || 'ALLY'})`;
   }
 
   /** What a bot should use on himself right now (or ''): tourniquet on an arterial bleed, then dressings. */
   _botNeed(s) {
     const A = this.game.anatomy, k = s.kit;
-    if (!A || !k) return '';
-    const w = A.wounds[s.id];
-    if ((w & ART) && !(w & Wound.TQ) && k.bag.tourniquet > 0) return 'tourniquet';
-    if (A.bleedRate[s.id] > 0.3 && !(w & Wound.DRESSED) && k.bag.gauze > 0) return 'gauze';
-    if (w & Wound.THORAX && !(w & Wound.DRESSED) && k.bag.chestSeal > 0) return 'chestSeal';
-    if (A.bleedRate[s.id] > 0 && k.bag.bandageRoll > 0) return 'bandageRoll';
-    if (s.health < 60 && k.bag.ration > 0 && !(s.boostT > this.game.time)) return 'ration';
+    if (!A || !k || s.noArms) return '';
+    const i = s.id, b = i * 17;
+    let art = false;
+    for (let r = 5; r < 17; r++) if (A.regBleed[b + r] >= 1.0 && !(A.tqMask[i] & (1 << r))) { art = true; break; }
+    if (art && k.bag.tourniquet > 0) return 'tourniquet';
+    if (A.bleedRate[i] > 0.3 && k.bag.gauze > 0) return 'gauze';
+    if (!s.oneArm && A.regBleed[b + 2] > 0 && !(A.dressMask[i] & 4) && k.bag.chestSeal > 0) return 'chestSeal';
+    if (!s.oneArm && A.bleedRate[i] > 0 && k.bag.bandageRoll > 0) return 'bandageRoll';
+    if (!s.oneArm && (A.bones[i] & ~A.splinted[i] & (512 | 1024 | 2048 | 4096 | 8192 | 16384)) && k.bag.splint > 0) return 'splint';
+    if (A.pain[i] < 0.3 && k.bag.morphine > 0 && !(s.painT > this.game.time)) return 'morphine';
+    if (A.pain[i] < 0.5 && k.bag.acetaminophen > 0 && !(s.painT > this.game.time)) return 'acetaminophen';
     return '';
   }
 
