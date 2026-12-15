@@ -1,0 +1,332 @@
+import * as THREE from 'three';
+import { CONFIG } from '../core/config.js';
+import { box, merge } from '../entities/models/kit.js';
+import { NCU_ACT } from '../entities/soldier-rig.js';
+import { Order, Posture, Insert } from '../ai/types.ts';
+import { BASES, BASE, baseToWorld } from '../world/layout.js';
+
+/**
+ * Naval tasking: what each side's warships do.
+ *  - Station keeping and patrols: escorts (cruiser, destroyer, frigate, corvette) work patrol legs off their own coast;
+ *    the carrier keeps her station off the base (her aircraft do her fighting).
+ *  - Surface action: an enemy warship inside 3.3 km of one of ours draws the nearest escorts in to gun range (they
+ *    stand off at ~1.4 km and fight it out with guns and missiles).
+ *  - Damage: a ship badly holed, flooding or with her engine room knocked about retires to her station off the base.
+ *  - Amphibious assault (the amphibious assault ship, with an escort): she sails to a stand-off point ~600 m off the
+ *    target, puts two infantry squads ashore in her landing craft (LCMs from the well deck) and an idle transport
+ *    helicopter flies a third in. The target is a coastal objective the side does not hold, PAPA first; a side that
+ *    holds PAPA can instead land at the enemy base itself (its harbour, beside the harbour HQ): PAPA is the stepping
+ *    stone on the sea lane to the far coast. Her escort and the PAPA battery cover the run in.
+ */
+
+const TICK = 4, DETECT = 3300, STANDOFF = 1400, OP_FIRST = 420, OP_GAP = 600;
+const _v = new THREE.Vector3();
+const ESCORT = new Set(['cruiser', 'destroyer', 'frigate', 'corvette']);
+
+export class NavalTasking {
+  /** @param {any} game */
+  constructor(game) {
+    this.game = game;
+    this.sys = game.ships;
+    this.time = 0;
+    this._t = 0;
+    for (const s of this.sys.list) { s.home = { x: s.pos.x, z: s.pos.z }; s.task = 'station'; s.taskUntil = 30 + Math.random() * 90; s.leg = 0; s.op = null; }
+    /** amphibious operation per side */
+    this.ops = [null, null];
+    this.lastOp = [-1e9, -1e9];
+    /** landing craft under way: {team, op, pos, yaw, speed, crew: Soldier[], q, mesh, tx, tz, t} */
+    this.craft = [];
+    this.papa = game.map.flags.findIndex((f) => f.kind === 'island-papa');
+    this.stats = { patrols: 0, actions: 0, retired: 0, ops: 0, opsOnBase: 0, landed: 0, ashore: 0, airInserts: 0 };
+    this._geo = null;
+  }
+
+  flags() { return this.game.capture ? this.game.capture.flags : this.game.map.flags; }
+
+  /** Whether a side holds PAPA. */
+  holdsPapa(team) { const f = this.flags()[this.papa]; return !!f && f.owner === team; }
+
+  update(dt) {
+    this.time += dt;
+    this._craftStep(dt);
+    if ((this._t += dt) < TICK) return;
+    this._t = 0;
+    for (const s of this.sys.list) this._ship(s);
+    for (let t = 0; t < 2; t++) {
+      if (this.ops[t]) { if (this._opStep(this.ops[t])) this._opEnd(this.ops[t]); }
+      else if (this.game.time > OP_FIRST && this.time - this.lastOp[t] > OP_GAP) this._considerOp(t);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------ ships
+
+  _ship(s) {
+    const sys = this.sys;
+    if (!s.alive || s.abandon || s.op) return;
+    const flooded = s.flood.reduce((a, b) => a + b, 0) / s.flood.length;
+    // badly hurt: back to her station and stay there
+    if (s.hp < s.maxHp * 0.35 || flooded > 0.25 || s.modules.engine < 0.35) {
+      if (s.task !== 'retire') { s.task = 'retire'; this.stats.retired++; sys.goTo(s, s.home.x, s.home.z, 0.7); }
+      return;
+    }
+    if (!ESCORT.has(s.def.cls)) return;
+    // an enemy warship close: in to gun range
+    let foe = null, fd = DETECT;
+    for (const o of sys.list) {
+      if (!o.alive || o.team === s.team) continue;
+      const d = Math.hypot(o.pos.x - s.pos.x, o.pos.z - s.pos.z);
+      if (d < fd) { fd = d; foe = o; }
+    }
+    if (foe) {
+      if (s.task !== 'action' || s.foe !== foe || this.time > s.taskUntil) {
+        if (s.task !== 'action') this.stats.actions++;
+        s.task = 'action'; s.foe = foe; s.taskUntil = this.time + 40;
+        const k = STANDOFF / Math.max(1, fd);
+        sys.goTo(s, foe.pos.x + (s.pos.x - foe.pos.x) * k, foe.pos.z + (s.pos.z - foe.pos.z) * k, fd > STANDOFF + 300 ? 1 : 0.4);
+      }
+      return;
+    }
+    // patrol legs off her own coast
+    if (s.task === 'action') { s.task = 'station'; s.taskUntil = this.time + 20; }
+    if (this.time < s.taskUntil || (s.order.kind === 'goto' && this.time - s.order.t < 240)) return;
+    const sea = s.team === 0 ? -1 : 1, leg = s.leg++ % 3;
+    const x = s.home.x + sea * (leg === 1 ? 260 : 120), z = s.home.z + (leg === 0 ? 520 : leg === 1 ? 0 : -520);
+    sys.goTo(s, x, z, 0.45);
+    s.task = 'patrol'; s.taskUntil = this.time + 150 + Math.random() * 120;
+    this.stats.patrols++;
+  }
+
+  // ------------------------------------------------------------------------------------------------ amphibious ops
+
+  _considerOp(team) {
+    const g = this.game, sys = this.sys;
+    const amph = sys.list.find((s) => s.team === team && s.def.cls === 'amphib' && s.alive && !s.abandon && s.hp > s.maxHp * 0.6);
+    if (!amph || amph.task === 'retire') return;
+    const squads = this._landingSquads(team, 2);
+    if (squads.length < 2) return;
+    // the target: the enemy base (PAPA held) or the coastal objective we do not hold (PAPA first, then nearest home)
+    const flags = this.flags(), base = BASES.find((b) => b.team === team) || BASES[team];
+    let tgt = null;
+    if (this.holdsPapa(team) && Math.random() < 0.7) {
+      const eb = BASES.find((b) => b.team !== team) || BASES[1 - team];
+      const beach = baseToWorld(eb, BASE.coast - 4, -300), hq = baseToWorld(eb, -12, -252), sea = baseToWorld(eb, BASE.coast - 620, -300);
+      tgt = { name: 'ENEMY BASE', flag: null, bx: beach.x, bz: beach.z, ax: hq.x, az: hq.z, sx: sea.x, sz: sea.z, base: true };
+    } else {
+      let best = null, bs = 1e18;
+      for (const f of flags) {
+        if (f.base || f.owner === team || !/harbor|island/.test(f.kind)) continue;
+        const score = Math.hypot(f.x - base.x, f.z - base.z) - (f.kind === 'island-papa' ? 2500 : 0);
+        if (score < bs) { bs = score; best = f; }
+      }
+      if (!best) return;
+      const st = this._standoff(best.x, best.z, amph);
+      if (!st) return;
+      tgt = { name: best.name, flag: best, bx: best.x, bz: best.z, ax: best.x, az: best.z, sx: st.x, sz: st.z, base: false };
+    }
+    const escort = sys.list.filter((s) => s.team === team && s.alive && !s.abandon && !s.op && (s.def.cls === 'frigate' || s.def.cls === 'corvette' || s.def.cls === 'destroyer') && s.task !== 'retire')
+      .sort((a, b) => (a.def.cls === 'frigate' ? 0 : 1) - (b.def.cls === 'frigate' ? 0 : 1))[0] || null;
+    const op = { team, ship: amph, escort, tgt, phase: 'transit', t0: this.time, squads, launched: false, why: '' };
+    amph.op = op; amph.task = 'op';
+    for (const q of squads) q.navalLanding = op;
+    sys.goTo(amph, tgt.sx, tgt.sz, 0.9);
+    if (escort) {
+      escort.op = op; escort.task = 'op';
+      const dx = tgt.sx - amph.pos.x, dz = tgt.sz - amph.pos.z, d = Math.hypot(dx, dz) || 1;
+      sys.goTo(escort, tgt.sx + dz / d * 260, tgt.sz - dx / d * 260, 0.95);
+    }
+    this.ops[team] = op; this.lastOp[team] = this.time; this.stats.ops++;
+    if (tgt.base) this.stats.opsOnBase++;
+    const cmd = g.ai && g.ai.commanders && g.ai.commanders[team];
+    if (cmd && cmd.note) cmd.note(`amphibious assault: ${amph.def.name} → ${tgt.name}${tgt.base ? ' (via PAPA)' : ''}`);
+    if (g.radioLog && g.radioLog.push) g.radioLog.push(3, team, amph.def.name, `Amphibious group under way. Objective ${tgt.name}. Landing force embarked.`, false);
+    if (g.player && g.player.team !== team && tgt.base) g.bus.emit('notice', 'ENEMY AMPHIBIOUS GROUP AT SEA');
+  }
+
+  /** Stand-off point for the amphibious ship: deep water ~600 m off an objective (the shortest way out to sea). */
+  _standoff(x, z, ship) {
+    const T = this.game.map.terrain, need = -(ship.def.T + 6);
+    let best = null, bd = 1e9;
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * Math.PI * 2, c = Math.sin(a), s = Math.cos(a);
+      for (let r = 300; r < 1400; r += 50) {
+        const px = x + c * r, pz = z + s * r;
+        if (T.baseHeight(px, pz) > need) continue;
+        // deep water from here out: stand off a little further
+        const d = r + 260;
+        if (d < bd && T.baseHeight(x + c * d, z + s * d) < need) { bd = d; best = { x: x + c * d, z: z + s * d }; }
+        break;
+      }
+    }
+    return best;
+  }
+
+  /** Infantry squads to embark: fresh ones near home first; never special forces, garrisons, or the player's. */
+  _landingSquads(team, n) {
+    const g = this.game, base = BASES.find((b) => b.team === team) || BASES[team];
+    const out = [];
+    for (const q of (g.fieldOps && g.fieldOps.squads) || []) {
+      if (q.team !== team || q.alive < 3 || q.vehicle >= 0 || (q.sf !== undefined && q.sf >= 0) || q.navalRaid || q.navalLanding || q.garrison >= 0) continue;
+      if (q.kind !== undefined && q.kind !== 0) continue;
+      let player = false;
+      for (let i = 0; i < q.count; i++) { const u = g.soldiers[q.members[i]]; if (u && u.isPlayer) player = true; }
+      if (player) continue;
+      out.push({ q, d: Math.hypot(q.cx - base.x, q.cz - base.z) });
+    }
+    out.sort((a, b) => a.d - b.d);
+    return out.slice(0, n).map((o) => o.q);
+  }
+
+  /** @returns {boolean} the operation is over */
+  _opStep(op) {
+    const g = this.game, s = op.ship, sys = this.sys;
+    if (!s.alive || s.abandon) { op.why = 'ship lost'; return true; }
+    if (op.phase === 'transit') {
+      const d = Math.hypot(op.tgt.sx - s.pos.x, op.tgt.sz - s.pos.z);
+      if (d < Math.max(160, s.def.L * 0.8) && Math.abs(s.speed) < 2.5) { op.phase = 'launch'; op.tl = this.time; sys.hold(s); }
+      else if (this.time - op.t0 > 900) { op.why = 'transit too long'; return true; }
+      // the target was taken meanwhile
+      if (op.tgt.flag && op.tgt.flag.owner === op.team) { op.why = 'objective already ours'; return true; }
+      return false;
+    }
+    if (op.phase === 'launch') {
+      if (!op.launched) {
+        op.launched = true;
+        op.squads.forEach((q, k) => this._launchCraft(op, q, k));
+        // and a helicopter-borne wave if a transport is free
+        const orch = g.ai && g.ai.orchestrator;
+        const third = this._landingSquads(op.team, 1)[0];
+        if (orch && orch.idleTransport && third) {
+          const heli = orch.idleTransport(op.team);
+          if (heli >= 0 && orch.requestInsertion(heli, third, op.tgt.ax, op.tgt.az, Insert.LAND, g.time)) this.stats.airInserts++;
+        }
+        g.bus.emit('ship:landing', s, op.tgt);
+        if (g.player && g.player.team === op.team) g.bus.emit('notice', `${s.def.name.toUpperCase()}: LANDING CRAFT AWAY — ${op.tgt.name}`);
+      }
+      if (!this.craft.some((c) => c.op === op) || this.time - op.tl > 300) { op.phase = 'support'; op.ts = this.time; }
+      return false;
+    }
+    if (op.phase === 'support') return this.time - op.ts > 120;
+    return true;
+  }
+
+  _opEnd(op) {
+    const sys = this.sys, g = this.game;
+    for (const sh of [op.ship, op.escort]) {
+      if (!sh) continue;
+      sh.op = null; sh.task = 'station'; sh.taskUntil = this.time + 60;
+      if (sh.alive) sys.goTo(sh, sh.home.x, sh.home.z, 0.7);
+    }
+    for (const q of op.squads) if (q.navalLanding === op) q.navalLanding = null;
+    this.ops[op.team] = null;
+    const cmd = g.ai && g.ai.commanders && g.ai.commanders[op.team];
+    if (cmd && cmd.note) cmd.note(`amphibious assault on ${op.tgt.name} over: ${op.why || 'landing force ashore'}`);
+  }
+
+  // ------------------------------------------------------------------------------------------------ landing craft
+
+  _launchCraft(op, q, k) {
+    const g = this.game, s = op.ship, wd = s.def.wellDeck;
+    const lz = wd ? wd.z0 - 6 : -s.def.L / 2 - 8;
+    s.toWorld((k ? 1 : -1) * 4, 0, lz - k * 4, _v);
+    const crew = [];
+    for (let i = 0; i < q.count && crew.length < 14; i++) {
+      const u = g.soldiers[q.members[i]];
+      if (!u || !u.alive || u.downed || u.vehicle || u.isPlayer) continue;
+      u.pinned = true; u.lcm = true; u.ncuAct = NCU_ACT.SIT;
+      crew.push(u);
+    }
+    if (!crew.length) return;
+    const c = { team: op.team, op, q, pos: _v.clone(), yaw: s.yaw + Math.PI, speed: 0, crew, mesh: null, tx: op.tgt.bx + (k ? 1 : -1) * 18, tz: op.tgt.bz, t: 0, beached: false };
+    c.pos.y = CONFIG.world.waterLevel;
+    if (!this._geo) this._geo = lcmGeo();
+    c.mesh = new THREE.Mesh(this._geo, this.sys.material);
+    c.mesh.castShadow = true;
+    g.render.scene.add(c.mesh);
+    this.craft.push(c);
+    this.stats.landed++;
+    q.held = `amphibious landing: ${op.tgt.name}`;
+    q.order = Order.HOLD; q.destX = op.tgt.ax; q.destZ = op.tgt.az; q.destR = 12;
+  }
+
+  _craftStep(dt) {
+    const g = this.game, T = g.map.terrain, wl = CONFIG.world.waterLevel;
+    for (let k = this.craft.length - 1; k >= 0; k--) {
+      const c = this.craft[k];
+      c.t += dt;
+      if (!c.crew.some((u) => u.alive)) { this._removeCraft(c, k); continue; }
+      // clear of the ship's stern first, then straight for the beach; she grounds and drops her ramp
+      const away = c.t < 12;
+      const want = away ? c.yaw : Math.atan2(c.tx - c.pos.x, c.tz - c.pos.z);
+      let err = want - c.yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
+      c.yaw += Math.max(-0.22 * dt, Math.min(0.22 * dt, err));
+      c.speed = Math.min(7, c.speed + dt * 0.5);
+      c.pos.x += Math.sin(c.yaw) * c.speed * dt; c.pos.z += Math.cos(c.yaw) * c.speed * dt;
+      c.pos.y = wl + (g.water ? g.water.height(c.pos.x, c.pos.z) : 0) * 0.8 - 0.2;
+      if (g.water && c.speed > 1) g.water.splat(c.pos.x - Math.sin(c.yaw) * 10, c.pos.z - Math.cos(c.yaw) * 10, 3, 0.7);
+      const ahead = T.baseHeight(c.pos.x + Math.sin(c.yaw) * 12, c.pos.z + Math.cos(c.yaw) * 12);
+      if (!away && (ahead > wl - 0.7 || c.t > 400)) { this._beach(c); this._removeCraft(c, k); continue; }
+      c.mesh.position.set(c.pos.x, c.pos.y, c.pos.z);
+      c.mesh.rotation.set(0, c.yaw, 0);
+    }
+  }
+
+  /** Per frame after the ships moved: the troops aboard the landing craft, in rows. */
+  place() {
+    for (const c of this.craft) {
+      const cs = Math.cos(c.yaw), sn = Math.sin(c.yaw);
+      c.crew.forEach((u, i) => {
+        if (!u.alive || !u.pinned) return;
+        const row = Math.floor(i / 3), side = (i % 3 - 1) * 1.6, lz = 5 - row * 1.5;
+        u.pos.set(c.pos.x + side * cs + lz * sn, c.pos.y + 1.0, c.pos.z - side * sn + lz * cs);
+        u.yaw = c.yaw; u.ncuAct = NCU_ACT.SIT;
+      });
+    }
+  }
+
+  /** Ramp down: the squad storms ashore at its objective. */
+  _beach(c) {
+    const g = this.game, T = g.map.terrain, q = c.q;
+    let n = 0;
+    for (const u of c.crew) {
+      u.lcm = false;
+      if (!u.alive) continue;
+      const x = c.pos.x + Math.sin(c.yaw) * (14 + (n % 4) * 1.5) + Math.cos(c.yaw) * ((n % 4) - 1.5) * 1.4;
+      const z = c.pos.z + Math.cos(c.yaw) * (14 + Math.floor(n / 4) * 1.5) - Math.sin(c.yaw) * ((n % 4) - 1.5) * 1.4;
+      u.pos.set(x, Math.max(T.height(x, z), CONFIG.world.waterLevel), z);
+      u.pinned = false; u.ncuAct = 0; n++;
+    }
+    this.stats.ashore += n;
+    const tg = c.op.tgt;
+    q.held = ''; q.navalLanding = null;
+    q.order = Order.ATTACK; q.destX = tg.ax; q.destZ = tg.az; q.destR = 12; q.planTime = -100; q.posture = Posture.ASSAULT;
+    if (tg.flag) { q.objective = tg.flag; q.capFlag = tg.flag.id; }
+    if (g.player && g.player.team !== c.team) {
+      const pd = Math.hypot(g.player.pos.x - c.pos.x, g.player.pos.z - c.pos.z);
+      if (pd < 900 || tg.base) g.bus.emit('notice', `ENEMY LANDING AT ${tg.name}`);
+    }
+    if (g.radioLog && g.radioLog.push) g.radioLog.push(3, c.team, 'Landing force', `Ashore at ${tg.name}. Moving on the objective.`, false);
+  }
+
+  _removeCraft(c, k) {
+    for (const u of c.crew) if (u.lcm) { u.lcm = false; if (u.pinned) { u.pinned = false; u.ncuAct = 0; } }
+    this.game.render.scene.remove(c.mesh);
+    this.craft.splice(k, 1);
+  }
+
+  summary() {
+    return { ...this.stats, ops: this.ops.map((o) => o && { ship: o.ship.def.name, tgt: o.tgt.name, phase: o.phase }), craft: this.craft.length, tasks: this.sys.list.map((s) => `${s.def.key}:${s.task}`) };
+  }
+}
+
+/** LCM: an open well with high sides, a bow ramp and a wheelhouse aft (local +z bow). */
+function lcmGeo() {
+  const hull = 0x5d6660, deck = 0x4a4f4b, dark = 0x2b2f30;
+  const parts = [
+    box(6.4, 1.2, 21, 0, 0.1, 0, hull),
+    box(0.35, 1.6, 17.5, 3.0, 1.5, -1.0, hull), box(0.35, 1.6, 17.5, -3.0, 1.5, -1.0, hull),
+    box(5.65, 0.08, 16.5, 0, 0.74, -0.6, deck),
+    box(5.6, 1.9, 0.3, 0, 1.6, 7.95, dark, -0.12),
+    box(6.4, 1.6, 3.2, 0, 1.5, -9.0, hull), box(2.4, 1.6, 2.2, 1.2, 3.1, -9.1, hull), box(2.2, 0.5, 0.06, 1.2, 3.4, -7.98, 0x8fb0c0),
+  ];
+  return merge(parts.map((x) => { x.computeVertexNormals(); return x; }), 0, false);
+}

@@ -233,10 +233,12 @@ Contractors are never replaced.
 
 ### 4.1 Layout
 
-The map is 4,260 m square, mostly open sea around an 8 km² main island (about 3.8 km east to west and 2.9 km north
-to south) with a natural coastline: capes, bays, a north-east peninsula, beaches and shallows. The river rises inland
-in the north-west and runs out to the north coast. The offshore island **NOVEMBER** is unchanged, about 410 m off the
-south coast. Pampalona's base is on the west coast and Torsa's on the east. The objectives are point-symmetric
+The sea is about 5.4 km square (≈ 29 km² of open water) around an 8 km² main island (about 3.8 km east to west and
+2.9 km north to south) with a natural coastline: capes, bays, a north-east peninsula, beaches and shallows. The river
+rises inland in the north-west and runs out to the north coast. The offshore island **NOVEMBER** is unchanged, about
+410 m off the south coast; the distant island **PAPA** lies about 1 km off the north coast. There are no invisible
+walls in the water: anyone can swim (slowly, and not with heavy kit for long), and the sea has light waves, wakes,
+foam and rotor wash. Pampalona's base is on the west coast and Torsa's on the east. The objectives are point-symmetric
 in pairs around the centre, so neither side starts with the better half; the river that isolates CHARLIE is the one
 deliberate asymmetry.
 
@@ -257,12 +259,13 @@ crosses the west with a destructible bridge (engineers rebuild it), a gravel for
 | GOLF | Airstrip | Lit runway edges, hangars; jets can land and rearm here when their side holds it |
 | HOTEL | Farm town | Destroyed farm town among wheat and green fields, irrigation ditches, barns, silos, machinery |
 | INDIA | Forest depot | Hidden in heavy forest with trails, fallen trees and clearings |
-| JULIET | Harbour | Piers and warehouses |
-| KILO | Crane harbour | Piers, warehouses, cargo cranes |
+| JULIET | Harbour | Piers, a deep-water berth, warehouses, two 152 mm coastal guns |
+| KILO | Crane harbour | Piers, a deep-water berth, warehouses, cargo cranes, two 152 mm coastal guns |
 | LIMA | Hilltop village | Centre of the map: bell tower and observation tower |
 | MIKE | Rooftop town | A multi-storey town around a hall whose roof holds the flag; only soldiers on the roof count while the hall stands, the ground level once it is rubble |
 | NOVEMBER | Offshore island | Docks, village, airstrip, helipad, ~410 m offshore; reachable only by air (paradrop, air-landing or helicopter) |
 | OSCAR | Ruined outpost | Breached bunkers, broken walls, craters, at the centre-south |
+| PAPA | Distant island | Naval harbour, fishing village, garrison, helipad, five 152 mm coastal guns; holding it opens amphibious assaults on the enemy base (section 6.4) |
 
 Buildings have storeys, stairs and walkable flat roofs, furnished interiors, windows whose glass breaks, and three
 damage states that persist. Owned flags are supply locations with finite crate stock (section 7.6).
@@ -280,11 +283,11 @@ parts:
    tower, barracks, aircraft supply depots and a fuel farm.
 3. **Helicopters and artillery**: typed helicopter pads in front of their hangars, a recon pad, heliport tower,
    the radar stand, the artillery garage, an HQ.
-4. **Harbour**: three slips with launch ramps, gantry cranes, a harbour building, an HQ, a reserve helipad and a
-   reserve garage.
+4. **Harbour**: three slips with launch ramps, gantry cranes, a harbour building, an HQ, a reserve helipad, a
+   reserve garage and a 130 m naval jetty.
 
-Each base also has AA guns, searchlights, HMG emplacements and autonomous SAM sites that track for 3 seconds before
-launching and need two hits to down an aircraft.
+Each base also has AA guns, searchlights, HMG emplacements, two 152 mm coastal guns at the ends of its shore, and
+autonomous SAM sites that track for 3 seconds before launching and need two hits to down an aircraft.
 
 ---
 
@@ -488,6 +491,52 @@ supply truck or service station on their own.
   burning) are out at a run, 0.14 s apart, fanning out to both sides. The vehicle waits until the last rider is clear.
 - **Lights**: headlights with volumetric beams at dusk, night, in storms and fog; brake, turn and hazard lamps;
   aircraft position lights, beacons and strobes; landing and belly searchlights; operated searchlights at BRAVO.
+
+### 6.4 Warships
+
+Each side has six warships, anchored off its base at the start. **They never respawn**: a ship that sinks is gone for
+the rest of the match.
+
+| Class | Pampalona | Torsa | NCUs | Aircraft |
+|---|---|---|---|---|
+| Aircraft carrier | PNV Cardigan | TP. 23000 | 30 | 1 strike jet, 2 fighters, 1 transport and 1 utility helicopter |
+| Amphibious assault ship | PNV Aria Mantis | TNN Dr. Tropoz | 30 | Transport and attack helicopters, 2 landing craft |
+| Cruiser | PNV Thrashhaster | TNN Lakovyan | 20 | 1 helicopter |
+| Destroyer | PNV Aphrodite | TNN Skalanski | 20 | 1–2 helicopters |
+| Frigate | PNV Grand Salamander | TNN Vladimitz | 20 | 1 helicopter |
+| Corvette | PNV Trukaya | TNN Zatziyana | 20 | 1 helicopter |
+
+- **Handling**: displacement hulls. They are slow to gather way, slow to answer the helm, carry their way a long
+  time, and route round islands and shoals.
+- **Interiors**: bridge, CIC, engine rooms, magazines, sickbay, mess decks, passageways, ladders and (carrier and
+  amphibious ship) hangar and well deck. Doors open with a prompt.
+- **Damage is by module**: engine, bridge, radar, steering, magazine and aviation. Compartments flood. A ship sinks
+  when she floods or her magazine goes up. She does not simply explode: a blast kills only those near it.
+- **Crew**: the NCUs (captain, flight-deck or deck operators, naval / air / ground mechanics, naval medics, a
+  firefighting team, spotters) are real soldiers. There is a bot at every weapon system and 100 lightweight crewmen.
+  Firefighters run to fires. When a ship founders, the company musters at the boat stations and the lifeboats head
+  for the side's coast. The player can take a seat in a lifeboat.
+- **Weapons**: 57–130 mm guns (bracketing fire: the first rounds of a new target fall wide), anti-ship missiles,
+  area SAMs, point-defence missiles, CIWS and deck MGs. Missile defence is layered: ECM and chaff, then area SAMs,
+  then RAM, then CIWS. Ships with ECCM fire missiles that are harder to decoy. A weapon whose operator is down does
+  not fire.
+- **Aviation**: jets launch by catapult (Pampalona) or ski-jump (Torsa) and land on the angled deck with an arrestor
+  wire. Helicopters launch from and land on their pads, matching the ship's motion. If the ship is lost, her
+  airborne aircraft divert to the base.
+- **Classified documents**: eight folders lie in each ship's interior (fleet dispositions, air defence, armour, air
+  order of battle, special forces, order of battle, artillery and the codebook). An enemy who picks one up exposes
+  that information to their side. The codebook keeps the losing side's soldiers spotted for ten minutes. Special
+  forces teams on standby carry out ship raids: they fast-rope onto the deck, hunt the folders through the ship and
+  call for extraction.
+- **Naval tasking**: escorts patrol off their own coast. An enemy warship within 3.3 km draws them in to about
+  1.4 km. A badly damaged ship retires to her station.
+- **Amphibious assaults**: the amphibious ship sails with an escort to a stand-off point about 600 m off her target.
+  Two infantry squads go ashore in her landing craft and a helicopter flies in a third. The target is a coastal
+  objective the side does not hold, with **PAPA** first. A side that holds PAPA can land at the enemy base itself,
+  in its harbour beside the harbour HQ.
+- **Coastal guns**: 152 mm guns with a 2.8 km reach, at both bases, JULIET, KILO and PAPA. Their crews fire at enemy
+  warships first, then at landing craft and amphibious vehicles afloat. A base's guns belong to that base's side. An
+  objective's guns belong to whoever holds the objective. A player can take the layer's seat.
 
 ---
 

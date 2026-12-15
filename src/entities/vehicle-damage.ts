@@ -157,6 +157,7 @@ export const ARMOUR: Record<string, ArmourProfile> = {
   hmgturret: A('HMG emplacement', [10, 2, 2, 2], null, 'static', { ammo: true }),
   aaturret: A('ZU-23', [10, 2, 2, 2], null, 'static', { ammo: true }),
   searchlight: A('searchlight', [3, 2, 2, 2], null, 'static', { optics: true }),
+  coastgun: A('coastal gun', [60, 40, 40, 30], null, 'static', { ammo: true }),
 };
 const GENERIC = A('vehicle', [10, 8, 8, 6], null, 'truck');
 export function armourOf(type: string): ArmourProfile { return ARMOUR[type] || GENERIC; }

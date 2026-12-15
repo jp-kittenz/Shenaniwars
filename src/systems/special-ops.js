@@ -69,7 +69,7 @@ export class SpecialOps {
   tick(time) {
     const g = this.fo.game;
     for (const q of this.fo.squads) {
-      if (q.sf === undefined || q.sf < 0 || q.team < 0 || !q.sfName) continue;
+      if (q.sf === undefined || q.sf < 0 || q.team < 0 || !q.sfName || q.navalRaid) continue;
       if (q.sfOp) { this.run(q, time); continue; }
       q.sfStatus = XStatus.STANDBY;
       if (q.alive < 3 || time < (q.sfT || 0)) continue;

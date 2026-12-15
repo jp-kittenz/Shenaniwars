@@ -773,6 +773,11 @@ export class CombatSystem {
   }
 
   explode(x, y, z, def, shooter, direct = null, energy = 1) {
+    // a round with a broken solution (NaN) goes nowhere rather than poisoning the spatial lookups
+    if (!Number.isFinite(x + y + z)) {
+      if (!this._nanSeen) { this._nanSeen = true; console.warn('explode: non-finite position', def && def.id, shooter && shooter.vehicle && shooter.vehicle.def && shooter.vehicle.def.type); }
+      return;
+    }
     // (a warship is damaged by the blast itself: ShipSystem.blast)
     if (direct && direct.kind === 'ship') direct = null;
     // a point-defence missile meeting an inbound missile: both go up in the air

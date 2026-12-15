@@ -233,13 +233,33 @@ export class ShipSystem {
     // goal on a navigable cell nearby
     if (C[g] < need) { let best = -1, bd = 1e9; const gi = g % n, gj = (g / n) | 0; for (let r = 1; r < 12 && best < 0; r++) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) { const ii = gi + di, jj = gj + dj; if (ii < 0 || jj < 0 || ii >= n || jj >= n) continue; const k = jj * n + ii; if (C[k] >= need && di * di + dj * dj < bd) { bd = di * di + dj * dj; best = k; } } if (best < 0) return null; g = best; }
     const G = new Float32Array(n * n).fill(1e9), F = new Int32Array(n * n).fill(-1), closed = new Uint8Array(n * n);
-    const open = [s]; G[s] = 0;
     const h = (k) => Math.hypot((k % n) - (g % n), ((k / n) | 0) - ((g / n) | 0));
+    // open set: a binary heap on f = g + 1.05 h (cells may sit in it more than once; stale entries are skipped)
+    const hk = [], hf = [];
+    const push = (k, f) => {
+      let i = hk.length; hk.push(k); hf.push(f);
+      while (i > 0) { const p = (i - 1) >> 1; if (hf[p] <= f) break; hk[i] = hk[p]; hf[i] = hf[p]; i = p; }
+      hk[i] = k; hf[i] = f;
+    };
+    const pop = () => {
+      const top = hk[0], lk = hk.pop(), lf = hf.pop();
+      if (hk.length) {
+        let i = 0;
+        for (;;) {
+          const l = 2 * i + 1, r = l + 1;
+          if (l >= hk.length) break;
+          const c = r < hk.length && hf[r] < hf[l] ? r : l;
+          if (hf[c] >= lf) break;
+          hk[i] = hk[c]; hf[i] = hf[c]; i = c;
+        }
+        hk[i] = lk; hf[i] = lf;
+      }
+      return top;
+    };
+    G[s] = 0; push(s, h(s) * 1.05);
     let iter = 0;
-    while (open.length && iter++ < 40000) {
-      let bi = 0, bf = 1e18;
-      for (let i = 0; i < open.length; i++) { const f = G[open[i]] + h(open[i]) * 1.05; if (f < bf) { bf = f; bi = i; } }
-      const k = open[bi]; open[bi] = open[open.length - 1]; open.pop();
+    while (hk.length && iter++ < 60000) {
+      const k = pop();
       if (k === g) break;
       if (closed[k]) continue; closed[k] = 1;
       const i = k % n, j = (k / n) | 0;
@@ -250,7 +270,7 @@ export class ShipSystem {
         const kk = jj * n + ii;
         if (closed[kk] || (C[kk] < need && kk !== s)) continue;
         const ng = G[k] + (di && dj ? 1.414 : 1) + (C[kk] < need * 2 ? 0.6 : 0);
-        if (ng < G[kk]) { G[kk] = ng; F[kk] = k; open.push(kk); }
+        if (ng < G[kk]) { G[kk] = ng; F[kk] = k; push(kk, ng + h(kk) * 1.05); }
       }
     }
     if (F[g] < 0 && g !== s) return null;

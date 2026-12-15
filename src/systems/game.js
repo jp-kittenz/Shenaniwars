@@ -48,6 +48,10 @@ import { VehicleSystem } from './vehicles.js';
 import { ShipSystem } from '../naval/ships.js';
 import { ShipCrew, musterNavalCrews } from '../naval/crew.js';
 import { NavalWeapons } from '../naval/naval-weapons.js';
+import { NavalAir, shipWingSpawns } from '../naval/naval-air.js';
+import { ShipRaids } from '../naval/ship-raid.js';
+import { CoastalBatteries } from '../naval/coastal.js';
+import { NavalTasking } from '../naval/naval-ai.js';
 import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
 import { AudioSystem } from './audio.js';
@@ -259,6 +263,8 @@ export class Game {
     /** Blood and gore (combat.damageSoldier → onHit); gore level from the menu. */
     this.traumaFx = new TraumaFx(this);
     this.soldierRenderer.recoil = this.recoil;
+    // (the warships' air wings start on their decks: naval-air.js)
+    shipWingSpawns(this.map);
     this.vehicles = new VehicleSystem(this);
     /** Time of day and weather (lighting, lamps, rain, sight for the AI). */
     this.atmosphere = new AtmosphereSystem(this);
@@ -273,6 +279,12 @@ export class Game {
     this.ships = new ShipSystem(this);
     this.shipCrew = new ShipCrew(this);
     this.navalWeapons = new NavalWeapons(this);
+    this.navalAir = new NavalAir(this);
+    this.shipRaids = new ShipRaids(this);
+    /** Coastal batteries at the bases, the harbour objectives and PAPA (naval/coastal.js). */
+    this.coastal = new CoastalBatteries(this);
+    /** Naval tasking: patrols, surface actions, retiring, amphibious assaults (naval/naval-ai.js). */
+    this.navalAI = new NavalTasking(this);
     /** Milestone 5: module damage, crew seats, cook-offs, fires, flooding, smoke launchers, tows (vehicle-damage.ts). */
     this.vdmg = new VehicleDamageSystem(this);
     /** Air operations ledger: whether air activity worked (air-ledger.js). */
@@ -697,8 +709,13 @@ export class Game {
     this.ships.update(dt);
     this.shipCrew.update(dt);
     this.navalWeapons.update(dt);
+    this.navalAir.update(dt);
+    this.shipRaids.update(dt);
+    this.coastal.update(dt);
+    this.navalAI.update(dt);
     while (this._acc >= h) {
       this.ships.fixedUpdate(h);
+      this.navalAir.fixedUpdate(h);
       this.vehicles.fixedUpdate(h);
       this.physics.step();
       this.vehicles.capture();
@@ -707,6 +724,7 @@ export class Game {
     this.vehicles.interpolate(this._acc / h);
     this.ships.carry();
     this.shipCrew.place();
+    this.shipRaids.place(); this.navalAI.place();
 
     // 3) Kinematic soldiers (seated ones follow their interpolated vehicle).
     const terrain = this.map.terrain;

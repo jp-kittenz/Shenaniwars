@@ -994,14 +994,16 @@ export function flyHeli(a, v, dt) {
   }
   if (a.heliLand) {
     // Slide over the landing point, then descend gently.
-    let vx = 0, vz = 0;
-    if (dist > 6 && agl > 3) { const s = Math.min(14, dist * 0.35); vx = (dx / dist) * s; vz = (dz / dist) * s; }
+    // (onto a ship's pad under way: the approach is flown relative to the moving deck, naval-air.js)
+    const pv = a.padVel, pvx = pv ? pv.x : 0, pvz = pv ? pv.z : 0;
+    let vx = pvx, vz = pvz;
+    if (dist > 2 && agl > 3) { const s = Math.min(14, dist * 0.35); vx += (dx / dist) * s; vz += (dz / dist) * s; }
     c.collective = dist > 25 ? clamp((ground + 25 - p.y) * 0.2, -1, 1) : agl > 10 ? -0.7 : agl > 2.5 ? -0.35 : -0.2;
     const ex = vx - lv.x, ez = vz - lv.z;
     c.pitch = clamp((ex * fx + ez * fz) * 0.12, -1, 1);
     c.roll = clamp((ex * -fz + ez * fx) * 0.12, -1, 1);
     c.yaw = 0;
-    a.landed = agl < 1.2 && speed < 2;
+    a.landed = agl < 1.2 && Math.hypot(lv.x - pvx, lv.z - pvz) < 2;
     return;
   }
   a.landed = false;
@@ -1468,7 +1470,7 @@ export function flyJet(a, v, dt) {
         for (const o of g.vehicles.list) {
           if (o === v || !o.alive || !o.isAircraft || !(o.grounded > 0)) continue;
           const oal = (o.pos.x - thx) * ux + (o.pos.z - thz) * uz, olat = (o.pos.x - thx) * -uz + (o.pos.z - thz) * ux;
-          if (Math.abs(olat) < 16 && oal > -30 && oal < rw.len) { a.landPhase = 'gate'; a.goAround = time + 12; if (g.airLedger) g.airLedger.goAround(); break; }
+          if (Math.abs(olat) < 16 && oal > -30 && oal < rw.len && !(rw.carrier && o.navShip === rw.ship && o.def.kind !== 'jet')) { a.landPhase = 'gate'; a.goAround = time + 12; if (g.airLedger) g.airLedger.goAround(); break; }
         }
       }
     }

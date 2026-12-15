@@ -33,7 +33,7 @@ export const ARCHETYPE_OF: Readonly<Record<string, Archetype>> = {
   sam: Archetype.SAM, spaag: Archetype.SPAAG, attackheli: Archetype.ATTACK_HELI, transportheli: Archetype.TRANSPORT_HELI,
   strikejet: Archetype.STRIKE_JET, fighter: Archetype.FIGHTER,
   jeep: Archetype.TRUCK, tank: Archetype.MBT, heli: Archetype.ATTACK_HELI,
-  hmgturret: Archetype.TURRET, aaturret: Archetype.TURRET, searchlight: Archetype.TURRET,
+  hmgturret: Archetype.TURRET, aaturret: Archetype.TURRET, searchlight: Archetype.TURRET, coastgun: Archetype.TURRET,
   // Torsa expansion (Milestone 1): each new hull drives with the profile of the role it fills.
   ifv2: Archetype.IFV, atcst: Archetype.SUPPLY, ost: Archetype.SUPPLY, uaz: Archetype.TRUCK, tigr: Archetype.APC, brdm: Archetype.LT,
   cev: Archetype.APC, grad: Archetype.MLRS, smerch: Archetype.MLRS, tel: Archetype.MLRS, radar: Archetype.SAM,

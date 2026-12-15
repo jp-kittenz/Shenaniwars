@@ -368,5 +368,11 @@ export function buildBase(ctx, b, B) {
   }
   garageRow('reserve', 34, -254, 1, 4, 8, 16, 1);
   flood(30, -330); flood(30, -280);
+  // Naval jetty: a deep-water berth running out to sea between the harbour and the artillery block, floodlit.
+  { const p = W(B.coast + 2, -200); ctx.pier(p.x, p.z, SEA, 130, 14); }
+  pave(B.coast + 10, -200, 8, 12);
+  for (const u of [B.coast - 40, B.coast - 100]) flood(u, -192);
+  // Coastal battery: 152 mm guns at both ends of the shore, covering the approaches from the sea.
+  for (const v of [-234, 352]) { const p = W(B.coast + 10, v); ctx.vehicle('coastgun', b.team, p.x, p.z, SEA); }
   return rec;
 }

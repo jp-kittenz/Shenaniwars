@@ -604,6 +604,15 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     mounts: [{ seat: 0, weapon: 'lamp', pos: [0, 1.6, 0], trunnion: [0, 0.2, 0], barrel: 0.6, turnRate: 1.6, pitchMin: -0.3, pitchMax: 0.9 }],
     camDist: 5, camHeight: 2.4, crashDamage: 0,
   },
+  // Coastal battery: a 152 mm gun turret on a concrete casemate. Its battery crew (src/naval/coastal.js) lays and
+  // fires it at enemy ships and landing craft; a player can take the layer's seat and fire it by hand.
+  coastgun: {
+    ...NO_DRIVE, type: 'coastgun', faction: 'torsa', kind: 'ground', static: true, label: '152MM COASTAL GUN', armor: 'heavy', role: 'turret',
+    mass: 40000, health: 5200, half: [3.6, 1.5, 3.6], ride: 1.5, openSeats: true, padRadius: 4.5, autoCrew: true,
+    seats: [{ role: 'gunner', pos: [-2.2, 2.66, -2.6] }],
+    mounts: [{ seat: 0, weapon: 'coastgun', pos: [0, 3.0, 0], trunnion: [0, 0.55, 0.9], barrel: 7.6, turnRate: 1.1, pitchMin: -0.05, pitchMax: 0.8 }],
+    camDist: 16, camHeight: 6, crashDamage: 0,
+  },
 });
 
 // ===================================================================== PAMPALONA (roster part 1)

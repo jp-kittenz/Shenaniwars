@@ -500,6 +500,8 @@ export class VehicleSystem {
         }
       } else {
         v.respawnTimer -= dt;
+        // (a warship's air wing does not outlive the ship: naval-air.js)
+        if (v.spawn.lost) { v.respawnTimer = Infinity; continue; }
         if (v.respawnTimer <= 0) {
           // MM1 spawn queue: one ground vehicle per side's depot lane every 2.5 s (four lanes: by id), aircraft
           // through the tower; a deferred respawn re-queues 1–2 s later instead of stacking hulls at the depot.

@@ -107,10 +107,11 @@ export const VehicleRegistry: Record<string, VehicleName> = {
   hmgturret: V('HMG emplacement', 'HMG EMPLACEMENT', 'POST'),
   aaturret: V('ZU-23 AA gun', 'ZU-23 AA GUN', 'ZENIT'),
   searchlight: V('Searchlight', 'SEARCHLIGHT', 'LAMP'),
+  coastgun: V('Coastal gun', '152MM COASTAL GUN', 'BATTERY'),
 };
 
 /** Keys kept in the code but outside the MM1 rosters: placeholders, the legacy Sprut-SD, and static emplacements. */
-export const NON_ROSTER = ['jeep', 'tank', 'heli', 'lt', 'hmgturret', 'aaturret', 'searchlight'];
+export const NON_ROSTER = ['jeep', 'tank', 'heli', 'lt', 'hmgturret', 'aaturret', 'searchlight', 'coastgun'];
 
 const R = (row: number, archetype: string, pampalona: string, torsa: string, note = ''): ParityRow => ({ row, archetype, pampalona, torsa, note });
 /** MM1 blueprint §5: 34 Pampalona ↔ 34 Torsa, by archetype (ZSU-23-4 Shilka retained). */
@@ -170,7 +171,7 @@ export const WeaponRegistry: Record<string, string> = {
   aim120: 'AIM-120 AMRAAM', aim9: 'AIM-9X SIDEWINDER',
   navgun127: '127MM NAVAL GUN', navgun130x2: '130MM TWIN NAVAL GUN', navgun100: '100MM NAVAL GUN', navgun76: '76MM NAVAL GUN',
   navgun57: '57MM NAVAL GUN', navciws: '20MM CIWS', navsam: 'NAVAL SAM', navpdm: 'POINT-DEFENCE MISSILE', navashm: 'ANTI-SHIP MISSILE',
-  navhmg: '12.7MM DECK MG',
+  navhmg: '12.7MM DECK MG', coastgun: '152MM COASTAL GUN',
 };
 // The infantry arsenal (src/weapons/arsenal-data.js) carries its own display names.
 for (const id in ARSENAL) WeaponRegistry[id] = (ARSENAL as Record<string, { name: string }>)[id].name;
@@ -258,7 +259,7 @@ export const VehicleMetaRegistry: Record<string, VehicleMeta> = {
   lightattack: M(T, 1.5, P_ATK, 10), transportplane: M(N, 1.8, P_LIFT, 50),
   // outside the parity table
   jeep: M(O, 1, P_CAB, 3), tank: M(T, 1.3, P_MBT, 55), heli: M(T, 1.4, P_ROT, 9), lt: M(T, 1.2, P_RCN, 18),
-  hmgturret: M(O, 1, P_CAB, 1), aaturret: M(O, 1, P_CAB, 1), searchlight: M(O, 1, P_CAB, 1),
+  hmgturret: M(O, 1, P_CAB, 1), aaturret: M(O, 1, P_CAB, 1), searchlight: M(O, 1, P_CAB, 1), coastgun: M(O, 1, P_CAB, 2),
 };
 
 /** Recovery rating (tonnes) of each tow-capable hull: the heaviest single vehicle it is rated to recover. */

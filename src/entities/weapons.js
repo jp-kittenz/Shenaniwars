@@ -293,6 +293,8 @@ derive('sam', 'navsam', 'NAVAL SAM', { damage: 1000, range: 1600, lockRange: 150
 derive('sam', 'navpdm', 'POINT-DEFENCE MISSILE', { homing: 'pd', damage: 300, radius: 6, speed: 260, turn: 4.5, life: 7, range: 1100, mag: Infinity, reload: 0, size: 0.9 });
 derive('atgm', 'navashm', 'ANTI-SHIP MISSILE', { homing: 'ship', damage: 2200, radius: 14, speed: 230, turn: 0.9, life: 16, range: 3200, mag: Infinity, reload: 0, size: 2.2, sound: 'missile', vsVehicle: V(2, 1.6, 1.2, 1, 1) });
 derive('kord', 'navhmg', '12.7MM DECK MG', { mag: Infinity });
+// Coastal battery gun (src/naval/coastal.js): a long 152 mm piece in a concrete casemate, reaching across the sea lanes.
+derive('navgun127', 'coastgun', '152MM COASTAL GUN', { damage: 1300, radius: 13, speed: 200, range: 2800, rpm: 8, mag: Infinity, size: 1.3, dangerClose: 80 });
 
 
 // --- Infantry arsenal (src/weapons/arsenal-data.js): every primary, secondary and heavy-utility item -----------------

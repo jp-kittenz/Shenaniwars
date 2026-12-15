@@ -197,9 +197,9 @@ export function generateMap(seed = CONFIG.seed) {
     if (harbor) {
       // Quay: a flat apron toward the sea, then a drop into deep water.
       const out = harborOut(f), c = Math.cos(out), s = Math.sin(out);
-      samples(f.x - 140, f.x + 140, f.z - 140, f.z + 140, (i, x, z) => {
+      samples(f.x - 190, f.x + 190, f.z - 190, f.z + 190, (i, x, z) => {
         const dx = x - f.x, dz = z - f.z, lx = dx * c - dz * s, lz = dx * s + dz * c;
-        const side = smoothstep(105, 85, Math.abs(lx));
+        const side = smoothstep(150, 130, Math.abs(lx));
         if (lz > HARBOR_QUAY) H[i] = lerp(H[i], Math.min(H[i], Math.max(-35, HARBOR_H - (lz - HARBOR_QUAY) * 1.4)), side);
         else if (lz > -10) H[i] = lerp(H[i], HARBOR_H, side * smoothstep(-10, 5, lz));
       });

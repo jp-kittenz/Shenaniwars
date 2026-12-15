@@ -804,6 +804,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
 
   private fillSeat(v: VehicleLike, man: VehicleManifest, seat: number, time: number): void {
     const turret = man.archetype === A.TURRET;
+    // Coastal guns are worked by their battery crews (src/naval/coastal.js); only a player takes the layer's seat.
+    if (turret && (v.def as any).autoCrew) return;
     const team = turret ? this.turretTeam(v) : v.occupied ? v.team : v.spawn.team, role = man.seatRole[seat];
     if (team < 0) return;
     const squads = this.squads.squads, soldiers = this.game.soldiers;
@@ -4394,6 +4396,17 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         if (r === homeRw || this.usableRunway(v.team, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2, 5) === r) D.propose(i, score(r) * 1000);
       }
       let rw: any = null;
+      // A carrier's jet recovers to its own deck while the ship is afloat and the flight deck works (naval-air.js).
+      const deckRw = (this.game as any).navalAir ? (this.game as any).navalAir.deckRunway(v) : null;
+      if (deckRw) {
+        D.none();
+        a.taxiX = v.spawn.x; a.taxiZ = v.spawn.z;
+        a.landRw = deckRw; a.landPhase = ''; a.landed = false;
+        man.tx = a.taxiX; man.tz = a.taxiZ; man.runIn = false;
+        (man as any).taxiQ = []; (a as any).taxiVia = null;
+        man.setMode(VMode.LAND, time);
+        return;
+      }
       for (let i = D.next(); i >= 0; i = D.next()) {
         const r = runways[i];
         // Milestone 5: a cratered runway fails Q4 (outcome) — divert to another strip if there is one.
@@ -4452,7 +4465,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       if (a.landed || (a.landPhase === 'taxi' && time - man.modeTime > 240)) {
         // On its stand in the hangar: the ground crew turns it round, nose to the door, for the next sortie.
         // (a tug pushes it onto its mark and turns it there at walking pace: no snap)
-        if (a.landed && Math.hypot(v.pos.x - v.spawn.x, v.pos.z - v.spawn.z) < 12) {
+        if (a.landed && Math.hypot(v.pos.x - v.spawn.x, v.pos.z - v.spawn.z) < 12 && !(v as any).spawn.ship) {
           (a as any).tug = { q: [{ x: v.spawn.x, z: v.spawn.z }, { x: v.spawn.x, z: v.spawn.z, yaw: v.spawn.yaw }], i: 0, speed: 1.2, rate: 0.3, back: false };
           this.stats.pushbacks++;
         }

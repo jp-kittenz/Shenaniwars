@@ -321,8 +321,12 @@ function depot(ctx, f, yaw, large) {
 /** Harbours at the island edge: piers, warehouses, (KILO) cargo cranes and container yards. */
 function harbor(ctx, f, out, cranes) {
   const rng = ctx.rng, F = frame(f.x, f.z, out);
-  ctx.zone(f.x, f.z, 130, 'coast');
-  for (const lx of [-24, 24]) { const p = F(lx, 38); ctx.pier(p.x, p.z, out, 40, 9); }
+  ctx.zone(f.x, f.z, 170, 'coast');
+  for (const lx of [-24, 24]) { const p = F(lx, 38); ctx.pier(p.x, p.z, out, 56, 9); }
+  // Deep-water berth for warships and landing ships (a long mole with bollards), and its quay apron.
+  { const p = F(-78, 38); ctx.pier(p.x, p.z, out, 110, 14); }
+  { const p = F(-78, 30); ctx.paveRect(p.x, p.z, 12, 9, out); }
+  for (const lz of [80, 130]) { const p = F(-70, lz); flood(ctx, p.x, p.z); }
   for (const lx of [-34, 34]) { const p = F(lx, -18); ctx.building('warehouse', p.x, p.z, out, { w: 22, d: 14 }); }
   const s = F(0, -36); ctx.building('office', s.x, s.z, out + Math.PI);
   if (cranes) {
@@ -336,6 +340,8 @@ function harbor(ctx, f, out, cranes) {
   for (const lx of [-24, 24]) { const p = F(lx + 5.5, 74); lamp(ctx, p.x, p.z, out); }
   for (const lx of [-50, 50]) { const p = F(lx, 34); flood(ctx, p.x, p.z); }
   fortify(ctx, F, 46);
+  // Coastal battery on the flanks of the quay, worked by whoever holds the harbour.
+  for (const lx of [-120, 110]) { const p = F(lx, 20); ctx.vehicle('coastgun', -1, p.x, p.z, out); }
   return out;
 }
 
@@ -401,6 +407,9 @@ function islandPapa(ctx, f) {
   for (const [lx, lz] of lots) { const p = F(lx, lz); ctx.building(rng() < 0.25 ? 'shop' : 'house', p.x, p.z, Y + (lz > 40 ? 0 : Math.PI) + (rng() - 0.5) * 0.25, {}); }
   // Coastal battery bunkers on the north shore (the guns are mounted beside them).
   for (const lx of [-190, 0, 190]) { const p = F(lx, -118); ctx.building('shed', p.x, p.z, Y + Math.PI, { style: 'concrete', w: 6, d: 5 }); }
+  // The battery: three 152 mm guns on the north shore beside their bunkers, two more covering the harbour.
+  for (const lx of [-190, 0, 190]) { const p = F(lx + 14, -112); ctx.vehicle('coastgun', -1, p.x, p.z, Y + Math.PI); }
+  for (const lx of [-170, 170]) { const p = F(lx, 112); ctx.vehicle('coastgun', -1, p.x, p.z, Y); }
   // Defences: HMG nests over the harbour and the beach, sandbags, lamps along the harbour road.
   for (const [lx, lz, r] of [[-40, 112, 0], [250, 60, -Math.PI / 2], [-20, -20, Math.PI]]) { const p = F(lx, lz); ctx.vehicle('hmgturret', -1, p.x, p.z, Y + r); }
   for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU, p = F(Math.cos(a) * 18, Math.sin(a) * 18); ctx.prop('sandbag', p.x, p.z, Y + a + Math.PI / 2, { hx: 1.6, hy: 0.5, hz: 0.45 }); }

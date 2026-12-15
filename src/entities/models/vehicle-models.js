@@ -99,7 +99,7 @@ const MG_PARTS = (barrel) => ({
   pitch: [box(0.14, 0.16, 0.9, 0, 0, 0.35, DARK), cyl(0.035, 0.035, 0.6, 5, 0, 0.02, barrel - 0.3, STEEL, Math.PI / 2)],
 });
 
-const SANDBAG = 0x9a8862, OLIVE = 0x4f5a3a;
+const SANDBAG = 0x9a8862, OLIVE = 0x4f5a3a, CONCRETE = 0x8d8c86;
 /** Sandbag horseshoe (ground coordinates) around an emplacement. */
 const sandbags = (r, h, gapBack = true) => {
   const out = [];
@@ -138,6 +138,25 @@ export const MODELS = {
     mounts: { 0: {
       yaw: [box(0.9, 0.12, 0.25, 0, 0, 0, DARK), box(0.08, 0.5, 0.12, 0.42, 0.22, 0, DARK), box(0.08, 0.5, 0.12, -0.42, 0.22, 0, DARK)],
       pitch: [cyl(0.42, 0.36, 0.7, 12, 0, 0, 0.05, 0x3d4247, Math.PI / 2), cyl(0.38, 0.38, 0.04, 12, 0, 0, 0.42, 0xfff6d0, Math.PI / 2)],
+    } },
+  }),
+
+  // Coastal gun: a round concrete casemate (ring at 3 m) carrying a shielded 152 mm turret; steps and ammunition
+  // hoist at the back, the layer's platform beside the turret. Every part rests on the ground or on another part.
+  coastgun: () => ({
+    local: false,
+    scheme: { base: [0x5b6347] },
+    hull: [
+      cyl(4.2, 4.7, 2.6, 18, 0, 1.3, 0, CONCRETE), cyl(3.1, 3.3, 0.4, 18, 0, 2.8, 0, DARK),
+      box(0.9, 0.06, 1.1, -2.2, 2.63, -2.6, STEEL),
+      ...[0.65, 1.3, 1.95, 2.6].map((h, k) => box(1.4, h, 0.55, 0, h / 2, -6.0 + k * 0.55, CONCRETE)),
+      box(0.9, 2.2, 0.9, 3.3, 1.1, -2.6, CONCRETE), box(0.5, 0.5, 0.5, 3.3, 2.45, -2.6, DARK),
+    ],
+    mounts: { 0: {
+      yaw: [box(3.3, 2.0, 4.6, 0, 1.0, -0.4, OLIVE), box(3.0, 0.3, 4.2, 0, 2.15, -0.5, OLIVE, 0.05), box(0.8, 0.5, 0.8, 0.9, 2.45, -1.6, DARK),
+        box(0.2, 0.3, 0.6, -1.0, 2.4, -0.2, LENS), box(1.4, 0.9, 0.9, 0, 0.75, -2.95, DARK)],
+      pitch: [box(1.1, 1.0, 0.8, 0, 0, 0.95, DARK), tubeZ(0.26, 0.2, 1.3, 7.3, 0, 0, 10, STEEL), cyl(0.32, 0.32, 0.6, 10, 0, 0, 7.5, DARK, Math.PI / 2),
+        cyl(0.34, 0.34, 0.5, 10, 0, 0, 1.55, STEEL, Math.PI / 2)],
     } },
   }),
 
