@@ -65,7 +65,9 @@ export class Medical {
     let cap = this.capFor(patient, medic);
     // M2-3: the anatomy behind the wound — tourniquets, haemostatic dressings, airway; Tier 2 adds a transfusion.
     const A = this.fo.game.anatomy;
-    if (A && patient.id < A.wounds.length) A.treat(patient, cap === TIER2_CAP);
+    // (Tier 3: a medic or a Tier-2 facility can stabilise organs, set the spine / skull / ribs, close stumps.)
+    if (A && patient.id < A.wounds.length) A.treat(patient, cap === TIER2_CAP, cap === TIER2_CAP || (medic && can(medic.role, Cap.HEAL)) ? 3 : 2);
+    patient.treatedT = this.fo.game.time;
     if (cap === TIER2_CAP) { this.stats.tier2++; patient.woundCap = Math.max(patient.woundCap ?? 0, TIER2_CAP); } else this.stats.tier1++;
     // A downed casualty under Tier-1 care with an ambulance of ours able to reach him within the tourniquet's time
     // stays on the ground, stabilised, for the litter (surgery, back at 90 %); with none, the medic patches him up

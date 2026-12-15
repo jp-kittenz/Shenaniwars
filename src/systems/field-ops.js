@@ -1475,14 +1475,15 @@ export class FieldOps {
    * 40 s): squadmates can drag him to cover, a medic can bring him back. @returns true when downed instead of killed
    */
   down(s, cause, force = false) {
-    if (s.isPlayer || s.vehicle || s.downed || s.pow || !s.ai) return false;
+    // (the Organic Anatomy System puts the player down too: downed.js gives him the downed controls)
+    if (s.vehicle || s.downed || s.pow || (!s.ai && !s.isPlayer)) return false;
     if (!force && /MINE|BLAST|DEMOLITION|CANNON|ROCKET|MISSILE|BOMB|MM/.test(cause || '')) return false;
     // M2-3: a torso / limb wound that is still bleeding (anatomy) leaves a casualty far more often than a clean kill
     // to the head; blood loss (force) always does.
     const A = this.game.anatomy, z = A && s.id < A.lastZone.length ? A.lastZone[s.id] : -1;
     const odds = z === 0 ? 1 : z > 0 ? 6 : 4;
     if (!force && ((s.id * 7 + Math.floor(this.game.time)) % 10) >= odds) return false;
-    s.downed = true; s.health = 6; this.downT[s.id] = this.game.time;
+    s.downed = true; this.downT[s.id] = this.game.time; s.treatedT = 0; s.downCause = cause || '';
     // A serious wound: it will not heal past Tier-1 (45 %) on its own (src/systems/medical.js).
     s.woundCap = 45;
     if (this.game.ai.cover && this.st.coverNode[s.id] >= 0) { this.game.ai.cover.release(this.st.coverNode[s.id], s.id); this.st.coverNode[s.id] = -1; }
@@ -1497,13 +1498,24 @@ export class FieldOps {
     for (const s of g.soldiers) {
       if (!s.downed) continue;
       if (!s.alive) { s.downed = false; continue; }
-      s.stance = 2; s.moveX = s.moveZ = 0;
-      if (s.health >= 30) { s.downed = false; this.stats.revived++; if (this.stats.revived <= 20) this.note(`${this._who(s)} revived by a medic under cover`); continue; }
-      // Bled out: cardiac arrest first (12 s CPR window, src/systems/medical.js), then death.
-      // (M2-3: with anatomy, the clock is the blood volume — anatomy.update arrests him at 18 %; 40 s is the floor.)
-      const A = g.anatomy, bled = A ? A.bloodVolume[s.id] < 18 && time - this.downT[s.id] > 10 : false;
-      if ((bled || time - this.downT[s.id] > 40) && !this.medical.arrest(s, time) && this.medical.arrestT[s.id] < 0) { s.downed = false; g.combat.kill(s, s.lastAttacker || null, 0, 0, 0, 'BLED OUT'); this.stats.bledOut++; }
+      s.stance = 2;
+      // (the downed may crawl, scoot or roll — downed.js moves them; the bots here lie still unless dragged)
+      if (!s.isPlayer) s.moveX = s.moveZ = 0;
+      const A = g.anatomy;
+      // Up again once treated and the body allows it (anatomy.canRise: blood back, no spine / skull / both legs,
+      // the organs stabilised); without the anatomy, the old 30 % rule.
+      if (A ? (s.treatedT > this.downT[s.id] && A.canRise(s.id)) : s.health >= 30) { this.rise(s); this.stats.revived++; if (this.stats.revived <= 20) this.note(`${this._who(s)} revived by a medic under cover`); continue; }
+      // The clock is the body's (anatomy.update: blood → arrest at 18 %, the heart, the skull). Left untreated for five
+      // minutes, he dies of his wounds.
+      if (time - this.downT[s.id] > 300 && !(s.treatedT > this.downT[s.id]) && this.medical.arrestT[s.id] < 0) { s.downed = false; g.combat.kill(s, s.lastAttacker || null, 0, 0, 0, 'DIED OF WOUNDS'); this.stats.bledOut++; }
     }
+  }
+
+  /** Back on his feet (treated, or the adrenaline): the drag ends. */
+  rise(s) {
+    s.downed = false; s.stance = 1; s.feign = false;
+    if (this.dragBy[s.id] >= 0) { this.dragOf[this.dragBy[s.id]] = -1; this.dragBy[s.id] = -1; }
+    if (s.ai) s.ai.hasGoal = false;
   }
 
   /** Who (if anyone) soldier o should drag now: Q1–Q6 for each downed squadmate in an exposed fire lane. */

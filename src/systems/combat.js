@@ -116,7 +116,7 @@ export class CombatSystem {
     this.missileStats = missileStats;
     this.stats = { hitsSoldier: 0, vehHits: [0, 0, 0, 0, 0], exitRays: 0, wallPunch: 0, shellExits: 0, shellRicochets: 0, ffHolds: 0 };
     /** M2-3: the hit point of the round being resolved (hitscan), for the anatomy zone. */
-    this._hpx = 0; this._hpy = 0; this._hpz = 0; this._hpSet = false;
+    this._hpx = 0; this._hpy = 0; this._hpz = 0; this._hpSet = false; this._blastK = 0;
   }
 
   /**
@@ -671,7 +671,9 @@ export class CombatSystem {
       if (F && F.channel > 1 && dist < radius * 0.7 && g.explosions) ch = F.interior ? (g.explosions._inside(s.pos.x, s.pos.y + 1, s.pos.z) ? 1.6 : 1) : (g.explosions._inTrench(s.pos.x, s.pos.z) ? 1.4 : 1);
       // Battle-made cover (DynamicCoverGrid): down in a crater, behind rubble or a wreck, fragments mostly pass over.
       const cg = g.coverGrid, cv = cg ? cg.coverAt(s.pos.x, s.pos.z, s.stance | 0) : 0;
-      this.damageSoldier(s, Math.min(damage, 260) * k * ch * (1 - 0.6 * cv) * (s === shooter ? 0.5 : 1), shooter, dx * inv * 2.5, 1.2, dz * inv * 2.5, false, cause);
+      this._blastK = k * (1 - 0.6 * cv);
+      this.damageSoldier(s, Math.min(damage, 260) * k * ch * (1 - 0.6 * cv) * (s === shooter ? 0.5 : 1), shooter, dx * inv * 2.5, 1.2, dz * inv * 2.5, false, cause || 'BLAST');
+      this._blastK = 0;
     }
     const props = g.physics.propsNear(x, z);
     for (let i = 0; i < props.length; i++) {
@@ -888,33 +890,39 @@ export class CombatSystem {
     if (victim.pow) amount *= 0.1;
     // Stripped of vest and helmet (a prisoner, or one who broke out): nothing between him and the round.
     if (victim.stripped) amount *= 1.25;
-    // A casualty already down dies from any further wound.
-    if (victim.downed) amount = Math.max(amount, victim.health + 1);
-    // M2-3 anatomy: the zone the round struck, against the soldier's helmet / plate; M2-2: the impulse into the
-    // active ragdoll's struck body.
-    const A = g.anatomy, blast = /MINE|BLAST|DEMOLITION|CANNON|ROCKET|MISSILE|BOMB|MM|GRENADE|SHELL/.test(cause || '');
-    let ragZone = head ? 1 : blast ? 6 : 0;
-    if (A && !victim.vehicle && victim.id < A.bloodVolume.length) {
-      if (this._hpSet) {
-        const z = A.zoneOf(victim, this._hpx, this._hpy, this._hpz, head);
-        amount *= A.hit(victim, z, amount, A.armHit);
-        if (z >= 3) { const left = z === 3 || z === 5; ragZone = A.armHit ? (left ? 4 : 5) : (left ? 2 : 3); }
-      } else if (blast) {
-        // Fragments: a random limb or the abdomen, no plate (the blast finds the gaps).
-        const k = (victim.id * 3 + Math.floor(g.time * 10)) % 5;
-        A.hit(victim, k === 0 ? 2 : 3 + (k & 3), Math.max(20, amount * 0.5), k >= 3);
-      } else if (cause === 'FALL' && amount > 35) A.hit(victim, (victim.id & 1) ? 5 : 6, 30, false);
+    // The Organic Anatomy System (anatomy.ts): no hit-points. Where the round struck (region, vessel, organ, bone),
+    // the vest / helmet and their wear, a blast's distance, a fall or a wheel decide: nothing, knocked flat, down,
+    // or dead. M2-2: the impulse into the active ragdoll's struck body.
+    const A = g.anatomy, blast = /MINE|BLAST|DEMOLITION|CANNON|ROCKET|MISSILE|BOMB|MM|GRENADE|SHELL|IED|CHARGE/.test(cause || '');
+    let ragZone = head ? 1 : blast ? 6 : 0, out = 0;
+    const T = g.traumaFx;
+    if (A && victim.id < A.bloodVolume.length) {
+      if (this._hpSet) out = A.bullet(victim, this._hpx, this._hpy, this._hpz, dx, dz, amount, head);
+      else if (blast || this._blastK > 0) out = A.blast(victim, this._blastK > 0 ? this._blastK : Math.min(0.8, amount / 180), amount);
+      else if (cause === 'FALL') out = A.trauma(victim, 'fall', amount / 12);
+      else if (/ROADKILL|RUN OVER|RAN OVER|CRUSH|VEHICLE/.test(cause || '')) out = A.trauma(victim, 'runover', amount);
+      else out = A.blast(victim, Math.min(0.7, amount / 220), amount);
+      const r = A.lastReg;
+      if (r >= 5) { const left = r === 5 || r === 6 || r === 9 || r === 10 || r === 13 || r === 15; const arm = r <= 8 || r === 13 || r === 14; ragZone = arm ? (left ? 4 : 5) : (left ? 2 : 3); }
+      else if (r === 2) ragZone = 0; else if (r === 3 || r === 4) ragZone = 6;
+      if (T) T.onHit(victim, A, this._hpSet ? this._hpx : victim.pos.x, this._hpSet ? this._hpy : victim.pos.y + 1.1, this._hpSet ? this._hpz : victim.pos.z, dx, dy, dz, amount, blast);
+    } else {
+      victim.health -= amount;
+      out = victim.health <= 0 ? 3 : 0;
     }
     if (g.ragdoll && !victim.vehicle) {
-      const J = Math.min(60, amount) * (blast ? 0.25 : 0.12);
+      const J = Math.min(60, amount) * (blast ? 0.25 : 0.12) * (out === 1 ? 1.6 : 1);
       g.ragdoll.hit(victim.id, victim.yaw, dx * J, (blast ? 0.6 : dy) * J, dz * J, ragZone);
-      // a severe wound gives him a whole rigid body (injury tier): it takes the impulse where it lands (a blast front on the whole body, much harder)
+      // a severe wound gives him a whole rigid body (injury tier): it takes the impulse where it lands (a blast front
+      // on the whole body, much harder); knocked flat, he falls
       if (g.bipeds) {
-        const k = blast ? 10 : 1.5;
+        const k = blast ? 10 : out === 1 ? 4 : 1.5;
+        victim._knockHit = out >= 1;
         g.bipeds.hit(victim, dx * J * k, (blast ? 0.6 : dy) * J * k, dz * J * k, ragZone, blast, this._hpSet ? this._hpx : NaN, this._hpy, this._hpz, amount);
+        victim._knockHit = false;
       }
     }
-    victim.health -= amount;
+    if (A && victim.id < A.bloodVolume.length) victim.health = victim.vital = A.vitality(victim.id);
     victim.lastDamageTime = g.time;
     // Milestone 5: the impulse and hit zone for the future active ragdoll (semantic arrays, agent-state.ts).
     if (g.ai && g.ai.physical) g.ai.physical.impulse(victim.id, dx * amount * 0.05, dy * amount * 0.05, dz * amount * 0.05, head ? 1 : cause && cause.indexOf('spall') >= 0 ? 5 : dy > 0.9 ? 4 : 2, g.time);
@@ -923,13 +931,14 @@ export class CombatSystem {
     if (F && F.social && attacker && attacker !== victim) F.social.onHit(victim, attacker);
     if (g.learning && attacker !== victim) g.learning.onHit(victim, attacker, amount);
     if (victim.isPlayer) g.bus.emit('player:damaged', amount, attacker);
-    const killed = victim.health <= 0;
+    const killed = out === 3;
     if (attacker && attacker.isPlayer && attacker !== victim) g.bus.emit('hit', killed, head);
     // M2-6: a squadmate calls the hit, the wounded man answers.
     if (g.radioDialogue && g.radioDialogue.talk && attacker && !victim.vehicle) g.radioDialogue.talk.onHit(victim, attacker, killed);
-    // Small-arms / fragment wounds can leave a soldier down instead of dead (drag, medic, or he bleeds out).
-    if (killed && F && F.down(victim, cause)) return;
-    if (killed) this.kill(victim, attacker, dx, dy, dz, cause);
+    if (killed) { this.kill(victim, attacker, dx, dy, dz, cause); return; }
+    // Down (unconscious, a spine, a lost leg, a major organ, the heart's clock): field-ops' casualty path, the player's
+    // too (downed.js); maybe the adrenaline to get up and run.
+    if (out === 2 && !victim.downed && A) A.goDown(victim, cause || 'WOUNDED');
   }
 
   /** @param {import('../entities/soldier.js').Soldier} victim */
@@ -941,7 +950,8 @@ export class CombatSystem {
     if (!(g.bipeds && g.bipeds.kill(victim, dx * 40, dy * 20, dz * 40))) g.soldierRenderer.spawnRagdoll(victim, dx * 3, dy * 2, dz * 3);
     if (g.pose) { g.pose.impulse(victim.id, dx * 3, dy * 2, dz * 3); if (victim.id < g.pose.semanticPoseFlags.length) g.pose.semanticPoseFlags[victim.id] = 128; }
     victim.alive = false;
-    victim.health = 0;
+    victim.health = 0; victim.vital = 0;
+    victim.burning = false; victim.knockT = 0; victim.feign = false;
     victim.deaths++;
     victim.parachute = false;
     victim.downed = false;

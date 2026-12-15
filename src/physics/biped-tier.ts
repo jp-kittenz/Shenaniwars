@@ -361,7 +361,7 @@ export class BipedTier {
    * Arms and grazes stay on the animation (the M2 flinch springs answer those).
    */
   severe(s: any, zone: number, blast: boolean, dmg: number): boolean {
-    if (s.downed || s.health - dmg < 30) return true;
+    if (s.downed || s._knockHit || s.knocked || s.health < 30) return true;
     if (blast) return dmg >= 12;
     switch (zone) {
       case 1: return true;
@@ -397,8 +397,8 @@ export class BipedTier {
   private drive(k: number, s: any, dt: number): void {
     const B = this.B, o = k * 2;
     // wounded and down: his muscles go slack and he collapses; he cannot get up until he is revived
-    if (s.downed) {
-      B.tone[k] = 0.25;
+    if (s.downed || s.knocked) {
+      B.tone[k] = s.knocked && !s.downed ? 0.4 : 0.25;
       if (B.mode[k] === Mode.LOCO) { B.mode[k] = Mode.FALLEN; B.modeT[k] = 0; B.stats.falls++; }
     } else B.tone[k] = 1;
     // what his capsule actually did (blocked by a wall, slowed by water or a wound), not just what he wanted

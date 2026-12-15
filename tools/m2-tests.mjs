@@ -1,7 +1,7 @@
 // M2 unit tests: anatomy, PD active ragdoll, 70-30 recoil, diegetic sensor veil panes, respawn staging waves and
 // conversational bot dialogue. Run with `npm test` or `node tools/m2-tests.mjs`.
 import * as THREE from 'three';
-import { Anatomy, Zone, Wound, CRITICAL_BLOOD, roundClass } from '../src/systems/anatomy.ts';
+import { Anatomy, Zone, Wound, CRITICAL_BLOOD, roundClass, Out, Organ, Bone, Reg, HEART_DOWN, BONE_HEAL } from '../src/systems/anatomy.ts';
 import { ActiveRagdoll, RagHit, RagLod } from '../src/physics/active-ragdoll.ts';
 import { RecoilSolver } from '../src/weapons/recoil-solver.ts';
 import { RECOIL_SPLIT, RagdollBody } from '../src/entities/soldier-skeleton.ts';
@@ -41,35 +41,83 @@ const game = (n = 8) => {
 // ---------------------------------------------------------------- anatomy
 
 {
-  const g = game(4); const A = new Anatomy(g); g.anatomy = A;
+  const g = game(12); const A = new Anatomy(g); g.anatomy = A;
   g.recoil = new RecoilSolver(g);
+  g.combat = { kill(s, a, x, y, z, why) { s.alive = false; s.why = why; } };
   const s = g.soldiers[0];
   A.spawn(s);
   check('anatomy: rifleman wears a helmet and a level-3 plate', A.helmet[0] === 2 && A.plate[0] === 3, `helmet ${A.helmet[0]} plate ${A.plate[0]}`);
-  const m1 = A.hit(s, Zone.THORAX_CARDIOPULMONARY, 28, false);
-  check('anatomy: the plate stops a class-2 round to the thorax', m1 < 0.5 && !(A.wounds[0] & Wound.THORAX), `×${m1}`);
-  const m2 = A.hit(s, Zone.THORAX_CARDIOPULMONARY, 60, false);
-  check('anatomy: a class-4 round defeats it — thorax wound, airway falls, bleeding', m2 > 1 && (A.wounds[0] & Wound.THORAX) && A.airwayPatency[0] < 1 && A.bleedRate[0] > 0, `×${m2} airway ${A.airwayPatency[0].toFixed(2)}`);
+  // soldier at the origin facing +z: +x is his left; a round from the front travels -z
+  const o1 = A.bullet(s, 0.15, 1.3, 0.1, 0, -1, 28, false);
+  check('anatomy: the plate stops a class-2 round to the chest — a blunt hit, pain, no wound', !A.lastPen && A.lastBlunt && !(A.wounds[0] & Wound.THORAX) && A.pain[0] < 1 && o1 !== Out.DEATH, `pain ${A.pain[0].toFixed(2)}`);
+  const o2 = A.bullet(s, -0.15, 1.3, 0.1, 0, -1, 60, false);
+  check('anatomy: a class-4 round defeats it — chest wound, a lung, bleeding (no hit-points involved)', A.lastPen && (A.wounds[0] & Wound.THORAX) && A.bleedRate[0] > 0 && (A.organs[0] & Organ.LUNG_R), `out ${o2} organ ${A.lastOrgan} bleed ${A.bleedRate[0].toFixed(2)}`);
   check('anatomy: round classes rise with damage', roundClass(20) === 1 && roundClass(40) === 3 && roundClass(100) === 5);
-
-  const l = g.soldiers[1]; A.spawn(l);
-  A.hit(l, Zone.LIMB_SKELETAL_L, 30, false);
+  // armour degradation: class-3 rounds into one spot of a class-3 plate get through sooner or later
+  const w = g.soldiers[1]; A.spawn(w);
+  let through = -1;
+  for (let k = 0; k < 40 && through < 0; k++) { g.time = 200 + k * 0.37; w.alive = true; A.bullet(w, 0.12, 1.25, 0.1, 0, -1, 40, false); if (A.lastPen) through = k; }
+  check('anatomy: armour degradation — repeated stops wear a spot until a round goes through', through > 0 && A.vestWear(1) > 0.4, `through after ${through} stops, wear ${A.vestWear(1).toFixed(2)}`);
+  // the brain
+  const h = g.soldiers[2]; A.spawn(h); A.helmet[2] = 0;
+  check('anatomy: a round to the unprotected head (brain) is instant death', A.bullet(h, 0, 1.65, 0.05, 0, -1, 30, true) === Out.DEATH && A.lastOrgan === Organ.BRAIN);
+  // the helmet: knocked flat and dazed
+  const hm = g.soldiers[3]; A.spawn(hm);
+  const oh = A.bullet(hm, 0, 1.7, 0.05, 0, -1, 25, true);
+  check('anatomy: a helmet stop knocks him flat and dazes him (slow pain refill)', oh === Out.KNOCK && A.knocked(3) && A.dazeUntil[3] > g.time && A.painSlowUntil[3] > g.time);
+  // the heart: a vignette that closes (down), then death without a medic
+  const ht = g.soldiers[4]; A.spawn(ht); A.plate[4] = 0;
+  let heart = false;
+  for (let k = 0; k < 30 && !heart; k++) { A.spawn(ht); A.plate[4] = 0; g.time = 300 + k * 0.53; A.bullet(ht, 0.04, 1.3, 0.1, 0, -1, 40, false); heart = (A.organs[4] & Organ.HEART) !== 0; }
+  const t0 = g.time;
+  g.time = t0 + HEART_DOWN + 0.5;
+  const downNow = A.mustBeDown(4);
+  for (let k = 0; k < 120 && ht.alive; k++) { g.time += 0.5; A.update(0.5); }
+  check('anatomy: the heart — down within seconds, dead without a medic', heart && downNow && !ht.alive && /CARDIAC|BLED/.test(ht.why), `${ht.why} at +${(g.time - t0).toFixed(0)} s`);
+  // legs
+  g.time = 400;
+  const l = g.soldiers[5]; A.spawn(l);
+  A.hit(l, Zone.LIMB_SKELETAL_L, 25, false);
   const limp = l.mobility;
-  A.hit(l, Zone.LIMB_SKELETAL_R, 30, false);
-  check('anatomy: one leg hit limps, both legs crawl', limp < 0.65 && limp > 0.4 && !A.crawling(0) && A.crawling(1) && l.crawl, `one ${limp.toFixed(2)} both ${l.mobility.toFixed(2)}`);
-  const a = g.soldiers[2]; A.spawn(a);
+  A.breakBone(l, Bone.THIGH_L); A.breakBone(l, Bone.SHIN_R);
+  check('anatomy: one leg hit limps; a femur and a tibia broken leave him down (immobilised)', limp < 0.7 && limp > 0.4 && A.mustBeDown(5) && l.crawl, `one ${limp.toFixed(2)} both ${l.mobility.toFixed(2)}`);
+  A.treat(l, false, 2);
+  check('anatomy: splints set the leg bones (a friend can), and they knit in tens of seconds', A.splinted[5] === (Bone.THIGH_L | Bone.SHIN_R) && !A.mustBeDown(5) && BONE_HEAL[Math.log2(Bone.THIGH_L)] < 60);
+  // arms
+  const a = g.soldiers[6]; A.spawn(a);
   A.hit(a, Zone.LIMB_SKELETAL_R, 30, true);
-  check('anatomy: an arm hit raises weapon sway', g.recoil.armSway[2] > 1.5 && a.mobility === 1, `sway ×${g.recoil.armSway[2].toFixed(2)}`);
-
-  const b = g.soldiers[3]; A.spawn(b);
-  A.hit(b, Zone.LIMB_ARTERIAL_L, 30, false);
-  const r0 = A.bleedRate[3];
-  A.treat(b, false);
-  check('anatomy: a tourniquet stops arterial bleeding', (A.wounds[3] & Wound.TQ) && A.bleedRate[3] < r0 * 0.3, `${r0.toFixed(2)} → ${A.bleedRate[3].toFixed(2)} %/s`);
-  A.bloodVolume[3] = CRITICAL_BLOOD - 1;
-  check('anatomy: below 45 % blood the patient is critical', A.critical(3));
+  check('anatomy: an arm hit raises weapon sway', g.recoil.armSway[6] > 1.3 && a.mobility === 1, `sway ×${g.recoil.armSway[6].toFixed(2)}`);
+  // arterial bleed and the tourniquet
+  const b = g.soldiers[7]; A.spawn(b);
+  b.isPlayer = true; // (no self-aid in the tick)
+  A.regBleed[7 * 17 + Reg.THIGH_L] = 1.6; A.hurtMask[7] |= 1 << Reg.THIGH_L; A.recomputeBleed(7); A.derive(b);
+  const r0 = A.bleedRate[7];
+  A.tourniquet(7);
+  check('anatomy: a tourniquet stops arterial bleeding', (A.wounds[7] & Wound.TQ) && A.bleedRate[7] < r0 * 0.3, `${r0.toFixed(2)} → ${A.bleedRate[7].toFixed(2)} %/s`);
+  A.bloodVolume[7] = CRITICAL_BLOOD - 1;
+  check('anatomy: below 45 % blood the patient is critical', A.critical(7));
   A.hospital(b);
-  check('anatomy: hospital (tent / ambulance) restores the patient', A.bloodVolume[3] >= 85 && A.wounds[3] === 0 && !A.critical(3) && b.mobility > 0.85, `blood ${A.bloodVolume[3]} mobility ${b.mobility.toFixed(2)}`);
+  check('anatomy: hospital restores the patient', A.bloodVolume[7] >= 85 && !A.critical(7) && b.mobility > 0.85, `blood ${A.bloodVolume[7]} mobility ${b.mobility.toFixed(2)}`);
+  // pain tolerance
+  const p = g.soldiers[8]; A.spawn(p);
+  for (let k = 0; k < 12; k++) { g.time = 500 + k * 0.1; A.bullet(p, 0.1 * (k % 3), 1.28, 0.1, 0, -1, 20, false); }
+  check('anatomy: blunt hits on the vest run the pain meter dry — knocked flat, then limping', A.painOut[8] === 1 && A.knocked(8) && p.mobility < 0.6, `pain ${A.pain[8].toFixed(2)} mobility ${p.mobility.toFixed(2)}`);
+  for (let k = 0; k < 60; k++) { g.time += 0.5; A.update(0.5); }
+  check('anatomy: the pain meter refills and the limp goes', A.painOut[8] === 0 && A.pain[8] >= 1);
+  // blasts: red mist at the centre, a limb torn off further out
+  const m = g.soldiers[9]; A.spawn(m);
+  check('anatomy: a blast at its centre leaves nothing (red mist, death)', A.blast(m, 0.95, 260) === Out.DEATH && A.lastMist);
+  const d = g.soldiers[10]; A.spawn(d);
+  let lost = 0;
+  for (let k = 0; k < 20 && !lost; k++) { A.spawn(d); d.alive = true; g.time = 600 + k * 0.41; const o = A.blast(d, 0.62, 160); if (A.lostMask[10] && o !== Out.DEATH) lost = A.lostMask[10]; }
+  check('anatomy: closer blasts dismember — a limb gone, down, bleeding fast', lost !== 0 && A.mustBeDown(10) === !!(lost & ((1 << 9) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 15) | (1 << 16))) && A.bleedRate[10] > 1.5, `lost ${lost.toString(2)} (${A.lossClass(10)})`);
+  const c = g.soldiers[11]; A.spawn(c);
+  A.dismember(c, Reg.FARM_L, false);
+  check('anatomy: a lost forearm — minor, one arm (pistol only), the stump closes under a medic', A.lossClass(11) === 'minor' && c.oneArm && (A.treat(c, true, 3), A.bleedRate[11] < 0.5));
+  // the spine
+  A.spawn(c); A.breakBone(c, Bone.SPINE);
+  check('anatomy: a broken spine keeps him down until a medic (tier 3)', A.mustBeDown(11) && A.tierNeeded(11) === 3 && (A.treat(c, false, 2), A.mustBeDown(11)) && (A.treat(c, true, 3), !A.mustBeDown(11)));
+  check('anatomy: vitality mirrors the body (100 whole)', (A.spawn(c), A.vitality(11) > 99));
 }
 
 // ---------------------------------------------------------------- PD active ragdoll + 70-30 recoil

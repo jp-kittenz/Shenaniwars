@@ -121,6 +121,9 @@ export class Soldier {
     /** M1 PMC: detachment index (-1 none), contractor kit bits, fire-team start, insertion (0 HQ, 1 paradrop, 2 fast-rope) and drop point. */
     /** M1 radio tasking: patient id a medic was sent to, vehicle id a mechanic was sent to (-1 none). */
     this.medTask = -1; this.repTask = -1;
+    /** Organic Anatomy System state mirrored on the soldier (anatomy.ts): knocked flat until, vitality, one arm, burning, trip risk, adrenaline until. */
+    this.knockT = 0; this.knocked = false; this.vital = 100; this.oneArm = false; this.noArms = false; this.burning = false; this.tripRisk = 0; this.adrenT = 0;
+    this.dropGun = false; this.stumbleT = 0; this.feign = false; this.treatedT = 0; this.heartGame = 0; this.downMode = 0; this.downCause = '';
     this.pmc = -1; this.pmcKit = 0; this.goggle = 0; this.gear = 0; this.opticBits = 0; this.mobility = 1; this.crawl = false; this.squadBreak = false; this.pmcInsert = 0; this.pmcX = 0; this.pmcZ = 0;
     /** Squad morale 0..1 (mirrors the AI buffer) and POW state (0 free, 1 surrendered / escorted, 2 delivered). */
     this.pow = 0;
@@ -169,6 +172,8 @@ export class Soldier {
     for (const w of this.weapons) w.refill();
     this.lastAttacker = null;
     this.spotted = 0;
+    this.knockT = 0; this.knocked = false; this.vital = 100; this.oneArm = false; this.noArms = false; this.burning = false; this.tripRisk = 0; this.adrenT = 0;
+    this.dropGun = false; this.stumbleT = 0; this.feign = false; this.treatedT = 0; this.heartGame = 0; this.downMode = 0; this.downCause = '';
   }
 
   jump() {
@@ -186,11 +191,13 @@ export class Soldier {
     if (!this.alive) return 0;
     if (this.spotted > 0) this.spotted -= dt;
     if (this.muzzleFlash > 0) this.muzzleFlash -= dt;
-    // Light wounds heal on their own up to the wound ceiling (Milestone 4 two-tier medicine): a soldier who went
-    // down keeps a serious wound (45 %) until Tier-2 care; a casualty on the ground does not heal by himself.
-    const ceil = Math.min(S.health, this.woundCap);
-    if (!this.downed && this.health < ceil && time - this.lastDamageTime > S.regenDelay) {
-      this.health = Math.min(ceil, this.health + S.regenRate * dt);
+    // No hit-points and no regeneration (the Organic Anatomy System, anatomy.ts): `health` is the body's vitality,
+    // written by the anatomy. Knocked flat (a helmet hit, pain run dry, a blast, a leg hit): no movement for a moment.
+    this.knocked = this.knockT > time;
+    if (this.knocked) { this.moveX = 0; this.moveZ = 0; this.sprinting = false; }
+    // A broken leg trips him now and then while he hurries (anatomy.derive's tripRisk).
+    if (this.tripRisk > 0 && !this.knocked && this.grounded && this.speed > 2.5 && Math.random() < this.tripRisk * dt * (this.speed / 5)) {
+      this.knockT = time + 1.4; this.tripped = time;
     }
     for (let i = 0; i < this.weapons.length; i++) this.weapons[i].update(i === this.weaponIdx ? dt : 0);
 
