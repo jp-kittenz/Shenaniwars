@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { box, cyl, paint, merge, smoothNormals, top as top_, fuselage, DARK, STEEL, GLASS, LENS } from '../entities/models/kit.js';
+import { box, cyl, paint, merge, smoothNormals, top as top_, fuselage, sphere, DARK, STEEL, GLASS, LENS } from '../entities/models/kit.js';
+import { fitRoom, fitPassage, fitWellDeck, wtDoorFrame, roomPlan, shipPalette } from './ship-fit.js';
 import { SHIP_PAINT, ANTIFOUL, BOOT } from './ship-defs.js';
 
 /**
@@ -43,8 +44,9 @@ function link(L, a, b, door = -1) { if (a < 0 || b < 0 || a === b) return; L.adj
 /** A box from two points (thin beams, rails, braces). */
 function beam(P, a, b, t, color) {
   const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], len = Math.hypot(dx, dy, dz);
-  const g = paint(new THREE.BoxGeometry(t, t, len), color);
-  g.normalizeNormals?.();
+  // (non-indexed like every other part: merge() reads the position list as triangles)
+  const g0 = new THREE.BoxGeometry(t, t, len), g = paint(g0.toNonIndexed(), color);
+  g0.dispose(); g.deleteAttribute('uv');
   const m = new THREE.Matrix4().lookAt(new THREE.Vector3(0, 0, 0), new THREE.Vector3(dx, dy, dz), Math.abs(dy) > len * 0.99 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0));
   m.setPosition((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
   g.applyMatrix4(m);
@@ -292,72 +294,6 @@ function wall(B, L, ax, az, bx, bz, y, h, openings = [], color = INT_WALL, ext =
   seg(L, sx, sz, bx, bz, y - 0.1, y + h);
 }
 
-/** Furniture and fittings for a room of `kind` occupying x0..x1, z0..z1 on floor y (interior geometry). */
-function furnish(B, L, kind, x0, x1, z0, z1, y, rng) {
-  const P = B.int, w = x1 - x0, d = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-  const block = (bx0, bx1, bz0, bz1, h) => { seg(L, bx0, bz0, bx1, bz0, y, y + h, 0.05); seg(L, bx1, bz0, bx1, bz1, y, y + h, 0.05); seg(L, bx1, bz1, bx0, bz1, y, y + h, 0.05); seg(L, bx0, bz1, bx0, bz0, y, y + h, 0.05); };
-  const lamp = () => P.push(box(Math.min(1.6, w * 0.4), 0.06, 0.3, cx, y + FH - SLAB - 0.05, cz, 0xf2efe0));
-  lamp();
-  // the side of the room away from the passageway (x farther from 0)
-  const far = Math.abs(x0) > Math.abs(x1) ? x0 : x1, fs = Math.sign(far) || 1;
-  if (kind === 'berth') {
-    for (let z = z0 + 0.4; z + 2.0 <= z1 - 1.3; z += 2.3) {
-      const bx = far - fs * 0.5;
-      for (const lv of [0.35, 1.15, 1.95]) P.push(box(0.9, 0.12, 2.0, bx, y + lv, z + 1.0, BUNK), box(0.82, 0.1, 1.9, bx, y + lv + 0.11, z + 1.0, MATT));
-      P.push(box(0.9, 2.25, 0.06, bx, y + 1.125, z + 0.03, BUNK), box(0.9, 2.25, 0.06, bx, y + 1.125, z + 1.97, BUNK));
-      block(Math.min(bx - 0.45, bx + 0.45), Math.max(bx - 0.45, bx + 0.45), z, z + 2.0, 2.2);
-      if (w > 4.6) { const bx2 = bx - fs * 1.9; for (const lv of [0.35, 1.15]) P.push(box(0.9, 0.12, 2.0, bx2, y + lv, z + 1.0, BUNK), box(0.82, 0.1, 1.9, bx2, y + lv + 0.11, z + 1.0, MATT)); P.push(box(0.9, 1.5, 0.06, bx2, y + 0.75, z + 0.03, BUNK), box(0.9, 1.5, 0.06, bx2, y + 0.75, z + 1.97, BUNK)); block(bx2 - 0.45, bx2 + 0.45, z, z + 2.0, 1.4); }
-    }
-    for (let z = z0 + 0.5; z < z1 - 0.6; z += 0.65) P.push(box(0.5, 1.8, 0.6, (x0 + x1) / 2 + fs * 0.0 - fs * (w / 2 - 0.4) * -1 * 0, y + 0.9, z + 0.3, 0x6b7a6e).translate(0, 0, 0) && box(0.45, 1.8, 0.58, far - fs * (w - 0.35), y + 0.9, z + 0.3, 0x6b7a6e));
-  } else if (kind === 'mess') {
-    for (let z = z0 + 1.6; z < z1 - 1.4; z += 2.6) {
-      P.push(box(w * 0.55, 0.06, 0.9, cx, y + 0.74, z, 0xb7b4a8), box(0.1, 0.72, 0.1, cx, y + 0.36, z, STEEL));
-      for (const s of [-0.75, 0.75]) P.push(box(w * 0.55, 0.05, 0.32, cx, y + 0.45, z + s, 0x3d6f8f), box(0.08, 0.43, 0.08, cx, y + 0.22, z + s, STEEL));
-    }
-  } else if (kind === 'galley') {
-    P.push(box(0.8, 0.92, d - 1.2, far - fs * 0.4, y + 0.46, cz, 0xb9bcb8), box(0.8, 0.04, d - 1.2, far - fs * 0.4, y + 0.94, cz, 0xd8d8d2));
-    for (let z = z0 + 1; z < z1 - 1; z += 1.6) P.push(box(0.7, 0.5, 0.7, far - fs * 0.4, y + 1.3, z, 0x8f9496));
-    block(Math.min(far, far - fs * 0.8), Math.max(far, far - fs * 0.8), z0 + 0.6, z1 - 0.6, 0.95);
-  } else if (kind === 'sickbay') {
-    for (let z = z0 + 0.8; z + 2.0 < z1; z += 2.6) { P.push(box(0.95, 0.5, 2.0, far - fs * 0.6, y + 0.45, z + 1, 0xd6d9d6), box(0.9, 0.12, 1.9, far - fs * 0.6, y + 0.76, z + 1, 0xeeeeea)); }
-    P.push(box(0.5, 1.6, 1.2, cx, y + 0.8, z0 + 0.4, WHITE), box(0.3, 0.3, 0.02, cx, y + 1.4, z0 + 1.01, RED));
-  } else if (kind === 'cic' || kind === 'radio') {
-    for (let z = z0 + 1.2; z < z1 - 1; z += 1.8) {
-      for (const xs of [x0 + 0.5, x1 - 0.5]) {
-        P.push(box(0.7, 1.1, 1.2, xs, y + 0.55, z, 0x2f3437), box(0.06, 0.55, 0.9, xs + (xs < cx ? 0.37 : -0.37), y + 1.35, z, kind === 'cic' ? SCREEN2 : SCREEN));
-        P.push(box(0.5, 0.06, 0.5, xs + (xs < cx ? 0.95 : -0.95), y + 0.48, z, 0x272a2c), box(0.08, 0.46, 0.08, xs + (xs < cx ? 0.95 : -0.95), y + 0.23, z, STEEL));
-      }
-    }
-    if (kind === 'cic' && w > 3) P.push(box(1.4, 0.9, 2.2, cx, y + 0.45, cz, 0x2b2f33), box(1.3, 0.04, 2.1, cx, y + 0.92, cz, 0x2f6f8f));
-  } else if (kind === 'wardroom' || kind === 'captain' || kind === 'office') {
-    P.push(box(Math.min(2.4, w * 0.5), 0.06, Math.min(3.6, d * 0.5), cx, y + 0.76, cz, WOODISH), box(0.12, 0.74, 0.12, cx, y + 0.37, cz, 0x3a2b1d));
-    for (const s of [-1, 1]) P.push(box(0.45, 0.45, 0.45, cx + s * (Math.min(2.4, w * 0.5) / 2 + 0.35), y + 0.23, cz, 0x5a3c2a));
-    if (kind === 'captain') { P.push(box(0.95, 0.5, 2.0, far - fs * 0.55, y + 0.25, z1 - 1.3, 0x4c5a6a), box(0.9, 0.1, 1.9, far - fs * 0.55, y + 0.55, z1 - 1.3, 0x7c8c9c)); P.push(box(0.5, 1.9, 1.2, far - fs * 0.3, y + 0.95, z0 + 0.8, 0x45392c)); }
-    if (kind === 'office') P.push(box(0.5, 1.9, 2.0, far - fs * 0.3, y + 0.95, cz, 0x6a6f70));
-  } else if (kind === 'engine') {
-    // gas turbine / diesel modules, pipes, control console
-    for (let z = z0 + 2.5; z < z1 - 2.5; z += 6) {
-      P.push(cyl(1.0, 1.0, 4.2, 12, cx, y + 1.15, z, 0x8a9a8f, Math.PI / 2), box(2.4, 0.4, 4.6, cx, y + 0.2, z, 0x4b5150));
-      P.push(cyl(0.18, 0.18, 2.2, 8, cx, y + 2.3 + 0.0, z, 0x9b7b3a));
-      block(cx - 1.2, cx + 1.2, z - 2.3, z + 2.3, 2.2);
-    }
-    for (const xs of [x0 + 0.25, x1 - 0.25]) P.push(cyl(0.12, 0.12, d - 0.6, 8, xs, y + 2.3, cz, 0xb08a3a, Math.PI / 2), cyl(0.09, 0.09, d - 0.6, 8, xs, y + 2.0, cz, 0x3f6f9f, Math.PI / 2));
-  } else if (kind === 'magazine') {
-    for (let z = z0 + 0.8; z < z1 - 0.8; z += 1.6) {
-      P.push(box(0.9, 1.8, 1.2, far - fs * 0.5, y + 0.9, z, 0x5f6a4f));
-      for (let k = 0; k < 4; k++) P.push(cyl(0.09, 0.09, 1.0, 8, far - fs * 0.5, y + 0.3 + k * 0.42, z, 0xb59a4a, 0, 0, Math.PI / 2));
-    }
-    block(Math.min(far, far - fs), Math.max(far, far - fs), z0 + 0.2, z1 - 0.2, 1.9);
-  } else if (kind === 'store') {
-    for (let z = z0 + 0.6; z < z1 - 0.8; z += 1.5) P.push(box(1.0, 0.9, 1.0, far - fs * 0.6, y + 0.45, z + 0.5, 0x7a6a4a), box(0.8, 0.7, 0.8, far - fs * 0.6, y + 1.25, z + 0.5, 0x8a7a5a));
-  } else if (kind === 'damage') {
-    P.push(box(0.4, 1.8, 2.0, far - fs * 0.2, y + 0.9, cz, RED));
-    for (let k = 0; k < 4; k++) P.push(cyl(0.12, 0.12, 0.7, 8, far - fs * 0.6, y + 0.35, z0 + 1 + k * 0.4, RED));
-  }
-  // fire extinguisher and a bulkhead lamp in every room
-  if (kind !== 'engine') P.push(cyl(0.09, 0.09, 0.55, 8, x0 + (x0 < 0 ? 0.25 : 0.25), y + 0.6, z0 + 0.35, RED));
-}
-
 // =====================================================================================================================
 // Builder
 // =====================================================================================================================
@@ -372,6 +308,9 @@ class Builder {
       colliders: [], decks: [], ladders: [], holes: [], hatches: [], deckNodes: [],
     };
     this.rng = mulberry(hashStr(def.key));
+    // (the fittings draw from their own stream: the ship's layout does not change with them)
+    const fr = mulberry(hashStr(def.key + ':fit'));
+    this.fit = { rng: fr, pal: shipPalette(def, fr), plan: roomPlan(def, fr), seg, beam, WT };
   }
 }
 
@@ -421,7 +360,8 @@ export function buildShipModel(def) {
   // interior extent along the hull: a window of the hull where it is wide enough
   const span = Math.min(def.L * 0.62, fullFD ? 150 : 999);
   const zc = fullFD ? -10 : (zStern + zBow) / 2 - def.L * 0.04;
-  const zI0 = Math.max(zStern + 6, zc - span / 2), zI1 = Math.min(zBow - def.L * 0.16, zc + span / 2);
+  // (forward of the well deck where there is one: the dock runs the full height of the hull)
+  const zI0 = Math.max(zStern + 6, zc - span / 2, def.wellDeck ? def.wellDeck.z1 + 1.2 : -1e9), zI1 = Math.min(zBow - def.L * 0.16, zc + span / 2);
   const intRooms = buildInterior(Bd, levels, zI0, zI1, mainY, col);
 
   // ------------------------------------------------------------------ superstructure blocks (rooms, doors, bridge)
@@ -486,7 +426,27 @@ export function buildShipModel(def) {
   // ------------------------------------------------------------------ documents (8) and job stations
   placeDocs(Bd);
   if (Bd.skin) Bd.ext.push(Bd.skin.geometry());
+  liftDeckheads(Bd.int);
   return { ext: Bd.ext, int: Bd.int, glass: Bd.glass, layout: L, shape: S, zStern, zBow, mainY, levels, rooms: intRooms, blocks };
+}
+
+/**
+ * Inside the hull the light comes from the deckhead lamps, not the sky: the faces looking down (deckheads, the
+ * undersides of pipes and trays) are lifted so they read as lit white paint rather than the sky light's dark ground.
+ */
+function liftDeckheads(list) {
+  for (const g of list) {
+    const n = g.attributes.normal;
+    if (!n) continue;
+    const na = n.array;
+    // (their normals are turned to face the sky light: they shade as the lamp-lit paint they are)
+    for (let i = 0; i < n.count; i++) {
+      const o = i * 3, ny = na[o + 1];
+      if (ny > -0.6) continue;
+      const x = na[o] * 0.4, y = 0.75, z = na[o + 2] * 0.4, l = Math.hypot(x, y, z);
+      na[o] = x / l; na[o + 1] = y / l; na[o + 2] = z / l;
+    }
+  }
 }
 
 /** Height of the deck surface (the highest walk surface) at local (z, x). */
@@ -503,52 +463,90 @@ export function deckYAt(Bd, z, x) {
 
 // ---------------------------------------------------------------------------------------------------- interior
 
-const ROOM_PLAN = [
-  // level 1 (just below the main deck): living spaces
-  ['berth', 'mess', 'galley', 'sickbay', 'cic', 'wardroom', 'office', 'berth', 'radio', 'damage', 'store', 'berth'],
-  // level 2: berthing, machinery control, magazines forward
-  ['magazine', 'berth', 'store', 'engine', 'engine', 'damage', 'berth', 'store', 'magazine', 'berth'],
-  // level 3: engines, magazines, stores
-  ['magazine', 'store', 'engine', 'engine', 'store', 'magazine', 'store'],
-];
-
 function buildInterior(Bd, levels, zI0, zI1, mainY, col) {
   const L = Bd.L, S = Bd.S, out = [];
   const nSec = Bd.def.sections || 6, secOf = (z) => Math.max(0, Math.min(nSec - 1, Math.floor((z - Bd.zStern) / ((Bd.zBow - Bd.zStern) / nSec))));
   const CW = 0.95; // passageway half width
-  let prevStairs = []; // stair landings of the level above (to connect)
-  for (let li = 0; li < levels.length; li++) {
-    const y = levels[li], top = y + FH - SLAB;
-    // rooms along z
-    const segs = [];
-    let z = zI0;
-    const plan = ROOM_PLAN[Math.min(li, ROOM_PLAN.length - 1)];
-    let k = 0;
+  // ---- the room slots of every level (fore and aft runs of rooms either side of the passageway)
+  const LV = levels.map((y, li) => {
+    const top = y + FH - SLAB, segs = [], plan = Bd.fit.plan[Math.min(li, Bd.fit.plan.length - 1)];
+    let z = zI0, k = 0;
     while (z < zI1 - 6) {
       const len = Math.min(zI1 - z, 9 + Math.floor(Bd.rng() * 4));
       const z1 = z + len;
       const wHull = Math.min(hullWidthAt(S, z, y + 0.05), hullWidthAt(S, z1, y + 0.05), hullWidthAt(S, z, top), hullWidthAt(S, z1, top)) - 0.45;
       if (wHull < 3.4) { z = z1; continue; }
       const W = Math.min(wHull, 14);
-      segs.push({ z0: z, z1, W, kind: plan[k % plan.length], kind2: plan[(k + 3) % plan.length] });
+      segs.push({ z0: z, z1, W, kind: plan[(2 * k) % plan.length], kind2: plan[(2 * k + 1) % plan.length] });
       z = z1; k++;
     }
+    return { y, top, segs, stairs: [], holes: new Map() };
+  });
+  // ---- ladders (in starboard room slots): each level's climb to the level above, the top level's to the main
+  // deck. A ladder's opening in the deck above has to fall inside one ordinary room there, clear of its door and of
+  // that level's own ladders; each ladder sits against the ship's side, at the after or the forward end of its room.
+  const STL = 4.6;
+  const ladderAt = (s, end) => {
+    const x0 = -s.W, x1 = -CW, sx = x1 - x0 > 3.6 ? x0 + 0.95 : (x0 + x1) / 2;
+    const sz0 = end ? s.z1 - 1.2 - STL : s.z0 + 0.8;
+    return { sx, sz0, sz1: sz0 + STL, hx0: sx - 0.8, hx1: sx + 0.8, hz0: sz0 - 0.2, hz1: sz0 + STL + 0.4, end };
+  };
+  for (let li = 0; li < LV.length; li++) {
+    const lv = LV[li], n = lv.segs.length;
+    if (!n) continue;
+    const want = [0, Math.floor(n / 2), n - 1].filter((i, j, a) => a.indexOf(i) === j);
+    for (const d of want) {
+      // (not next to another ladder of this level: a second trunk beside the first is no use)
+      const order = lv.segs.map((_, i) => i).filter((i) => !lv.stairs.some((o) => Math.abs(o.si - i) < 2)).sort((a, b) => Math.abs(a - d) - Math.abs(b - d));
+      let pick = null;
+      for (const si of order) {
+        for (const end of [0, 1]) {
+          const st = ladderAt(lv.segs[si], end);
+          if (li === 0) { pick = { si, ...st }; break; }
+          // the room above that takes the opening
+          const up = LV[li - 1];
+          const ri = up.segs.findIndex((r) => r.z0 + 0.15 <= st.hz0 && st.hz1 + 0.3 <= r.z1);
+          if (ri < 0 || up.stairs.some((u) => u.si === ri) || up.holes.has(ri)) continue;
+          const r = up.segs[ri], zm = (r.z0 + r.z1) / 2;
+          if (st.hx0 < -r.W + 0.08) continue;
+          if (st.hx1 > -CW - 1.15 && st.hz1 > zm - 0.95 && st.hz0 < zm + 0.95) continue;
+          pick = { si, into: ri, ...st };
+          break;
+        }
+        if (pick) break;
+      }
+      if (!pick) continue;
+      lv.stairs.push(pick);
+      if (li > 0) LV[li - 1].holes.set(pick.into, pick);
+    }
+    if (!lv.stairs.length) {
+      // (no clean place: the middle slot, opening wherever it falls)
+      const si = Math.floor(n / 2), st = ladderAt(lv.segs[si], 0);
+      lv.stairs.push({ si, ...st });
+    }
+  }
+  // ---- build, level by level
+  for (let li = 0; li < LV.length; li++) {
+    const { y, top, segs } = LV[li];
     if (!segs.length) continue;
     const za = segs[0].z0, zb = segs[segs.length - 1].z1;
-    // stairwells: a starboard room slot near each end and the middle becomes a ladder trunk
-    const stairIdx = new Set([0, Math.floor(segs.length / 2), segs.length - 1].filter((i, j, a) => a.indexOf(i) === j));
-    // passageway floor + ceiling (under the main deck on the top level)
-    const floorPart = (x0, x1, z0, z1, c, holeZ) => {
-      if (holeZ) {
-        // a floor with a ladder hole (x0..x1 spans the hole's x)
-        Bd.int.push(box(x1 - x0, SLAB, holeZ[0] - z0, (x0 + x1) / 2, y - SLAB / 2, (z0 + holeZ[0]) / 2, c));
-        Bd.int.push(box(x1 - x0, SLAB, z1 - holeZ[1], (x0 + x1) / 2, y - SLAB / 2, (holeZ[1] + z1) / 2, c));
-        walk(Bd.L, x0, x1, z0, holeZ[0], y); walk(Bd.L, x0, x1, holeZ[1], z1, y);
-      } else { Bd.int.push(box(x1 - x0, SLAB, z1 - z0, (x0 + x1) / 2, y - SLAB / 2, (z0 + z1) / 2, c)); walk(Bd.L, x0, x1, z0, z1, y); }
+    // a slab (or a deckhead lining) over x0..x1, z0..z1 at height yc, thickness t, with an opening h cut out of it
+    const plate = (x0, x1, z0, z1, yc, t, c, h) => {
+      const pc = (a0, a1, b0, b1) => { if (a1 - a0 > 0.02 && b1 - b0 > 0.02) Bd.int.push(box(a1 - a0, t, b1 - b0, (a0 + a1) / 2, yc, (b0 + b1) / 2, c)); };
+      if (!h || h.hx1 <= x0 || h.hx0 >= x1 || h.hz1 <= z0 || h.hz0 >= z1) { pc(x0, x1, z0, z1); return; }
+      const hx0 = Math.max(x0, h.hx0), hx1 = Math.min(x1, h.hx1), hz0 = Math.max(z0, h.hz0), hz1 = Math.min(z1, h.hz1);
+      pc(x0, x1, z0, hz0); pc(x0, x1, hz1, z1); pc(x0, hx0, hz0, hz1); pc(hx1, x1, hz0, hz1);
     };
-    // ceiling under the main deck on the top level (the deck cap is one-sided)
-    if (li === 0) Bd.int.push(box(2 * CW, 0.1, zb - za, 0, top + 0.05 - 0.02, (za + zb) / 2, 0xd6d8d2));
-    floorPart(-CW, CW, za, zb, CORR_FLOOR);
+    const floorPart = (x0, x1, z0, z1, c, h) => {
+      plate(x0, x1, z0, z1, y - SLAB / 2, SLAB, c, h);
+      if (!h) { walk(L, x0, x1, z0, z1, y); return; }
+      walk(L, x0, x1, z0, h.hz0, y); walk(L, x0, x1, h.hz1, z1, y);
+      walk(L, x0, h.hx0, h.hz0, h.hz1, y); walk(L, h.hx1, x1, h.hz0, h.hz1, y);
+    };
+    // passageway: deckhead lining, deck (its margins are the deck colour; the runner is laid on it)
+    Bd.int.push(box(2 * CW, 0.1, zb - za, 0, top + 0.03, (za + zb) / 2, 0xd6d8d2));
+    floorPart(-CW, CW, za, zb, Bd.fit.pal.edge, null);
+    const doorsZ = [];
     // passageway nodes every ~5 m
     const corr = [];
     for (let zz = za + 1; zz <= zb - 1; zz += 5) corr.push(node(L, 0, y, zz));
@@ -556,28 +554,33 @@ function buildInterior(Bd, levels, zI0, zI1, mainY, col) {
     const corrNear = (zz) => { let best = corr[0], bd = 1e9; for (const c of corr) { const d = Math.abs(L.nodes[c].z - zz); if (d < bd) { bd = d; best = c; } } return best; };
     // end walls of the passageway
     wall(Bd, L, -CW, za, CW, za, y, top - y); wall(Bd, L, -CW, zb, CW, zb, y, top - y);
-    const myStairs = [];
     for (let si = 0; si < segs.length; si++) {
       const s = segs[si];
       for (const side of [1, -1]) {
         const xIn = side * CW, xOut = side * s.W, x0 = Math.min(xIn, xOut), x1 = Math.max(xIn, xOut);
-        const isStair = side === -1 && stairIdx.has(si) && li < levels.length;
-        const kind = isStair ? 'stair' : side === 1 ? s.kind : s.kind2;
+        const st = side === -1 ? LV[li].stairs.find((o) => o.si === si) : null;
+        const [kind, style] = st ? ['stair', ''] : (side === 1 ? s.kind : s.kind2).split(':');
         const zm = (s.z0 + s.z1) / 2;
-        // floor (a hole where the ladder from the level below comes up)
-        const hole = prevStairs.find((p) => p.side === side && p.z0 >= s.z0 - 0.01 && p.z1 <= s.z1 + 0.01);
-        floorPart(x0, x1, s.z0, s.z1, kind === 'engine' ? 0x4c524f : side === 1 ? FLOOR : FLOOR2, hole ? [hole.hz0, hole.hz1] : null);
+        // the deck (an opening where a ladder from the level below comes up through it), the deckhead lining (an
+        // opening over this room's own ladder)
+        const hole = side === -1 ? LV[li].holes.get(si) : null;
+        floorPart(x0, x1, s.z0, s.z1, kind === 'engine' || style === 'vls' ? 0x4c524f : Bd.fit.pal.floor, hole);
+        plate(x0, x1, s.z0, s.z1, top + 0.03, 0.1, 0xd6d8d2, st);
         if (hole) {
-          // guard rails round the opening
-          const hx = hole.x;
-          for (const s2 of [-1, 1]) Bd.int.push(box(0.04, 0.04, hole.hz1 - hole.hz0, hx + s2 * 0.75, y + 1.0, (hole.hz0 + hole.hz1) / 2, YELLOW));
+          // guard rails along the opening and across its after end (the ladder comes up facing forward)
+          for (const s2 of [-1, 1]) {
+            const hx = hole.sx + s2 * 0.75;
+            Bd.int.push(box(0.04, 0.04, hole.hz1 - hole.hz0, hx, y + 1.0, (hole.hz0 + hole.hz1) / 2, YELLOW));
+            for (const pz of [hole.hz0 + 0.03, (hole.hz0 + hole.hz1) / 2, hole.hz1 - 0.03]) Bd.int.push(box(0.05, 0.98, 0.05, hx, y + 0.49, pz, YELLOW));
+            seg(L, hx, hole.hz0, hx, hole.hz1, y - 0.1, y + 1.1, 0.05);
+          }
+          Bd.int.push(box(1.5, 0.04, 0.04, hole.sx, y + 1.0, hole.hz0 + 0.03, YELLOW));
+          seg(L, hole.sx - 0.75, hole.hz0, hole.sx + 0.75, hole.hz0, y - 0.1, y + 1.1, 0.05);
         }
-        // ceiling under the deck (top level)
-        if (li === 0) Bd.int.push(box(x1 - x0, 0.1, s.z1 - s.z0, (x0 + x1) / 2, top + 0.03, zm, 0xd6d8d2));
         // outer lining (the hull side) and the passageway wall with the room's door
         wall(Bd, L, xOut, s.z0, xOut, s.z1, y, top - y, [], INT_WALL2);
         const ri = L.rooms.length;
-        const doorZ = isStair ? s.z1 - 1.2 : zm;
+        const doorZ = st ? (st.end ? s.z0 + 1.2 : s.z1 - 1.2) : zm;
         const ops = [{ u: doorZ - s.z0, w: DOOR_W, y0: 0, y1: DOOR_H, door: true, room: ri }];
         wall(Bd, L, xIn, s.z0, xIn, s.z1, y, top - y, ops);
         // transverse walls (one per boundary; the aft end of the first room too)
@@ -585,26 +588,31 @@ function buildInterior(Bd, levels, zI0, zI1, mainY, col) {
         const next = segs[si + 1];
         const wNext = next && Math.abs(next.z0 - s.z1) < 0.01 ? next.W : 0;
         wall(Bd, L, xIn, s.z1, side * Math.max(s.W, wNext), s.z1, y, top - y);
-        const room = { id: ri, kind, level: li, y, h: top - y, x0, x1, z0: s.z0, z1: s.z1, section: secOf(zm), side, door: ops[0].doorIndex, interior: true };
+        doorsZ.push(doorZ);
+        const room = { id: ri, kind, style, level: li, y, h: top - y, x0, x1, z0: s.z0, z1: s.z1, section: secOf(zm), side, door: ops[0].doorIndex, interior: true };
         L.rooms.push(room); out.push(room);
         // room node, door nodes either side of the door
         const dn = node(L, xIn - side * 0.6, y, doorZ), dr = node(L, xIn + side * 0.6, y, doorZ), rn = node(L, (x0 + x1) / 2, y, zm, ri);
         room.node = rn;
         link(L, dn, dr, ops[0].doorIndex); link(L, dr, rn); link(L, dn, corrNear(doorZ));
-        if (isStair) {
+        if (st) {
           // ladder up to the level above (or to the main deck / the superstructure on the top level)
-          const sx = (x0 + x1) / 2, sz0 = s.z0 + 0.8, sz1 = Math.min(s.z1 - 2.2, sz0 + 4.6);
-          const yUp = li === 0 ? mainY : levels[li - 1];
-          const [a, b] = stair(Bd, sx, 1.1, sz0, sz1, y, yUp);
+          const yUp = li === 0 ? mainY : LV[li - 1].y;
+          const [a, b] = stair(Bd, st.sx, 1.1, st.sz0, st.sz1, y, yUp);
           link(L, a, rn);
-          myStairs.push({ side, x: sx, z0: s.z0, z1: s.z1, hz0: sz0 - 0.2, hz1: sz1 + 0.4, top: b, upY: yUp });
-          if (li === 0) L.holes.push({ x0: sx - 0.8, x1: sx + 0.8, z0: sz0 - 0.2, z1: sz1 + 0.4, node: b });
-        } else furnish(Bd, L, kind, x0, x1, s.z0, s.z1, y, Bd.rng);
+          if (li === 0) L.holes.push({ x0: st.hx0, x1: st.hx1, z0: st.hz0, z1: st.hz1, node: b });
+        } else {
+          const keep = [{ x0: xIn - 1.0, x1: xIn + 1.0, z0: doorZ - 0.75, z1: doorZ + 0.75 }];
+          if (hole) keep.push({ x0: hole.hx0 - 0.05, x1: hole.hx1 + 0.05, z0: hole.hz0 - 0.1, z1: hole.hz1 + 0.7 });
+          fitRoom(Bd, L, room, style, { ...Bd.fit, far: xOut, keep });
+        }
       }
       // watertight bulkhead with a door across the passageway every third boundary
       if (si % 3 === 2 && si < segs.length - 1) {
         const zz = s.z1;
         wall(Bd, L, -CW, zz, CW, zz, y, top - y, [{ u: CW, w: DOOR_W, y0: 0.25, y1: DOOR_H, door: true, watertight: true, frame: 0x8a3a2a }]);
+        wtDoorFrame(Bd, 0, zz, y, DOOR_W, DOOR_H, 0.25, Bd.fit);
+        doorsZ.push(zz);
         // (the passageway nodes either side are linked through the door)
         const di = L.doors.length - 1, a = node(L, 0, y, zz - 0.7), b = node(L, 0, y, zz + 0.7);
         link(L, a, b, di); link(L, a, corrNear(zz - 2.5)); link(L, b, corrNear(zz + 2.5));
@@ -612,17 +620,15 @@ function buildInterior(Bd, levels, zI0, zI1, mainY, col) {
         cutLink(L, corr, zz);
       }
     }
-    // connect the stair tops of this level to the landings above
-    for (const st of myStairs) {
-      if (li === 0) continue;
-      const up = prevStairs.length ? null : null; void up;
-      // the top of a ladder lands in the room above (same slot): link to that room's node
-      const above = L.rooms.find((r) => r.level === li - 1 && r.side === st.side && r.z0 <= (st.z0 + st.z1) / 2 && r.z1 >= (st.z0 + st.z1) / 2);
-      if (above) link(L, st.top, above.node);
-    }
-    prevStairs = myStairs;
+    fitPassage(Bd, L, -CW, CW, za, zb, y, top - y, doorsZ, Bd.fit);
     // a deck plate collider per level
     L.colliders.push({ x: 0, y: y - SLAB / 2, z: (za + zb) / 2, hx: Math.max(...segs.map((s) => s.W)), hy: SLAB / 2, hz: (zb - za) / 2 });
+  }
+  // ladder tops: into the room above (the one that took the opening)
+  for (let li = 1; li < LV.length; li++) for (const st of LV[li].stairs) {
+    const above = L.rooms.find((r) => r.interior && r.level === li - 1 && r.side === -1 && r.z0 <= st.hz1 && r.z1 >= st.hz1);
+    const b = L.ladders.find((l) => Math.abs(l.x - st.sx) < 1e-6 && Math.abs(l.z0 - st.sz0) < 1e-6 && Math.abs(l.y0 - LV[li].y) < 1e-6);
+    if (above && b) link(L, b.b, above.node);
   }
   return out;
 }
@@ -918,7 +924,21 @@ function buildBlock(Bd, b, bi, col, deckBase) {
     if (i > 0) { const p = out.levels[i - 1]; if (p.stairTop !== undefined) link(L, p.stairTop, room.node); }
     // fittings
     if (bridge) bridgeFit(Bd, x0, x1, z0, z1, y, cf);
-    else if (!isHangar) furnish(Bd, L, kind === 'ops' ? 'office' : kind, x0 + 0.3, x1 - 0.3, z0 + 0.3 + ca * 0.5, z1 - 0.3 - cf * 0.5, y, Bd.rng);
+    else if (!isHangar) {
+      // (the lining stands 0.14 inside the side walls; the cut corners, doors and stairs are kept clear)
+      const keep = [];
+      for (const o of [...portOps, ...stbdOps, ...aftOps]) if (o.door && o.doorIndex !== undefined) { const d = L.doors[o.doorIndex]; keep.push({ x0: d.x - 1.0, x1: d.x + 1.0, z0: d.z - 1.0, z1: d.z + 1.0 }); }
+      keep.sort((p, q) => Math.abs((p.x0 + p.x1) / 2 - x0) - Math.abs((q.x0 + q.x1) / 2 - x0));
+      for (const [cx2, cz2, c] of [[x0, z1, cf], [x1, z1, cf], [x0, z0, ca], [x1, z0, ca]]) if (c > 0) keep.push({ x0: cx2 - c - 0.3, x1: cx2 + c + 0.3, z0: cz2 - c - 0.4, z1: cz2 + c + 0.4 });
+      const st = out.levels[i], pv = out.levels[i - 1];
+      if (st.hole) keep.push({ x0: st.hole[0], x1: st.hole[1], z0: st.hole[2] - 0.4, z1: st.hole[3] + 0.2 });
+      if (pv && pv.hole) keep.push({ x0: pv.hole[0], x1: pv.hole[1], z0: pv.hole[2], z1: pv.hole[3] + 0.6 });
+      const style = kind === 'ops' ? (Bd.fit.rng() < 0.5 ? 'office' : 'cic') : kind;
+      room.style = style;
+      const rr = { ...room, x0: x0 + 0.14, x1: x1 - 0.14, h: top - y - 0.05 };
+      fitRoom(Bd, L, rr, style, { ...Bd.fit, far: rr.x1, keep });
+      room.spot = rr.spot; room.docSpots = rr.docSpots;
+    }
     // colliders: wall plates (between the cut corners) and the roof
     const hy = (top - y) / 2, zs0 = z0 + ca, zs1 = z1 - cf;
     L.colliders.push({ x: x1 - WT / 2, y: y + hy, z: (zs0 + zs1) / 2, hx: WT / 2, hy, hz: (zs1 - zs0) / 2 }, { x: x0 + WT / 2, y: y + hy, z: (zs0 + zs1) / 2, hx: WT / 2, hy, hz: (zs1 - zs0) / 2 });
@@ -980,10 +1000,14 @@ function bridgeFit(Bd, x0, x1, z0, z1, y, cf = 0) {
   }
   P.push(box(1.4, 0.06, 1.0, cx - 1.8, y + 0.95, z0 + 2.0, 0xb7b39f), box(1.3, 0.9, 0.9, cx - 1.8, y + 0.45, z0 + 2.0, 0x4a4f52));
   // overhead: cable trays and pipes along the deckhead, light fittings
-  const yh = y + FH - SLAB - 0.25;
-  for (const xs of [cx - 1.2, cx + 1.2]) P.push(box(0.4, 0.06, z1 - z0 - 2.2, xs, yh, (z0 + z1) / 2 - 0.4, 0x8d9396));
-  P.push(cyl(0.07, 0.07, z1 - z0 - 2.4, 8, cx, yh + 0.05, (z0 + z1) / 2 - 0.4, 0x5b6166, Math.PI / 2));
-  for (let z = z0 + 1.5; z < z1 - 1.8; z += 2.4) P.push(box(1.0, 0.08, 0.3, cx - 0.4, yh - 0.08, z, 0xf2efe0));
+  // (the deckhead lining's underside is 0.07 under the level's top)
+  const yc = y + FH - SLAB - 0.07, yh = yc - 0.18, zm = (z0 + z1) / 2 - 0.4, zl = z1 - z0 - 2.2;
+  for (const xs of [cx - 1.2, cx + 1.2]) {
+    P.push(box(0.4, 0.06, zl, xs, yh, zm, 0x8d9396));
+    for (let z = zm - zl / 2 + 0.3; z < zm + zl / 2; z += 1.8) P.push(box(0.4, 0.15, 0.04, xs, yh + 0.03 + 0.075, z, 0x5b6166));
+  }
+  P.push(cyl(0.07, 0.07, zl - 0.2, 8, cx, yc - 0.07, zm, 0x5b6166, Math.PI / 2));
+  for (let z = z0 + 1.5; z < z1 - 1.8; z += 2.4) P.push(box(1.0, 0.06, 0.3, cx - 0.4, yc - 0.03, z, 0xf2efe0));
   seg(Bd.L, xa, zf - 0.4, xb, zf - 0.4, y, y + 1.0, 0.05);
 }
 
@@ -1159,6 +1183,7 @@ function buildWellDeck(Bd, wd, col, S, fd) {
   // dock floor below the water and the stern gate (lowered)
   Bd.int.push(box(wd.w, 0.3, wd.z1 - wd.z0, 0, y - 0.15, (wd.z0 + wd.z1) / 2, 0x3c4144));
   Bd.ext.push(box(wd.w - 0.4, 0.4, 6, 0, y - 0.6, wd.z0 - 3, 0x55595b, -0.12, 0, 0));
+  fitWellDeck(Bd, wd, roof, Bd.fit);
   L.well = { x0, x1, z0: wd.z0, z1: wd.z1, y };
   L.hole = true;
 }
@@ -1174,9 +1199,12 @@ function buildMast(Bd, m, col) {
     } else {
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) beam(P, [x + sx * s * 1.6, y0, z + sz * s * 1.6], [x + sx * s * 0.4, y0 + h, z + sz * s * 0.4], 0.18, col.trim);
       for (let k = 1; k < 5; k++) { const yy = y0 + h * k / 5, r = s * (1.6 - 1.2 * k / 5); P.push(box(r * 2, 0.1, r * 2, x, yy, z, col.trim)); }
+      P.push(box(1.2, 0.12, 1.2, x, y0 + h + 0.06, z, col.trim));
     }
     P.push(box(3.4, 0.12, 1.4, x, y0 + h * 0.72, z, DARK));
-    P.push(cyl(0.08, 0.08, 6, 6, x, y0 + h + 3, z, STEEL), box(4.0, 0.08, 0.08, x, y0 + h * 0.9, z, STEEL));
+    // the topmast on the cap; the yard across the fore legs (tripod: through the legs' meeting)
+    const ry = m.type === 'tripod' ? 0 : s * (1.6 - 1.2 * 0.9);
+    P.push(cyl(0.08, 0.08, 6, 6, x, y0 + h + (m.type === 'tripod' ? 3 : 3.12), z, STEEL), box(4.0, 0.08, 0.08, x, y0 + h * (m.type === 'tripod' ? 0.97 : 0.9), z + ry, STEEL));
   } else if (m.type === 'pyramid' || m.type === 'stealth') {
     P.push(cyl(0.6, 2.8, h, 4, x, y0 + h / 2, z, col.super, 0, Math.PI / 4));
     P.push(cyl(0.08, 0.08, 6, 6, x, y0 + h + 3, z, STEEL));
@@ -1208,14 +1236,20 @@ function buildRadar(Bd, r, col) {
     P.push(box(0.12, s * 1.5, hz, lv.x1 + at(lv.o.p) + 0.08, yy, zc, c, 0, 0, sl(lv.o.p)));
     P.push(box(0.12, s * 1.5, hz, lv.x0 - at(lv.o.s) - 0.08, yy, zc, c, 0, 0, -sl(lv.o.s)));
   } else if (r.type === 'rot') {
+    pedestalTo(Bd, r.x, r.z, r.y - 1.0);
     P.push(cyl(0.3, 0.4, 1.0, 8, r.x, r.y - 0.5, r.z, DARK), box(s * 2.2, s * 0.7, 0.35, r.x, r.y + s * 0.35, r.z, 0x5b6268));
   } else if (r.type === 'dome') {
+    pedestalTo(Bd, r.x, r.z, r.y - 0.9);
     P.push(cyl(0.4, 0.5, 0.9, 8, r.x, r.y - 0.45, r.z, DARK));
-    const g = new THREE.SphereGeometry(s, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
-    P.push(paintTr(g, 0xe2e0d8, r.x, r.y, r.z));
+    P.push(sphere(s, r.x, r.y, r.z, 0xe2e0d8, 1, 1, 1, 12, 8, Math.PI / 2));
   }
 }
-function paintTr(g, c, x, y, z) { paint(g, c); g.translate(x, y, z); return g; }
+
+/** A column from the surface under (x, z) up to y, when there is a gap (a radar set above its deck). */
+function pedestalTo(Bd, x, z, y) {
+  const base = deckYAt(Bd, z, x);
+  if (base < y - 0.04 && base > y - 12) Bd.ext.push(cyl(0.32, 0.42, y - base + 0.02, 8, x, (y + base) / 2, z, DARK));
+}
 
 function buildFunnel(Bd, f, col) {
   // a raked, tapering casing with cut corners; a black cap; the uptakes standing on it
@@ -1318,7 +1352,7 @@ export function shipMountGeo(type, faction, col) {
       if (faction === 'pampalona') {
         // white radome over the gun (Phalanx-like)
         Y.push(cyl(0.7, 0.8, 1.0, 12, 0, 0.5, 0, 0xd8d6cf));
-        Pp.push(cyl(0.55, 0.62, 1.6, 12, 0, 0.6, -0.2, 0xe4e2dc), new THREE.SphereGeometry(0.55, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 1.4, -0.2) && paint(new THREE.SphereGeometry(0.55, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), 0xe4e2dc).translate(0, 1.4, -0.2));
+        Pp.push(cyl(0.55, 0.62, 1.6, 12, 0, 0.6, -0.2, 0xe4e2dc), sphere(0.55, 0, 1.4, -0.2, 0xe4e2dc, 1, 1, 1, 12, 8, Math.PI / 2));
         Pp.push(cyl(0.18, 0.18, 1.6, 8, 0, 0.1, 1.0, STEEL, Math.PI / 2), box(0.9, 0.6, 0.8, 0, -0.1, -0.3, 0xd0cec6));
         return { yaw: Y, pitch: Pp, trunnion: [0, 1.1, 0], barrel: 1.9 };
       }
@@ -1366,7 +1400,12 @@ function buildBoats(Bd, def, col, S) {
     const x = side * w, y = yDeck + 2.0;
     // the boat (enclosed lifeboat: orange hull, white canopy) in its davit arms
     // (the boat itself is drawn on its own, davitBoatGeo: it leaves the davits when it is launched)
-    for (const dz of [-3.2, 3.2]) { beam(P, [side * (w - 1.8), yDeck, z + dz], [side * (w + 0.3), y + 2.4, z + dz], 0.22, col.trim); P.push(box(0.2, 0.2, 0.2, x, y + 2.3, z + dz, STEEL)); }
+    for (const dz of [-3.0, 3.0]) {
+      beam(P, [side * (w - 1.8), yDeck, z + dz], [side * (w + 0.1), y + 2.5, z + dz], 0.22, col.trim);
+      // the arm head (a sheave block over the boat) and the fall down to her hook
+      P.push(box(0.5, 0.26, 0.26, side * (w + 0.05), y + 2.5, z + dz, STEEL));
+      beam(P, [x, y + 2.37, z + dz], [x, y + 1.62, z + dz], 0.04, 0x2a2c2e);
+    }
     if (!fullFD) P.push(box(0.6, 0.6, 7.0, side * (w - 1.9), yDeck + 0.3, z, col.trim));
     else P.push(box(3.6, 0.3, 9, side * (w - 0.5), yDeck - 0.15, z, col.trim), box(0.6, 4.6, 0.6, side * (w - 1.8), yDeck + 2.0, z, col.trim));
     // boarding station on deck beside it
@@ -1510,22 +1549,54 @@ function placeDocs(Bd) {
     if (out.length >= 8) break;
     if (used.has(r.id) && out.length < rooms.length) continue;
     used.add(r.id);
-    const x = r.x0 + (r.x1 - r.x0) * (0.3 + 0.4 * Bd.rng()), z = r.z0 + 0.6 + (r.z1 - r.z0 - 1.2) * Bd.rng();
-    out.push({ x, y: r.y, z, room: r.id, kind: r.kind });
+    // (on a table, a desk, a bunk or a counter where the room has one; else on the deck by the room's work spot)
+    const sp = r.docSpots && r.docSpots.length ? r.docSpots[Math.floor(Bd.rng() * r.docSpots.length)] : null;
+    if (sp) out.push({ x: sp.x, y: sp.y, z: sp.z, room: r.id, kind: r.kind, on: true });
+    else { const c = r.spot || { x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2 }; out.push({ x: c.x, y: r.y, z: c.z, room: r.id, kind: r.kind, on: false }); }
   }
   // (a ship with few rooms puts several folders in one)
-  while (out.length < 8 && rooms.length) { const r = rooms[out.length % rooms.length]; out.push({ x: (r.x0 + r.x1) / 2 + 0.5, y: r.y, z: (r.z0 + r.z1) / 2, room: r.id, kind: r.kind }); }
+  while (out.length < 8 && rooms.length) { const r = rooms[out.length % rooms.length], c = r.spot || { x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2 }; out.push({ x: c.x + 0.3 * (out.length % 3 - 1), y: r.y, z: c.z, room: r.id, kind: r.kind, on: false }); }
   L.docs = out;
   // job stations in rooms
   for (const r of L.rooms) {
     const kind = r.kind === 'engine' ? 'engine' : r.kind === 'sickbay' ? 'sickbay' : r.kind === 'damage' ? 'fire' : r.kind === 'cic' ? 'cic' : r.kind === 'berth' ? 'berth' : r.kind === 'mess' ? 'mess' : r.kind === 'radio' ? 'radio' : null;
-    if (kind) L.stations.push({ kind, x: (r.x0 + r.x1) / 2, y: r.y, z: (r.z0 + r.z1) / 2, yaw: 0, room: r.id });
+    if (kind) { const c = r.spot || { x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2 }; L.stations.push({ kind, x: c.x, y: r.y, z: c.z, yaw: 0, room: r.id }); }
   }
 }
 
-/** A davit lifeboat (orange hull, white canopy), centred on its keel line at the hull's middle height. */
+/**
+ * A davit lifeboat: the enclosed type — a round-bilged orange hull with a rubbing strake and grab lines in swags
+ * along its sides, a full canopy over it with a raised steering position aft (windows all round), roof hatches, the
+ * lifting hooks fore and aft, a skeg and rudder. Centred on its keel line, gunwale about 0.5 m up.
+ */
 export function davitBoatGeo() {
-  return [box(2.6, 1.2, 7.6, 0, 0, 0, ORANGE), box(2.3, 0.9, 6.0, 0, 1.0, 0, CANOPY), box(0.6, 0.6, 1.4, 0, 1.5, 1.2, WHITE)];
+  const P = [], strake = 0x5a3a22, line = 0x2b2420, win = 0x23343c;
+  P.push(fuselage([[-3.9, 0.75, -0.25, 0.45], [-3.6, 1.1, -0.5, 0.47], [-2.8, 1.28, -0.62, 0.48], [-1.0, 1.32, -0.66, 0.48],
+    [1.2, 1.3, -0.65, 0.5], [2.6, 1.12, -0.58, 0.54], [3.4, 0.72, -0.42, 0.6], [3.82, 0.26, -0.15, 0.63], [3.97, 0.05, 0.12, 0.6]], ORANGE, 0, 14, 2.4));
+  // the canopy: widest at the gunwale, a near-flat roof, rounded ends
+  P.push(fuselage([[-3.72, 0.66, -0.2, 0.95], [-3.3, 1.08, -0.35, 1.25], [-2.4, 1.24, -0.4, 1.38], [1.6, 1.22, -0.4, 1.38],
+    [2.6, 1.03, -0.36, 1.28], [3.3, 0.62, -0.2, 1.05], [3.68, 0.24, 0.1, 0.82]], CANOPY, 0, 14, 3.2));
+  // rubbing strake round the gunwale
+  P.push(fuselage([[-3.86, 0.8, 0.34, 0.5], [-3.6, 1.15, 0.35, 0.51], [-2.8, 1.33, 0.36, 0.52], [-1.0, 1.37, 0.36, 0.52],
+    [1.2, 1.35, 0.38, 0.54], [2.6, 1.17, 0.42, 0.58], [3.4, 0.77, 0.48, 0.64], [3.78, 0.32, 0.52, 0.67]], strake, 0, 14, 4));
+  // steering position: a tapered cabin over the canopy aft, its window band, a hatch on top
+  P.push(top_(octPts(-0.78, 0.78, -2.35, -0.45, 0.35, 0.35), 1.2, 0.78, CANOPY, 0.86));
+  P.push(top_(octPts(-0.72, 0.72, -2.27, -0.53, 0.32, 0.32), 1.62, 0.2, win, 0.99));
+  P.push(box(0.6, 0.08, 0.6, 0, 2.0, -1.4, ORANGE), box(0.3, 0.06, 0.3, 0, 2.06, -1.4, WHITE));
+  // roof hatches and the lifting hooks
+  for (const z of [1.9, -3.0]) P.push(box(0.62, 0.12, 0.62, 0, 1.36, z, ORANGE));
+  for (const z of [3.0, -3.0]) P.push(box(0.22, 0.32, 0.22, 0, 1.3, z, 0x8a8d90), box(0.08, 0.2, 0.08, 0, 1.55, z, 0x8a8d90));
+  // grab lines in swags below the strake
+  const HW = [[-3.6, 1.1], [-2.8, 1.28], [-1.0, 1.32], [1.2, 1.3], [2.6, 1.12], [3.4, 0.72]];
+  const hwAt = (z) => { for (let i = 0; i < HW.length - 1; i++) if (z <= HW[i + 1][0]) return HW[i][1] + (HW[i + 1][1] - HW[i][1]) * (z - HW[i][0]) / (HW[i + 1][0] - HW[i][0]); return 0.72; };
+  for (const sd of [1, -1]) for (let k = 0; k < 6; k++) {
+    const z0 = -2.9 + k * 0.95, z1 = z0 + 0.95, zm = (z0 + z1) / 2;
+    beam(P, [sd * (hwAt(z0) + 0.03), 0.38, z0], [sd * (hwAt(zm) - 0.01), 0.12, zm], 0.035, line);
+    beam(P, [sd * (hwAt(zm) - 0.01), 0.12, zm], [sd * (hwAt(z1) + 0.03), 0.38, z1], 0.035, line);
+  }
+  // skeg and rudder
+  P.push(box(0.14, 0.26, 6.4, 0, -0.72, -0.2, ORANGE), box(0.08, 0.7, 0.55, 0, -0.38, -4.05, 0x3a3d40), box(0.1, 0.1, 0.25, 0, -0.12, -3.85, 0x3a3d40));
+  return P;
 }
 
 /** Small craft (lifeboat, landing craft): an open boat with thwarts / a well, walk surfaces and seats. */
@@ -1534,12 +1605,10 @@ export function buildCraftModel(cd, team) {
   const hw = cd.B / 2, hl = cd.L / 2, h = cd.D;
   const c = cd.cls === 'lifeboat' ? ORANGE : 0x6a7466;
   // hull: a box-ish boat with a pointed bow (lifeboat) or a bow ramp (landing craft)
-  P.push(box(cd.B, h, cd.L * 0.82, 0, h / 2 - cd.T, -cd.L * 0.09, c));
   if (cd.cls === 'lifeboat') {
-    P.push(box(cd.B * 0.7, h * 0.9, cd.L * 0.18, 0, h / 2 - cd.T, hl - cd.L * 0.13, c));
-    P.push(box(cd.B * 0.9, 1.0, cd.L * 0.5, 0, h - cd.T + 0.5, -cd.L * 0.05, CANOPY));
-    P.push(box(0.6, 0.6, 1.2, 0, h - cd.T + 1.2, hl - cd.L * 0.3, WHITE));
+    for (const g of davitBoatGeo()) P.push(g.translate(0, 0.66 - cd.T, 0));
   } else {
+    P.push(box(cd.B, h, cd.L * 0.82, 0, h / 2 - cd.T, -cd.L * 0.09, c));
     // ramp at the bow (hinged; down when beached), well walls
     P.push(box(cd.B, h, 0.25, 0, h / 2 - cd.T, hl - 0.2, 0x5d665a));
     P.push(box(cd.B * 0.5, 2.2, 3, 0, h - cd.T + 1.1, -hl + 2.2, 0x5d665a));

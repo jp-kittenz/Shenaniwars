@@ -1,7 +1,7 @@
 <!doctype html><html><body style="margin:0;background:#8ab"><script type="module">
 import * as THREE from 'three';
 import { SHIP_DEFS } from '/src/naval/ship-defs.js';
-import { buildShipModel, shipMountGeo } from '/src/naval/ship-model.js';
+import { buildShipModel, shipMountGeo, davitBoatGeo } from '/src/naval/ship-model.js';
 import { SHIP_PAINT } from '/src/naval/ship-defs.js';
 import { merge } from '/src/entities/models/kit.js';
 const q = new URLSearchParams(location.search);
@@ -12,7 +12,7 @@ const S = new THREE.Scene(); S.background = new THREE.Color(0x9ab8cc);
 S.add(new THREE.HemisphereLight(0xdde8f0, 0x445566, 1.4)); const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(-50, 80, 40); S.add(sun);
 const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
 const mg = (g) => { const o = []; for (const x of g) { if (!x.attributes.normal) x.computeVertexNormals(); o.push(x); } return merge(o, 0, true); };
-S.add(new THREE.Mesh(mg(m.ext), mat));
+if (q.has('boat')) S.add(new THREE.Mesh(mg(davitBoatGeo()), mat)); else S.add(new THREE.Mesh(mg(m.ext), mat));
 for (const mt of m.layout.mounts) { if (mt.static) continue; const g = shipMountGeo(mt.type, def.faction, SHIP_PAINT[def.faction]);
   const yo = new THREE.Group(); yo.position.set(mt.x, mt.y, mt.z); yo.rotation.y = mt.face || 0; S.add(yo); yo.add(new THREE.Mesh(mg(g.yaw), mat));
   const po = new THREE.Group(); po.position.fromArray(g.trunnion); po.rotation.x = -0.2; yo.add(po); po.add(new THREE.Mesh(mg(g.pitch), mat)); }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG, GROUP } from '../core/config.js';
 import { groups } from '../systems/physics.js';
-import { merge } from '../entities/models/kit.js';
+import { merge, box } from '../entities/models/kit.js';
 import { BASES, baseToWorld, BASE } from '../world/layout.js';
 import { SHIP_DEFS, SHIP_PAINT, shipsOfTeam } from './ship-defs.js';
 import { buildShipModel, shipMountGeo } from './ship-model.js';
@@ -28,6 +28,7 @@ import { SHIPS } from './ship-hook.js';
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _v = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
 const _l = new THREE.Vector3(), _q2 = new THREE.Quaternion();
+const _dm = new THREE.Matrix4(), _dq = new THREE.Quaternion(), _dv = new THREE.Vector3(), _ds = new THREE.Vector3(), _dUp = new THREE.Vector3(0, 1, 0);
 const CELL = 4;          // layout grid cell (m)
 const STEP = 0.65;       // step-up height for walkers
 const NAV = 40;          // sea routing grid (m)
@@ -346,6 +347,8 @@ export class ShipSystem {
     this.glassMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.75 });
     this.doorGeo = new THREE.BoxGeometry(1, 1, 1); this.doorGeo.translate(0.5, 0.5, 0);
     this.doorMat = stylize(new THREE.MeshLambertMaterial({ color: 0x7c868c }));
+    // a classified folder (manila, a red band, a white label), lying flat: the documents raiders hunt for
+    this.docGeo = merge([box(0.31, 0.018, 0.24, 0, 0.009, 0, 0xc9a85c), box(0.312, 0.02, 0.05, 0, 0.0095, -0.06, 0xb0302a), box(0.12, 0.02, 0.05, 0.06, 0.0095, 0.06, 0xece8dc)], 0, false);
     const geoCache = new Map();
     const geos = (def) => {
       let c = geoCache.get(def.key);
@@ -373,7 +376,11 @@ export class ShipSystem {
       const doors = new THREE.InstancedMesh(this.doorGeo, this.doorMat, Math.max(1, nd));
       doors.count = nd; doors.frustumCulled = false;
       root.add(doors);
-      s.visual = { root, ext, int, doors, turrets: [] };
+      // the folders: inside, so shown with the interior
+      const docs = new THREE.InstancedMesh(this.docGeo, this.material, Math.max(1, s.docs.length));
+      docs.count = s.docs.length; docs.frustumCulled = false; docs.visible = false;
+      root.add(docs);
+      s.visual = { root, ext, int, doors, docs, turrets: [] };
       // turrets (yaw / pitch nodes) for every trainable mount
       for (const mt of s.L.mounts) {
         if (mt.static) { s.visual.turrets.push(null); continue; }
@@ -390,7 +397,20 @@ export class ShipSystem {
       g.render.scene.add(root);
       this._syncVisual(s);
       this._syncDoors(s);
+      this._syncDocs(s);
     }
+  }
+
+  /** Folder instances: on their table or deck, turned a little each; a taken folder is gone. */
+  _syncDocs(s) {
+    const m = s.visual && s.visual.docs;
+    if (!m) return;
+    s.docs.forEach((d, i) => {
+      _dq.setFromAxisAngle(_dUp, ((i * 2.399) % 6.283) - 3.14);
+      _dv.set(d.x, d.y + 0.004, d.z); _ds.setScalar(d.taken >= 0 ? 0 : 1);
+      m.setMatrixAt(i, _dm.compose(_dv, _dq, _ds));
+    });
+    m.instanceMatrix.needsUpdate = true;
   }
 
   _syncVisual(s) {
@@ -615,6 +635,7 @@ export class ShipSystem {
     const d = s.docs[i];
     if (!d || d.taken >= 0) return false;
     d.taken = sol.team;
+    this._syncDocs(s);
     this.game.bus.emit('ship:doc', sol, s, i);
     return true;
   }
@@ -789,7 +810,7 @@ export class ShipSystem {
       if (s._doorDirty) this._syncDoors(s);
       // interior geometry near the camera only
       const dx = cam.x - s.pos.x, dz = cam.z - s.pos.z, near = dx * dx + dz * dz < (s.radius + 40) ** 2;
-      if (s.visual.int.visible !== near) s.visual.int.visible = near;
+      if (s.visual.int.visible !== near) { s.visual.int.visible = near; s.visual.docs.visible = near; }
       this._fx(s, dt, cam);
     }
   }
@@ -990,6 +1011,7 @@ export class ShipSystem {
       if (r[6] && !s.sunk) { s.alive = false; this._sink(s); }
       (r[7] || []).forEach((f, k) => { s.flood[k] = f; });
       (r[8] || []).forEach((t, k) => { if (s.docs[k]) s.docs[k].taken = t; });
+      this._syncDocs(s);
       s._updateMatrix(); s.prev.copy(s.mat);
     });
   }

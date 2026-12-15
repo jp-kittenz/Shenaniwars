@@ -3,6 +3,7 @@
 // to a real weapon. Usage: node tools/naval-tests.mjs   (exit 1 on any failure)
 import { SHIP_DEFS, ncuList } from '../src/naval/ship-defs.js';
 import { buildShipModel } from '../src/naval/ship-model.js';
+import { floatingParts } from './ship-float.mjs';
 import { WEAPONS } from '../src/entities/weapons.js';
 const walkY = (w, x, z) => (x < w.x0 - 1e-3 || x > w.x1 + 1e-3 || z < w.z0 - 1e-3 || z > w.z1 + 1e-3) ? -Infinity : w.ax ? w.y0 + (w.y1 - w.y0) * ((x - w.x0) / (w.x1 - w.x0 || 1)) : w.y0 + (w.y1 - w.y0) * ((z - w.z0) / (w.z1 - w.z0 || 1));
 const segD = (w, x, z) => { const dx = w.bx - w.ax, dz = w.bz - w.az, l2 = dx * dx + dz * dz || 1e-6; let t = ((x - w.ax) * dx + (z - w.az) * dz) / l2; t = Math.max(0, Math.min(1, t)); return Math.hypot(w.ax + dx * t - x, w.az + dz * t - z) - w.t; };
@@ -26,6 +27,8 @@ for (const k of Object.keys(SHIP_DEFS)) {
   check(`${k}: ${L.doors.length} doors, floor both sides, none walled`, L.doors.length > 10 && !bad.length, bad.slice(0, 6).join(' '));
   const docBad = L.docs.filter((d) => { let fy = -Infinity; for (const w of L.walk) { const y = walkY(w, d.x, d.z); if (y <= d.y + 1.3 && y > fy) fy = y; } return d.y - fy > 1.3 || d.y < fy - 0.05; });
   check(`${k}: 8 classified folders on walkable floors`, L.docs.length === 8 && !docBad.length, `n=${L.docs.length} bad=${docBad.length}`);
+  const fl = floatingParts(m);
+  check(`${k}: no floating parts (hull, superstructure, interior)`, !fl.length, fl.slice(0, 3).join(' | '));
   const big = def.cls === 'carrier' || def.cls === 'amphib';
   check(`${k}: ${big ? 30 : 20} NCUs and 100 crewmen`, ncuList(def).length === (big ? 30 : 20) && def.crewmen === 100, `ncu=${ncuList(def).length} crewmen=${def.crewmen}`);
   const missing = def.mounts.filter((mt) => !WPN[mt.type] || !WEAPONS[WPN[mt.type]]).map((mt) => mt.type);
