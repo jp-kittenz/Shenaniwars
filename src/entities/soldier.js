@@ -104,6 +104,12 @@ export class Soldier {
     this.ragdollPose = false;
     /** @type {import('./ai-agent.js').AIAgent|null} */
     this.ai = null;
+    /** Non-combat unit (NCU): a soldier tailored to one job, driven by a small state machine (hospital.js), not the combat AI: 0 none, else his kind. */
+    this.ncu = 0;
+    /** NCU pose (soldier-rig.js NCU): sitting, typing, flying, reading papers, supporting / carrying a casualty, tending. */
+    this.ncuAct = 0;
+    /** Held in place by a script (no physics). */
+    this.pinned = false;
     /** Squad blackboard (src/ai/squad-convoy.ts). @type {any} */
     this.squad = null;
     /** 0 stand, 1 crouch, 2 prone, 3 kneel (changes hitboxes, eye height and speed). */
@@ -164,6 +170,7 @@ export class Soldier {
   }
 
   spawn(x, y, z, yaw) {
+    this.ncuAct = 0; this.pinned = false;
     this.hosp = null; this._armDecided = 0; this.armChoice = 0; this.heartGame = 0; this.feign = false; this.dragLoad = 0;
     this.woundCap = S.health;
     this.pos.set(x, y, z);
@@ -210,6 +217,8 @@ export class Soldier {
     for (let i = 0; i < this.weapons.length; i++) this.weapons[i].update(i === this.weaponIdx ? dt : 0);
 
     const v = this.vehicle;
+    // Held in place by a script (a hospital worker on his chair, the medevac pilot in his cockpit): no physics.
+    if (this.pinned && !v) { this.vx = this.vz = this.moveX = this.moveZ = 0; this.speed = 0; this.velY = 0; this.grounded = true; return 0; }
     if (v) {
       v.seatWorld(this.seat, _seat);
       if (this.transT > 0 && !this.transOut && this.transWait > 0) {

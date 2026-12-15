@@ -386,7 +386,7 @@ export class SquadAndConvoyManager {
     for (let team = 0; team < 2; team++) {
       let inf: SquadBlackboard | null = null, crew: SquadBlackboard | null = null;
       for (const s of game.soldiers) {
-        if (s.team !== team) continue;
+        if (s.team !== team || (s as any).ncu) continue;
         const isCrew = s.cls === SoldierClass.CREWMAN || s.cls === SoldierClass.PILOT;
         if (isCrew) {
           if (!crew || crew.count >= 6) { crew = new SquadBlackboard(this.squads.length, team, SquadKind.CREW); this.squads.push(crew); }

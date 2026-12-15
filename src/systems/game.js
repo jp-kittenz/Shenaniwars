@@ -54,7 +54,7 @@ import { KitUI } from '../ui/kit-ui.js';
 import { Utilities } from './utilities.js';
 import { DroneControl } from './drone-control.js';
 import { FACTIONS, loadoutFor, classFor, crewCounts, crewPlan, CLASS } from '../entities/factions.js';
-import { roleFor, roleWeapon, profileFor, profileSkin, callsign, Role, Profile, STRATEGIC_RESERVE_PER_SIDE } from '../ai/roles.ts';
+import { roleFor, roleWeapon, profileFor, profileSkin, callsign, Role, Profile, STRATEGIC_RESERVE_PER_SIDE, SKIN_AMBULANCE, SKIN_AIRCREW } from '../ai/roles.ts';
 import { LogisticsSystem } from './logistics.js';
 import { FieldOps } from './field-ops.js';
 import { RadioLog } from './radio-log.js';
@@ -70,7 +70,7 @@ import { Hud } from '../ui/hud.js';
 import { WorldBundle, factionOf } from '../core/manifests.ts';
 import { RadioDialogue } from '../ai/radio-dialogue.ts';
 import { Crowd } from './crowd.js';
-import { Hospital } from './hospital.js';
+import { Hospital, NCU_STAFF } from './hospital.js';
 import { TraumaFx } from './trauma-fx.js';
 import { ConditionHud } from '../ui/condition-hud.js';
 import { Downed } from './downed.js';
@@ -203,6 +203,17 @@ export class Game {
           s.goggle = goggleTierFor(profile, k === 0, true); s.gear = packInstance(0, s.goggle, s.pmcKit, k === 0 ? InstanceBit.LEADER : 0);
           s.callsign = `${pm ? pm.callsign : 'PMC'} ${s.callsign}`;
         }
+      }
+    }
+    // Non-combat units (NCUs): soldiers on the battlefield (they can be shot, wounded, captured) whose behaviour is cut
+    // down to one job — per side, the field hospital's staff and the medevac pilot (hospital.js drives them; no combat
+    // AI, no squad).
+    for (let team = 0; team < 2; team++) {
+      const faction = FACTIONS[CONFIG.teams[team].faction];
+      for (let k = 0; k < NCU_STAFF.length; k++) {
+        const st = NCU_STAFF[k], pilot = st.kind === 'PILOT';
+        const s = this._addSoldier(team, false, faction, 1, pilot ? CLASS.PILOT : CLASS.RIFLEMAN, Role.MEDIC, pilot ? SKIN_AIRCREW : SKIN_AMBULANCE, -1, 0, pilot ? Profile.VEOP_PILOT : Profile.VEOP_MEDICAL, '', false);
+        s.ncu = k + 1; s.callsign = st.callsign; s.goggle = 0; s.gear = packInstance(0, 0, st.kit || 0, 0);
       }
     }
     this.player = /** @type {Soldier} */ (this.soldiers.find((s) => s.isPlayer));
@@ -416,6 +427,8 @@ export class Game {
    * flight line.
    */
   spawnSoldier(s) {
+    // NCUs come back to their job (the hospital staff at the hospital; the pilot when his next flight leaves)
+    if (s.ncu) { if (this.hospital) this.hospital.respawnNcu(s); else s.respawnTimer = 5; return; }
     const flags = this.capture.flags, objective = s.squad ? s.squad.objective : null;
     let best = null, bestScore = 1e9;
     // Without an objective: the frontline flag (ours, closest to a flag we do not hold) rather than the far HQ.

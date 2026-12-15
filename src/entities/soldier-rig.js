@@ -240,6 +240,14 @@ const _wbOut = [0, 0];
  * xyz) and awake flags, the recoil solver's muzzle climb, the director's physical action per soldier (PhysAct) and
  * the terrain (slope foot placement). poseSoldier reads them without allocating; null = M1 behaviour.
  */
+/**
+ * Non-combat unit (NCU) poses (soldier.ncuAct, set by the job's state machine — hospital.js): hands busy with the
+ * job instead of a weapon. SIT / TYPE / PILOT / BENCH are seated (on a chair, in the cockpit, on a bench: the
+ * script pins him at the seat); the rest stand or walk on the procedural gait (TEND kneels).
+ */
+export const NCU_ACT = { SIT: 1, TYPE: 2, PILOT: 3, DOCS: 4, SUPPORT: 5, CARRY: 6, TEND: 7, WALK: 8, LEAN: 9, BENCH: 10 };
+/** Pelvis height above a chair-seated NCU's feet: soldier.pos.y = floor + NCU_SEAT_Y. */
+export const NCU_SEAT_Y = 0.4;
 export const PoseCtx = { theta: null, awake: null, muzzle: null, act: null, terrain: null, ground: null, wounds: null, mobility: null };
 /** Procedural gait input (reused; gait.ts). */
 const _gi = { id: 0, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, crouch: 0, sprint: false, limp: -1, limpK: 0 };
@@ -277,6 +285,47 @@ function upperBody(id, time, alert, speed, sprint) {
   return UBo;
 }
 
+/** NCU hands (soldier.ncuAct): where the job puts them (no allocation). */
+function ncuHands(s, a, time, L, R) {
+  const id = s.id, ph = s.walkPhase || 0, mv = Math.min(1, (s.speed || 0) / 1.5);
+  if (a === 1 || a === 10) {
+    // SIT at a desk: hands resting on it (now and then the right one reaches for a paper); BENCH: hands on the knees
+    if (a === 10) { L.set(0.17, 0.2, 0.36).applyMatrix4(_yawRoot); R.set(-0.17, 0.2, 0.36).applyMatrix4(_yawRoot); return; }
+    const r = Math.max(0, Math.sin(time * 0.45 + id * 1.7)) ** 6;
+    L.set(0.2, 0.38, 0.4).applyMatrix4(_yawRoot); R.set(-0.2 + r * 0.12, 0.38 + r * 0.05, 0.4 + r * 0.1).applyMatrix4(_yawRoot);
+  } else if (a === 2) {
+    // TYPE: both hands on the keyboard, fingers working (small quick dabs), the hands drifting along the keys
+    for (const [H, sd] of [[L, 1], [R, -1]]) {
+      const tap = Math.max(0, Math.sin(time * 19 + sd * 2.1 + id)) * 0.014 + Math.max(0, Math.sin(time * 13 + sd * 0.7 + id * 3)) * 0.008;
+      H.set(sd * 0.11 + Math.sin(time * 0.9 + sd + id) * 0.02, 0.4 + tap, 0.42).applyMatrix4(_yawRoot);
+    }
+  } else if (a === 3) {
+    // PILOT: right hand on the cyclic (small corrections), left on the collective
+    _frame.copy(_root); tr(_frame, 0, RIG.seatHip + RIG.waist + RIG.shoulderY, 0);
+    R.set(Math.sin(time * 1.3 + id) * 0.02, -0.2, 0.3 + Math.sin(time * 0.9) * 0.015).applyMatrix4(_frame);
+    L.set(0.3, -0.48 + Math.sin(time * 0.5) * 0.02, 0.32).applyMatrix4(_frame);
+  } else if (a === 4) {
+    // DOCS: a clipboard held at the chest, reading; every few seconds the right hand turns a page
+    const f = Math.max(0, Math.sin(time * 1.1 + id * 2.3)) ** 10;
+    L.set(0.1, 0.14, 0.3).applyMatrix4(_torso); R.set(-0.12 + f * 0.1, 0.17 + f * 0.12, 0.3 + f * 0.03).applyMatrix4(_torso);
+  } else if (a === 5) {
+    // SUPPORT: his left arm round the casualty's back (who walks on his left), the right hand holding the man's wrist
+    L.set(0.6, 0.3, -0.08).applyMatrix4(_torso); R.set(0.2, 0.0, 0.3).applyMatrix4(_torso);
+  } else if (a === 9) {
+    // LEAN: the casualty's right arm over the shoulders of the man helping him (on his right), the left hand hanging
+    R.set(-0.58, 0.42, -0.02).applyMatrix4(_torso); L.set(0.28, -0.2, 0.08).applyMatrix4(_torso);
+  } else if (a === 6) {
+    // CARRY: a man across the shoulders — one arm round his legs, the other holding his arm
+    L.set(0.22, 0.42, 0.1).applyMatrix4(_torso); R.set(-0.2, 0.36, 0.16).applyMatrix4(_torso);
+  } else if (a === 7) {
+    // TEND: kneeling at a casualty, hands working low in front (checking a dressing, a pulse)
+    for (const [H, sd] of [[L, 1], [R, -1]]) H.set(sd * 0.12 + Math.sin(time * 1.7 + sd + id) * 0.04, 0.42 + Math.sin(time * 2.3 + sd * 2 + id) * 0.03, 0.55).applyMatrix4(_yawRoot);
+  } else {
+    // WALK: empty hands, arms swinging against the stride
+    for (const [H, sd] of [[L, 1], [R, -1]]) H.set(sd * 0.3, -0.13, 0.03 + sd * Math.sin(ph) * 0.16 * mv).applyMatrix4(_torso);
+  }
+}
+
 /**
  * Poses a soldier: writes BONE_COUNT world matrices into `out` at `off`.
  * @param {import('./soldier.js').Soldier} s
@@ -290,10 +339,12 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   for (let b = 0; b < BONE_COUNT; b++) out.set(ZERO16, off + b * 16);
   const write = (b, m) => m.toArray(out, off + b * 16);
   const veh = s.vehicle;
+  // NCU job pose (hands busy; seated on a chair, a bench or in a cockpit without a vehicle of the game's)
+  const nA = veh ? 0 : s.ncuAct | 0, nSeat = (nA === 1 || nA === 2 || nA === 3 || nA === 10) && !s.downed && !s.ragdollPose;
   // (walking up a ramp / through a troop door to his seat: on his feet, not yet seated)
-  const seated = veh !== null && !s.ragdollPose && !(s.transT > 0 && s.transPath && s.transWait <= 0);
+  const seated = (veh !== null && !s.ragdollPose && !(s.transT > 0 && s.transPath && s.transWait <= 0)) || nSeat;
   // Exterior rider on a hull: body follows the hull and faces the seat's way, head and rifle follow the look.
-  const seatDef = seated ? veh.def.seats[s.seat] : null;
+  const seatDef = seated && veh ? veh.def.seats[s.seat] : null;
   const rider = seatDef !== null && seatDef.role === 'rider';
   const rPose = rider ? seatDef.pose | 0 : 0;
   const chute = s.parachute && !s.grounded && !seated;
@@ -311,10 +362,13 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   const back = s.downed && !seated && !chute && dm !== 1;           // downed: on his back (or a variant of it)
   const limpDead = act === ACT.PLAY_DEAD && !back;                  // playing dead: face down, limp
   const cpr = act === ACT.CPR && s.grounded;
-  const pow = (act === ACT.SURRENDER || act === ACT.ESCORTED || s.pow) && !seated && s.grounded;
+  // (pow 3 is a hospital casualty, not a prisoner: no hands on the head)
+  const pow = (act === ACT.SURRENDER || act === ACT.ESCORTED || (s.pow && s.pow !== 3)) && !seated && s.grounded;
   const kneel = cpr || (pow && s.speed < 0.3);
   const drag = act === ACT.BUDDY_DRAG && s.grounded;
   const st0 = seated || chute || !s.grounded ? 0 : kneel ? 0 : s.stance | 0;
+  // NCU hands (not for the downed, prisoners, CPR, drags, canopies, ropes)
+  const nH = nA && !back && !pow && !limpDead && !cpr && !drag && !chute && !rope ? nA : 0;
   // Kneeling (stance 3): one knee down while still; moving from it is a crouched walk.
   const knee1 = st0 === 3 && s.speed < 0.8 && !drag;
   const stance = st0 === 3 && !knee1 ? 1 : st0;
@@ -389,7 +443,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   // CPR: 110 compressions a minute, the whole upper body driving down through straight arms.
   const comp = cpr ? 0.5 + 0.5 * Math.sin(time * 11.5 + id) : 0;
   const sway = rider ? rideSway : gait ? G.roll + Math.sin(time * 1.7 + s.id) * 0.006 : Math.sin(phase) * 0.06 * amp + Math.sin(time * 1.7 + s.id) * 0.01;
-  const lean = back ? 0 : prone ? -0.25 : rider ? (rPose === 2 ? 0.15 : 0.08) : cpr ? 0.75 + comp * 0.08 : pow ? -0.05 : drag ? 0.45 : knee1 ? 0.12 + slopeLean : gait ? G.leanF + (crouch ? 0.3 : 0) + slopeLean : amp * 0.1 + sprint * 0.2 + (crouch ? 0.3 : 0) + slopeLean;
+  const lean = nH === 2 ? 0.2 : nH === 1 || nH === 10 ? 0.1 : nH === 6 ? 0.28 : nH === 7 ? 0.35 : nH === 4 ? 0.06 : back ? 0 : prone ? -0.25 : rider ? (rPose === 2 ? 0.15 : 0.08) : cpr ? 0.75 + comp * 0.08 : pow ? -0.05 : drag ? 0.45 : knee1 ? 0.12 + slopeLean : gait ? G.leanF + (crouch ? 0.3 : 0) + slopeLean : amp * 0.1 + sprint * 0.2 + (crouch ? 0.3 : 0) + slopeLean;
   const twist = rider ? look : fixedSeat || back || cpr || pow || drag || limpDead ? 0 : seated || chute ? 0 : (launcherInHands ? -0.25 : -0.5) * (1 - sprint) * (prone ? 0.3 : 1);
   const hipH = rider && rPose === 2 ? 0.5 : RIG.seatHip;
   _pelvis.copy(_root);
@@ -403,7 +457,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   ry(_torso, rider ? look * 0.55 : twist * 0.65 - (gait ? G.yaw : 0)); rx(_torso, lean - (cpr || back ? 0 : pitch * (prone ? 0.05 : 0.12))); rz(_torso, gait ? G.leanS - sway * 0.8 : -sway * 0.5);
   if (th) { rx(_torso, th[tb + 3] + th[tb + 6]); ry(_torso, th[tb + 4] + th[tb + 7]); rz(_torso, th[tb + 5] + th[tb + 8]); }
   // procedural upper body (not for the seated, the prone, casualties, prisoners, CPR)
-  const ubOn = id >= 0 && id < UB_CAP && !back && !cpr && !pow && !limpDead && !chute && !rope && !(seated && !rider);
+  const ubOn = id >= 0 && id < UB_CAP && !back && !cpr && !pow && !limpDead && !chute && !rope && !(seated && !rider && nH !== 1 && nH !== 10);
   const U = ubOn ? upperBody(id, time, !!(s.alert || s.isPlayer), s.speed, sprint > 0) : null;
   if (U) {
     // personal posture: a slouch, a set of the shoulders, breathing (deeper after exertion)
@@ -442,7 +496,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   const wbs = weaponBones(faction, ws.id), wb = wbs[0], mb = wbs[1];
   // Riders keep their rifle in their hands (low ready unless they are shooting). Casualties, medics at CPR,
   // prisoners and draggers have their hands busy.
-  const handsOnWeapon = (!seated || rider) && !chute && !rope && !back && !limpDead && !cpr && !pow && !drag;
+  const handsOnWeapon = (!seated || rider) && !chute && !rope && !back && !limpDead && !cpr && !pow && !drag && !nH;
   if (handsOnWeapon) {
     _hold.reloadT = ws.reloading ? ws.reloadProgress : -1;
     _hold.empty = ws.reloadEmpty;
@@ -490,7 +544,8 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   const shR = V[4].set(-RIG.shoulderX, RIG.shoulderY, 0).applyMatrix4(_torso);
   if (!handsOnWeapon) {
     _frame.copy(_root);
-    if (back && s.dragBy >= 0) {
+    if (nH) ncuHands(s, nH, time, leftHand, rightHand);
+    else if (back && s.dragBy >= 0) {
       // Dragged by the vest's drag handle: arms trail over the head.
       leftHand.set(0.22, RIG.hipY + RIG.waist + 0.95, -0.05).applyMatrix4(_frame); rightHand.set(-0.22, RIG.hipY + RIG.waist + 0.95, -0.08).applyMatrix4(_frame);
     } else if (back) {

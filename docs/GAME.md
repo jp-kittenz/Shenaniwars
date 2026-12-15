@@ -1561,12 +1561,26 @@ extreme hits and blasts.
   STOP (off to the hospital). Bots choose 55 % fight.
 - Extreme but alive: straight to the hospital.
 
-**Hospital loop** (`src/systems/hospital.js`). Each base has a hospital (55–260 m from the flag) with a roof
-helipad, a back stair, a waiting area and six workers (doctor, two nurses, two orderlies, a flight medic).
-Casualties walk or are carried there. With 5 waiting, a medevac helicopter lands on the roof; the workers help them
-up and aboard; it flies out, and the loop repeats. Evacuated soldiers respawn 30 s later than a normal death. If
-you choose STOP, your body becomes an NPC casualty, an overhead camera follows him through the process, and you
-respawn.
+**Hospital loop** (`src/systems/hospital.js`). Each base has a field hospital 80–340 m from the flag, placed on
+flat ground: a grid of ridge tents (some with red crosses) along a spine tent, an admin canopy and a triage canopy
+with desks, laptops and chairs, a waiting bench, containers, generators, a water tank, ambulances and a ground
+helipad with an H, edge lights and a windsock.
+
+*NCU staff.* The hospital is run by NCUs (non-combat units): real soldiers with the soldier model, in a medical
+design (no helmet, red-cross headband, armbands, medical pack), who can be shot, downed or captured. Only their
+behaviour is light: no combat AI, just a job state machine (pick → go → work) with procedural poses. Jobs: roam
+the hospital, sit at a desk, type on a laptop, check documents on a clipboard at a ward door, stand, and tend a
+waiting casualty or a downed friendly nearby (they treat and lift him). Staff: a doctor, two nurses, two
+orderlies and a clerk. An enemy within 16 m makes them surrender (they become prisoners). Dead staff respawn at
+the hospital entry.
+
+*Medevac.* Casualties walk or are carried there and wait on the bench. With 5 waiting, the faction's own
+transport helicopter (a copy, not from the base vehicle roster: Torsa transport heli, Pampalona PHUT-60) spawns
+far off the island with an NCU pilot, flies in facing the base, flares and lands on the helipad. The staff help or
+carry the casualties to it. It leaves when full (or after 150 s), flies back off the island and the loop repeats.
+Evacuated soldiers respawn 30 s later than a normal death. Kill the pilot in flight and the helicopter crashes;
+kill him on the pad and it stays grounded until a new pilot is due (60 s). If you choose STOP, your body becomes
+an NPC casualty, an overhead camera follows him through the process, and you respawn.
 
 **Armour.** A vest or helmet that stops a round still hurts: blunt hits drain pain. Pain empty: ragdoll, then limp
 until it refills. A helmet hit: instant ragdoll, blur and ear ringing, and pain refills more slowly for a while.
