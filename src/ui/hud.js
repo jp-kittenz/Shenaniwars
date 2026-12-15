@@ -212,7 +212,7 @@ export class Hud {
     this.damageFlash = Math.max(0, this.damageFlash - dt * 1.4);
     if (this.ops.open && g.mode !== 'playing') this.ops.toggle(false);
     this.ops.update(dt);
-    g.render.damage = this.damageFlash + (s.alive ? clamp(1 - s.health / 45, 0, 0.6) : 0.5);
+    g.render.damage = this.damageFlash + (s.alive ? clamp(1 - s.health / 45, 0, 0.6) : g.playerCtl.overhead ? 0 : 0.5);
     if (this._noticeTimer > 0 && (this._noticeTimer -= dt) <= 0) e.notice.classList.remove('show');
     this._fps += (1 / Math.max(dt, 0.001) - this._fps) * 0.05;
 

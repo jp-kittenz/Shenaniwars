@@ -105,7 +105,7 @@ export class ConditionHud {
       for (const k of DRAIN) input.take(k);
       c.downed = c.feign = c.rope = c.corpse = c.dragging = c.burning = c.beat = c.choice = false;
       if (this.hg.on) this._hgEnd(false, true);
-      if (this.el) this.el.choice.classList.add('hidden');
+      if (this.el) { this.el.choice.classList.add('hidden'); this._set('cd', this.el.conds, 'html', ''); }
       return;
     }
     // ---- actions

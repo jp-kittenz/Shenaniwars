@@ -851,6 +851,21 @@ export class Anatomy {
     return true;
   }
 
+  /** Copies soldier a's whole body state onto soldier b (the player's body handed to an NPC: hospital.js). */
+  copyState(a: any, b: any): void {
+    const i = a.id, j = b.id;
+    if (i < 0 || j < 0 || i >= N || j >= N) return;
+    const self = this as any;
+    for (const k of Object.keys(self)) {
+      const arr = self[k];
+      if (!ArrayBuffer.isView(arr) || k === 'stats') continue;
+      const per = (arr as any).length / N;
+      if (per !== Math.floor(per) || per < 1) continue;
+      for (let q = 0; q < per; q++) (arr as any)[j * per + q] = (arr as any)[i * per + q];
+    }
+    this.derive(b);
+  }
+
   /** The player's heartbeat minigame result. */
   heartResult(s: any, ok: boolean): void {
     s.heartGame = 0;

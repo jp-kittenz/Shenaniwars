@@ -270,7 +270,7 @@ export class AIDirector {
       let act: number = PhysAct.IDLE, teth = -1, mode: number = Tether.NONE, stance = s.stance | 0;
       const v = s.vehicle;
       if (s.downed) { act = PhysAct.DOWNED; stance = 4; if (s.dragBy >= 0) { teth = s.dragBy; mode = Tether.DRAG; } }
-      else if (s.pow) { act = s.stripped ? PhysAct.ESCORTED : PhysAct.SURRENDER; if (s.escortBy >= 0) { teth = s.escortBy; mode = Tether.ESCORT; } }
+      else if (s.pow && s.pow !== 3) { act = s.stripped ? PhysAct.ESCORTED : PhysAct.SURRENDER; if (s.escortBy >= 0) { teth = s.escortBy; mode = Tether.ESCORT; } }
       else if (s.parachute) act = PhysAct.PARACHUTE;
       else if (v) {
         const sd = v.def.seats[s.seat];

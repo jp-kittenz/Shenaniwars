@@ -70,6 +70,7 @@ import { Hud } from '../ui/hud.js';
 import { WorldBundle, factionOf } from '../core/manifests.ts';
 import { RadioDialogue } from '../ai/radio-dialogue.ts';
 import { Crowd } from './crowd.js';
+import { Hospital } from './hospital.js';
 import { TraumaFx } from './trauma-fx.js';
 import { ConditionHud } from '../ui/condition-hud.js';
 import { Downed } from './downed.js';
@@ -274,6 +275,8 @@ export class Game {
       wounds: this.anatomy.wounds, mobility: this.anatomy.mobilityPenalty });
     /** Field operations: engineering, mines, mortars, special forces, morale, casualties, POWs, emergent tactics. */
     this.fieldOps = new FieldOps(this);
+    /** Organic Anatomy: base hospitals, the 5-casualty evacuation flights, hospital workers (hospital.js). */
+    this.hospital = new Hospital(this);
     /** Milestone 4: logistic operations (routine duty vs operational mission) read from what logistics is doing. */
     this.logisticOps = new LogisticOps(this);
     /** Reward-modulated real-time Micro-MLP (soldier 14→8→6 nets, faction doctrine, commander 10→6→5 net). */
@@ -692,6 +695,7 @@ export class Game {
     this.combat.update(dt);
     this.anatomy.update(dt);
     this.downed.update(dt);
+    this.hospital.update(dt);
     this.inventory.update(dt);
     this.utilities.update(dt);
     this.staging.update(dt);

@@ -264,6 +264,8 @@ export class PlayerController {
     /** Cursor flight (jets): aim direction (world yaw / pitch), whether it is live, its screen position (NDC). */
     this.aimOn = false; this.aimYaw = 0; this.aimPitch = 0; this.aimCursor = null; this._aimVeh = null; this._steer = 0;
     this._deathCam = new THREE.Vector3();
+    /** The NPC that took over his body after STOP FIGHTING (hospital.js): the camera watches it while he waits. @type {any} */
+    this.overhead = null;
     /** First-person eye offset from the feet, eased between stances. */
     this._eyeOff = new THREE.Vector3(0, CONFIG.soldier.eyeHeight, 0);
     this._camPos = new THREE.Vector3();
@@ -413,6 +415,7 @@ export class PlayerController {
     this.boresight = null;
     this.aimCursor = null;
     this.artyRange = 0;
+    if (s.alive) this.overhead = null;
     if (!s.alive) { s.moveX = s.moveZ = 0; this.nearVehicle = null; this.lock = null; if (this.seatViewOn) this._setSeatView(false); return; }
     if (this.seatViewOn && !s.vehicle) { this._setSeatView(false); this._viewSeat = -1; }
     const adsScale = 1 - 0.55 * this.adsT;
@@ -1168,7 +1171,12 @@ export class PlayerController {
     if (!drone && g.droneCtl) g.droneCtl.idle();
     for (const k in this._kits) this._kits[k].root.visible = showVM && this._kits[k] === this.kit;
 
-    if (!s.alive) {
+    const oh = this.overhead;
+    if (!s.alive && oh && oh.alive) {
+      // STOP FIGHTING: overhead over the body handed to the medics (an NPC now), until he redeploys
+      cam.position.lerp(_v.set(oh.pos.x, oh.pos.y + 16, oh.pos.z - 7), 1 - Math.exp(-1.5 * dt));
+      cam.lookAt(oh.pos.x, oh.pos.y + 0.5, oh.pos.z);
+    } else if (!s.alive) {
       // Death cam: drift up and look down at where we fell.
       this._deathCam.y += dt * 2.2;
       cam.position.lerp(_v.copy(this._deathCam).add(_pos.set(0, 6, -7)), 1 - Math.exp(-2 * dt));

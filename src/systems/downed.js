@@ -77,7 +77,7 @@ export class Downed {
     const g = this.game, time = g.time, S = g.soldiers, FO = g.fieldOps;
     // ---- drag poses: by the vest, the wrists, the ankles, or carried
     if (FO) for (const v of S) {
-      if (!v.alive || !v.downed) continue;
+      if (!v.alive || !v.downed || v.pow === 3) continue;
       const by = FO.dragBy[v.id];
       if (by < 0) { if (v.downMode >= DM.CARRIED && v.downMode <= DM.HAND) v.downMode = DM.BACK; continue; }
       const r = S[by];
@@ -104,6 +104,8 @@ export class Downed {
       for (let c = 0; c < per; c++) {
         const s = S[this._bot = (this._bot + 1) % n];
         if (!s || !s.alive || s.isPlayer || s.vehicle) continue;
+        if (s.pow === 3) continue;
+        if (s.oneArm && !s.downed && !canWork(s, s.weapon)) { const k = sidearmIdx(s); if (k >= 0) s.weaponIdx = k; }
         if (s.downed) this._botDowned(s, time);
         else if (s.ai && !s.pow && FO) this._bodyCheck(s, time);
       }

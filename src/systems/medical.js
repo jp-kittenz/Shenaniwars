@@ -67,6 +67,8 @@ export class Medical {
     const A = this.fo.game.anatomy;
     // (Tier 3: a medic or a Tier-2 facility can stabilise organs, set the spine / skull / ribs, close stumps.)
     if (A && patient.id < A.wounds.length) A.treat(patient, cap === TIER2_CAP, cap === TIER2_CAP || (medic && can(medic.role, Cap.HEAL)) ? 3 : 2);
+    // Organic Anatomy: an amputee decides (fight one-handed or stop), an extreme loss goes to the hospital
+    if (this.fo.game.hospital && medic !== patient) this.fo.game.hospital.afterTreat(patient);
     patient.treatedT = this.fo.game.time;
     if (cap === TIER2_CAP) { this.stats.tier2++; patient.woundCap = Math.max(patient.woundCap ?? 0, TIER2_CAP); } else this.stats.tier1++;
     // A downed casualty under Tier-1 care with an ambulance of ours able to reach him within the tourniquet's time

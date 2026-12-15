@@ -164,6 +164,7 @@ export class Soldier {
   }
 
   spawn(x, y, z, yaw) {
+    this.hosp = null; this._armDecided = 0; this.armChoice = 0; this.heartGame = 0; this.feign = false; this.dragLoad = 0;
     this.woundCap = S.health;
     this.pos.set(x, y, z);
     this.velY = 0; this.yaw = yaw; this.pitch = 0;
