@@ -3,7 +3,7 @@ import { makeRng, fbm, smoothstep, lerp, clamp, TAU } from '../core/math.js';
 import { Terrain, SURF } from './terrain.js';
 import { VEHICLE_DEFS } from '../entities/vehicle-defs.js';
 import { FACTIONS } from '../entities/factions.js';
-import { FLAGS, BASES, BASE, ROADS, BASE_ROADS, BRIDGE_ROAD, RIVER, WADE, FIELDS, FORESTS, TRAILS, MAINLAND, ISLAND, toLayout, baseToWorld } from './layout.js';
+import { FLAGS, BASES, BASE, ROADS, BASE_ROADS, BRIDGE_ROAD, RIVER, WADE, FIELDS, FORESTS, TRAILS, ISLAND, coastDist, toLayout, baseToWorld } from './layout.js';
 import { createBuilding, resetBuildingIds } from './buildings.js';
 import { buildSite } from './sites.js';
 import { buildBase } from './base.js';
@@ -92,7 +92,7 @@ const HARBOR_H = 3.0;
 const FORD_H = 0.6;
 
 /**
- * Builds the whole battlefield deterministically from a seed: a 1344 m island
+ * Builds the whole battlefield deterministically from a seed: an 8 km² island
  * with rolling hills, a river, farmland and forests, twelve themed objective
  * sites with enterable buildings, two coastal military bases, graded roads,
  * a bridge, fords, airstrips, piers and environmental clutter.
@@ -140,15 +140,19 @@ export function generateMap(seed = CONFIG.seed) {
 
   // ------------------------------------------------------------- 1) relief + coast
   samples(-half, half, -half, half, (i, x, z) => {
-    const low = lowAt(x, z);
-    const ridge = 1 - Math.abs(fbm(x / 110 - 9, z / 110 + 3, seed + 19, 3));
-    let h = low + 6 * fbm(x / 70, z / 70, seed + 3, 3) + 5 * ridge * ridge * smoothstep(8, 30, low);
-    // Mainland coast: the original 1344 m coastline profile, run along the spread mainland's edges.
-    const edge = Math.max(Math.abs(x) - (MAINLAND.hx - 672), Math.abs(z - MAINLAND.oz) - (MAINLAND.hz - 672)) + 16 * fbm(x / 95, z / 95, seed + 55, 2);
+    // The mainland's coast (layout.js coastDist: the 8 km² island's outline) with small coves and points on it.
     // Milestone 5: organic coast instead of edge cliffs — coastal dunes, dry upper beach, wet tidal surf, the shallow
     // littoral shelf (down to 3.5 m) and the continental seabed (to 35 m). `d`: metres inland of the waterline.
-    const d = 650 - edge;
-    if (d < 170) h = lerp(coastProfile(d, x, z, seed) + waterLevel, h, smoothstep(70, 170, d));
+    const dc = coastDist(x, z);
+    let h;
+    if (dc < -330) h = waterLevel - 35; // (open sea: the seabed, no relief to work out)
+    else {
+      const low = lowAt(x, z);
+      const ridge = 1 - Math.abs(fbm(x / 110 - 9, z / 110 + 3, seed + 19, 3));
+      h = low + 6 * fbm(x / 70, z / 70, seed + 3, 3) + 5 * ridge * ridge * smoothstep(8, 30, low);
+      const d = dc + 22 * fbm(x / 140, z / 140, seed + 57, 2) + 12 * fbm(x / 55, z / 55, seed + 55, 2);
+      if (d < 170) h = lerp(coastProfile(d, x, z, seed) + waterLevel, h, smoothstep(70, 170, d));
+    }
     // The offshore island NOVEMBER rises out of the sound: a low plateau with beaches.
     const ie = Math.hypot((x - ISLAND.x) / ISLAND.ax, (z - ISLAND.z) / ISLAND.az) + 0.06 * fbm(x / 60, z / 60, seed + 91, 2);
     if (ie < 1.35) h = Math.max(h, lerp(-6, ISLAND.h + 1.5 * fbm(x / 80, z / 80, seed + 93, 2), smoothstep(1.3, 0.92, ie)));
@@ -818,8 +822,8 @@ export function generateMap(seed = CONFIG.seed) {
       && terrain.surfAt(x, z) !== SURF.CONCRETE && terrain.surfAt(x, z) !== SURF.STREET && riverDist(x, z) > RW + 3;
   };
   // Trees: sparse groves everywhere, dense woods in forest zones (clearings from noise).
-  // (Counts scaled to the 2280 m map: about twice the land area of the 1344 m island.)
-  for (let i = 0; i < 52000 && props.length < 15000; i++) {
+  // (Counts scaled to the 4260 m map: the same density as before over the 8 km² island.)
+  for (let i = 0; i < 180000 && props.length < 32000; i++) {
     const x = (rng() - 0.5) * (size - 70), z = (rng() - 0.5) * (size - 70);
     const fz = forestAt(x, z);
     const grove = fbm(x / 120 + 5, z / 120 - 8, seed + 101, 2);
@@ -846,7 +850,7 @@ export function generateMap(seed = CONFIG.seed) {
     }
   }
   // Rock fields.
-  for (let i = 0; i < 5200; i++) {
+  for (let i = 0; i < 18000; i++) {
     const x = (rng() - 0.5) * (size - 60), z = (rng() - 0.5) * (size - 60);
     const y = terrain.baseHeight(x, z);
     if (y < waterLevel + 0.5 || terrain.roadAt(x, z) > 0.02 || siteNear(x, z, 8) || baseNear(x, z, 20) || fieldAt(x, z)) continue;

@@ -14,7 +14,7 @@ engineering history (measurements, root-cause investigations, before-and-after t
 | Genre | Combined-arms sandbox shooter, mobile-first, landscape, in the browser |
 | Scale | 250 vs 250 soldiers (Major Milestone 1), plus 50 permadeath strategic reservists per side |
 | Sides | **Pampalona** (teal) and **Torsa** (orange) |
-| Map | 2,280 m square island map (5.2 km²): a mainland and the offshore island NOVEMBER |
+| Map | 4,260 m map: an 8 km² natural-shaped main island and the offshore island NOVEMBER |
 | Objectives | 15 capturable flags between two coastal military bases |
 | Vehicles | 34 vehicle types per side in 1-to-1 parity; 50 Pampalona and 52 Torsa vehicles at the start, plus fixed emplacements at both bases |
 | Engine | Three.js (WebGL 2) rendering, Rapier (WASM) rigid-body physics |
@@ -233,8 +233,10 @@ Contractors are never replaced.
 
 ### 4.1 Layout
 
-The map is a 2,280 m square: a mainland 2,280 m wide and 1,680 m north to south, a 350 m sound, and the offshore
-island **NOVEMBER**. Pampalona's base is on the west coast and Torsa's on the east. The objectives are point-symmetric
+The map is 4,260 m square, mostly open sea around an 8 km² main island (about 3.8 km east to west and 2.9 km north
+to south) with a natural coastline: capes, bays, a north-east peninsula, beaches and shallows. The river rises inland
+in the north-west and runs out to the north coast. The offshore island **NOVEMBER** is unchanged, about 410 m off the
+south coast. Pampalona's base is on the west coast and Torsa's on the east. The objectives are point-symmetric
 in pairs around the centre, so neither side starts with the better half; the river that isolates CHARLIE is the one
 deliberate asymmetry.
 
@@ -259,7 +261,7 @@ crosses the west with a destructible bridge (engineers rebuild it), a gravel for
 | KILO | Crane harbour | Piers, warehouses, cargo cranes |
 | LIMA | Hilltop village | Centre of the map: bell tower and observation tower |
 | MIKE | Rooftop town | A multi-storey town around a hall whose roof holds the flag; only soldiers on the roof count while the hall stands, the ground level once it is rubble |
-| NOVEMBER | Offshore island | Docks, village, airstrip, helipad, 350 m offshore; reachable only by air (paradrop, air-landing or helicopter) |
+| NOVEMBER | Offshore island | Docks, village, airstrip, helipad, ~410 m offshore; reachable only by air (paradrop, air-landing or helicopter) |
 | OSCAR | Ruined outpost | Breached bunkers, broken walls, craters, at the centre-south |
 
 Buildings have storeys, stairs and walkable flat roofs, furnished interiors, windows whose glass breaks, and three

@@ -509,7 +509,7 @@ export class ChunkManager {
 
   _buildWater() {
     const mat = new THREE.MeshLambertMaterial({ color: 0x1d5f7c, transparent: true, opacity: 0.86 });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), mat);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.y = CONFIG.world.waterLevel;
     mesh.renderOrder = 2;

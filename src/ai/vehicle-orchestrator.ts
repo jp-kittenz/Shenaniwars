@@ -3409,7 +3409,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       this.drive(a, P2[0], P2[1]);
       return;
     }
-    // On the 2280 m map the front is often beyond the battery's reach from its park: displace forward to a
+    // On the big map the front is often beyond the battery's reach from its park: displace forward to a
     // firing position ~55 % of range back from the front (never closer than 380 m), then wait for missions.
     if (f && df > w.def.range * 0.8 && man.mode !== VMode.FIRE && !(man.msg && this.radio.holds(man.msg, v.id, man.msgId))) {
       const back = Math.max(380, w.def.range * 0.55);

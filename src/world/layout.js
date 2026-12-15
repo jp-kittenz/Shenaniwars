@@ -1,6 +1,6 @@
 /**
- * Island layout (pure data). The 2280 m map (5.2 km²): a mainland that spans the full width (2280 m) and
- * 1680 m north–south, a 350 m sound to the south, and the offshore island NOVEMBER. Coordinates below are
+ * Island layout (pure data). The 4260 m map: an 8 km² mainland with a natural coastline (MAINLAND, coastDist)
+ * in open sea, and the offshore island NOVEMBER ~410 m off its south coast. Coordinates below are
  * written in the original 1344 m layout frame and spread to the full map at load (MAP_SX / MAP_SZ, shifted
  * north by MAP_OZ); entries marked `abs` are already in world metres. Only positions are spread: every
  * site, building, street, road width and base keeps its 1:1 size. Pampalona's base sits on the west coast, Torsa's on the
@@ -34,10 +34,10 @@ export const FLAGS = [
   { name: 'KILO', x: 0, z: 588, kind: 'harbor-cranes', radius: 60 },
   { name: 'LIMA', x: 0, z: 0, kind: 'village', radius: 50, lift: 12 },
   // Centre line, point-symmetric pair around LIMA: the rooftop stronghold town (north) and the ruined outpost (south).
-  { name: 'MIKE', x: 0, z: 580, kind: 'town-mike', radius: 90, abs: true },
+  { name: 'MIKE', x: 0, z: 304, kind: 'town-mike', radius: 90 },
   // Offshore island 350 m south of the mainland: harbour village, docks, forward airstrip. Reached by air only.
-  { name: 'NOVEMBER', x: 0, z: -1035, kind: 'island-november', radius: 70, abs: true },
-  { name: 'OSCAR', x: 0, z: -180, kind: 'outpost-ruined', radius: 70, abs: true },
+  { name: 'NOVEMBER', x: 0, z: 0, kind: 'island-november', radius: 70, abs: true },
+  { name: 'OSCAR', x: 0, z: -304, kind: 'outpost-ruined', radius: 70 },
 ];
 
 /**
@@ -90,13 +90,13 @@ export const BASE_ROADS = [[0, 1], [0, 8], [0, 5], [1, 6], [1, 3], [1, 7]];
 
 /** River separating CHARLIE from the mainland: centreline, half width of the channel and of the banks. */
 export const RIVER = {
-  points: [[-720, 470], [-560, 452], [-430, 446], [-300, 436], [-200, 450], [-150, 510], [-138, 600], [-132, 720]],
+  points: [[-590, 456], [-560, 452], [-430, 446], [-300, 436], [-200, 450], [-150, 510], [-138, 600], [-132, 720]],
   halfWidth: 15,
   bankWidth: 14,
   depth: -2.6,
 };
 /** Shallow wading spot for infantry (x along the river where the bed rises). */
-export const WADE = [{ x: -560, depth: 0.25 }];
+export const WADE = [{ x: -470, depth: 0.25 }];
 
 /** Farm fields around HOTEL: centre, half sizes, yaw, crop (3 wheat, 4 green, 5 ploughed — terrain SURF codes). */
 export const FIELDS = [
@@ -138,22 +138,63 @@ export function baseToWorld(b, u, v) {
   return { x: b.x + u * b.inland, z: b.z + v * b.inland };
 }
 
-// ---------------------------------------------------------------- spread to the 2280 m map
+// ---------------------------------------------------------------- the 8 km² island
 
-/** Terrain edge (m) and the spread of the original layout: x × 1.7, z × 1.25, shifted north 200 m. */
-export const MAP_SIZE = 2280;
-export const MAP_SX = 1.7, MAP_SZ = 1.25, MAP_OZ = 200;
-/** Mainland: half extents in world metres and centre z (the coast runs ~60 m inside these). */
-export const MAINLAND = { hx: 672 * MAP_SX, hz: 672 * MAP_SZ, oz: MAP_OZ };
-/** Offshore island NOVEMBER: ellipse centre and semi-axes, plateau height. */
-export const ISLAND = { x: 0, z: -1032, ax: 330, az: 96, h: 4.5 };
+/**
+ * Terrain edge (m) and the spread of the original layout (x × 2.8, z × 1.9, shifted north 200 m) over the mainland:
+ * an 8 km² island (3.8 × 2.9 km) with a natural coastline — two broad headlands carrying the bases (their coast runs
+ * straight along the 720 m base frontage: runway, harbour slips), bays either side of them, a peninsula to the
+ * north-east, a lobe to the south-west, capes and coves all round. The offshore island NOVEMBER keeps its shape and
+ * its place across the sound from the south coast.
+ */
+export const MAP_SIZE = 4260;
+export const MAP_SX = 2.8, MAP_SZ = 1.9, MAP_OZ = 200;
+/** Mainland: centre, superellipse half axes and exponent (shape: coastDist). */
+export const MAINLAND = { cx: 0, cz: MAP_OZ, ax: 1890, az: 1370, n: 2.0 };
+/** Coastline harmonics (radius factor by angle; even orders keep the big shape point-symmetric) and features. */
+const C_AMP = [0.05, 0.04, 0.035, 0.03, 0.018], C_K = [2, 4, 6, 10, 16], C_PH = [0.995, 4.377, 2.573, 4.135, 2.67];
+/** Capes (+) and bays (−): [angle (0 east, π/2 north), angular width, radius factor]. */
+const C_FEAT = [[0.42, 0.16, -0.17], [-0.42, 0.14, -0.13], [2.72, 0.15, -0.15], [-2.72, 0.17, -0.18], [0.95, 0.13, 0.17],
+  [-2.0, 0.16, 0.14], [2.2, 0.1, 0.07], [-1.2, 0.12, -0.1], [1.5, 0.07, -0.06], [-0.85, 0.09, 0.12]];
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function coastRadius(t) {
+  let h = 0;
+  for (let i = 0; i < C_FEAT.length; i++) { const f = C_FEAT[i], a = Math.atan2(Math.sin(t - f[0]), Math.cos(t - f[0])) / f[1]; h += f[2] * Math.exp(-a * a); }
+  for (let i = 0; i < C_AMP.length; i++) h += C_AMP[i] * Math.sin(C_K[i] * t + C_PH[i]);
+  h += 0.014 * Math.sin(23 * t + 1.1) + 0.01 * Math.sin(31 * t + 2.9) + 0.007 * Math.sin(43 * t + 0.4);
+  // (no wobble where the bases' headlands meet the sea)
+  const s = Math.sin(t) / 0.2;
+  return 1 + h * (1 - Math.exp(-s * s));
+}
+/**
+ * Metres inland of the mainland's waterline at a world point (negative: out to sea), before the small-scale coast
+ * noise the generator adds. Smooth, cheap: the relief, the coast profile, harbours and bases use it.
+ */
+export function coastDist(x, z) {
+  const M = MAINLAND, dx = x - M.cx, dz = z - M.cz, u = dx / M.ax, v = dz / M.az;
+  const rho = Math.pow(Math.abs(u) ** M.n + Math.abs(v) ** M.n, 1 / M.n) || 1e-6;
+  const org = (coastRadius(Math.atan2(v, u)) - rho) * Math.hypot(dx, dz) / rho;
+  // the bases' frontage: a straight coast (x = ±ax) along their 720 m, easing into the organic coast as a broad cape
+  const wb = sstep(1050, 430, Math.abs(dz)) * sstep(1150, 1600, Math.abs(dx));
+  return org + (M.ax - Math.abs(dx) - org) * wb;
+}
+/** Offshore island NOVEMBER: ellipse centre and semi-axes, plateau height (centre placed below, off the south coast). */
+export const ISLAND = { x: 0, z: 0, ax: 330, az: 96, h: 4.5 };
 /** Layout frame (original 1344 m coordinates) of a world point: harbour orientation, coast tests. */
 export function toLayout(x, z) { return { x: x / MAP_SX, z: (z - MAP_OZ) / MAP_SZ }; }
 const SPREAD = (p) => { p.x *= MAP_SX; p.z = p.z * MAP_SZ + MAP_OZ; };
 for (const f of FLAGS) if (!f.abs) SPREAD(f);
-for (const b of BASES) { b.x = Math.sign(b.x) * (MAINLAND.hx - 102); b.z = MAP_OZ; }
+// the bases: their coast (base frame u = BASE.coast, ~8 m of beach seaward of it) on the headlands' straight shore
+for (const b of BASES) { b.x = Math.sign(b.x) * (MAINLAND.ax - 80); b.z = MAP_OZ; }
+// NOVEMBER: 414 m off the south coast on the centre line (its old place across the sound)
+{
+  let z = MAP_OZ;
+  while (coastDist(0, z - 5) > 0) z -= 5;
+  ISLAND.z = z - 414;
+  const nv = FLAGS.find((f) => f.kind === 'island-november'); nv.z = ISLAND.z - 3;
+}
 for (const p of RIVER.points) { p[0] *= MAP_SX; p[1] = p[1] * MAP_SZ + MAP_OZ; }
 for (const w of WADE) w.x *= MAP_SX;
 for (const f of FIELDS) SPREAD(f);
-for (const f of FORESTS) { SPREAD(f); f.r *= 1.4; }
+for (const f of FORESTS) { SPREAD(f); f.r *= 2.2; }
 for (const t of TRAILS) for (const p of t) { p[0] *= MAP_SX; p[1] = p[1] * MAP_SZ + MAP_OZ; }
