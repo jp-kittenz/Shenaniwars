@@ -112,7 +112,9 @@ export class Game {
   static async create(canvas, touchLayer, quality, onProgress) {
     const game = new Game();
     await game._init(canvas, touchLayer, quality, onProgress);
-    // every shader of the world compiled behind the loading screen: none stalls a frame of the match
+    // every parked vehicle's baked model and every shader of the world, behind the loading screen: neither
+    // stalls a frame of the match
+    game.vehicles.prebakeProxies();
     game.render.warmShaders();
     return game;
   }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
-import { Vehicle } from '../entities/vehicle.js';
+import { Vehicle, PROXY_STATS, prebakeProxy } from '../entities/vehicle.js';
 import { telState, telUpdate } from '../entities/tel-launch.js';
 import { VEHICLE_DEFS } from '../entities/vehicle-defs.js';
 
@@ -14,7 +14,12 @@ const _qi = new THREE.Quaternion(), _qy = new THREE.Quaternion(), _Y = new THREE
 const DUST_EARTH = [0.52, 0.43, 0.31], DUST_FIELD = [0.6, 0.53, 0.38], DUST_GREEN = [0.46, 0.43, 0.32], DUST_GRAVEL = [0.55, 0.53, 0.5];
 export class VehicleSystem {
   /** @param {import('./game.js').Game} game */
+  /** Bakes every vehicle's parked model behind the loading screen (Vehicle.updateVisual shows it when parked). */
+  prebakeProxies() { for (const v of this.list) prebakeProxy(v); }
+
   constructor(game) {
+    /** Far-model bake counters (profiling). */
+    this.proxyStats = PROXY_STATS;
     this.game = game;
     // (time: the game clock, kept current every frame; vehicles' door queues and timers read it)
     const ctx = {

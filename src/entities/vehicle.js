@@ -33,11 +33,14 @@ function makePennant(v) {
   return g;
 }
 
-// ---- far proxy: a parked vehicle far off drawn as one mesh baked from its exact pose (same picture, a tenth of the
-// draw calls: a harbour of parked aircraft cost hundreds of calls, one per part per airframe)
-const PROXY_FAR2 = 300 * 300;
-const _pm = new THREE.Matrix4(), _pi = new THREE.Matrix4(), _pv = new THREE.Vector3(), _pn = new THREE.Vector3(), _pc = new THREE.Color();
-/** Pose signature of the parts that move (a new bake when it changes). */
+// ---- proxy: a parked, unmanned vehicle drawn as one mesh per material baked from its exact pose (the same picture
+// — every part, its colours, materials and shadow — at a fraction of the draw calls: a base or a harbour of parked
+// vehicles and aircraft cost hundreds of calls, one per part per vehicle, in the main pass and again per shadow cascade)
+const PROXY_NEAR2 = 25 * 25;
+/** Proxied parts are taken off every render pass by their layer mask (the game's own visibility toggles stay intact). */
+const LAYER_ON = 1, LAYER_OFF = 0;
+const _pm = new THREE.Matrix4(), _pi = new THREE.Matrix4();
+/** Pose signature of the parts that move, and of which parts show (a new bake when it changes). */
 function proxySig(v) {
   const vis = v.visual;
   let s = (vis.gear && vis.gear.visible ? 1 : 0) + (vis.interior.visible ? 2 : 0) + (v.alive ? 4 : 0);
@@ -46,52 +49,132 @@ function proxySig(v) {
   for (let i = 0; i < v.hatchOpen.length; i++) s += v.hatchOpen[i] * (i + 1.7);
   for (let i = 0; i < v.doorOpen.length; i++) s += v.doorOpen[i] * (i + 2.3);
   for (const r of vis.rotors) s += r.node.rotation.x + r.node.rotation.y * 1.3 + r.node.rotation.z * 1.7;
+  // (parts shown or hidden: spent rounds, damage, lights)
+  let k = 0;
+  const F = vis.full;
+  F.traverse((o) => { if (o === F) return; k++; if (o.visible) s += k * 0.0131; });
   return s;
 }
-/** Bakes the visible opaque parts under vis.full into one geometry in the root's frame (straight into typed arrays). */
-const _nm = new THREE.Matrix3();
+/** Plain-material opaque meshes are baked; custom shaders, glass and anything textured, skinned or morphed stay live. */
+function bakeable(o) {
+  if (!o.isMesh || o.isSkinnedMesh || o.renderOrder || o.instanceColor) return false;
+  const m = o.material;
+  if (!m || Array.isArray(m) || m.isShaderMaterial || m.transparent || m.map || m.alphaTest > 0) return false;
+  const g = o.geometry;
+  return !!(g && g.attributes.position && g.attributes.normal && !(g.morphAttributes && g.morphAttributes.position));
+}
+/** Restores the parts of the last bake to the render passes. */
+function unhideBaked(vis) { if (vis._baked) for (const o of vis._baked) o.layers.mask = LAYER_ON; }
+/**
+ * Bakes the shown, bakeable parts under vis.full, in the root's frame: one indexed mesh per material and shadow role,
+ * written straight into typed arrays.
+ */
 function bakeProxy(v) {
+  const t0 = performance.now();
   const vis = v.visual, root = vis.root;
+  unhideBaked(vis);
   root.updateMatrixWorld(true);
   _pi.copy(root.matrixWorld).invert();
-  const parts = [];
-  let total = 0;
+  // Parts whose material differs from the vehicle's own only in its flat colour fold into the vehicle's material,
+  // the colour baked into the vertices: one draw call for most of the model (the shadow follows the vehicle's).
+  const base = vis.material;
+  const plain = !!base && !!base.vertexColors && base.color.r === 1 && base.color.g === 1 && base.color.b === 1;
+  const foldable = (m) => m === base || (plain && m.type === base.type && m.side === base.side && !!m.flatShading === !!base.flatShading
+    && m.opacity === 1 && !m.emissiveMap && !m.lightMap && !m.aoMap && !m.envMap && !m.wireframe);
+  /** @type {Map<any, {mat: any, parts: any[], tint: any[], nv: number, ni: number}>} */
+  const groups = new Map(), baked = [];
+  let live = 0;
   vis.full.traverseVisible((o) => {
-    if (!o.isMesh || !o.material || o.material.transparent || !o.material.vertexColors) return;
-    const geo = o.geometry; if (!geo.attributes.position || !geo.attributes.normal) return;
-    const n = geo.index ? geo.index.count : geo.attributes.position.count;
-    parts.push(o); total += n * (o.isInstancedMesh ? o.count : 1);
+    if (!o.isMesh && !o.isPoints && !o.isLine && !o.isSprite) return;
+    if (!bakeable(o)) { live++; return; }
+    const fold = foldable(o.material), mat = fold ? base : o.material;
+    let G = groups.get(mat);
+    if (!G) groups.set(mat, G = { mat, parts: [], tint: [], nv: 0, ni: 0 });
+    const geo = o.geometry, inst = o.isInstancedMesh ? o.count : 1, pc = geo.attributes.position.count;
+    // (a folded part's colour relative to the vehicle material's; its own vertex colours only if it uses them)
+    G.parts.push(o); G.tint.push(fold && o.material !== base ? o.material : null);
+    G.nv += pc * inst; G.ni += (geo.index ? geo.index.count : pc) * inst;
+    baked.push(o);
   });
-  const P = new Float32Array(total * 3), N = new Float32Array(total * 3), C = new Float32Array(total * 3);
-  let w = 0;
-  const add = (geo, M) => {
-    const pos = geo.attributes.position, nor = geo.attributes.normal, col = geo.attributes.color, idx = geo.index;
-    const n = idx ? idx.count : pos.count;
-    _nm.getNormalMatrix(M);
-    for (let k = 0; k < n; k++, w += 3) {
-      const i = idx ? idx.getX(k) : k;
-      _pv.fromBufferAttribute(pos, i).applyMatrix4(M); P[w] = _pv.x; P[w + 1] = _pv.y; P[w + 2] = _pv.z;
-      _pn.fromBufferAttribute(nor, i).applyMatrix3(_nm).normalize(); N[w] = _pn.x; N[w + 1] = _pn.y; N[w + 2] = _pn.z;
-      if (col) { C[w] = col.getX(i); C[w + 1] = col.getY(i); C[w + 2] = col.getZ(i); } else { C[w] = C[w + 1] = C[w + 2] = 1; }
+  if (!vis.proxy) { vis.proxy = new THREE.Group(); vis.proxy.matrixAutoUpdate = false; root.add(vis.proxy); }
+  const P = vis.proxy;
+  for (const c of P.children) c.geometry.dispose();
+  P.clear();
+  vis._proxyCasters = [];
+  for (const G of groups.values()) {
+    const vc = !!G.mat.vertexColors;
+    let tr = 1, tg = 1, tb = 1, useCs = true;
+    const pos = new Float32Array(G.nv * 3), nor = new Float32Array(G.nv * 3), col = vc ? new Uint8Array(G.nv * 3) : null;
+    const idx = G.nv > 65535 ? new Uint32Array(G.ni) : new Uint16Array(G.ni);
+    let vo = 0, io = 0;
+    const put = (geo, M) => {
+      const e = M.elements, ps = geo.attributes.position, ns = geo.attributes.normal, cs = geo.attributes.color, ix = geo.index, n = ps.count;
+      // normal matrix of an affine M: its upper 3x3 inverse-transposed
+      const a = e[0], b = e[4], c = e[8], d = e[1], f = e[5], g = e[9], h = e[2], i = e[6], j = e[10];
+      const A = f * j - g * i, B = -(d * j - g * h), C = d * i - f * h, det = a * A + b * B + c * C, id = det ? 1 / det : 0;
+      const n00 = A * id, n01 = B * id, n02 = C * id, n10 = -(b * j - c * i) * id, n11 = (a * j - c * h) * id, n12 = -(a * i - b * h) * id;
+      const n20 = (b * g - c * f) * id, n21 = -(a * g - c * d) * id, n22 = (a * f - b * d) * id;
+      // (plain attributes read straight from their arrays; interleaved or normalised ones through the accessors)
+      const direct = (A) => A && !A.isInterleavedBufferAttribute && !A.normalized ? A.array : null;
+      const pa = direct(ps), na = direct(ns), ca = cs ? direct(cs) : null, cst = cs ? cs.itemSize : 3;
+      for (let k = 0; k < n; k++) {
+        const k3 = k * 3;
+        const x = pa ? pa[k3] : ps.getX(k), y = pa ? pa[k3 + 1] : ps.getY(k), z = pa ? pa[k3 + 2] : ps.getZ(k), w = (vo + k) * 3;
+        pos[w] = e[0] * x + e[4] * y + e[8] * z + e[12]; pos[w + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; pos[w + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+        const nx = na ? na[k3] : ns.getX(k), ny = na ? na[k3 + 1] : ns.getY(k), nz = na ? na[k3 + 2] : ns.getZ(k);
+        const ox = n00 * nx + n01 * ny + n02 * nz, oy = n10 * nx + n11 * ny + n12 * nz, oz = n20 * nx + n21 * ny + n22 * nz;
+        const l = 1 / (Math.sqrt(ox * ox + oy * oy + oz * oz) || 1); nor[w] = ox * l; nor[w + 1] = oy * l; nor[w + 2] = oz * l;
+        if (col) {
+          let r = tr, gg = tg, bb = tb;
+          if (cs && useCs) {
+            if (ca) { const c = k * cst; r *= ca[c]; gg *= ca[c + 1]; bb *= ca[c + 2]; } else { r *= cs.getX(k); gg *= cs.getY(k); bb *= cs.getZ(k); }
+          }
+          col[w] = (r >= 1 ? 1 : r) * 255 + 0.5 | 0; col[w + 1] = (gg >= 1 ? 1 : gg) * 255 + 0.5 | 0; col[w + 2] = (bb >= 1 ? 1 : bb) * 255 + 0.5 | 0;
+        }
+      }
+      if (ix) { const ia = ix.array; for (let k = 0; k < ix.count; k++) idx[io++] = ia[k] + vo; }
+      else for (let k = 0; k < n; k++) idx[io++] = k + vo;
+      vo += n;
+    };
+    for (let pi = 0; pi < G.parts.length; pi++) {
+      const o = G.parts[pi], t = G.tint[pi];
+      if (t) { const bc = base.color; tr = t.color.r / (bc.r || 1); tg = t.color.g / (bc.g || 1); tb = t.color.b / (bc.b || 1); useCs = !!t.vertexColors; }
+      else { tr = tg = tb = 1; useCs = true; }
+      if (o.isInstancedMesh) for (let q = 0; q < o.count; q++) { o.getMatrixAt(q, _pm); _pm.premultiply(o.matrixWorld).premultiply(_pi); put(o.geometry, _pm); }
+      else { _pm.multiplyMatrices(_pi, o.matrixWorld); put(o.geometry, _pm); }
     }
-  };
-  for (const o of parts) {
-    if (o.isInstancedMesh) {
-      for (let j = 0; j < o.count; j++) { o.getMatrixAt(j, _pm); _pm.premultiply(o.matrixWorld).premultiply(_pi); add(o.geometry, _pm); }
-    } else { _pm.multiplyMatrices(_pi, o.matrixWorld); add(o.geometry, _pm); }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    if (col) geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeBoundingSphere();
+    const m = new THREE.Mesh(geo, G.mat);
+    m.matrixAutoUpdate = false; m.receiveShadow = true; m.castShadow = !!v._shadowOn;
+    vis._proxyCasters.push(m);
+    P.add(m);
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(P, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
-  g.setAttribute('color', new THREE.BufferAttribute(C, 3));
-  g.computeBoundingSphere();
-  if (vis.proxy) { vis.proxy.geometry.dispose(); vis.proxy.geometry = g; }
-  else { vis.proxy = new THREE.Mesh(g, vis.material); vis.proxy.receiveShadow = true; root.add(vis.proxy); }
-  vis.proxy.castShadow = false;
+  vis._baked = baked;
+  // (every shown part baked: the whole model can leave the scene walk; else only the baked parts leave the passes)
+  vis._allBaked = live === 0;
+  P.visible = false; P.matrixWorldNeedsUpdate = true;
   v._proxySig = proxySig(v);
   _lastBake = performance.now();
+  PROXY_STATS.bakes++; PROXY_STATS.ms += _lastBake - t0;
 }
-/** One proxy bake every few milliseconds at most: a harbour coming into range bakes over a few frames, not in one. */
+/** Shows the proxy in place of the baked parts, or the parts again. */
+function setProxy(v, on) {
+  const vis = v.visual;
+  v._proxyOn = on;
+  vis.proxy.visible = on;
+  if (vis._allBaked) { vis.full.visible = !on; unhideBaked(vis); }
+  else { vis.full.visible = true; for (const o of vis._baked) o.layers.mask = on ? LAYER_OFF : LAYER_ON; }
+}
+/** Bakes a vehicle's proxy ahead of need (the loading screen): none is baked mid-match unless a part has moved. */
+export function prebakeProxy(v) { if (v.visual && v.visual.full && !v.def.static && !v._proxyOn) bakeProxy(v); }
+/** Proxy bake count and milliseconds (profiling). */
+export const PROXY_STATS = { bakes: 0, ms: 0 };
+/** One proxy bake every few milliseconds at most: a base coming into view bakes over a few frames, not in one. */
 let _lastBake = -1e9;
 
 const _qi = new THREE.Quaternion();
@@ -1277,22 +1360,20 @@ export class Vehicle {
     if (vis.spinners.length && this.alive && this.occupied) for (const s of vis.spinners) s.node.rotation.y += s.rate * dt;
     if (!this._detailOn) { this._detailOn = true; for (const d of vis.detail) d.visible = true; }
     if (vis.wheels) vis.wheels.visible = true;
-    // far off, parked and unmanned: the baked proxy (re-baked whenever a moving part has moved)
+    // parked and unmanned, not right beside the camera: the baked proxy. A part that moves or shows / hides takes
+    // the vehicle off its proxy for a moment and it is baked again once it has settled.
     const still = this._lash || (this.vel.lengthSq() < 0.04 && Math.abs(this.rotorSpeed || 0) < 1e-3);
-    const proxy = camDistSq > PROXY_FAR2 && !this.ctx.noProxy && !this.occupied && !this.seatView && still && !this.def.static && !this._towed;
+    const now = performance.now();
+    const proxy = camDistSq > PROXY_NEAR2 && !this.ctx.noProxy && !this.occupied && !this.seatView && still && !this.def.static && !this._towed
+      && !(now < (this._proxyCool || 0));
     if (proxy) {
-      const stale = this._proxyStale || !vis.proxy || (this._proxyChk = (this._proxyChk || 0) + 1) % 15 === 0 && proxySig(this) !== this._proxySig;
-      if (stale && performance.now() - _lastBake > 6) {
-        vis.full.visible = true;
-        bakeProxy(this);
-        this._proxyStale = false;
-      } else if (stale) this._proxyStale = true;
-      // (a proxy waiting for its bake keeps the full model meanwhile)
-      if (vis.proxy && !this._proxyStale && (vis.full.visible || !vis.proxy.visible)) { this._proxyOn = true; vis.full.visible = false; vis.proxy.visible = true; }
-      else if (this._proxyStale && this._proxyOn) { this._proxyOn = false; vis.full.visible = true; vis.proxy.visible = false; }
-    } else if (this._proxyOn) {
-      this._proxyOn = false; vis.full.visible = true; vis.proxy.visible = false;
-    }
+      if (this._proxyOn && (this._proxyChk = (this._proxyChk || 0) + 1) % 15 === 0 && proxySig(this) !== this._proxySig) {
+        setProxy(this, false); this._proxyCool = now + 1500; this._proxyDirty = true;
+      } else if (!this._proxyOn && now - _lastBake > 6) {
+        if (!vis.proxy || this._proxyDirty || proxySig(this) !== this._proxySig) { bakeProxy(this); this._proxyDirty = false; }
+        setProxy(this, true);
+      }
+    } else if (this._proxyOn) setProxy(this, false);
     if (this.def.static) vis.root.visible = this.alive || this.wreckTimer > 0;
     // Shadows: every vehicle inside the shadow range casts (beyond it the cascades do not reach anyway).
     const shadowR = 180;
@@ -1300,6 +1381,7 @@ export class Vehicle {
     if (shadow !== this._shadowOn) {
       this._shadowOn = shadow;
       for (const m of vis.casters) m.castShadow = shadow;
+      if (vis._proxyCasters) for (const m of vis._proxyCasters) m.castShadow = shadow;
     }
   }
 
