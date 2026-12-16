@@ -48,40 +48,51 @@ function proxySig(v) {
   for (const r of vis.rotors) s += r.node.rotation.x + r.node.rotation.y * 1.3 + r.node.rotation.z * 1.7;
   return s;
 }
-/** Bakes the visible opaque parts under vis.full into one geometry in the root's frame. */
+/** Bakes the visible opaque parts under vis.full into one geometry in the root's frame (straight into typed arrays). */
+const _nm = new THREE.Matrix3();
 function bakeProxy(v) {
   const vis = v.visual, root = vis.root;
   root.updateMatrixWorld(true);
   _pi.copy(root.matrixWorld).invert();
-  const P = [], N = [], C = [];
-  const add = (geo, M) => {
-    const pos = geo.attributes.position, nor = geo.attributes.normal, col = geo.attributes.color, idx = geo.index;
-    if (!pos || !nor) return;
-    const n = idx ? idx.count : pos.count;
-    const nm = new THREE.Matrix3().getNormalMatrix(M);
-    for (let k = 0; k < n; k++) {
-      const i = idx ? idx.getX(k) : k;
-      _pv.fromBufferAttribute(pos, i).applyMatrix4(M); P.push(_pv.x, _pv.y, _pv.z);
-      _pn.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize(); N.push(_pn.x, _pn.y, _pn.z);
-      if (col) C.push(col.getX(i), col.getY(i), col.getZ(i)); else C.push(1, 1, 1);
-    }
-  };
+  const parts = [];
+  let total = 0;
   vis.full.traverseVisible((o) => {
     if (!o.isMesh || !o.material || o.material.transparent || !o.material.vertexColors) return;
+    const geo = o.geometry; if (!geo.attributes.position || !geo.attributes.normal) return;
+    const n = geo.index ? geo.index.count : geo.attributes.position.count;
+    parts.push(o); total += n * (o.isInstancedMesh ? o.count : 1);
+  });
+  const P = new Float32Array(total * 3), N = new Float32Array(total * 3), C = new Float32Array(total * 3);
+  let w = 0;
+  const add = (geo, M) => {
+    const pos = geo.attributes.position, nor = geo.attributes.normal, col = geo.attributes.color, idx = geo.index;
+    const n = idx ? idx.count : pos.count;
+    _nm.getNormalMatrix(M);
+    for (let k = 0; k < n; k++, w += 3) {
+      const i = idx ? idx.getX(k) : k;
+      _pv.fromBufferAttribute(pos, i).applyMatrix4(M); P[w] = _pv.x; P[w + 1] = _pv.y; P[w + 2] = _pv.z;
+      _pn.fromBufferAttribute(nor, i).applyMatrix3(_nm).normalize(); N[w] = _pn.x; N[w + 1] = _pn.y; N[w + 2] = _pn.z;
+      if (col) { C[w] = col.getX(i); C[w + 1] = col.getY(i); C[w + 2] = col.getZ(i); } else { C[w] = C[w + 1] = C[w + 2] = 1; }
+    }
+  };
+  for (const o of parts) {
     if (o.isInstancedMesh) {
       for (let j = 0; j < o.count; j++) { o.getMatrixAt(j, _pm); _pm.premultiply(o.matrixWorld).premultiply(_pi); add(o.geometry, _pm); }
     } else { _pm.multiplyMatrices(_pi, o.matrixWorld); add(o.geometry, _pm); }
-  });
+  }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(C, 3));
   g.computeBoundingSphere();
   if (vis.proxy) { vis.proxy.geometry.dispose(); vis.proxy.geometry = g; }
   else { vis.proxy = new THREE.Mesh(g, vis.material); vis.proxy.receiveShadow = true; root.add(vis.proxy); }
   vis.proxy.castShadow = false;
   v._proxySig = proxySig(v);
+  _lastBake = performance.now();
 }
+/** One proxy bake every few milliseconds at most: a harbour coming into range bakes over a few frames, not in one. */
+let _lastBake = -1e9;
 
 const _qi = new THREE.Quaternion();
 const _up = new THREE.Vector3();
@@ -1270,11 +1281,15 @@ export class Vehicle {
     const still = this._lash || (this.vel.lengthSq() < 0.04 && Math.abs(this.rotorSpeed || 0) < 1e-3);
     const proxy = camDistSq > PROXY_FAR2 && !this.ctx.noProxy && !this.occupied && !this.seatView && still && !this.def.static && !this._towed;
     if (proxy) {
-      if (!vis.proxy || (this._proxyChk = (this._proxyChk || 0) + 1) % 15 === 0 && proxySig(this) !== this._proxySig) {
+      const stale = this._proxyStale || !vis.proxy || (this._proxyChk = (this._proxyChk || 0) + 1) % 15 === 0 && proxySig(this) !== this._proxySig;
+      if (stale && performance.now() - _lastBake > 6) {
         vis.full.visible = true;
         bakeProxy(this);
-      }
-      if (vis.full.visible || !vis.proxy.visible) { this._proxyOn = true; vis.full.visible = false; vis.proxy.visible = true; }
+        this._proxyStale = false;
+      } else if (stale) this._proxyStale = true;
+      // (a proxy waiting for its bake keeps the full model meanwhile)
+      if (vis.proxy && !this._proxyStale && (vis.full.visible || !vis.proxy.visible)) { this._proxyOn = true; vis.full.visible = false; vis.proxy.visible = true; }
+      else if (this._proxyStale && this._proxyOn) { this._proxyOn = false; vis.full.visible = true; vis.proxy.visible = false; }
     } else if (this._proxyOn) {
       this._proxyOn = false; vis.full.visible = true; vis.proxy.visible = false;
     }

@@ -112,6 +112,8 @@ export class Game {
   static async create(canvas, touchLayer, quality, onProgress) {
     const game = new Game();
     await game._init(canvas, touchLayer, quality, onProgress);
+    // every shader of the world compiled behind the loading screen: none stalls a frame of the match
+    game.render.warmShaders();
     return game;
   }
 
@@ -577,6 +579,8 @@ export class Game {
     if (!this.player.alive) this.player.respawnTimer = 0;
     this.mode = 'playing';
     this.bus.emit('mode', this.mode);
+    // (again once the first spawns, sorties and effects have appeared; the loading screen compiled the rest)
+    if (!this._warmed) { this._warmed = true; setTimeout(() => this.render.warmShaders(), 6000); setTimeout(() => this.render.warmShaders(), 60000); }
   }
 
   /**
@@ -690,6 +694,9 @@ export class Game {
       else if (this.mode === 'playing' || this.mode === 'menu') this._simulate(dt);
       else if (this.mode === 'over') this._simulate(dt * 0.25); // slow-motion epilogue
       this.render.render(dt);
+      // (main-thread work of the frame: the resolution governor sheds pixels only when the GPU is what is slow)
+      const R = this.render, w = performance.now() - now;
+      R.cpuAvg += (Math.min(w, 100) - R.cpuAvg) * 0.05;
     } catch (err) {
       this.stop();
       this.bus.emit('fatal', err);
@@ -699,18 +706,18 @@ export class Game {
 
   /**
    * Frame pacing for devices that cannot hold the 60 FPS cap: once the render resolution is already down to its
-   * floor and frames still come slower than ~48 FPS for 8 s, the loop locks to an even 30 FPS — steady pacing in
-   * place of a 35-50 FPS judder, and half the work (heat, battery) for the same picture. Every 45 s it tries 60
+   * floor and frames still come slower than ~38 FPS for 10 s, the loop locks to an even 30 FPS — steady pacing in
+   * place of a 30-38 FPS judder (a device that holds 40+ keeps the higher rate), and half the work (heat, battery) for the same picture. Every 45 s it tries 60
    * again for a few seconds and keeps it if the device now copes (cooled down, lighter scene).
    * @param {number} ms time since the last presented frame @param {number} now
    */
   _pace(ms, now) {
     const a = this._paceAvg = (this._paceAvg || 16.7) + (Math.min(ms, 100) - (this._paceAvg || 16.7)) * 0.05;
-    const r = this.render, atFloor = r.resScale <= r._resMin + 1e-3;
+    const r = this.render, atFloor = r.resScale <= r._resMin + 1e-3 || r.cpuBound;
     if (!this._lock30) {
-      if (a > 20.8 && atFloor) { if (!this._slowT) this._slowT = now; else if (now - this._slowT > 8000) { this._lock30 = true; this._slowT = 0; this._probeT = now + 45000; } }
+      if (a > 26.3 && atFloor) { if (!this._slowT) this._slowT = now; else if (now - this._slowT > 10000) { this._lock30 = true; this._slowT = 0; this._probeT = now + 45000; } }
       else this._slowT = 0;
-      if (this._probing && now - this._probing > 4000) { this._probing = 0; if (a > 18.5) { this._lock30 = true; this._probeT = now + 45000; } }
+      if (this._probing && now - this._probing > 4000) { this._probing = 0; if (a > 24) { this._lock30 = true; this._probeT = now + 45000; } }
     } else if (now > this._probeT) { this._lock30 = false; this._probing = now; this._paceAvg = 16.7; }
     // (the resolution governor aims at the frame time of the rate the loop runs at)
     r.frameTarget = this._lock30 ? 33.3 : 16.7;

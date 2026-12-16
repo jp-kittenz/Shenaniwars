@@ -137,15 +137,17 @@ export class Terrain {
 
   /** The standing deck under (x, z) (bridge, a parked aircraft's ramp or hold floor), or null. */
   deckAt(x, z, yMax = Infinity) {
+    // (every soldier asks this each step: the same bins as _decked, not a walk over every deck on the map)
+    if (this._binnedLen !== this.decks.length) this._binDecks();
+    if (this._dynEpoch !== this.deckEpoch) this._binDyn();
     let best = null, by = -1e9;
-    for (let i = 0; i < this.decks.length; i++) {
-      const d = this.decks[i];
-      if (!d.alive || x < d.minX || x > d.maxX || z < d.minZ || z > d.maxZ) continue;
-      const dx = x - d.x, dz = z - d.z;
-      const lx = dx * d.c - dz * d.s, lz = dx * d.s + dz * d.c;
-      if (Math.abs(lx) > d.hw || Math.abs(lz) > d.hl) continue;
-      const y = d.y0 + (d.y1 - d.y0) * (lz / d.hl * 0.5 + 0.5);
-      if (y > by && y <= yMax) { by = y; best = d; }
+    const bx = ((x + this.half) / DECK_BIN) | 0, bz = ((z + this.half) / DECK_BIN) | 0;
+    const L = bx >= 0 && bz >= 0 && bx < this._bn && bz < this._bn ? this._bins[bz * this._bn + bx] : null;
+    if (L) for (let i = 0; i < L.length; i++) { const y = deckY(L[i], x, z); if (y > by && y <= yMax) { by = y; best = L[i]; } }
+    const dx = ((x + this.half) / DYN_BIN) | 0, dz = ((z + this.half) / DYN_BIN) | 0;
+    if (dx >= 0 && dz >= 0 && dx < this._dn && dz < this._dn) {
+      const D = this._dynBins[dz * this._dn + dx];
+      for (let i = 0; i < D.length; i++) { const y = deckY(D[i], x, z); if (y > by && y <= yMax) { by = y; best = D[i]; } }
     }
     return best;
   }

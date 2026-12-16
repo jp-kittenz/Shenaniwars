@@ -3,9 +3,27 @@ import { CSM } from 'three/addons/csm/CSM.js';
 import { QUALITY } from '../core/config.js';
 import { clamp } from '../core/math.js';
 import { FULLSCREEN_VERT, BRIGHT_FRAG, BLUR_FRAG, COMPOSITE_FRAG } from '../shaders/post.js';
-import { SKY_VERT, SKY_FRAG } from '../shaders/sky.js';
+import { SKY_VERT, SKY_FRAG, cloudNoiseTexture } from '../shaders/sky.js';
 
 const _cloudC = new THREE.Color();
+
+// Hidden subtrees are not walked by the per-frame world-matrix update (three walks all ~5600 objects every frame,
+// hidden ones too: parked vehicles' full models behind their far proxies, pooled effects, stowed parts). A subtree
+// skipped while hidden is marked stale and recomputed, children included, the frame it shows again. Nothing reads a
+// hidden object's matrixWorld directly; getWorldPosition and friends update their own chain as before.
+THREE.Object3D.prototype.updateMatrixWorld = function (force) {
+  if (this.matrixAutoUpdate) this.updateMatrix();
+  if (this.matrixWorldNeedsUpdate || force || this._mwStale) {
+    if (this.matrixWorldAutoUpdate === true) {
+      if (this.parent === null) this.matrixWorld.copy(this.matrix);
+      else this.matrixWorld.multiplyMatrices(this.parent.matrixWorld, this.matrix);
+    }
+    this.matrixWorldNeedsUpdate = false; this._mwStale = false;
+    force = true;
+  }
+  const ch = this.children;
+  for (let i = 0, l = ch.length; i < l; i++) { const c = ch[i]; if (c.visible) c.updateMatrixWorld(force); else c._mwStale = true; }
+};
 
 const _cc = new THREE.Color();
 
@@ -72,16 +90,19 @@ export class RenderSystem {
       new THREE.SphereGeometry(1, 24, 12),
       new THREE.ShaderMaterial({
         vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false,
-        // (clouds: 4 noise octaves and a second, sunward sample for their shading on MEDIUM / HIGH; 3 and none on LOW)
-        defines: q.post ? { CLOUD_OCT: 4, CLOUD_SHADE: '' } : { CLOUD_OCT: 3 },
+        // (clouds: a second, sunward noise sample shades them on MEDIUM / HIGH)
+        defines: q.post ? { CLOUD_SHADE: '' } : {},
         uniforms: {
           sunDir: { value: SUN_DIR }, zenith: { value: ZENITH }, horizon: { value: HORIZON },
           sunColor: { value: new THREE.Color(1.0, 0.86, 0.62) },
           uCloud: { value: 0.35 }, uCloudLit: { value: new THREE.Color(1.1, 1.1, 1.08) }, uCloudShade: { value: new THREE.Color(0.62, 0.68, 0.76) }, uTime: { value: 0 },
+          tCloud: { value: cloudNoiseTexture(THREE) },
         },
       }));
     this.sky.frustumCulled = false;
-    this.sky.renderOrder = -10;
+    // Last of the opaque pass: where terrain, ships or soldiers already cover the screen the depth test rejects the
+    // sky before its shader runs, so only the visible sky is shaded (it sits on the far plane and writes no depth).
+    this.sky.renderOrder = 1e6;
     this.sky.scale.setScalar(q.viewDist * 0.9);
     this.scene.add(this.sky);
 
@@ -90,6 +111,8 @@ export class RenderSystem {
     this.devicePixelRatio = Math.min(window.devicePixelRatio || 1, 2, q.maxPixelRatio);
     this.resScale = 1;
     this._frameAvg = 16.7;
+    /** Main-thread milliseconds per frame (Game._frame), and whether that, not the GPU, is what holds the rate down. */
+    this.cpuAvg = 8; this.cpuBound = false;
     this._resTimer = 0;
     this.width = 1; this.height = 1;
     this.damage = 0;
@@ -318,11 +341,33 @@ gl_FragColor.a = HEAT_A;`);
     // Frames are capped near 60 FPS, so the average can never drop far below 16.7 ms: "headroom" is holding the
     // cap steadily (three windows in a row, ~6 s) rather than beating it. Shed fast, recover slowly, no ping-pong.
     const ft = this.frameTarget || 16.7;
-    if (this._frameAvg > ft * 1.17) { this.resScale = clamp(this.resScale - 0.1, Math.min(min, 1), 1); this._calm = 0; }
+    // (a frame the main thread alone fills is not sped up by fewer pixels: keep the picture sharp then)
+    this.cpuBound = this.cpuAvg > ft * 0.85;
+    if (this._frameAvg > ft * 1.17 && !this.cpuBound) { this.resScale = clamp(this.resScale - 0.1, Math.min(min, 1), 1); this._calm = 0; }
     else if (this._frameAvg < ft * 1.055) {
       if ((this._calm = (this._calm || 0) + 1) >= 3) { this._calm = 1; this.resScale = clamp(this.resScale + 0.05, Math.min(min, 1), 1); }
     } else this._calm = 0;
     if (this.resScale !== prev) this.resize();
+  }
+
+  /**
+   * Compiles the shader of every material in the world, hidden objects included (pooled effects, stowed parts, far
+   * proxies, vehicles' interiors): a shader first compiled mid-match stalls that frame by tens of milliseconds on a
+   * phone. With KHR_parallel_shader_compile the driver links them off the main thread.
+   */
+  warmShaders() {
+    const hid = [], r = this.renderer;
+    const show = (root) => { if (root) root.traverse((o) => { if (!o.visible) { hid.push(o); o.visible = true; } }); };
+    show(this.scene); show(this.fxScene); show(this.vmScene);
+    try {
+      // (into the targets they are drawn to: colour space and tone mapping are part of a shader's variant)
+      const par = r.extensions.has('KHR_parallel_shader_compile');
+      const go = (sc, cam, rt) => { r.setRenderTarget(rt); return par ? r.compileAsync(sc, cam).catch(() => {}) : r.compile(sc, cam); };
+      const p = this.post;
+      go(this.scene, this.camera, p ? p.sceneRT : null);
+      if (this.vmScene) go(this.vmScene, this.vmCamera, p ? p.sceneRT : null);
+      if (p && this.fxScene) go(this.fxScene, this.camera, p.fxRT);
+    } catch (e) { console.warn('shader warm-up skipped', e); } finally { for (const o of hid) o.visible = false; r.setRenderTarget(null); }
   }
 
   /** @param {number} dt */

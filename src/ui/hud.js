@@ -1,4 +1,5 @@
 import { OpsPanel } from './ops-panel.js';
+import { elSize } from '../core/el-size.js';
 import { RadioUI } from './radio-ui.ts';
 import { emblem } from '../core/entitlements.ts';
 import { CAP_PHASE_NAMES } from '../systems/capture-rate.js';
@@ -269,12 +270,12 @@ export class Hud {
     this._set('mlwh', e.mlw, 'hidden', mlw === '');
     // Fixed aircraft weapons: the crosshair shows where the nose points.
     const bs = ctl.boresight;
-    const ox = bs ? Math.round(bs.x * this.root.clientWidth * 0.5) : 0, oy = bs ? Math.round(-bs.y * this.root.clientHeight * 0.5) : 0;
+    const ox = bs ? Math.round(bs.x * elSize(this.root).w * 0.5) : 0, oy = bs ? Math.round(-bs.y * elSize(this.root).h * 0.5) : 0;
     this._set('bs', e.crosshair, 'transform', `${ox},${oy}`);
     // Cursor flight: the aim circle the instructor flies the nose onto.
     const ac = ctl.aimCursor;
     this._set('ach', e.aimcur, 'hidden', !ac);
-    if (ac) this._set('acp', e.aimcur, 'transform', `${Math.round(ac.x * this.root.clientWidth * 0.5)},${Math.round(-ac.y * this.root.clientHeight * 0.5)}`);
+    if (ac) this._set('acp', e.aimcur, 'transform', `${Math.round(ac.x * elSize(this.root).w * 0.5)},${Math.round(-ac.y * elSize(this.root).h * 0.5)}`);
     this._set('vh', e.vehicle, 'hidden', !v);
     if (v) {
       const role = v.def.kind !== 'ground' && s.seat === 0 ? 'PILOT' : v.def.seats[s.seat].role.toUpperCase();
@@ -303,7 +304,7 @@ export class Hud {
     this._set('chf', e.crosshair, 'foot', !v);
     const gc = !v && ctl.gunCrossOn && ctl.adsT < 0.6;
     this._set('gch', e.guncross, 'hidden', !gc);
-    if (gc) this._set('gcp', e.guncross, 'transform', `${Math.round(ctl.gunCross.x * this.root.clientWidth * 0.5)},${Math.round(-ctl.gunCross.y * this.root.clientHeight * 0.5)}`);
+    if (gc) this._set('gcp', e.guncross, 'transform', `${Math.round(ctl.gunCross.x * elSize(this.root).w * 0.5)},${Math.round(-ctl.gunCross.y * elSize(this.root).h * 0.5)}`);
     // the grip / angle name, briefly, when the hands change their hold
     this._set('grh', e.grip, 'hidden', !s.alive || !!v || ctl.gripShown <= 0);
     if (ctl.gripShown > 0) { this._set('grt', e.grip, 'text', ctl.gripLabel); this._set('gro', e.grip, 'opacity', Math.min(1, ctl.gripShown).toFixed(2)); }

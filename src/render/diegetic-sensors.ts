@@ -27,6 +27,7 @@
  * picture modes are CSS backdrop filters clipped to each pane's outline. No per-frame allocation in the 3D path.
  */
 import * as THREE from 'three';
+import { elSize } from '../core/el-size.js';
 import { sensorRig, type OpticPane } from '../data/naming-registry.ts';
 import { OpticSlot } from '../entities/vehicle-damage.ts';
 import { PANE_DAMAGE_GLSL, PaneFx } from '../shaders/pane-damage.js';
@@ -653,7 +654,7 @@ export class DiegeticSensors {
 
   private uploadAndProject(n: number): void {
     const g = this.game, cam = g.render && g.render.camera;
-    const H = this.canvas ? this.canvas.clientHeight || 720 : 720, W = this.canvas ? this.canvas.clientWidth || 1280 : 1280;
+    const H = this.canvas ? elSize(this.canvas).h || 720 : 720, W = this.canvas ? elSize(this.canvas).w || 1280 : 1280;
     const post = g.render && g.render.post;
     const ph = post && post.maskRT ? post.maskRT.height : H;
     this.glowPx = Math.max(4, ph / 110);
@@ -694,7 +695,7 @@ export class DiegeticSensors {
     this.holeN = 0;
     const g = this.game, cam = g.render && g.render.camera, c = this.canvas;
     if (!v || !v.quat || !cam || !c) return;
-    const W = c.clientWidth || 1, H = c.clientHeight || 1, h = v.def.half;
+    const W = elSize(c).w || 1, H = elSize(c).h || 1, h = v.def.half;
     let m = 0;
     for (let k = 0; k < 8; k++) {
       _p.set(k & 1 ? h[0] : -h[0], k & 2 ? h[1] + 1.0 : -h[1], k & 4 ? h[2] : -h[2]).applyQuaternion(v.quat).add(v.pos).project(cam);
@@ -899,7 +900,7 @@ export class DiegeticSensors {
   private symbology(v: any): void {
     const c = this.canvas, x = this.ctx;
     if (!c || !x) return;
-    const W = c.clientWidth || 1, H = c.clientHeight || 1;
+    const W = elSize(c).w || 1, H = elSize(c).h || 1;
     if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
     x.clearRect(0, 0, W, H);
     this.drawn = true;
