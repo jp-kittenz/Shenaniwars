@@ -105,6 +105,16 @@ export class NavalAir {
     return this.decks.get(s) || null;
   }
 
+  /** Speed over the deck (the carrier's own way taken off): what the deck crew and the pilot judge by. */
+  deckSpeed(v) {
+    const s = v.navShip;
+    if (!s || !v.body) return Math.abs(v.speed);
+    // (one carried along by the deck moves over it at its body's velocity; one the deck drags by contact, at its
+    // velocity less the ship's)
+    const lv = v.body.linvel(), fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), k = v._carried ? 0 : 1;
+    return Math.abs((lv.x - s.vel.x * k) * fx + (lv.z - s.vel.z * k) * fz);
+  }
+
   _onOwnDeck(v) {
     return v.navShip && v.grounded > 0 && this.game.ships._deckShip(v) === v.navShip;
   }
@@ -112,6 +122,7 @@ export class NavalAir {
   update(dt) {
     void dt;
     this._syncDecks();
+    for (const s of this.game.ships.list) if (s.alive && !s.sunk && s.wing && s.wing.length) this._aircrewStep(s);
     for (const v of this.list) {
       const s = v.navShip;
       if (!s || v.spawn.lost) continue;
@@ -129,7 +140,7 @@ export class NavalAir {
       // the aircraft taxis itself to a free slot along the lines
       if (a.landRw && a.landRw.carrier) {
         a.taxiX = v.spawn.x; a.taxiZ = v.spawn.z;
-        if (a.landPhase === 'taxi' && !v.deckTaxi && !v._deckParked && Math.abs(v.speed) < 3 && this._onOwnDeck(v)) this._beginPark(v, s);
+        if (a.landPhase === 'taxi' && !v.deckTaxi && !v._deckParked && this.deckSpeed(v) < 3 && this._onOwnDeck(v)) this._beginPark(v, s);
       }
       if (v.altitude > 6) v._deckParked = false;
       // launch: on its own deck, cleared to go (full power, not held, not recovering)
@@ -145,7 +156,8 @@ export class NavalAir {
     const g = this.game, orch = g.ai && g.ai.orchestrator;
     if (!orch || !s.alive || s.abandon || s.modules.aviation < 0.3 || v.seats[0]) return;
     const man = orch.manifests[v.id];
-    if (!man || man.ticket[0] < 0) return;
+    if (!man) return;
+    if (man.ticket[0] < 0) { this._aviator(v, s); return; }
     const t = orch.tickets[man.ticket[0]], u = t && t.soldierId >= 0 ? g.soldiers[t.soldierId] : null;
     if (!u || !u.alive || u.vehicle || u.downed || u.pinned || u.isPlayer) return;
     const d = Math.hypot(u.pos.x - v.pos.x, u.pos.z - v.pos.z);
@@ -157,7 +169,7 @@ export class NavalAir {
     }
     // (only to an aircraft standing on her deck, and once a while per pilot: one that is away taxiing, aloft or
     // diverted is boarded where it is when it gets back)
-    if (!this._onOwnDeck(v) || Math.abs(v.speed) > 1 || g.time - (u._readyT || -1e9) < 25) return;
+    if (!this._onOwnDeck(v) || this.deckSpeed(v) > 1 || g.time - (u._readyT || -1e9) < 25) return;
     u._readyT = g.time;
     s.toLocal(v.pos.x, v.pos.y, v.pos.z, _w);
     const side = _w.x > 0 ? -1 : 1;
@@ -167,6 +179,79 @@ export class NavalAir {
     if (u.vel) u.vel.set(0, 0, 0);
     if (u.ai && u.ai.reset) u.ai.reset();
     this.stats.pilotsAboard = (this.stats.pilotsAboard || 0) + 1;
+  }
+
+  /**
+   * The embarked aircrew: an aviator of her own air group, at his rounds aboard, is detailed to an unmanned aircraft
+   * on her deck, walks out to it along the ship's ways and climbs in (one every ~20 s per ship).
+   */
+  _aviator(v, s) {
+    const g = this.game, crew = g.shipCrew;
+    if (!crew || !this._onOwnDeck(v) || this.deckSpeed(v) > 1 || v.health < v.def.health * 0.5) return;
+    // (a jet only once she is at sea: nothing to launch it from at a berth; a helicopter flies from her deck anywhere)
+    if ((s.task === 'port' && v.def.kind === 'jet') || g.time - (s._avT || -1e9) < 20 || g.time < 30) return;
+    const av = this._aviators(s);
+    for (const u of av) if (u._avFor === v) return; // (already on his way to it)
+    let best = null, bd = 1e9;
+    for (const u of av) {
+      if (!u.alive || u.vehicle || u._avFor || !u.pinned || u.downed || !u.crewJob || (u.crewJob.state !== 'post' && u.crewJob.state !== 'task')) continue;
+      const d = Math.hypot(u.pos.x - v.pos.x, u.pos.z - v.pos.z);
+      if (d < bd) { bd = d; best = u; }
+    }
+    if (!best) return;
+    s._avT = g.time;
+    best._avFor = v; best._avT = g.time;
+    // out to the aircraft: a few metres off its side, on the deck
+    s.toLocal(v.pos.x, v.pos.y, v.pos.z, _v);
+    const side = _v.x > 0 ? -1 : 1, lx = _v.x + side * (v.def.half[0] + 2.5), lz = _v.z;
+    const ly = g.ships.localGround(s, lx, lz, _v.y + 2);
+    const j = best.crewJob;
+    j.wait = 1e9;
+    if (ly > -1e8) crew._goTo(s, best, j, { x: lx, y: ly, z: lz, yaw: side > 0 ? -Math.PI / 2 : Math.PI / 2, act: 0 }, 'task', 3.2);
+    this.stats.aviatorsOut = (this.stats.aviatorsOut || 0) + 1;
+  }
+
+  _aviators(s) {
+    if (!s._aviators) s._aviators = (s.crew || []).filter((u) => u.naval && u.naval.role === 'AVIATOR');
+    return s._aviators;
+  }
+
+  /** The aircrew's comings and goings: boarding at the aircraft; back to their rounds after a sortie. */
+  _aircrewStep(s) {
+    const g = this.game, orch = g.ai && g.ai.orchestrator;
+    for (const u of this._aviators(s)) {
+      if (!u.alive) { u._avFor = null; continue; }
+      const v = u._avFor;
+      if (v) {
+        const late = g.time - u._avT > 75;
+        if (!v.alive || v.seats[0] || !this._onOwnDeck(v) || u.vehicle || u.downed || !u.pinned || (late && Math.hypot(u.pos.x - v.pos.x, u.pos.z - v.pos.z) > 14)) {
+          u._avFor = null; if (u.crewJob) { u.crewJob.wait = 10; u.crewJob.t = 0; }
+          continue;
+        }
+        if (Math.hypot(u.pos.x - v.pos.x, u.pos.z - v.pos.z) < v.def.half[0] + 4.5 && Math.abs(u.pos.y - v.pos.y) < 4 && orch && g.ai.adoptAgent) {
+          // up the ladder: the aviator takes the aircraft over (a flying brain only while he is at the controls)
+          u._avFor = null;
+          g.ai.adoptAgent(u);
+          if (v.enter(u, 0) >= 0) { u._flew = true; orch.manifests[v.id].idleSince = g.time; this.stats.aviatorsUp = (this.stats.aviatorsUp || 0) + 1; }
+          else g.ai.releaseAgent(u);
+        }
+        continue;
+      }
+      if (u._flew && !u.vehicle) {
+        // climbed down after the sortie: no more flying brain; aboard his own ship he picks his rounds up from
+        // where he stands, anywhere else he makes his own way (swimming, ashore after a diversion)
+        u._flew = false;
+        if (u.ai && g.ai.releaseAgent) g.ai.releaseAgent(u);
+        const j = u.crewJob;
+        if (u.ship === s && j) {
+          s.toLocal(u.pos.x, u.pos.y, u.pos.z, _v);
+          j.lx = _v.x; j.ly = g.ships.localGround(s, _v.x, _v.z, _v.y + 1.5); j.lz = _v.z;
+          if (j.ly < -1e8) j.ly = _v.y;
+          j.state = 'task'; j.goal = { x: j.lx, y: j.ly, z: j.lz, yaw: 0, act: 0 }; j.path = null; j.t = 0; j.wait = 8;
+          u.pinned = true;
+        } else u.pinned = false;
+      }
+    }
   }
 
   /** Launch line of a carrier: catapults (start, end, local) or the ski-jump run. */
@@ -280,7 +365,7 @@ export class NavalAir {
     c.pitch = 0; c.roll = 0;
     const last = T.i >= T.pts.length - 1, P = T.pts[Math.min(T.i, T.pts.length - 1)];
     s.toWorld(P[0], 0, P[1], _w);
-    const dx = _w.x - v.pos.x, dz = _w.z - v.pos.z, d = Math.hypot(dx, dz), sp = Math.abs(v.speed);
+    const dx = _w.x - v.pos.x, dz = _w.z - v.pos.z, d = Math.hypot(dx, dz), sp = this.deckSpeed(v);
     const wantYaw = s.yaw + T.yaw;
     // on the mark: stop, then pivot onto the heading
     if (last && (d < 0.9 || T.done)) {
@@ -324,7 +409,7 @@ export class NavalAir {
       const lat = Math.abs(ox * fz - oz * fx);
       if (lat > 9) continue;
       // (a parked aircraft beside the street is not in the way; one moving, or taxiing itself, is)
-      const busy = o.deckTaxi || o.navLaunch || Math.abs(o.speed || 0) > 0.5;
+      const busy = o.deckTaxi || o.navLaunch || this.deckSpeed(o) > 0.5;
       if (!busy && lat > 5) continue;
       if (o.deckTaxi && o.id < v.id) return true;
       if (!o.deckTaxi || ahead < 14) return true;

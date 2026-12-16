@@ -35,6 +35,7 @@ export const NCU_ROLES = {
   MED_NAV: 'Med, Nav.',
   FIRE: 'Firefighter',
   SPOTTER: 'Spotter',
+  AVIATOR: 'Aviator',
 };
 
 /** NCU complement per class (sums: 30 for carriers / amphibs, 20 for the escorts). */
@@ -376,6 +377,14 @@ export const SHIP_ORDER = ['carrier', 'amphib', 'cruiser', 'destroyer', 'frigate
 export const shipsOfTeam = (team) => Object.values(SHIP_DEFS).filter((d) => d.team === team).sort((a, b) => SHIP_ORDER.indexOf(a.cls) - SHIP_ORDER.indexOf(b.cls));
 
 /** NCU list (role keys, expanded) for a def. */
+/**
+ * The embarked aircrew (apart from the ship's company): the pilots of her own air group, who fly nothing else —
+ * six for a carrier's wing, three for an amphibious ship, one per helicopter of an escort's flight.
+ */
+export function aviatorCount(def) {
+  return def.cls === 'carrier' ? 6 : def.cls === 'amphib' ? 3 : (def.wing || []).length;
+}
+
 export function ncuList(def) {
   const out = [];
   for (const [r, n] of def.ncu) for (let i = 0; i < n; i++) out.push(r);

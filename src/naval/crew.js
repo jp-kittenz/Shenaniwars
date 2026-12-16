@@ -7,7 +7,7 @@ import { CLASS } from '../entities/factions.js';
 import { Role, Profile, profileSkin, SKIN_AIRCREW, SKIN_AMBULANCE, SKIN_COUNT } from '../ai/roles.ts';
 import { packInstance } from '../entities/soldier-skeleton.ts';
 import { BASES, BASE, baseToWorld } from '../world/layout.js';
-import { shipsOfTeam, ncuList, NCU_ROLES } from './ship-defs.js';
+import { shipsOfTeam, ncuList, aviatorCount, NCU_ROLES } from './ship-defs.js';
 import { PIER, PIERS } from './harbour.js';
 import { davitBoatGeo } from './ship-model.js';
 
@@ -41,6 +41,7 @@ const SPEC = {
   FIRE: { cls: CLASS.RIFLEMAN, role: Role.ENGINEER, profile: Profile.ENGINEER, call: 'Fire', st: ['fire', 'damage'] },
   SPOTTER: { cls: CLASS.SPOTTER, role: Role.SCOUT, profile: Profile.SCOUT, call: 'Spotter', st: ['spot'] },
   GUNNER: { cls: CLASS.CREWMAN, role: Role.OPERATOR, profile: Profile.VEOP_CREW, call: 'Gnr.', st: ['mount', 'cic', 'radio', 'bridge'] },
+  AVIATOR: { cls: CLASS.PILOT, role: Role.OPERATOR, profile: Profile.VEOP_PILOT, call: 'Avtr.', st: ['hangar', 'mess', 'fdeck', 'deck'] },
 };
 const WALK = 1.5, RUN = 3.2;
 /**
@@ -59,6 +60,7 @@ const ROUNDS = {
   MED_NAV: [['sickbay', 4], ['sickbay', 7], ['mess', 8]],
   FIRE: [['damage', 8], ['deck', 8], ['deck', 8], ['hangar', 8]],
   SPOTTER: [['spot', 8], ['spot', 8], ['deck', 8]],
+  AVIATOR: [['hangar', 7], ['mess', 8], ['fdeck', 7], ['hangar', 4]],
 };
 /**
  * Sailors, not infantry: what each naval role wears (render skin; PMC kit bits: 2 = ball cap over the bare head)
@@ -68,6 +70,7 @@ const ROUNDS = {
 const DRESS = {
   CAPTAIN: { kit: 2 }, FDO: { skin: SKIN_AIRCREW }, DECKOP: { skin: SKIN_AIRCREW }, MECH_AIR: { skin: SKIN_AIRCREW },
   MECH_NAV: { kit: 2 }, MECH_GND: { kit: 2 }, MED_NAV: { skin: SKIN_AMBULANCE }, FIRE: {}, SPOTTER: { kit: 2 }, GUNNER: { kit: 2 },
+  AVIATOR: { skin: SKIN_AIRCREW },
 };
 
 /**
@@ -80,6 +83,7 @@ export function musterNavalCrews(add) {
     for (const def of shipsOfTeam(team)) {
       const list = ncuList(def).map((r) => [r, -1]);
       def.mounts.forEach((m, i) => { if (!m.skip) list.push(['GUNNER', i]); });
+      for (let i = aviatorCount(def); i > 0; i--) list.push(['AVIATOR', -1]);
       const count = {};
       for (const [r, mi] of list) {
         const sp = SPEC[r], k = count[r] = (count[r] || 0) + 1;

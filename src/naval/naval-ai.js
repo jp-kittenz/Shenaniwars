@@ -42,7 +42,7 @@ export class NavalTasking {
     /** landing craft under way: {team, op, pos, yaw, speed, crew: Soldier[], q, mesh, tx, tz, t} */
     this.craft = [];
     this.papa = game.map.flags.findIndex((f) => f.kind === 'island-papa');
-    this.stats = { patrols: 0, actions: 0, retired: 0, ops: 0, opsOnBase: 0, landed: 0, ashore: 0, airInserts: 0 };
+    this.stats = { patrols: 0, actions: 0, retired: 0, ops: 0, opsOnBase: 0, landed: 0, ashore: 0, airInserts: 0, airEmbarks: 0, airEmbarked: 0, shipHeliInserts: 0 };
     this._geo = null;
   }
 
@@ -187,6 +187,9 @@ export class NavalTasking {
     const op = { team, ship: amph, escort, tgt, phase: amph.dockBusy ? 'embark' : 'transit', t0: this.time, squads, launched: false, why: '' };
     amph.op = op; amph.task = 'op';
     for (const q of squads) q.navalLanding = op;
+    // alongside: a transport helicopter from ashore flies a third squad out onto her flight deck before she sails
+    // (none free yet: she waits a while for one before sailing without)
+    if (Math.abs(amph.speed) < 0.6) { op.tryAir = true; op.phase = 'embark'; this._airEmbark(op); }
     if (op.phase === 'transit') sys.goTo(amph, tgt.sx, tgt.sz, 0.9);
     if (escort) {
       escort.op = op; escort.task = 'op';
@@ -240,7 +243,9 @@ export class NavalTasking {
     const g = this.game, s = op.ship, sys = this.sys;
     if (!s.alive || s.abandon) { op.why = 'ship lost'; return true; }
     if (op.phase === 'embark') {
-      if (s.dockBusy && this.time - op.t0 < 400) return false;
+      if (!op.air && op.tryAir) { if (this.time - op.t0 < 150) this._airEmbark(op); if (!op.air && this.time - op.t0 < 150) return false; }
+      const air = op.air && this._airAboard(op);
+      if ((s.dockBusy || air === false) && this.time - op.t0 < 420) return false;
       op.phase = 'transit'; op.t0 = this.time; sys.goTo(s, op.tgt.sx, op.tgt.sz, 0.9);
       return false;
     }
@@ -256,10 +261,17 @@ export class NavalTasking {
       if (!op.launched) {
         op.launched = true;
         op.squads.forEach((q, k) => this._launchCraft(op, q, k));
-        // and a helicopter-borne wave if a transport is free
+        // and a helicopter-borne wave: the squad flown out to her deck goes in by her own transport helicopter (it
+        // walks over to it on the deck), or in a third landing craft if she has none crewed; without one embarked,
+        // a free transport from ashore flies a squad in
         const orch = g.ai && g.ai.orchestrator;
-        const third = this._landingSquads(op.team, 1)[0];
-        if (orch && orch.idleTransport && third) {
+        const third = op.air ? null : this._landingSquads(op.team, 1)[0];
+        if (op.air) {
+          const q = op.air.q, own = orch && orch.idleTransport ? orch.idleTransport(op.team, false, s) : -1;
+          for (let i = 0; i < q.count; i++) { const u = g.soldiers[q.members[i]]; if (u && u.pinned && !u.lcm) { u.pinned = false; u.ncuAct = 0; } }
+          if (own >= 0 && orch.requestInsertion(own, q, op.tgt.ax, op.tgt.az, Insert.LAND, g.time)) { this.stats.airInserts++; this.stats.shipHeliInserts++; }
+          else this._launchCraft(op, q, 2);
+        } else if (orch && orch.idleTransport && third) {
           const heli = orch.idleTransport(op.team);
           if (heli >= 0 && orch.requestInsertion(heli, third, op.tgt.ax, op.tgt.az, Insert.LAND, g.time)) this.stats.airInserts++;
         }
@@ -273,6 +285,46 @@ export class NavalTasking {
     return true;
   }
 
+  /** Sends a transport helicopter with a squad to the amphibious ship's spare helicopter spot. */
+  _airEmbark(op) {
+    const g = this.game, s = op.ship, orch = g.ai && g.ai.orchestrator;
+    const pads = s.def.pads || [];
+    if (!orch || !orch.idleTransport || !pads.length) return false;
+    const q = this._landingSquads(op.team, 1)[0];
+    // her own transport helicopter first (it lifts off her deck, picks the squad up ashore and brings it back to her
+    // other spot), else a free one from ashore
+    let heli = q ? orch.idleTransport(op.team, false, s) : -1;
+    if (heli < 0 && q) heli = orch.idleTransport(op.team, true);
+    if (heli < 0) return false;
+    const pad = pads[pads.length > 1 ? 1 : 0];
+    s.toWorld(pad.x, 0, pad.z, _v);
+    if (!orch.requestInsertion(heli, q, _v.x, _v.z, Insert.LAND, g.time)) return false;
+    q.navalLanding = op;
+    op.air = { q, heli, t0: this.time };
+    this.stats.airEmbarks++;
+    return true;
+  }
+
+  /**
+   * The air-embarked squad: those set down on her deck stay there (stood by on the flight deck, carried with her).
+   * @returns {boolean} the squad is aboard (or the lift is over: nobody more is coming)
+   */
+  _airAboard(op) {
+    const g = this.game, s = op.ship, A = op.air, q = A.q, orch = g.ai && g.ai.orchestrator;
+    let alive = 0, aboard = 0;
+    for (let i = 0; i < q.count; i++) {
+      const u = g.soldiers[q.members[i]];
+      if (!u || !u.alive) continue;
+      alive++;
+      if (u.vehicle || u.ship !== s) continue;
+      aboard++;
+      if (!u.pinned) { u.pinned = true; u.ncuAct = 0; u.navalShip = s; }
+    }
+    if (aboard && !A.landed) { A.landed = true; this.stats.airEmbarked++; }
+    const flying = orch && orch.insertionPending && orch.insertionPending(A.heli, q.id);
+    return alive > 0 && aboard >= alive * 0.7 || (!flying && this.time - A.t0 > 60);
+  }
+
   _opEnd(op) {
     const sys = this.sys, g = this.game;
     for (const sh of [op.ship, op.escort]) {
@@ -281,6 +333,11 @@ export class NavalTasking {
       if (sh.alive) this._home(sh, 0.7);
     }
     for (const q of op.squads) if (q.navalLanding === op) q.navalLanding = null;
+    if (op.air) {
+      const q = op.air.q;
+      if (q.navalLanding === op) q.navalLanding = null;
+      for (let i = 0; i < q.count; i++) { const u = g.soldiers[q.members[i]]; if (u && u.pinned && !u.lcm) { u.pinned = false; u.ncuAct = 0; } }
+    }
     this.ops[op.team] = null;
     const cmd = g.ai && g.ai.commanders && g.ai.commanders[op.team];
     if (cmd && cmd.note) cmd.note(`amphibious assault on ${op.tgt.name} over: ${op.why || 'landing force ashore'}`);

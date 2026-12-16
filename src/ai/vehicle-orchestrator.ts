@@ -435,7 +435,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (idx < 0) return false;
     const t = this.tickets[idx], v = this.game.vehicles.list[t.vehicleId];
     if (!v.alive || (v.isAircraft && v.altitude > 2.5)) { this.releaseTicket(idx); return false; }
-    if (Math.abs(v.speed) > 1.5) return false; // nobody climbs into a moving vehicle (the aircraft still taxiing out)
+    // nobody climbs into a moving vehicle (the aircraft still taxiing out); on a ship's deck, moving over the deck
+    const na = (this.game as any).navalAir, sp = (v as any).navShip && na ? na.deckSpeed(v) : Math.abs(v.speed);
+    if (sp > 1.5) return false;
     let seat = t.seat;
     if (v.seats[seat]) {
       // Someone (the player) took it: look for another free seat of the same role.
@@ -542,11 +544,13 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   // ================================================================= helicopter insertions
 
   /** A transport helicopter parked at its pad with a pilot and nothing to do, or -1. */
-  idleTransport(team: number): number {
+  idleTransport(team: number, ashore = false, onShip: any = null): number {
     const list = this.game.vehicles.list;
     for (let i = 0; i < list.length; i++) {
       const v = list[i], man = this.manifests[i];
       if (man.archetype !== A.TRANSPORT_HELI || !v.alive || this.locked[i] || (v.occupied ? v.team : v.spawn.team) !== team) continue;
+      // (ashore: not one of a ship's air group; onShip: only one of that ship's)
+      if ((ashore && (v as any).navShip) || (onShip && (v as any).navShip !== onShip)) continue;
       const p = v.seats[0];
       if (!p || !p.ai || man.mode !== VMode.PARKED || man.squadId >= 0 || man.insertSquad >= 0 || man.msg) continue;
       if (v.altitude > 2.5 || v.health < v.def.health * 0.5) continue;
