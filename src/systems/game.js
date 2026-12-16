@@ -56,6 +56,7 @@ import { NavalTasking } from '../naval/naval-ai.js';
 import { ShipLights } from '../naval/ship-lights.js';
 import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
+import { Soundscape, engineKind } from './soundscape.js';
 import { AudioSystem } from './audio.js';
 import { InputSystem } from './input.js';
 import { Soldier } from '../entities/soldier.js';
@@ -348,6 +349,7 @@ export class Game {
     /** Milestone 4: brake / turn / hazard lamps on ground vehicles (one instanced draw). */
     this.vehicleSignals = new VehicleSignals(this);
     this.audio = new AudioSystem(this.bus);
+    this.soundscape = new Soundscape(this);
     this.input = new InputSystem(touchLayer);
     this.playerCtl = new PlayerController(this, this.player);
     /** Free camera (CAM button / B). */
@@ -622,7 +624,7 @@ export class Game {
     this.mode = 'paused';
     this.input.enabled = false;
     this.input.reset();
-    this.audio.setEngine(0, 60);
+    this.audio.setEngine(0, 0);
     if (document.pointerLockElement) document.exitPointerLock();
     this.bus.emit('mode', this.mode);
   }
@@ -664,7 +666,7 @@ export class Game {
     this.mode = 'over';
     this.input.enabled = false;
     this.input.reset();
-    this.audio.setEngine(0, 60);
+    this.audio.setEngine(0, 0);
     if (document.pointerLockElement) document.exitPointerLock();
     this.bus.emit('mode', this.mode, winner);
   }
@@ -865,18 +867,20 @@ export class Game {
     this.soldierRenderer.update(dt, cam, this.playerCtl.firstPerson && playing ? player : null);
     this.audio.setListener(cam.position.x, cam.position.y, cam.position.z, player.yaw);
     this.audio.ambient(dt, this.map.zones, this.atmosphere);
+    this.soundscape.update(dt);
     if (playing) {
       const v = player.vehicle;
       if (v && player.alive) {
         const kind = v.def.kind;
-        if (kind === 'heli') this.audio.setEngine(0.5 + v.rotorSpeed * 0.5, 38 + v.rotorSpeed * 30, true);
-        else if (kind === 'jet') this.audio.setEngine(0.45 + v.rotorSpeed * 0.55, 70 + v.rotorSpeed * 90 + v.airspeed * 0.6, false);
-        else this.audio.setEngine(0.55 + Math.min(0.45, Math.abs(v.speed) / 30), 48 + Math.abs(v.speed) * 5, false);
+        const ek = engineKind(v);
+        if (kind === 'heli') this.audio.setEngine(0.5 + v.rotorSpeed * 0.5, v.rotorSpeed, 'heli');
+        else if (kind === 'jet') this.audio.setEngine(0.45 + v.rotorSpeed * 0.55, Math.min(1, 0.3 + v.rotorSpeed * 0.5 + v.airspeed / 500), 'jet');
+        else this.audio.setEngine(0.55 + Math.min(0.45, Math.abs(v.speed) / 30), Math.min(1, Math.abs(v.speed) / 18 + Math.abs(v.controls.throttle || 0) * 0.25), ek);
       } else if (this.utilities.piloting) {
         // the drone's motors, heard through the pilot's goggles' feed
         const f = this.utilities.piloting.f, k = f.thrust / (f.spec.tw * f.spec.kg * 9.81);
-        this.audio.setEngine(0.25 + 0.3 * k, 140 + 260 * k, false);
-      } else this.audio.setEngine(0, 60);
+        this.audio.setEngine(0.25 + 0.3 * k, k, 'drone');
+      } else this.audio.setEngine(0, 0);
       const seatMounts = v ? v.mountList(player.seat) : null;
       const aimable = v ? this.playerCtl.mount >= 0 && v.def.mounts[this.playerCtl.mount].turnRate > 0 : true;
       input.setContext({

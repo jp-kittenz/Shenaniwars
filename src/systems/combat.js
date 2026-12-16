@@ -181,6 +181,7 @@ export class CombatSystem {
     shooter.spotted = 2.5;
     shooter.muzzleFlash = 0.05; shooter.lastShotT = g.time;
     g.bus.emit('sound', def.sound, origin.x, origin.y, origin.z);
+    if (shooter.isPlayer && !vehicle && def.type === 'hitscan') g.bus.emit('sound', 'casing', origin.x, shooter.pos.y, origin.z);
     g.bus.emit('noise', origin.x, origin.z, (def.type === 'hitscan' ? CONFIG.ai.hearRange : CONFIG.ai.hearRange * 1.6) * (def.quiet || 1), shooter.team, shooter.id);
     const big = def.type === 'projectile' ? (def.size || 1) * 2.2 : def.splash ? 1.6 : 1;
     if (!def.drop && !(shooter.isPlayer && !shooter.vehicle)) {
@@ -320,6 +321,8 @@ export class CombatSystem {
         }
       }
       const hx = ox + dx * best, hy = oy + dy * best, hz = oz + dz * best;
+      const SS = g.soundscape;
+      if (SS && !shooter.isPlayer) SS.flyby(ox, oy, oz, dx, dy, dz, best, def);
       // Water on this segment: the part of the path below the surface.
       if (oy < wl || hy < wl) {
         if (oy < wl && hy < wl) water += best;
@@ -337,6 +340,7 @@ export class CombatSystem {
       const leth = energy * waterLethality(A, water);
       if (victim) {
         if (!g.traumaFx) g.particles.impact(hx, hy, hz, -dx, 0.4, -dz, 0.45, 0.06, 0.05);
+        if (SS) SS.impact('flesh', hx, hy, hz);
         this._hpx = hx; this._hpy = hy; this._hpz = hz; this._hpSet = true;
         this.damageSoldier(victim, def.damage * (head ? def.headMul : 1) * leth, shooter, dx, dy, dz, head, def.name);
         this._hpSet = false;
@@ -355,6 +359,7 @@ export class CombatSystem {
         if (shooter.isPlayer && mul > 0) g.bus.emit('hit', false, false);
         const out = V ? V.hit(v, def, def.damage * mul * leth, shooter, hx, hy, hz, dx, dy, dz, nx, ny, nz, flown, water, null) : (v.damage(def.damage * mul * leth, shooter), 3);
         this.stats.vehHits[out] = (this.stats.vehHits[out] || 0) + 1;
+        if (SS) SS.impact(out === 1 ? 'ricochet' : def.damage >= 60 ? 'clang' : 'impMetal', hx, hy, hz);
         if (out === 1) {
           // Ricochet: off along the reflected path with 45 % of the energy.
           const r = reflect(dx, dy, dz, nx, ny, nz);
@@ -373,11 +378,13 @@ export class CombatSystem {
       if (target.kind === 'ship') {
         // a warship's plating: small arms spark off it; cannon rounds hole it (splash rounds through the blast below)
         g.particles.sparks(hx, hy, hz, 3);
+        if (SS) SS.impact(def.damage >= 60 ? 'clang' : 'impMetal', hx, hy, hz);
         if (!def.splash && g.ships) g.ships.onHit(target.ref, def, def.damage * leth, shooter, hx, hy, hz);
         if (def.splash) this.blast(hx, hy, hz, def.splash, def.damage * 0.6 * leth, shooter, def.name, false);
         return;
       }
       const prop = target.kind === 'prop', bld = target.kind === 'building';
+      if (SS && !def.splash) SS.impact(hy < wl + 0.2 && !prop && !bld ? 'splashS' : bld ? 'impHard' : prop ? 'impWood' : 'impDirt', hx, hy, hz);
       if (!def.splash) g.particles.impact(hx, hy, hz, nx, ny, nz, prop || bld ? 0.35 : 0.3, prop || bld ? 0.33 : 0.24, prop || bld ? 0.3 : 0.14);
       if (prop && target.ref.destructible) this.damageProp(target.ref, def.damage * leth * (def.splash ? 1 : 0.3));
       if (bld && g.structures) g.structures.onBulletHit(target.ref, hx, hy, hz);
@@ -811,7 +818,8 @@ export class CombatSystem {
       if (shooter && shooter.isPlayer) g.bus.emit('hit', false, false);
     }
     this._hasN = false;
-    g.bus.emit('sound', dart ? 'cannon' : 'explosion', x, y, z);
+    g.bus.emit('sound', dart ? (direct ? 'clang' : 'cannon') : 'explosion', x, y, z);
+    if (y < CONFIG.world.waterLevel + 1.5) g.bus.emit('sound', 'splash', x, y, z);
     g.bus.emit('noise', x, z, dart ? 90 : 160, team, shooter ? shooter.id : -1);
     if (dart) {
       // A kinetic hit: sparks, a puff of spall, no fireball.
