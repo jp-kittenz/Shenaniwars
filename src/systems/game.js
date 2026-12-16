@@ -286,6 +286,8 @@ export class Game {
     this.combat = new CombatSystem(this);
     /** Naval vessels: six per side, module damage, flooding, sinking; never respawned (naval/ships.js). */
     this.ships = new ShipSystem(this);
+    // (vehicles and ships skipped whole by the renderer while out of the view and every shadow cascade drawn)
+    this.render.cullLists = [this.vehicles.list, this.ships.list];
     this.shipCrew = new ShipCrew(this);
     this.shipLights = new ShipLights(this);
     this.navalWeapons = new NavalWeapons(this);

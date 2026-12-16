@@ -27,6 +27,45 @@ THREE.Object3D.prototype.updateMatrixWorld = function (force) {
 
 const _cc = new THREE.Color();
 
+// ---------------------------------------------------------------- whole-model culling
+// three tests every visible mesh against the view on its own: a vehicle is twenty-odd meshes, a ship hundreds, so
+// ~200 vehicles and 12 ships cost ~1500 sphere tests, a world-matrix walk of ~2000 nodes and a render-list walk every
+// frame, almost all of them for models nowhere near the view. A model is now skipped whole for the frame when its
+// bounding sphere is outside the camera's view and outside every shadow cascade drawn this frame (the same tests three
+// makes per mesh, made once per model with a sphere that holds all of it), so nothing that would have been drawn is
+// left out, and no shadow either.
+const _frus = new THREE.Frustum(), _sfr = [new THREE.Frustum(), new THREE.Frustum(), new THREE.Frustum(), new THREE.Frustum()];
+const _cpm = new THREE.Matrix4(), _csph = new THREE.Sphere(), _cm = new THREE.Matrix4(), _ci = new THREE.Matrix4(), _cv = new THREE.Vector3();
+const _cstack = [];
+/** Radius about the root's origin holding every mesh under it (shown or not), with room for turning parts. */
+function cullRadius(root) {
+  let R = 0;
+  const walk = (o, M) => {
+    if (o.matrixAutoUpdate) o.updateMatrix();
+    const W = _cstack.length ? _cstack.pop() : new THREE.Matrix4();
+    if (M) W.multiplyMatrices(M, o.matrix); else W.identity();
+    const g = o.geometry;
+    if (g && g.attributes && g.attributes.position) {
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      const bs = g.boundingSphere;
+      if (o.isInstancedMesh) {
+        for (let q = 0; q < o.count; q++) {
+          o.getMatrixAt(q, _ci); _cm.multiplyMatrices(W, _ci);
+          _cv.copy(bs.center).applyMatrix4(_cm);
+          R = Math.max(R, _cv.length() + bs.radius * _cm.getMaxScaleOnAxis());
+        }
+      } else {
+        _cv.copy(bs.center).applyMatrix4(W);
+        R = Math.max(R, _cv.length() + bs.radius * W.getMaxScaleOnAxis());
+      }
+    }
+    for (let i = 0; i < o.children.length; i++) walk(o.children[i], W);
+    _cstack.push(W);
+  };
+  walk(root, null);
+  return R * 1.25 + 2;
+}
+
 const SUN_DIR = new THREE.Vector3(0.45, 0.72, 0.53).normalize(); // direction *toward* the sun
 const HORIZON = new THREE.Color(0.62, 0.76, 0.88);
 const ZENITH = new THREE.Color(0.16, 0.36, 0.72);
@@ -113,6 +152,8 @@ export class RenderSystem {
     this._frameAvg = 16.7;
     /** Main-thread milliseconds per frame (Game._frame), and whether that, not the GPU, is what holds the rate down. */
     this.cpuAvg = 8; this.cpuBound = false;
+    /** Model lists culled whole (_cullHide); the game sets them. */
+    this.cullLists = null; this._culled = [];
     this._resTimer = 0;
     this.width = 1; this.height = 1;
     this.damage = 0;
@@ -370,6 +411,55 @@ gl_FragColor.a = HEAT_A;`);
     } catch (e) { console.warn('shader warm-up skipped', e); } finally { for (const o of hid) o.visible = false; r.setRenderTarget(null); }
   }
 
+  /**
+   * Hides, for the main view's render, every listed model (`cullLists`: arrays of things with a `visual.root`) whose
+   * bounding sphere neither the camera nor a shadow cascade drawn this frame can see. _cullShow puts them back.
+   */
+  _cullHide(cam) {
+    const H = this._culled, lists = this.cullLists;
+    H.length = 0;
+    if (!lists || !lists.length) return;
+    cam.updateMatrixWorld();
+    _cpm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    _frus.setFromProjectionMatrix(_cpm);
+    let ns = 0;
+    if (this.renderer.shadowMap.enabled) {
+      const lights = this.csm ? this.csm.lights : this.sun ? [this.sun] : [];
+      for (let i = 0; i < lights.length && ns < _sfr.length; i++) {
+        const l = lights[i], sh = l.shadow;
+        if (!l.castShadow || !sh || !(sh.autoUpdate || sh.needsUpdate)) continue;
+        l.updateMatrixWorld(); l.target.updateMatrixWorld();
+        sh.updateMatrices(l);
+        _sfr[ns++].copy(sh.getFrustum());
+      }
+    }
+    const f = this._cullFrame = (this._cullFrame || 0) + 1;
+    let k = 0;
+    for (let a = 0; a < lists.length; a++) {
+      const L = lists[a];
+      for (let i = 0; i < L.length; i++, k++) {
+        const vis = L[i].visual, o = vis && vis.root;
+        if (!o || !o.visible || o.parent === null) continue;
+        o.updateWorldMatrix(true, false);
+        // (re-measured every few seconds: parts open, fold, get added)
+        if (o._cullR === undefined || (f + k) % 180 === 0) o._cullR = cullRadius(o);
+        const e = o.matrixWorld.elements;
+        _csph.center.set(e[12], e[13], e[14]); _csph.radius = o._cullR * Math.max(o.scale.x, o.scale.y, o.scale.z);
+        if (_frus.intersectsSphere(_csph)) continue;
+        let seen = false;
+        for (let j = 0; j < ns; j++) if (_sfr[j].intersectsSphere(_csph)) { seen = true; break; }
+        if (seen) continue;
+        o.visible = false; H.push(o);
+      }
+    }
+  }
+
+  _cullShow() {
+    const H = this._culled;
+    for (let i = 0; i < H.length; i++) H[i].visible = true;
+    H.length = 0;
+  }
+
   /** @param {number} dt */
   render(dt) {
     this._govern(dt);
@@ -395,7 +485,8 @@ gl_FragColor.a = HEAT_A;`);
     if (!this.post) {
       if (hold) return;
       r.setRenderTarget(null);
-      r.render(this.scene, cam);
+      this._cullHide(cam);
+      try { r.render(this.scene, cam); } finally { this._cullShow(); }
       this._drawViewModel();
       return;
     }
@@ -410,7 +501,8 @@ gl_FragColor.a = HEAT_A;`);
       return;
     }
     r.setRenderTarget(p.sceneRT);
-    r.render(this.scene, cam);
+    this._cullHide(cam);
+    try { r.render(this.scene, cam); } finally { this._cullShow(); }
     this._drawViewModel();
     // M2-4: the diegetic sensor veil writes its pane mask (one draw call) against the scene's depth.
     const cu0 = p.compositeMat.uniforms;

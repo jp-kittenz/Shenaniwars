@@ -1,7 +1,7 @@
 import { CONFIG, GROUP } from '../core/config.js';
 import { clamp } from '../core/math.js';
 import { groups } from './physics.js';
-import { K, SOLID, WALKABLE, buildingParts, partSurface, toLocal, buildingRadius } from '../world/buildings.js';
+import { K, SOLID, WALKABLE, buildingParts, toLocal, buildingRadius } from '../world/buildings.js';
 
 const CELL = 16;
 const STEP_UP = 0.65;
@@ -133,6 +133,8 @@ export class StructureSystem {
     if (!b._walk || b._walkState !== b.state) {
       b._walk = buildingParts(b).filter((p) => WALKABLE.has(p.k));
       b._walls = buildingParts(b).filter((p) => (p.k === K.WALL || p.k === K.PILLAR) && Math.abs(p.rx || 0) <= 0.15 && !p.rz);
+      // the walls as flat records of one shape for pushOut's per-soldier loop (see _walkAt)
+      b._wallRec = b._walls.map((p) => ({ x: +p.x, z: +p.z, hx: +p.hx, hz: +p.hz, y0: p.y - p.hy, y1: p.y + p.hy }));
       b._walkState = b.state;
       b._sg = null;
     }
@@ -141,7 +143,9 @@ export class StructureSystem {
 
   /**
    * The walkable parts whose footprint covers local (lx, lz): a 2 m cell index over the building, built once per
-   * state (surface() is asked for every soldier near a building every frame; a house has a hundred-odd parts).
+   * state (surface() is asked for every soldier near a building every frame; a house has a hundred-odd parts). The
+   * cells hold flat surface records of one shape (the parts themselves come in many shapes, which made every
+   * property read in the hot loop a slow, megamorphic one): x, z, half extents, top, and the ramp's run and rise.
    */
   _walkAt(b, lx, lz) {
     const parts = this._walk(b);
@@ -152,15 +156,26 @@ export class StructureSystem {
       for (const p of parts) {
         if (p.rz) continue; // (never a surface: partSurface)
         const ex = p.hx, ez = p.rx ? Math.abs(p.hz * Math.cos(p.rx)) : p.hz;
+        const ramp = p.rx ? 1 : 0, run = ramp ? p.hz * Math.cos(p.rx) : 0;
+        const rec = { x: +p.x, z: +p.z, hx: +p.hx, ez: +ez, ramp, run, rise: ramp ? -p.hz * Math.sin(p.rx) : 0, y: +p.y, hy: +p.hy, top: p.y + p.hy };
         const ax = Math.max(0, Math.floor((p.x - ex - x0) / 2 - 0.01)), bx = Math.min(nx - 1, Math.floor((p.x + ex - x0) / 2 + 0.01));
         const az = Math.max(0, Math.floor((p.z - ez - z0) / 2 - 0.01)), bz = Math.min(nz - 1, Math.floor((p.z + ez - z0) / 2 + 0.01));
-        for (let z = az; z <= bz; z++) for (let x = ax; x <= bx; x++) { const k = z * nx + x; (cells[k] || (cells[k] = [])).push(p); }
+        for (let z = az; z <= bz; z++) for (let x = ax; x <= bx; x++) { const k = z * nx + x; (cells[k] || (cells[k] = [])).push(rec); }
       }
       G = b._sg = { x0, z0, nx, nz, cells };
     }
     const cx = Math.floor((lx - G.x0) / 2), cz = Math.floor((lz - G.z0) / 2);
     if (cx < 0 || cz < 0 || cx >= G.nx || cz >= G.nz) return NONE;
     return G.cells[cz * G.nx + cx] || NONE;
+  }
+
+  /** Building-local (lx, lz) of a world point into `_l`, with the building's rotation's sine and cosine cached. */
+  _local(b, x, z) {
+    let R = b._rot;
+    if (!R || R.r !== b.rot) R = b._rot = { r: b.rot, c: Math.cos(b.rot), s: Math.sin(b.rot) };
+    const dx = x - b.x, dz = z - b.z;
+    _l.x = dx * R.c - dz * R.s; _l.z = dx * R.s + dz * R.c;
+    return R;
   }
 
   /** Wall and pillar parts that block a walking soldier (cached per state). */
@@ -173,17 +188,22 @@ export class StructureSystem {
   surface(x, z, y) {
     const ids = this.near(x, z);
     let best = this.phash ? this._platformSurface(x, z, y) : -Infinity;
+    const lim = y + STEP_UP;
     for (let i = 0; i < ids.length; i++) {
       const b = this.list[ids[i]];
-      toLocal(b, x, z, _l);
-      if (Math.abs(_l.x) > b.w / 2 + 2 || Math.abs(_l.z) > b.d / 2 + 2) continue;
-      const parts = this._walkAt(b, _l.x, _l.z);
-      for (let k = 0; k < parts.length; k++) {
-        const p = parts[k];
-        const h = partSurface(p, _l.x, _l.z);
-        if (h === -Infinity) continue;
-        const wy = b.y + h;
-        if (wy <= y + STEP_UP && wy > best) best = wy;
+      this._local(b, x, z);
+      const lx = _l.x, lz = _l.z;
+      if (Math.abs(lx) > b.w / 2 + 2 || Math.abs(lz) > b.d / 2 + 2) continue;
+      const recs = this._walkAt(b, lx, lz), by = b.y;
+      for (let k = 0; k < recs.length; k++) {
+        const r = recs[k];
+        // (partSurface, on the flat record)
+        if (Math.abs(lx - r.x) > r.hx) continue;
+        let h;
+        if (r.ramp) { if (Math.abs(lz - r.z) > r.ez) continue; h = r.y + (lz - r.z) / r.run * r.rise + r.hy; }
+        else { if (Math.abs(lz - r.z) > r.ez) continue; h = r.top; }
+        const wy = by + h;
+        if (wy <= lim && wy > best) best = wy;
       }
     }
     return best;
@@ -195,15 +215,16 @@ export class StructureSystem {
     let moved = false;
     for (let i = 0; i < ids.length; i++) {
       const b = this.list[ids[i]];
-      toLocal(b, pos.x, pos.z, _l);
+      const R = this._local(b, pos.x, pos.z);
       if (Math.abs(_l.x) > b.w / 2 + 1 || Math.abs(_l.z) > b.d / 2 + 1) continue;
-      const parts = this._walls(b);
+      this._walk(b);
+      const parts = b._wallRec;
       let lx = _l.x, lz = _l.z, hit = false;
-      const fy = pos.y - b.y;
+      const fy = pos.y - b.y, lo = fy + 0.45, hi = fy + 1.7;
       for (let k = 0; k < parts.length; k++) {
         const p = parts[k];
         // Body from knee height to head: a wall only blocks if it overlaps that band.
-        if (p.y + p.hy < fy + 0.45 || p.y - p.hy > fy + 1.7) continue;
+        if (p.y1 < lo || p.y0 > hi) continue;
         const ox = p.hx + radius - Math.abs(lx - p.x), oz = p.hz + radius - Math.abs(lz - p.z);
         if (ox <= 0 || oz <= 0) continue;
         if (ox < oz) lx = p.x + Math.sign(lx - p.x || 1) * (p.hx + radius);
@@ -211,7 +232,7 @@ export class StructureSystem {
         hit = true;
       }
       if (hit) {
-        const c = Math.cos(b.rot), s = Math.sin(b.rot);
+        const c = R.c, s = R.s;
         pos.x = b.x + lx * c + lz * s; pos.z = b.z - lx * s + lz * c;
         moved = true;
       }
