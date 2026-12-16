@@ -1040,6 +1040,10 @@ export class ShipSystem {
       if (!v.alive || !v.body) continue;
       const s = this._deckShip(v);
       if (!s) continue;
+      // (one resting on the deck on its hull or skids is already dragged along by the moving deck's contact: carrying
+      // it as well doubled its speed and slid it off the bow; only wheels, which do not take the deck's motion, are)
+      const lv = v.body.linvel();
+      if (Math.abs(lv.x - s.vel.x) + Math.abs(lv.z - s.vel.z) < 1.2 && Math.abs(s.vel.x) + Math.abs(s.vel.z) > 0.3) continue;
       const t = v.body.translation();
       _l.set(t.x, t.y, t.z).applyMatrix4(_m.copy(s.prev).invert()).applyMatrix4(s.mat);
       v.body.setTranslation({ x: _l.x, y: _l.y, z: _l.z }, true);

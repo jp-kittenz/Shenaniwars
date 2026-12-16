@@ -1088,6 +1088,74 @@ export function flyHeli(a, v, dt) {
   }
 }
 
+/** Index of the pilot's forward cannon mount (not pods, bombs or missiles), or -1. */
+function cannonMount(v) {
+  const ms = v.def.mounts;
+  for (let i = 0; i < ms.length; i++) {
+    const w = v.weapons[i];
+    if (ms[i].seat === 0 && ms[i].turnRate === 0 && !w.def.drop && !w.def.homing && !/rocket/.test(ms[i].weapon)) return i;
+  }
+  return -1;
+}
+
+/**
+ * An enemy warship worth a strafing pass for this strike jet (re-chosen every few seconds): the nearest live enemy
+ * ship within 4 km of the jet or of its job, when it has a cannon and nothing in the air to fight.
+ */
+function shipRunTarget(a, v, time) {
+  const g = a.game, sys = g.ships;
+  if (!sys || a.jetMode === 1 || a.jetMode === 2 || a.landRw || cannonMount(v) < 0) { a.shipT = null; return false; }
+  if (time > (a.shipPick || 0)) {
+    a.shipPick = time + 3;
+    let best = null, bd = 4000;
+    for (const s of sys.list) {
+      if (!s.alive || s.sunk || s.team === v.team || s.atBerth) continue;
+      const d = Math.min(Math.hypot(s.pos.x - v.pos.x, s.pos.z - v.pos.z), a.jetX !== undefined ? Math.hypot(s.pos.x - a.jetX, s.pos.z - a.jetZ) : 1e9);
+      if (d < bd) { bd = d; best = s; }
+    }
+    if (best !== a.shipT) { a.shipT = best; a.shipPass = 0; }
+  }
+  return !!a.shipT;
+}
+
+/** One strafing pass on ship `s`: sets the wanted direction, fires the cannon in the window; returns the throttle. */
+function shipRun(a, v, s, agl, time, D) {
+  const p = v.pos, dx = s.pos.x - p.x, dz = s.pos.z - p.z, flat = Math.hypot(dx, dz);
+  // (past her: extend away, then turn in again from an angle off her beam that changes every pass)
+  if (a.shipOut > time) {
+    D.set(a.shipOx, 0, a.shipOz); D.y = Math.max(0.05, (Math.max(0, p.y - agl) + 160 - p.y) * 0.01);
+    return 0.9;
+  }
+  if (flat > 1600) { D.set(dx / flat, 0, dz / flat); D.y = ((p.y - agl) + 150 - p.y) * 0.01; return 0.85; }
+  // aim point: her deck, led by her speed over the shells' time of flight, walked along her length through the pass
+  const mi = cannonMount(v), w = v.weapons[mi], sp = (w && w.def.speed) || 900;
+  const dist = Math.hypot(dx, s.pos.y + 8 - p.y, dz), tof = dist / sp, walk = Math.sin(time * 1.3 + v.id) * s.def.L * 0.3;
+  const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
+  D.set(s.pos.x + s.vel.x * tof + fx * walk - p.x, s.pos.y + 8 + 0.5 * ((w && w.def.gravity) || 0) * tof * tof - p.y, s.pos.z + s.vel.z * tof + fz * walk - p.z);
+  diveLimit(D, flat);
+  if (w && flat < 1300 && flat > 260 && agl > 40) {
+    v.forward(_tl3);
+    const L = D.length() || 1, cos = (_tl3.x * D.x + _tl3.y * D.y + _tl3.z * D.z) / L;
+    if (cos > 0.996 && w.canFire()) {
+      v.getMuzzle(mi, _pos, _dir);
+      _fo.vehicle = v; _fo.mount = mi; _fo.lock = null; _fo.air = null;
+      a.game.combat.fire(a.s, w, _pos, _dir, 1, _fo);
+      _fo.vehicle = null;
+      a.shipShots = (a.shipShots || 0) + 1;
+    }
+  }
+  // break off: low or close
+  if (flat < 260 || agl < 55) {
+    a.shipPass = (a.shipPass || 0) + 1;
+    const off = (a.shipPass % 2 ? 1 : -1) * (0.6 + (v.id % 3) * 0.25), yw = Math.atan2(dx, dz) + off;
+    a.shipOx = Math.sin(yw); a.shipOz = Math.cos(yw); a.shipOut = time + 14;
+    a.jetPullUntil = time + 3;
+    if (a.game.ai && a.game.ai.stats) a.game.ai.stats.shipRuns = (a.game.ai.stats.shipRuns || 0) + 1;
+  }
+  return 0.75;
+}
+const _tl3 = new THREE.Vector3();
+
 /** Keeps an attack dive between 20° and 30° below the horizon (shallower if the geometry allows no more). */
 function diveLimit(D, flat) {
   if (D.y >= 0 || flat < 1) return;
@@ -1504,6 +1572,10 @@ export function flyJet(a, v, dt) {
     _D.set(sx + lv.x * 2 - p.x, sy - p.y, sz + lv.z * 2 - p.z);
     const lagM = (sx - p.x) * fx + (sz - p.z) * fz;
     throttle = clamp(0.72 + lagM * 0.006, 0.3, 1);
+  } else if (!(visible && isAir(t)) && shipRunTarget(a, v, time)) {
+    // Gun run on an enemy warship at sea: in low from her quarter, a shallow dive onto her deck with the cannon,
+    // break off past her and come round again (each pass from a new angle)
+    throttle = shipRun(a, v, a.shipT, agl, time, _D);
   } else if (visible && !isAir(t) && (!fighter || t.kind === 'vehicle' || t.kind === 'soldier')) {
     _D.set(t.pos.x - p.x, 0, t.pos.z - p.z);
     const flat = _D.length();
