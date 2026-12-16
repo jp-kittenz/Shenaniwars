@@ -1109,7 +1109,7 @@ function shipRunTarget(a, v, time) {
     a.shipPick = time + 3;
     let best = null, bd = 4000;
     for (const s of sys.list) {
-      if (!s.alive || s.sunk || s.team === v.team || s.atBerth) continue;
+      if (!s.alive || s.sunk || s.team === v.team || s.atBerth || samUp(s)) continue;
       const d = Math.min(Math.hypot(s.pos.x - v.pos.x, s.pos.z - v.pos.z), a.jetX !== undefined ? Math.hypot(s.pos.x - a.jetX, s.pos.z - a.jetZ) : 1e9);
       if (d < bd) { bd = d; best = s; }
     }
@@ -1118,21 +1118,30 @@ function shipRunTarget(a, v, time) {
   return !!a.shipT;
 }
 
+/** A ship with a working area-defence missile launcher (with missiles left) is no target for a gun run. */
+function samUp(s) {
+  for (const m of s.mounts || []) if ((m.kind === 'sam' || m.kind === 'vls') && m.hp > 0 && m.ammo > 0) return true;
+  return false;
+}
+
 /** One strafing pass on ship `s`: sets the wanted direction, fires the cannon in the window; returns the throttle. */
 function shipRun(a, v, s, agl, time, D) {
   const p = v.pos, dx = s.pos.x - p.x, dz = s.pos.z - p.z, flat = Math.hypot(dx, dz);
   // (past her: extend away, then turn in again from an angle off her beam that changes every pass)
   if (a.shipOut > time) {
-    D.set(a.shipOx, 0, a.shipOz); D.y = Math.max(0.05, (Math.max(0, p.y - agl) + 160 - p.y) * 0.01);
+    D.set(a.shipOx, 0, a.shipOz); D.y = Math.max(0.05, (Math.max(0, p.y - agl) + 320 - p.y) * 0.01);
     return 0.9;
   }
-  if (flat > 1600) { D.set(dx / flat, 0, dz / flat); D.y = ((p.y - agl) + 150 - p.y) * 0.01; return 0.85; }
+  // (run-in height for a shallow ~11° gun dive from 1.6 km)
+  if (flat > 1600) { D.set(dx / flat, 0, dz / flat); D.y = Math.max(-0.3, Math.min(0.4, ((p.y - agl) + 320 - p.y) * 0.01)); return 0.85; }
   // aim point: her deck, led by her speed over the shells' time of flight, walked along her length through the pass
   const mi = cannonMount(v), w = v.weapons[mi], sp = (w && w.def.speed) || 900;
   const dist = Math.hypot(dx, s.pos.y + 8 - p.y, dz), tof = dist / sp, walk = Math.sin(time * 1.3 + v.id) * s.def.L * 0.3;
   const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
   D.set(s.pos.x + s.vel.x * tof + fx * walk - p.x, s.pos.y + 8 + 0.5 * ((w && w.def.gravity) || 0) * tof * tof - p.y, s.pos.z + s.vel.z * tof + fz * walk - p.z);
-  diveLimit(D, flat);
+  // (a shallow dive straight down the line to the aim point: no steeper than 30°)
+  const hz = Math.hypot(D.x, D.z) || 1;
+  if (-D.y > hz * 0.58) D.y = -hz * 0.58;
   if (w && flat < 1300 && flat > 260 && agl > 40) {
     v.forward(_tl3);
     const L = D.length() || 1, cos = (_tl3.x * D.x + _tl3.y * D.y + _tl3.z * D.z) / L;
@@ -1446,7 +1455,7 @@ export function flyJet(a, v, dt) {
   const t = a.target;
   const visible = t !== null && a.targetVisible && t.alive;
   const fighter = v.weapons.some((w) => w.def.homing === 'air');
-  let landing = false;
+  let landing = false, gunRun = false;
   // Missile inbound (maws.js): drag / beam / break with countermeasures, ahead of every other task (not on short
   // final, where a break would put it into the ground).
   const shortFinal = a.landRw && a.landPhase === 'final' && agl < 60;
@@ -1577,10 +1586,11 @@ export function flyJet(a, v, dt) {
     _D.set(sx + lv.x * 2 - p.x, sy - p.y, sz + lv.z * 2 - p.z);
     const lagM = (sx - p.x) * fx + (sz - p.z) * fz;
     throttle = clamp(0.72 + lagM * 0.006, 0.3, 1);
-  } else if (!(visible && isAir(t)) && shipRunTarget(a, v, time)) {
+  } else if (!(visible && isAir(t) && !(a.noChase > time)) && shipRunTarget(a, v, time)) {
     // Gun run on an enemy warship at sea: in low from her quarter, a shallow dive onto her deck with the cannon,
     // break off past her and come round again (each pass from a new angle)
     throttle = shipRun(a, v, a.shipT, agl, time, _D);
+    gunRun = true;
   } else if (visible && !isAir(t) && (!fighter || t.kind === 'vehicle' || t.kind === 'soldier')) {
     _D.set(t.pos.x - p.x, 0, t.pos.z - p.z);
     const flat = _D.length();
@@ -1603,7 +1613,7 @@ export function flyJet(a, v, dt) {
     _D.y = clamp((ground + Math.min(a.jetAlt, 300) - p.y) * 0.012, -0.35, 0.45);
   }
   // Known enemy SAM / SPAAG cover (airspace.js): routed round unless the job is inside it (then in low).
-  if (g.airspace && !landing && defThr < 0 && !a.climbOut && !(visible && isAir(t) && !(a.noChase > time)) && a.jetPullUntil <= time && !(a.jetMode === 3 && a.formLead)) {
+  if (g.airspace && !landing && !gunRun && defThr < 0 && !a.climbOut && !(visible && isAir(t) && !(a.noChase > time)) && a.jetPullUntil <= time && !(a.jetMode === 3 && a.formLead)) {
     const dest = a.jetMode === 1 && a.cas && Math.hypot(a.jetX - p.x, a.jetZ - p.z) < 1400 ? null : a.jetX;
     if (dest !== null) g.airspace.steer(v, _D, a.jetX, a.jetZ, agl);
   }
@@ -1615,9 +1625,11 @@ export function flyJet(a, v, dt) {
   _D.set(a.jDx, a.jDy, a.jDz);
   // Terrain look-ahead and map edge: a gentle climb for a ridge 6 s out, a hard pull for one 3 s out.
   const far6 = Math.max(terrain.height(p.x + v.vel.x * 6, p.z + v.vel.z * 6), terrain.height(p.x + v.vel.x * 4.5, p.z + v.vel.z * 4.5), 0);
-  if (!landing && p.y + Math.min(0, v.vel.y) * 6 < far6 + 70) _D.y = Math.max(_D.y, 0.45 * Math.hypot(_D.x, _D.z));
+  // (a gun dive on a ship at sea comes down to 55 m by design: it looks only 2 s / 1.2 s ahead, with less margin)
+  const lk6 = gunRun ? 2 : 6, lk3 = gunRun ? 1.2 : 3;
+  if (!landing && p.y + Math.min(0, v.vel.y) * lk6 < far6 + (gunRun ? 30 : 70)) _D.y = Math.max(_D.y, 0.45 * Math.hypot(_D.x, _D.z));
   const ahead = Math.max(terrain.height(p.x + v.vel.x * 3, p.z + v.vel.z * 3), terrain.height(p.x + v.vel.x * 1.5, p.z + v.vel.z * 1.5), 0);
-  if (!landing && p.y + Math.min(0, v.vel.y) * 3 < ahead + 55) { _D.set(_f.x, 0, _f.z).normalize(); _D.y = 1.1; a.jetPullUntil = Math.max(a.jetPullUntil, time + 1.5); a.jDx = _D.x; a.jDy = _D.y; a.jDz = _D.z; }
+  if (!landing && p.y + Math.min(0, v.vel.y) * lk3 < ahead + (gunRun ? 30 : 55)) { _D.set(_f.x, 0, _f.z).normalize(); _D.y = 1.1; a.jetPullUntil = Math.max(a.jetPullUntil, time + 1.5); a.jDx = _D.x; a.jDy = _D.y; a.jDz = _D.z; }
   // Map edge: turn back early enough for the turning circle (slow, bank-limited aircraft need room).
   const edge = Math.max(Math.abs(p.x), Math.abs(p.z)), outward = p.x * v.vel.x + p.z * v.vel.z > 0;
   if (edge > half + 70 || (outward && edge > half - 80 - speed * 6 && !landing && !a.landRw)) { _D.set(-p.x, 0, -p.z).normalize(); _D.y = clamp((ground + Math.max(120, a.jetAlt * 0.8) - p.y) * 0.01, -0.2, 0.3); }

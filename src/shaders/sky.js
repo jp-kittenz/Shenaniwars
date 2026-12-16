@@ -5,7 +5,7 @@ varying vec3 vDir;
 void main() {
   vDir = normalize(position);
   vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  gl_Position = p.xyww; // pin to the far plane
+  gl_Position = vec4(p.xy, p.w * 0.99995, p.w); // pinned just inside the far plane (exactly on it, precision clips it)
 }`;
 
 export const SKY_FRAG = /* glsl */ `
