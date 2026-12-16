@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
-import { box, merge } from '../entities/models/kit.js';
+import { box, cyl, sphere, place, merge } from '../entities/models/kit.js';
 import { NCU_ACT, NCU_SEAT_Y } from '../entities/soldier-rig.js';
 import { CLASS } from '../entities/factions.js';
-import { Role, Profile, profileSkin } from '../ai/roles.ts';
+import { Role, Profile, profileSkin, SKIN_AIRCREW, SKIN_AMBULANCE } from '../ai/roles.ts';
+import { packInstance } from '../entities/soldier-skeleton.ts';
 import { BASES, BASE, baseToWorld } from '../world/layout.js';
 import { shipsOfTeam, ncuList, NCU_ROLES } from './ship-defs.js';
 import { davitBoatGeo } from './ship-model.js';
@@ -23,6 +24,7 @@ import { davitBoatGeo } from './ship-model.js';
  *    its load (or the water is at the deck) and heads for the side's own coast. The player can take a seat in one.
  */
 
+const STRIDE = [1, 0, 2, 0];
 const _v = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(1, 1, 1), _y = new THREE.Vector3(0, 1, 0);
 
 /** Soldier setup per naval role: class, role, profile, callsign, station kinds (in order of preference). */
@@ -39,6 +41,32 @@ const SPEC = {
   GUNNER: { cls: CLASS.CREWMAN, role: Role.OPERATOR, profile: Profile.VEOP_CREW, call: 'Gnr.', st: ['mount', 'cic', 'radio', 'bridge'] },
 };
 const WALK = 1.5, RUN = 3.2;
+/**
+ * The day's work: each role goes the rounds of its places between spells at its post — [post kind, what the hands
+ * do there]. The captain walks between the conn, the chart and the bridge wings; the deck crews go out to the
+ * aircraft with a clipboard and inspect them; the mechanics move between the machinery spaces and damage control;
+ * the firefighters walk fire-watch rounds of the upper deck; the spotters shift between their lookout posts.
+ */
+const ROUNDS = {
+  CAPTAIN: [['captain', 4], ['bridge', 8], ['spot', 8], ['helm', 4]],
+  FDO: [['fdeck', 4], ['fdeck', 7], ['deck', 8], ['hangar', 4]],
+  DECKOP: [['fdeck', 7], ['hangar', 7], ['well', 7], ['deck', 8]],
+  MECH_NAV: [['engine', 2], ['damage', 4], ['engine', 7], ['deck', 8]],
+  MECH_AIR: [['hangar', 7], ['fdeck', 7], ['hangar', 4]],
+  MECH_GND: [['well', 7], ['hangar', 7], ['well', 4]],
+  MED_NAV: [['sickbay', 4], ['sickbay', 7], ['mess', 8]],
+  FIRE: [['damage', 8], ['deck', 8], ['deck', 8], ['hangar', 8]],
+  SPOTTER: [['spot', 8], ['spot', 8], ['deck', 8]],
+};
+/**
+ * Sailors, not infantry: what each naval role wears (render skin; PMC kit bits: 2 = ball cap over the bare head)
+ * — the flight deck crews in flight suits and cranial helmets, the medics in the white corps vest, the rest in
+ * working coveralls and ball caps. None carries a rifle: a sidearm (or a light SMG) on the hip or the chest sling.
+ */
+const DRESS = {
+  CAPTAIN: { kit: 2 }, FDO: { skin: SKIN_AIRCREW }, DECKOP: { skin: SKIN_AIRCREW }, MECH_AIR: { skin: SKIN_AIRCREW },
+  MECH_NAV: { kit: 2 }, MECH_GND: { kit: 2 }, MED_NAV: { skin: SKIN_AMBULANCE }, FIRE: {}, SPOTTER: { kit: 2 }, GUNNER: { kit: 2 },
+};
 
 /**
  * Musters the naval NCUs and gunners (game.js, with the rest of the roster). `add(team, cls, role, skin, profile)`
@@ -53,10 +81,14 @@ export function musterNavalCrews(add) {
       const count = {};
       for (const [r, mi] of list) {
         const sp = SPEC[r], k = count[r] = (count[r] || 0) + 1;
-        const s = add(team, sp.cls, sp.role, profileSkin(sp.profile, sp.role), sp.profile);
+        const dr = DRESS[r] || {};
+        const s = add(team, sp.cls, sp.role, dr.skin ?? profileSkin(sp.profile, sp.role), sp.profile);
         s.naval = { key: def.key, role: r, k: k - 1, mount: mi };
         s.callsign = `${sp.call} ${def.hullNo}`;
-        s.goggle = 0;
+        s.goggle = 0; s.gear = packInstance(0, 0, dr.kit || 0, 0);
+        // (the sidearm only: no long gun aboard)
+        const side = s.secondary || s.weapons[s.weapons.length - 1];
+        s.weapons = [side]; s.weaponIdx = 0; s.rifle = side; s.launcher = null; s.secondary = side;
         out.push(s);
       }
     }
@@ -64,15 +96,74 @@ export function musterNavalCrews(add) {
   return out;
 }
 
-/** A sailor: one low figure (dungarees, a cap); the instanced crewmen. */
-function sailorGeo(color) {
-  const c = color, skin = 0xc49a7a, dark = 0x22262a;
-  const g = merge([
-    box(0.14, 0.82, 0.16, 0.1, 0.41, 0, c), box(0.14, 0.82, 0.16, -0.1, 0.41, 0, c),
-    box(0.42, 0.62, 0.24, 0, 1.13, 0, c), box(0.11, 0.56, 0.12, 0.27, 1.13, 0, c), box(0.11, 0.56, 0.12, -0.27, 1.13, 0, c),
-    box(0.2, 0.24, 0.22, 0, 1.58, 0, skin), box(0.24, 0.07, 0.26, 0, 1.72, 0.01, dark), box(0.16, 0.12, 0.16, 0, 0.06, 0.03, dark),
-  ].map((x) => { x.computeVertexNormals(); return x; }), 0, false);
+const _la = new THREE.Vector3(), _lb = new THREE.Vector3(), _lq = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
+/** A tapered 6-sided limb from a to b (radius r0 at a, r1 at b). */
+function limb(a, b, r0, r1, color, flat = 1) {
+  _la.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const len = _la.length();
+  const g = cyl(r1, r0, len, 6, 0, 0, 0, color);
+  g.scale(1, 1, flat);
+  _lq.setFromUnitVectors(_up, _la.normalize());
+  g.applyQuaternion(_lq);
+  g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
   return g;
+}
+const SAILOR_POSE = [
+  // [left thigh, left knee, right thigh, right knee, left arm, left elbow, right arm, right elbow, lean] (radians; + = forward)
+  [0.02, 0.04, -0.02, 0.04, 0.05, 0.15, 0.05, 0.15, 0],
+  [0.42, 0.12, -0.36, 0.55, -0.4, 0.25, 0.42, 0.45, 0.06],
+  [-0.36, 0.55, 0.42, 0.12, 0.42, 0.45, -0.4, 0.25, 0.06],
+  [0.12, 0.3, -0.12, 0.3, 0.85, 0.75, 1.05, 0.55, 0.22],
+];
+/** A sailor (working dress, cap, boots) in one of four poses: 0 stand, 1/2 stride, 3 working. Faces +z. */
+export function sailorGeo(team, pose) {
+  const P = SAILOR_POSE[pose];
+  const suit = team === 0 ? 0x2c4370 : 0x2a3242, cap = team === 0 ? 0x1c2a44 : 0x16191f;
+  const skin = 0xc49a7a, boot = 0x17181a, belt = team === 0 ? 0x8a7a55 : 0x2a2a2a;
+  const parts = [];
+  const hipY = 0.93, th = 0.45, sn = 0.45;
+  let minY = 9;
+  const leg = (sx, a, k) => {
+    const hip = [sx * 0.1, hipY, 0];
+    const knee = [hip[0], hip[1] - Math.cos(a) * th, Math.sin(a) * th];
+    const ank = [hip[0], knee[1] - Math.cos(a - k) * sn, knee[2] + Math.sin(a - k) * sn];
+    parts.push(limb(hip, knee, 0.085, 0.065, suit), limb(knee, ank, 0.062, 0.05, suit));
+    // boot: toe forward of the ankle, along the shin's foot direction
+    const fa = (a - k) * 0.5;
+    parts.push(place(box(0.1, 0.09, 0.25, 0, 0, 0.05, boot), ank[0], ank[1] - 0.02, ank[2], -fa, 0, 0));
+    minY = Math.min(minY, ank[1] - 0.07 - Math.abs(Math.sin(fa)) * 0.1);
+  };
+  leg(1, P[0], P[1]); leg(-1, P[2], P[3]);
+  const lean = P[8], sy = 1.44, sz = Math.sin(lean) * 0.5;
+  // pelvis, belt, torso (flattened, broad at the shoulders), collar
+  parts.push(place(cyl(0.15, 0.14, 0.16, 6, 0, 0, 0, suit), 0, hipY + 0.02, 0, 0, 0, 0, 1, 1, 0.75));
+  parts.push(place(cyl(0.158, 0.158, 0.06, 6, 0, 0, 0, belt), 0, hipY + 0.1, sz * 0.25, 0, 0, 0, 1, 1, 0.76));
+  parts.push(limb([0, hipY + 0.08, 0], [0, sy, sz], 0.155, 0.2, suit, 0.68));
+  if (team === 1) {
+    // the striped vest at the open collar and the sailor's collar flap
+    parts.push(place(box(0.14, 0.1, 0.02, 0, 0, 0, 0xe8ecef), 0, sy - 0.08, sz + 0.13, lean, 0, 0));
+    for (const yy of [-0.11, -0.07, -0.03]) parts.push(place(box(0.14, 0.012, 0.022, 0, 0, 0, 0x2a4a9a), 0, sy + yy + 0.03, sz + 0.132, lean, 0, 0));
+    parts.push(place(box(0.34, 0.2, 0.02, 0, 0, 0, 0x2a4a9a), 0, sy - 0.07, sz - 0.14, lean, 0, 0));
+    parts.push(place(box(0.34, 0.015, 0.024, 0, 0, 0, 0xe8ecef), 0, sy - 0.14, sz - 0.14, lean, 0, 0));
+  } else parts.push(place(box(0.12, 0.08, 0.02, 0, 0, 0, skin), 0, sy - 0.06, sz + 0.13, lean, 0, 0));
+  // neck, head, cap with its peak
+  const hx = sz * 1.15, hy = sy + 0.19;
+  parts.push(cyl(0.05, 0.055, 0.09, 6, 0, sy + 0.05, hx * 0.9, skin));
+  parts.push(sphere(0.105, 0, hy, hx, skin, 0.92, 1.08, 1, 8, 6));
+  parts.push(cyl(0.112, 0.11, 0.075, 8, 0, hy + 0.085, hx - 0.005, cap));
+  parts.push(place(box(0.16, 0.014, 0.08, 0, 0, 0, cap), 0, hy + 0.055, hx + 0.12, -0.15, 0, 0));
+  // arms: sleeves and bare hands
+  const arm = (sx, a, e) => {
+    const sh = [sx * 0.215, sy - 0.04, sz];
+    const el = [sh[0] + sx * 0.03, sh[1] - Math.cos(a) * 0.29, sh[2] + Math.sin(a) * 0.29];
+    const wr = [el[0] - sx * 0.02, el[1] - Math.cos(a + e) * 0.26, el[2] + Math.sin(a + e) * 0.26];
+    parts.push(sphere(0.07, sh[0], sh[1], sh[2], suit, 1, 1, 1, 6, 4));
+    parts.push(limb(sh, el, 0.058, 0.048, suit), limb(el, wr, 0.046, 0.038, suit));
+    parts.push(sphere(0.045, wr[0], wr[1] - 0.035, wr[2], skin, 0.8, 1.2, 1, 6, 4));
+  };
+  arm(1, P[4], P[5]); arm(-1, P[6], P[7]);
+  for (const g of parts) g.computeVertexNormals();
+  return merge(parts, -minY, false);
 }
 
 export class ShipCrew {
@@ -146,6 +237,9 @@ export class ShipCrew {
         const S = sh.model.shape, lz = sh.def.L * zz, ly = this.sys.localGround(sh, sd * 2, lz, S.deckY((lz + S.L / 2) / S.L) + 0.5);
         if (ly > -1e8) out.push({ x: sd * 2, y: ly, z: lz, yaw: zz > 0 ? 0 : Math.PI, act: 0 });
       }
+    } else if (kind === 'deck') {
+      // the open deck: its waypoints (the flight deck's on carriers, the upper deck's on escorts)
+      for (const ni of L.deckNodes) { const n = L.nodes[ni]; out.push({ x: n.x, y: n.y, z: n.z, yaw: 0, act: 0 }); }
     } else if (kind === 'mount') out = [];
     else if (kind === 'well') out = roomKind('well');
     else {
@@ -168,10 +262,65 @@ export class ShipCrew {
       const area = (r.x1 - r.x0) * (r.z1 - r.z0), k = Math.max(1, Math.min(8, Math.round(area / 14)));
       for (let i = 0; i < k; i++) posts.push([r.x0 + 0.5 + Math.random() * Math.max(0.1, r.x1 - r.x0 - 1), r.y, r.z0 + 0.5 + Math.random() * Math.max(0.1, r.z1 - r.z0 - 1), r.id]);
     }
-    const C = sh.crewmen = { n, x: new Float32Array(n), y: new Float32Array(n), z: new Float32Array(n), yaw: new Float32Array(n), alive: new Uint8Array(n), room: new Int16Array(n), muster: new Float32Array(n), live: n };
+    const C = sh.crewmen = {
+      n, x: new Float32Array(n), y: new Float32Array(n), z: new Float32Array(n), yaw: new Float32Array(n), alive: new Uint8Array(n), room: new Int16Array(n), muster: new Float32Array(n), live: n,
+      // moving about: where to (tx, ty, tz), how long to stay (wait), the stride phase, the area kept to (a room's
+      // floor; deck hands: -1, they walk the upper / flight deck from waypoint to waypoint along its links)
+      tx: new Float32Array(n), ty: new Float32Array(n), tz: new Float32Array(n), wait: new Float32Array(n), phase: new Float32Array(n), node: new Int32Array(n),
+      bx0: new Float32Array(n), bx1: new Float32Array(n), bz0: new Float32Array(n), bz1: new Float32Array(n), busy: new Uint8Array(n),
+    };
+    const rooms = new Map(L.rooms.map((r) => [r.id, r]));
+    const deck = L.deckNodes.filter((ni) => L.nodes[ni]);
+    const onDeck = deck.length ? Math.round(n * (sh.def.flightDeck ? 0.22 : 0.14)) : 0;
     for (let i = 0; i < n; i++) {
-      const p = posts[(i * 7919) % Math.max(1, posts.length)] || [0, sh.model.mainY, 0, -1];
-      C.x[i] = p[0]; C.y[i] = p[1]; C.z[i] = p[2]; C.room[i] = p[3]; C.yaw[i] = Math.random() * 6.28; C.alive[i] = 1; C.muster[i] = -1;
+      C.yaw[i] = Math.random() * 6.28; C.alive[i] = 1; C.muster[i] = -1; C.node[i] = -1;
+      C.wait[i] = Math.random() * 20; C.phase[i] = Math.random() * 4; C.busy[i] = Math.random() < 0.5 ? 1 : 0;
+      if (i < onDeck) {
+        const ni = deck[(i * 7919) % deck.length], nd = L.nodes[ni];
+        C.x[i] = nd.x + (Math.random() - 0.5) * 2; C.y[i] = nd.y; C.z[i] = nd.z + (Math.random() - 0.5) * 2; C.room[i] = -1; C.node[i] = ni;
+      } else {
+        const p = posts[(i * 7919) % Math.max(1, posts.length)] || [0, sh.model.mainY, 0, -1];
+        C.x[i] = p[0]; C.y[i] = p[1]; C.z[i] = p[2]; C.room[i] = p[3];
+        const r = rooms.get(p[3]);
+        if (r) { C.bx0[i] = r.x0 + 0.5; C.bx1[i] = Math.max(r.x0 + 0.5, r.x1 - 0.5); C.bz0[i] = r.z0 + 0.5; C.bz1[i] = Math.max(r.z0 + 0.5, r.z1 - 0.5); }
+        else { C.bx0[i] = C.bx1[i] = p[0]; C.bz0[i] = C.bz1[i] = p[2]; }
+      }
+      C.tx[i] = C.x[i]; C.ty[i] = C.y[i]; C.tz[i] = C.z[i];
+    }
+  }
+
+  /** Moves a ship's crewmen about (ship-local, so a moving ship carries them): a few steps to a new spot in their
+   *  compartment, or to the next deck waypoint, then a spell working / standing there. */
+  _wander(sh, dt) {
+    const C = sh.crewmen, L = sh.L;
+    for (let i = 0; i < C.n; i++) {
+      if (!C.alive[i] || C.muster[i] !== -1) continue;
+      const dx = C.tx[i] - C.x[i], dz = C.tz[i] - C.z[i], d = Math.sqrt(dx * dx + dz * dz);
+      if (d > 0.08) {
+        const step = Math.min(d, 1.15 * dt), f = step / d;
+        C.x[i] += dx * f; C.z[i] += dz * f; C.y[i] += (C.ty[i] - C.y[i]) * f;
+        C.yaw[i] = Math.atan2(dx, dz);
+        C.phase[i] += step * 1.7;
+        continue;
+      }
+      C.phase[i] = 0; C.tx[i] = C.x[i]; C.tz[i] = C.z[i];
+      if ((C.wait[i] -= dt) > 0) continue;
+      C.wait[i] = 5 + Math.random() * 28;
+      C.busy[i] = Math.random() < 0.55 ? 1 : 0;
+      const ni = C.node[i];
+      if (ni >= 0) {
+        // the next waypoint along the deck (never through a door or up a ladder)
+        const adj = L.adj[ni], k = adj.length >> 1;
+        let nx = -1;
+        for (let t = 0, s0 = Math.floor(Math.random() * Math.max(1, k)); t < k; t++) {
+          const j = adj[((s0 + t) % k) * 2], nd = L.nodes[j];
+          if (adj[((s0 + t) % k) * 2 + 1] < 0 && nd.room < 0 && Math.abs(nd.y - L.nodes[ni].y) < 0.6) { nx = j; break; }
+        }
+        if (nx >= 0) { const nd = L.nodes[nx]; C.node[i] = nx; C.tx[i] = nd.x + (Math.random() - 0.5) * 1.6; C.ty[i] = nd.y; C.tz[i] = nd.z + (Math.random() - 0.5) * 1.6; }
+      } else if (C.bx1[i] > C.bx0[i] || C.bz1[i] > C.bz0[i]) {
+        C.tx[i] = C.bx0[i] + Math.random() * (C.bx1[i] - C.bx0[i]);
+        C.tz[i] = C.bz0[i] + Math.random() * (C.bz1[i] - C.bz0[i]);
+      }
     }
   }
 
@@ -277,7 +426,29 @@ export class ShipCrew {
       return;
     }
     if (j.state === 'fight' && j.fire) { s.ncuAct = NCU_ACT.TEND; s.stance = 0; j.lyaw = Math.atan2(j.fire.x - j.lx, j.fire.z - j.lz); return; }
-    if (j.state === 'post') { s.ncuAct = s.post.act || 0; s.stance = 0; j.lyaw = s.post.yaw || 0; s.pitch = r === 'SPOTTER' ? 0.05 + Math.sin(this.time * 0.3 + s.id) * 0.05 : 0; }
+    if (j.state === 'post' || j.state === 'task') {
+      const at = j.state === 'task' ? j.goal : s.post;
+      // (nothing in the hands: empty hands hang, the sidearm stays in its holster)
+      s.ncuAct = at.act || NCU_ACT.WALK; s.stance = 0; j.lyaw = at.yaw || 0;
+      s.pitch = r === 'SPOTTER' ? 0.05 + Math.sin(this.time * 0.3 + s.id) * 0.05 : 0;
+      // the rounds: after a spell at the post, off to the next place of the role's round and back
+      j.t += dt;
+      const R = ROUNDS[r];
+      if (!R || sh.abandon || r === 'GUNNER') return;
+      if (j.wait === undefined) j.wait = 15 + ((s.id * 7919) % 60);
+      if (j.t < j.wait) return;
+      j.t = 0;
+      if (j.state === 'task') { j.wait = 30 + Math.random() * 70; this._goTo(sh, s, j, s.post, 'post', WALK); return; }
+      j.ri = ((j.ri ?? -1) + 1) % R.length;
+      const [kind, act] = R[j.ri], list = this._postsOf(sh, kind);
+      if (!list.length) { j.wait = 20; return; }
+      const p = list[Math.floor(Math.random() * list.length)];
+      // (beside the place, not on it: a step off, facing it)
+      const a = Math.random() * 6.28, d = kind === 'deck' ? 0 : 1.1;
+      const to = { x: p.x + Math.cos(a) * d, y: p.y, z: p.z + Math.sin(a) * d, yaw: Math.atan2(-Math.cos(a), -Math.sin(a)), act };
+      j.wait = 12 + Math.random() * 30;
+      this._goTo(sh, s, j, to, 'task', WALK);
+    }
   }
 
   /** Plans a walk along the ship's waypoint graph to a ship-local point. */
@@ -559,32 +730,38 @@ export class ShipCrew {
     for (const sh of this.sys.list) {
       sh.visual.boats = sh.L.boats.map((b) => { const m = new THREE.Mesh(this.boatGeo, mat); m.position.set(b.boat.x, b.boat.y, b.boat.z); m.castShadow = true; sh.visual.root.add(m); return m; });
     }
-    // crewmen: an instanced figure per side
-    this.crewMesh = [0x23365c, 0x3b4636].map((c) => {
-      const im = new THREE.InstancedMesh(sailorGeo(c), mat, 900);
+    // crewmen: an instanced sailor per side and pose (standing, two stride frames, working)
+    this.crewMesh = [0, 1].map((team) => [0, 1, 2, 3].map((pose) => {
+      const im = new THREE.InstancedMesh(sailorGeo(team, pose), mat, 900);
       im.count = 0; im.frustumCulled = false; im.castShadow = false;
       R.scene.add(im);
       return im;
-    });
+    }));
+    this._cnt = new Int32Array(8);
   }
 
-  /** Draws the crewmen of the ships near the camera. */
+  /** Moves and draws the crewmen of the ships near the camera. */
   render(dt, cam) {
-    const cnt = [0, 0];
+    const cnt = this._cnt;
+    cnt.fill(0);
     for (const sh of this.sys.list) {
       if (sh.sunk || !sh.crewmen) continue;
       const dx = cam.x - sh.pos.x, dz = cam.z - sh.pos.z, r = sh.radius + 160;
       if (dx * dx + dz * dz > r * r) continue;
-      const C = sh.crewmen, im = this.crewMesh[sh.team];
+      this._wander(sh, Math.min(dt, 0.1));
+      const C = sh.crewmen, T = sh.team * 4, ims = this.crewMesh[sh.team];
       for (let i = 0; i < C.n; i++) {
-        if (!C.alive[i] || cnt[sh.team] >= 900) continue;
+        if (!C.alive[i]) continue;
+        const moving = C.muster[i] === -1 && (C.tx[i] !== C.x[i] || C.tz[i] !== C.z[i]);
+        const pose = moving ? STRIDE[Math.floor(C.phase[i]) & 3] : (C.busy[i] && C.muster[i] === -1 ? 3 : 0);
+        if (cnt[T + pose] >= 900) continue;
         sh.toWorld(C.x[i], C.y[i], C.z[i], _v);
         _q.setFromAxisAngle(_y, sh.yaw + C.yaw[i]);
         _m.compose(_v, _q, _s);
-        im.setMatrixAt(cnt[sh.team]++, _m);
+        ims[pose].setMatrixAt(cnt[T + pose]++, _m);
       }
     }
-    for (let t = 0; t < 2; t++) { const im = this.crewMesh[t]; im.count = cnt[t]; if (cnt[t]) im.instanceMatrix.needsUpdate = true; }
+    for (let k = 0; k < 8; k++) { const im = this.crewMesh[k >> 2][k & 3]; im.count = cnt[k]; if (cnt[k]) im.instanceMatrix.needsUpdate = true; }
   }
 
   stats() {

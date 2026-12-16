@@ -12,7 +12,7 @@ const S = new THREE.Scene(); S.background = new THREE.Color(0x9ab8cc);
 S.add(new THREE.HemisphereLight(0xdde8f0, 0x445566, 1.4)); const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(-50, 80, 40); S.add(sun);
 const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
 const mg = (g) => { const o = []; for (const x of g) { if (!x.attributes.normal) x.computeVertexNormals(); o.push(x); } return merge(o, 0, true); };
-if (q.has('boat')) S.add(new THREE.Mesh(mg(davitBoatGeo()), mat)); else S.add(new THREE.Mesh(mg(m.ext), mat));
+if (q.has('sailor')) { const { sailorGeo } = await import('/src/naval/crew.js'); for (let t = 0; t < 2; t++) for (let p = 0; p < 4; p++) { const o = new THREE.Mesh(sailorGeo(t, p), mat); o.position.set(p * 0.9 - 1.35, 0, t * -1.2); o.rotation.y = 0.5; S.add(o); } } else if (q.has('boat')) S.add(new THREE.Mesh(mg(davitBoatGeo()), mat)); else S.add(new THREE.Mesh(mg(m.ext), mat));
 for (const mt of m.layout.mounts) { if (mt.static) continue; const g = shipMountGeo(mt.type, def.faction, SHIP_PAINT[def.faction]);
   const yo = new THREE.Group(); yo.position.set(mt.x, mt.y, mt.z); yo.rotation.y = mt.face || 0; S.add(yo); yo.add(new THREE.Mesh(mg(g.yaw), mat));
   const po = new THREE.Group(); po.position.fromArray(g.trunnion); po.rotation.x = -0.2; yo.add(po); po.add(new THREE.Mesh(mg(g.pitch), mat)); }
