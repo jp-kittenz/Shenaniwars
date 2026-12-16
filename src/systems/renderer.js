@@ -443,21 +443,23 @@ gl_FragColor.a = HEAT_A;`);
       for (let i = 0; i < L.length; i++, k++) {
         const vis = L[i].visual, o = vis && vis.root;
         if (!o || !o.visible || o.parent === null) continue;
-        // (a model straight under the untransformed scene is where its position says: its world matrix is left to
+        // (a model straight under the untransformed scene is where its own matrix says: its world matrix is left to
         // the render, or set below when it is hidden)
         const top = o.parent === this.scene && sceneId;
         if (!top) o.updateWorldMatrix(true, false);
         // (re-measured every few seconds: parts open, fold, get added)
         if (o._cullR === undefined || (f + k) % 180 === 0) o._cullR = cullRadius(o);
-        if (top) _csph.center.copy(o.position);
-        else { const e = o.matrixWorld.elements; _csph.center.set(e[12], e[13], e[14]); }
+        // (from its matrix, not its position: ships set their matrix directly and leave the position at the origin)
+        if (top && o.matrixAutoUpdate) o.updateMatrix();
+        const e = top ? o.matrix.elements : o.matrixWorld.elements;
+        _csph.center.set(e[12], e[13], e[14]);
         _csph.radius = o._cullR * Math.max(o.scale.x, o.scale.y, o.scale.z);
         if (_frus.intersectsSphere(_csph)) continue;
         let seen = false;
         for (let j = 0; j < ns; j++) if (_sfr[j].intersectsSphere(_csph)) { seen = true; break; }
         if (seen) continue;
         // (its root's world matrix stays current while hidden: the aircraft lights read it)
-        if (top) { if (o.matrixAutoUpdate) o.updateMatrix(); o.matrixWorld.copy(o.matrix); }
+        if (top) o.matrixWorld.copy(o.matrix);
         o.visible = false; H.push(o);
       }
     }
