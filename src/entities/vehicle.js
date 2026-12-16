@@ -894,8 +894,10 @@ export class Vehicle {
     const body = this.body, def = this.def;
     // (lashed to a ship's deck: the deck carries it, ships._lashStep)
     if (this._lash) return;
+    // (a ground vehicle whose driver gives no input stays asleep too: a crewed vehicle holding its position)
+    const idle = throttle === 0 && steer === 0 && brake && this.def.kind === 'ground';
     if (body.isSleeping()) {
-      if (!this.driver && !this._towed) return;
+      if ((!this.driver || idle) && !this._towed) return;
       body.wakeUp();
     }
     const t = body.translation(), q = body.rotation(), lv = body.linvel(), av = body.angvel();
@@ -1012,10 +1014,10 @@ export class Vehicle {
       _imp.x = _up.x * j; _imp.y = _up.y * j; _imp.z = _up.z * j;
       body.applyTorqueImpulse(_imp, true);
     }
-    // Parked and settled: put the body to sleep (no suspension rays, no solver work) until a driver boards or
-    // something hits it. The suspension impulses above wake it every step otherwise, and most of the fleet stands
+    // Parked and settled: put the body to sleep (no suspension rays, no solver work) until its driver gives an input
+    // or something hits it. The suspension impulses above wake it every step otherwise, and most of the fleet stands
     // empty in its garages for most of the match.
-    if (!this.driver && !this._towed && grounded === nW && Math.abs(lv.x) + Math.abs(lv.y) + Math.abs(lv.z) < 0.1 && Math.abs(av.x) + Math.abs(av.y) + Math.abs(av.z) < 0.06) {
+    if ((!this.driver || (idle && !this._groundShip)) && !this._towed && grounded === nW && Math.abs(lv.x) + Math.abs(lv.y) + Math.abs(lv.z) < 0.1 && Math.abs(av.x) + Math.abs(av.y) + Math.abs(av.z) < 0.06) {
       if ((this._settle = (this._settle || 0) + dt) > 1) { this._settle = 0; body.sleep(); }
     } else this._settle = 0;
   }
