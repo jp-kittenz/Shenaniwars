@@ -45,7 +45,7 @@ const NCU_ESCORT = [['CAPTAIN', 1], ['MECH_NAV', 5], ['MED_NAV', 3], ['FIRE', 7]
 /** Paint. */
 export const SHIP_PAINT = {
   pampalona: { hull: 0x8a9298, deck: 0x4b4f52, super: 0x949ca2, trim: 0x6d757b, flight: 0x3f4346 },
-  torsa: { hull: 0x7c868e, deck: 0x55524a, super: 0x88929a, trim: 0x626c74, flight: 0x45484a },
+  torsa: { hull: 0x7c868e, deck: 0x6a4b3d, super: 0x88929a, trim: 0x626c74, flight: 0x45484a },
 };
 export const ANTIFOUL = 0x7a3227, BOOT = 0x262829;
 
@@ -55,86 +55,114 @@ const P = Math.PI;
 export const SHIP_DEFS = {
   // ------------------------------------------------------------------------------------------------ carriers
   p_carrier: {
+    // (per the Nimitz-class photo and kit sheet: angled deck to port, island aft of amidships on the starboard edge,
+    // three starboard deck-edge elevators (two forward of the island, one aft) and one to port, two bow and two waist
+    // catapults, the hull number painted on the bow end of the deck)
     key: 'p_carrier', faction: 'pampalona', team: 0, cls: 'carrier', name: 'PNV Cardigan', hullNo: '76', label: 'AIRCRAFT CARRIER',
     L: 316, B: 40, T: 11, D: 10, bowRise: 2, fine: 2.2, transom: 0.72, flare: 1.08, rake: 9,
-    flightDeck: { y: 19, z0: -158, z1: 160, port: 40, stbd: 36, angle: 0.16, angleZ0: -150, angleZ1: 60, cats: [[-6, 60, 150], [8, 70, 150], [18, -10, 70], [26, -30, 50]], bow: 'square' },
+    flightDeck: {
+      y: 19, z0: -158, z1: 160, port: 40, stbd: 36, angle: 0.16, angleZ0: -150, angleZ1: 34, angleX: 6, landW: 12, ladder: true, bow: 'square',
+      cats: [[-6, 74, 138], [8, 80, 138], [17, -46, 22, 0.16], [26, -56, 8, 0.16]],
+      elevators: [{ side: -1, z0: 66, z1: 86, d: 16 }, { side: -1, z0: 36, z1: 56, d: 16 }, { side: -1, z0: -92, z1: -72, d: 16 }, { side: 1, z0: -64, z1: -46, d: 15 }],
+      taxi: [[[-15, 150], [-15, 0], [-19, -20]], [[1, 150], [1, 60], [12, 0]]], deckNo: true,
+    },
     hangar: { z0: -100, z1: 70, w: 30, y0: 10, h: 7.5 },
-    blocks: [{ kind: 'island', z0: -2, z1: 26, w: 11, x: -31, base: 19, levels: 5, inset: 0.4, bridgeLevel: 4 }],
-    masts: [{ z: 8, x: -31, base: 34, h: 16, type: 'lattice' }],
-    radars: [{ z: 14, x: -31, y: 41, type: 'rot', size: 4 }, { z: 2, x: -31, y: 36, type: 'dome', size: 1.5 }],
+    blocks: [{ kind: 'island', z0: -62, z1: -32, w: 10, x: -31, base: 19, levels: 5, inset: 0, bridgeLevel: 3 }],
+    masts: [{ z: -42, x: -31, base: 34, h: 15, type: 'lattice' }],
+    radars: [{ z: -38, x: -31, y: 44, type: 'rot', size: 3.6 }, { z: -56, x: -31, y: 35, type: 'dome', size: 1.5 }, { z: -47, x: -31, y: 40, type: 'rot', size: 2.2 }],
     funnels: [],
     mounts: [
       { type: 'ram', z: 150, x: -30, deck: 16, face: 0.6, arc: 1.6 }, { type: 'ram', z: -150, x: 33, deck: 16, face: P - 0.6, arc: 1.6 },
       { type: 'ciws', z: 140, x: 33, deck: 16, face: 0.8, arc: 1.7 }, { type: 'ciws', z: -152, x: -26, deck: 16, face: P + 0.6, arc: 1.7 },
       { type: 'sam', z: 120, x: -32, deck: 16, face: -0.6, arc: 1.5 }, { type: 'sam', z: -140, x: -30, deck: 16, face: P + 0.4, arc: 1.5 },
     ],
-    pads: [{ z: -60, x: -20 }, { z: -95, x: -20 }, { z: -130, x: -18 }],
-    spots: [{ z: 120, x: -14, yaw: 0, kind: 'jet' }, { z: 100, x: -14, yaw: 0, kind: 'jet' }, { z: 80, x: -18, yaw: -0.4, kind: 'jet' }, { z: -20, x: -24, yaw: -0.5, kind: 'jet' }],
-    wing: ['strikejet', 'fighter', 'fighter', 'transportheli', 'heli'],
+    pads: [{ z: -108, x: -19 }, { z: -130, x: -18 }, { z: -148, x: -14 }],
+    spots: [{ z: 120, x: -24, yaw: 0, kind: 'jet' }, { z: 104, x: -24, yaw: 0, kind: 'jet' }, { z: 88, x: -24, yaw: 0, kind: 'jet' }, { z: 10, x: -24, yaw: -0.5, kind: 'jet' }],
+    wing: ['fighter', 'fighter', 'fighter', 'transportheli', 'heli'],
     boats: 8, ncu: NCU_CARRIER, crewmen: 100,
     vmax: 15, acc: 0.25, turnR: 500, hp: 9000, ecm: true, sections: 8,
   },
   t_carrier: {
-    key: 't_carrier', faction: 'torsa', team: 1, cls: 'carrier', name: 'TP. 23000', hullNo: '230', label: 'AIRCRAFT CARRIER',
-    L: 300, B: 40, T: 11, D: 10, bowRise: 3, fine: 2.4, transom: 0.7, flare: 1.08, rake: 10,
-    flightDeck: { y: 19, z0: -150, z1: 146, port: 38, stbd: 35, angle: 0.15, angleZ0: -140, angleZ1: 40, ski: { z0: 100, z1: 146, h: 7 }, bow: 'ski' },
+    // (the INTENDED DESIGN per the Kuznetsov blueprint and photo: a 12° ski-jump bow, an angled deck to port, a tall
+    // island on the starboard edge aft of amidships crowned by its cylindrical radar housing, the uptake in the island's
+    // after end, two starboard deck-edge elevators, twelve flush missile hatches in the forward deck, red underbody)
+    key: 't_carrier', faction: 'torsa', team: 1, cls: 'carrier', name: 'TP. Admiral Tolstoy', hullNo: '063', label: 'AIRCRAFT CARRIER',
+    L: 304, B: 36, T: 10, D: 10, bowRise: 3, fine: 2.4, transom: 0.7, flare: 1.1, rake: 10,
+    flightDeck: {
+      y: 19, z0: -152, z1: 150, port: 37, stbd: 34, angle: 0.123, angleZ0: -146, angleZ1: 48, angleX: 4, landW: 11, ski: { z0: 104, z1: 150, h: 7.5 }, bow: 'ski',
+      takeoff: [[-7, 36, -2], [7, 36, 2], [19, -42, 3]],
+      elevators: [{ side: -1, z0: -4, z1: 13, d: 15 }, { side: -1, z0: -84, z1: -67, d: 15 }],
+      taxi: [[[-16, 100], [-16, 20], [-12, -4]]],
+    },
     hangar: { z0: -95, z1: 60, w: 30, y0: 10, h: 7.5 },
-    blocks: [
-      { kind: 'island', z0: 30, z1: 50, w: 10, x: -30, base: 19, levels: 4, inset: 0.5, bridgeLevel: 3 },
-      { kind: 'island', z0: -40, z1: -18, w: 10, x: -30, base: 19, levels: 4, inset: 0.5 },
+    blocks: [{ kind: 'island', z0: -56, z1: -16, w: 10, x: -29, base: 19, levels: 5, inset: 0, bridgeLevel: 3 }],
+    masts: [{ z: -24, x: -29, base: 34, h: 11, type: 'lattice' }],
+    radars: [
+      { z: -38, x: -29, y: 34, type: 'cyl', size: 4.2 }, { z: -36, x: -29, y: 29, type: 'faces', size: 3 },
+      { z: -24, x: -29, y: 45, type: 'rot', size: 2.4 }, { z: -20, x: -29, y: 29, type: 'dome', size: 1.3 },
     ],
-    masts: [{ z: 40, x: -30, base: 31, h: 12, type: 'stealth' }, { z: -29, x: -30, base: 31, h: 10, type: 'stealth' }],
-    radars: [{ z: 40, x: -30, y: 34, type: 'faces', size: 3 }, { z: -29, x: -30, y: 33, type: 'faces', size: 2.6 }],
-    funnels: [{ z: -12, x: -30, w: 6, d: 8, base: 19, h: 9 }],
+    funnels: [{ z: -50, x: -29, w: 7, d: 8, base: 34, h: 4 }],
     mounts: [
+      { type: 'vls', z: 80, x: 0, deck: 0, cells: 12, round: true },
       { type: 'sam', z: 135, x: 30, deck: 16, face: 0.6, arc: 1.6 }, { type: 'sam', z: -140, x: -29, deck: 16, face: P + 0.5, arc: 1.6 },
       { type: 'ciws', z: 125, x: -30, deck: 16, face: -0.7, arc: 1.7 }, { type: 'ciws', z: -145, x: 30, deck: 16, face: P - 0.6, arc: 1.7 },
-      { type: 'ciws', z: 60, x: 37, deck: 16, face: 1.4, arc: 1.5 }, { type: 'ciws', z: -80, x: -33, deck: 16, face: -1.6, arc: 1.5 },
+      { type: 'ciws', z: 60, x: 36, deck: 16, face: 1.4, arc: 1.5 }, { type: 'ciws', z: -80, x: -33, deck: 16, face: -1.6, arc: 1.5 },
     ],
-    pads: [{ z: -65, x: -18 }, { z: -100, x: -18 }, { z: -132, x: -16 }],
-    spots: [{ z: 85, x: 6, yaw: 0, kind: 'jet' }, { z: 65, x: -12, yaw: 0, kind: 'jet' }, { z: 10, x: -22, yaw: -0.5, kind: 'jet' }, { z: -5, x: -22, yaw: -0.5, kind: 'jet' }],
-    wing: ['strikejet', 'fighter', 'fighter', 'transportheli', 'heli'],
+    pads: [{ z: -100, x: -12 }, { z: -122, x: -12 }, { z: -142, x: -10 }],
+    spots: [{ z: 85, x: -14, yaw: 0, kind: 'jet' }, { z: 68, x: -16, yaw: 0, kind: 'jet' }, { z: 30, x: -22, yaw: -0.5, kind: 'jet' }, { z: 22, x: -12, yaw: -0.5, kind: 'jet' }],
+    wing: ['fighter', 'fighter', 'fighter', 'transportheli', 'heli'],
     boats: 8, ncu: NCU_CARRIER, crewmen: 100,
     vmax: 14.5, acc: 0.25, turnR: 500, hp: 8800, ecm: true, sections: 8,
   },
   // ------------------------------------------------------------------------------------------------ cruisers
+  // (superstructures are built as runs of deckhouses of different heights, stepping down fore and aft as in the
+  // blueprints; mounts on a deckhouse stand on its roof (deck 0 over a roof), tubs stand on the open deck)
   p_cruiser: {
+    // Ticonderoga: tall forward deckhouse with the SPY faces, lattice foremast, two funnels, the after deckhouse with
+    // its own SPY faces and mainmast, the twin hangars, 5-inch guns fore and aft, VLS fore and aft
     key: 'p_cruiser', faction: 'pampalona', team: 0, cls: 'cruiser', name: 'PNV Thrashhaster', hullNo: '67', label: 'CRUISER',
     L: 173, B: 16.8, T: 6.5, D: 6.5, bowRise: 3.4, fine: 2.6, transom: 0.62, flare: 1.08, rake: 6,
     blocks: [
-      { kind: 'bridge', z0: 12, z1: 44, w: 13.5, x: 0, base: 0, levels: 4, inset: 0.6, bridgeLevel: 3, faces: true },
-      { kind: 'house', z0: -40, z1: -6, w: 12.5, x: 0, base: 0, levels: 3, inset: 0.5, faces: true },
-      { kind: 'hangar', z0: -64, z1: -44, w: 13, x: 0, base: 0, levels: 1, inset: 0 },
+      { kind: 'bridge', z0: 22, z1: 44, w: 14, x: 0, base: 0, levels: 4, inset: 0, bridgeLevel: 3 },
+      { kind: 'house', z0: 2, z1: 20.8, w: 13, x: 0, base: 0, levels: 3, inset: 0 },
+      { kind: 'house', z0: -36, z1: -6, w: 12.5, x: 0, base: 0, levels: 3, inset: 0 },
+      { kind: 'hangar', z0: -62, z1: -42, w: 13, x: 0, base: 0, levels: 1, inset: 0 },
     ],
-    masts: [{ z: 22, x: 0, base: 12.5, h: 14, type: 'lattice' }, { z: -18, x: 0, base: 9.5, h: 11, type: 'lattice' }],
-    radars: [{ z: 36, x: 0, y: 11, type: 'spy', size: 3.6 }, { z: -34, x: 0, y: 8, type: 'spy', size: 3.6 }, { z: 22, x: 0, y: 27, type: 'rot', size: 2.2 }],
-    funnels: [{ z: 4, x: 0, w: 4, d: 6, base: 6.5, h: 6.5 }, { z: -2, x: 0, w: 4, d: 5, base: 6.5, h: 5.5, skip: true }],
+    masts: [{ z: 29, x: 0, base: 18.5, h: 13, type: 'lattice' }, { z: -26, x: 0, base: 15.5, h: 10, type: 'lattice' }],
+    radars: [
+      { z: 38, x: 0, y: 12, type: 'spy', size: 3.4 }, { z: -30, x: 0, y: 10.5, type: 'spy', size: 3.2 },
+      { z: 29, x: 0, y: 27, type: 'rot', size: 2.2 }, { z: -26, x: 0, y: 26.2, type: 'rot', size: 2.6 }, { z: 36, x: 3.5, y: 19.8, type: 'dome', size: 0.9 },
+    ],
+    funnels: [{ z: 9, x: 0, w: 4.4, d: 6, base: 15.5, h: 5.5 }, { z: -14, x: 0, w: 4.4, d: 6, base: 15.5, h: 5.5 }],
     mounts: [
       { type: 'gun127', z: 66, x: 0, deck: 0, face: 0, arc: 2.6 }, { type: 'gun127', z: -76, x: 0, deck: 0, face: P, arc: 2.6 },
-      { type: 'vls', z: 54, x: 0, deck: 0, cells: 61 }, { type: 'vls', z: -70, x: 0, deck: 0, cells: 61, skip: true },
-      { type: 'ciws', z: 34, x: -5.8, deck: 9.5, face: -1.2, arc: 1.8 }, { type: 'ciws', z: -42, x: 5.8, deck: 6.6, face: P + 1.0, arc: 1.8 },
-      { type: 'ashm', z: -48, x: 0, deck: 3.4, face: -1.57, n: 4 },
+      { type: 'vls', z: 54, x: 0, deck: 0, cells: 61 }, { type: 'vls', z: -68, x: 0, deck: 0, cells: 61, skip: true },
+      { type: 'ciws', z: 16, x: 3.6, deck: 0, face: 1.0, arc: 2.0 }, { type: 'ciws', z: -52, x: 0, deck: 0, face: P, arc: 2.4 },
+      { type: 'ashm', z: -1.5, x: 0, deck: 0, face: -1.57, n: 4 },
     ],
     pads: [{ z: -76, x: 0 }], wing: ['heli'],
     boats: 4, ncu: NCU_ESCORT, crewmen: 100,
     vmax: 16, acc: 0.4, turnR: 290, hp: 4200, ecm: true, sections: 6,
   },
   t_cruiser: {
+    // Kirov: a long forecastle with the missile hatches, a stepped pyramid of superstructure amidships with two
+    // pyramid masts and the big search radars, the twin 130 mm aft, red decks and underbody
     key: 't_cruiser', faction: 'torsa', team: 1, cls: 'cruiser', name: 'TNN Lakovyan', hullNo: '099', label: 'CRUISER',
     L: 252, B: 28.5, T: 9, D: 8.5, bowRise: 4, fine: 2.3, transom: 0.7, flare: 1.06, rake: 8,
     blocks: [
-      { kind: 'bridge', z0: 20, z1: 62, w: 20, x: 0, base: 0, levels: 6, inset: 1.2, bridgeLevel: 5 },
-      { kind: 'house', z0: -40, z1: 14, w: 17, x: 0, base: 0, levels: 4, inset: 1.0 },
-      { kind: 'house', z0: -74, z1: -46, w: 14, x: 0, base: 0, levels: 2, inset: 0.6 },
+      { kind: 'bridge', z0: 32, z1: 62, w: 20, x: 0, base: 0, levels: 5, inset: 0, bridgeLevel: 4 },
+      { kind: 'house', z0: 2, z1: 30.8, w: 19, x: 0, base: 0, levels: 7, inset: 0 },
+      { kind: 'house', z0: -40, z1: 0.8, w: 17, x: 0, base: 0, levels: 5, inset: 0 },
+      { kind: 'house', z0: -74, z1: -41.2, w: 14, x: 0, base: 0, levels: 2, inset: 0 },
     ],
-    masts: [{ z: 40, x: 0, base: 26.5, h: 14, type: 'pyramid' }, { z: -10, x: 0, base: 20.5, h: 14, type: 'pyramid' }],
-    radars: [{ z: 40, x: 0, y: 41, type: 'rot', size: 4 }, { z: -10, x: 0, y: 35, type: 'rot', size: 3.4 }, { z: 56, x: 0, y: 19, type: 'dome', size: 2.6 }],
-    funnels: [{ z: -24, x: 0, w: 7, d: 10, base: 20.5, h: 5 }],
+    masts: [{ z: 16, x: 0, base: 29.5, h: 12, type: 'pyramid' }, { z: -24, x: 0, base: 23.5, h: 12, type: 'pyramid' }],
+    radars: [{ z: 16, x: 0, y: 43, type: 'rot', size: 4 }, { z: -24, x: 0, y: 37, type: 'rot', size: 3.4 }, { z: 54, x: 0, y: 24.6, type: 'dome', size: 2.2 }],
+    funnels: [{ z: -6, x: 0, w: 7, d: 8, base: 23.5, h: 4 }],
     mounts: [
       { type: 'vls', z: 92, x: 0, deck: 0, cells: 20, hatches: true }, { type: 'vls', z: 112, x: 0, deck: 0, cells: 12, round: true },
       { type: 'gun130x2', z: -96, x: 0, deck: 0, face: P, arc: 2.6 },
       { type: 'ciws', z: 72, x: 9, deck: 3, face: 0.8, arc: 1.8 }, { type: 'ciws', z: 72, x: -9, deck: 3, face: -0.8, arc: 1.8 },
-      { type: 'ciws', z: -80, x: 6, deck: 6, face: P - 0.9, arc: 1.8 }, { type: 'sam', z: 120, x: 0, deck: 0, face: 0, arc: 2.4 },
+      { type: 'ciws', z: -82, x: 6, deck: 3, face: P - 0.9, arc: 1.8 }, { type: 'sam', z: 120, x: 0, deck: 0, face: 0, arc: 2.4 },
     ],
     pads: [{ z: -112, x: 0 }], wing: ['heli'],
     boats: 6, ncu: NCU_ESCORT, crewmen: 100,
@@ -142,37 +170,44 @@ export const SHIP_DEFS = {
   },
   // ------------------------------------------------------------------------------------------------ frigates
   p_frigate: {
+    // Constellation: an angular forward superstructure carrying the tall mast and the flat radar faces, the
+    // funnel in the after deckhouse, the hangar and flight deck aft
     key: 'p_frigate', faction: 'pampalona', team: 0, cls: 'frigate', name: 'PNV Grand Salamander', hullNo: '62', label: 'FRIGATE',
     L: 151, B: 19.8, T: 5.7, D: 7, bowRise: 2.6, fine: 2.5, transom: 0.74, flare: 1.08, rake: 5,
     blocks: [
-      { kind: 'bridge', z0: 18, z1: 42, w: 15, x: 0, base: 0, levels: 4, inset: 0.6, bridgeLevel: 3, faces: true },
-      { kind: 'house', z0: -42, z1: 18, w: 14, x: 0, base: 0, levels: 2, inset: 0.5 },
+      { kind: 'bridge', z0: 20, z1: 42, w: 15, x: 0, base: 0, levels: 4, inset: 0, bridgeLevel: 3 },
+      { kind: 'house', z0: 2, z1: 18.8, w: 14, x: 0, base: 0, levels: 3, inset: 0 },
+      { kind: 'house', z0: -46, z1: 0.8, w: 14, x: 0, base: 0, levels: 2, inset: 0 },
     ],
-    masts: [{ z: 30, x: 0, base: 12, h: 14, type: 'stealth' }],
-    radars: [{ z: 30, x: 0, y: 17, type: 'faces', size: 3 }],
-    funnels: [{ z: -14, x: 0, w: 5, d: 8, base: 6, h: 5 }],
+    masts: [{ z: 28, x: 0, base: 19, h: 14, type: 'stealth' }],
+    radars: [{ z: 36, x: 0, y: 14.5, type: 'faces', size: 2.8 }, { z: 28, x: 0, y: 34.2, type: 'rot', size: 1.6 }],
+    funnels: [{ z: -14, x: 0, w: 5, d: 8, base: 13, h: 5 }],
     mounts: [
       { type: 'gun57', z: 58, x: 0, deck: 0, face: 0, arc: 2.6 }, { type: 'vls', z: 48, x: 0, deck: 0, cells: 32 },
-      { type: 'ashm', z: -2, x: 0, deck: 6.0, face: 1.57, n: 4 }, { type: 'ram', z: -38, x: 0, deck: 6.2, face: P, arc: 2.6 },
+      { type: 'ashm', z: -1, x: 0, deck: 0, face: 1.57, n: 4 }, { type: 'ram', z: -38, x: 0, deck: 0, face: P, arc: 2.6 },
+      { type: 'ciws', z: 12, x: 0, deck: 0, face: 0, arc: 2.4 },
     ],
     pads: [{ z: -60, x: 0 }], wing: ['heli'], hangar: { z0: -48, z1: -38, w: 13, h: 6 },
     boats: 4, ncu: NCU_ESCORT, crewmen: 100,
     vmax: 13.5, acc: 0.36, turnR: 240, hp: 3200, ecm: true, sections: 6,
   },
   t_frigate: {
+    // Gorshkov: a pyramid mast rising out of the forward superstructure, the 130 mm and the VLS forward, a low
+    // after deckhouse with the funnel and the hangar
     key: 't_frigate', faction: 'torsa', team: 1, cls: 'frigate', name: 'TNN Vladimitz', hullNo: '461', label: 'FRIGATE',
     L: 135, B: 16, T: 4.5, D: 6.5, bowRise: 2.8, fine: 2.6, transom: 0.7, flare: 1.08, rake: 5,
     blocks: [
-      { kind: 'bridge', z0: 14, z1: 36, w: 13.5, x: 0, base: 0, levels: 4, inset: 0.7, bridgeLevel: 3 },
-      { kind: 'house', z0: -38, z1: 14, w: 12.5, x: 0, base: 0, levels: 2, inset: 0.6 },
+      { kind: 'bridge', z0: 16, z1: 36, w: 13.5, x: 0, base: 0, levels: 4, inset: 0, bridgeLevel: 3 },
+      { kind: 'house', z0: 4, z1: 14.8, w: 12.5, x: 0, base: 0, levels: 3, inset: 0 },
+      { kind: 'house', z0: -40, z1: 2.8, w: 12.5, x: 0, base: 0, levels: 2, inset: 0 },
     ],
-    masts: [{ z: 26, x: 0, base: 12.5, h: 15, type: 'pyramid' }],
-    radars: [{ z: 26, x: 0, y: 22, type: 'faces', size: 2.4 }, { z: 26, x: 0, y: 29, type: 'rot', size: 2 }],
-    funnels: [{ z: -14, x: 0, w: 4.5, d: 7, base: 6.5, h: 4 }],
+    masts: [{ z: 24, x: 0, base: 18.5, h: 13, type: 'pyramid' }],
+    radars: [{ z: 32, x: 0, y: 14, type: 'faces', size: 2.4 }, { z: 24, x: 0, y: 32.6, type: 'rot', size: 1.8 }],
+    funnels: [{ z: -14, x: 0, w: 4.5, d: 7, base: 12.5, h: 4 }],
     mounts: [
       { type: 'gun130', z: 52, x: 0, deck: 0, face: 0, arc: 2.6 }, { type: 'vls', z: 42, x: 0, deck: 0, cells: 16 },
-      { type: 'vls', z: 34, x: 0, deck: 3, cells: 32, skip: true }, { type: 'ciws', z: -6, x: 5.6, deck: 6.4, face: 1.6, arc: 1.7 },
-      { type: 'ciws', z: -6, x: -5.6, deck: 6.4, face: -1.6, arc: 1.7 },
+      { type: 'vls', z: 34, x: 0, deck: 3, cells: 32, skip: true }, { type: 'ciws', z: -28, x: 3.4, deck: 0, face: 1.6, arc: 1.7 },
+      { type: 'ciws', z: -28, x: -3.4, deck: 0, face: -1.6, arc: 1.7 },
     ],
     pads: [{ z: -55, x: 0 }], wing: ['heli'], hangar: { z0: -44, z1: -36, w: 12, h: 6 },
     boats: 4, ncu: NCU_ESCORT, crewmen: 100,
@@ -180,40 +215,47 @@ export const SHIP_DEFS = {
   },
   // ------------------------------------------------------------------------------------------------ destroyers
   p_destroyer: {
+    // Arleigh Burke: the tall forward superstructure with the SPY faces and the raked tripod mast, the forward and
+    // after funnels in low deckhouses, the twin hangars aft, VLS fore and aft
     key: 'p_destroyer', faction: 'pampalona', team: 0, cls: 'destroyer', name: 'PNV Aphrodite', hullNo: '51', label: 'DESTROYER',
     L: 155, B: 20, T: 6.3, D: 6, bowRise: 4.4, fine: 2.4, transom: 0.74, flare: 1.1, rake: 6,
     blocks: [
-      { kind: 'bridge', z0: 16, z1: 40, w: 16, x: 0, base: 0, levels: 4, inset: 0.8, bridgeLevel: 3, faces: true },
-      { kind: 'house', z0: -46, z1: -8, w: 14, x: 0, base: 0, levels: 2, inset: 0.6, faces: true },
+      { kind: 'bridge', z0: 18, z1: 40, w: 16, x: 0, base: 0, levels: 4, inset: 0, bridgeLevel: 3 },
+      { kind: 'house', z0: 4, z1: 16.8, w: 13, x: 0, base: 0, levels: 2, inset: 0 },
+      { kind: 'house', z0: -30, z1: -6, w: 13, x: 0, base: 0, levels: 2, inset: 0 },
+      { kind: 'hangar', z0: -46, z1: -31.2, w: 15, x: 0, base: 0, levels: 1, inset: 0 },
     ],
-    masts: [{ z: 22, x: 0, base: 12, h: 14, type: 'tripod' }],
-    radars: [{ z: 33, x: 0, y: 9, type: 'spy', size: 3.6 }, { z: -40, x: 0, y: 6.4, type: 'spy', size: 3.2 }],
-    funnels: [{ z: 6, x: 0, w: 4, d: 7, base: 6, h: 8 }, { z: -12, x: 0, w: 4, d: 6, base: 12, h: 3 }],
+    masts: [{ z: 24, x: 0, base: 18, h: 13, type: 'tripod' }],
+    radars: [{ z: 34, x: 0, y: 10.5, type: 'spy', size: 3.4 }, { z: 24, x: 0, y: 29.5, type: 'rot', size: 1.8 }, { z: 21, x: 4, y: 19.3, type: 'dome', size: 0.9 }],
+    funnels: [{ z: 10, x: 0, w: 4.2, d: 7, base: 12, h: 6 }, { z: -16, x: 0, w: 4.2, d: 7, base: 12, h: 6 }],
     mounts: [
-      { type: 'gun127', z: 58, x: 0, deck: 0, face: 0, arc: 2.6 }, { type: 'vls', z: 46, x: 0, deck: 0, cells: 29 },
-      { type: 'vls', z: -56, x: 0, deck: 0, cells: 61 }, { type: 'ciws', z: 42, x: 0, deck: 8.2, face: 0, arc: 2.4 },
-      { type: 'ciws', z: -48, x: 0, deck: 6.2, face: P, arc: 2.4 }, { type: 'ashm', z: -66, x: 0, deck: 1.4, face: 1.57, n: 4 },
+      { type: 'gun127', z: 60, x: 0, deck: 0, face: 0, arc: 2.6 }, { type: 'vls', z: 50, x: 0, deck: 0, cells: 29 },
+      { type: 'vls', z: -54, x: 0, deck: 0, cells: 61 }, { type: 'ciws', z: 43.6, x: 0, deck: 3, face: 0, arc: 2.4 },
+      { type: 'ciws', z: -26, x: 0, deck: 0, face: P, arc: 2.4 }, { type: 'ashm', z: -1, x: 0, deck: 0, face: 1.57, n: 4 },
     ],
-    pads: [{ z: -66, x: 0 }], wing: ['heli'],
+    pads: [{ z: -67, x: 0 }], wing: ['heli'],
     boats: 4, ncu: NCU_ESCORT, crewmen: 100,
     vmax: 16, acc: 0.43, turnR: 250, hp: 3600, ecm: true, sections: 6,
   },
   t_destroyer: {
+    // Udaloy: bridge forward with its lattice foremast, two pairs of side-by-side funnels in a long low deckhouse,
+    // the lattice mainmast between them, the twin hangars aft, orange-red decks
     key: 't_destroyer', faction: 'torsa', team: 1, cls: 'destroyer', name: 'TNN Skalanski', hullNo: '480', label: 'DESTROYER',
     L: 163, B: 19.3, T: 6.2, D: 7.5, bowRise: 3, fine: 2.5, transom: 0.72, flare: 1.06, rake: 6,
     blocks: [
-      { kind: 'bridge', z0: 22, z1: 46, w: 15, x: 0, base: 0, levels: 4, inset: 0.6, bridgeLevel: 3 },
-      { kind: 'house', z0: -40, z1: 22, w: 14, x: 0, base: 0, levels: 2, inset: 0.6 },
-      { kind: 'hangar', z0: -60, z1: -40, w: 15, x: 0, base: 0, levels: 1, inset: 0 },
+      { kind: 'bridge', z0: 24, z1: 46, w: 15, x: 0, base: 0, levels: 4, inset: 0, bridgeLevel: 3 },
+      { kind: 'house', z0: -40, z1: 22.8, w: 14, x: 0, base: 0, levels: 2, inset: 0 },
+      { kind: 'hangar', z0: -60, z1: -41.2, w: 15, x: 0, base: 0, levels: 1, inset: 0 },
     ],
-    masts: [{ z: 32, x: 0, base: 13.5, h: 16, type: 'lattice' }, { z: -10, x: 0, base: 7.5, h: 16, type: 'lattice' }],
-    radars: [{ z: 32, x: 0, y: 30, type: 'rot', size: 2.6 }, { z: -10, x: 0, y: 24, type: 'rot', size: 3.2 }],
-    funnels: [{ z: 10, x: 0, w: 4, d: 6, base: 13.5, h: 5 }, { z: -24, x: 0, w: 4, d: 6, base: 13.5, h: 5 }],
+    masts: [{ z: 32, x: 0, base: 19.5, h: 14, type: 'lattice' }, { z: -8, x: 0, base: 13.5, h: 16, type: 'lattice' }],
+    radars: [{ z: 32, x: 0, y: 34.5, type: 'rot', size: 2.6 }, { z: -8, x: 0, y: 30.5, type: 'rot', size: 3.2 }],
+    funnels: [{ z: 10, x: 2.6, w: 3.2, d: 6, base: 13.5, h: 5 }, { z: 10, x: -2.6, w: 3.2, d: 6, base: 13.5, h: 5 },
+      { z: -24, x: 2.6, w: 3.2, d: 6, base: 13.5, h: 5 }, { z: -24, x: -2.6, w: 3.2, d: 6, base: 13.5, h: 5 }],
     mounts: [
       { type: 'gun100', z: 66, x: 0, deck: 0, face: 0, arc: 2.6 }, { type: 'gun100', z: 56, x: 0, deck: 2.4, face: 0, arc: 2.6 },
-      { type: 'ashm', z: 30, x: 7.4, deck: 2, face: 0.12, n: 4 }, { type: 'ashm', z: 30, x: -7.4, deck: 2, face: -0.12, n: 4, skip: true },
-      { type: 'vls', z: 76, x: 0, deck: 0, cells: 8, round: true }, { type: 'ciws', z: 4, x: 6.8, deck: 8, face: 1.6, arc: 1.7 },
-      { type: 'ciws', z: 4, x: -6.8, deck: 8, face: -1.6, arc: 1.7 },
+      { type: 'ashm', z: 2, x: 4.2, deck: 0, face: 0.12, n: 4 }, { type: 'ashm', z: 2, x: -4.2, deck: 0, face: -0.12, n: 4, skip: true },
+      { type: 'vls', z: 76, x: 0, deck: 0, cells: 8, round: true }, { type: 'ciws', z: -34, x: 4, deck: 0, face: 1.6, arc: 1.7 },
+      { type: 'ciws', z: -34, x: -4, deck: 0, face: -1.6, arc: 1.7 },
     ],
     pads: [{ z: -70, x: 0 }], wing: ['heli', 'heli'],
     boats: 4, ncu: NCU_ESCORT, crewmen: 100,
@@ -221,37 +263,42 @@ export const SHIP_DEFS = {
   },
   // ------------------------------------------------------------------------------------------------ corvettes
   p_corvette: {
+    // Freedom: a broad, slab-sided superstructure running most of the length, the pole mast with its radar over the
+    // bridge, twin funnels aft, the wide hangar and the big flight deck
     key: 'p_corvette', faction: 'pampalona', team: 0, cls: 'corvette', name: 'PNV Trukaya', hullNo: '1', label: 'CORVETTE',
     L: 118, B: 17.5, T: 4.3, D: 6.5, bowRise: 1.8, fine: 2.8, transom: 0.86, flare: 1.08, rake: 4,
     blocks: [
-      { kind: 'bridge', z0: 16, z1: 34, w: 14, x: 0, base: 0, levels: 3, inset: 0.6, bridgeLevel: 2, faces: true },
-      { kind: 'house', z0: -26, z1: 16, w: 15, x: 0, base: 0, levels: 2, inset: 0.4 },
+      { kind: 'bridge', z0: 16, z1: 34, w: 14, x: 0, base: 0, levels: 3, inset: 0, bridgeLevel: 2 },
+      { kind: 'house', z0: -2, z1: 14.8, w: 15, x: 0, base: 0, levels: 3, inset: 0 },
+      { kind: 'house', z0: -26, z1: -3.2, w: 15, x: 0, base: 0, levels: 2, inset: 0 },
     ],
-    masts: [{ z: 24, x: 0, base: 9.5, h: 12, type: 'pole' }],
-    radars: [{ z: 24, x: 0, y: 17, type: 'rot', size: 2 }],
-    funnels: [{ z: -8, x: 3.5, w: 3, d: 5, base: 6.5, h: 4 }, { z: -8, x: -3.5, w: 3, d: 5, base: 6.5, h: 4 }],
+    masts: [{ z: 24, x: 0, base: 15.5, h: 10, type: 'pole' }],
+    radars: [{ z: 24, x: 0, y: 26.2, type: 'rot', size: 2 }, { z: 6, x: 3, y: 16.3, type: 'dome', size: 1.1 }],
+    funnels: [{ z: -12, x: 3.5, w: 3, d: 5, base: 12.5, h: 3.5 }, { z: -12, x: -3.5, w: 3, d: 5, base: 12.5, h: 3.5 }],
     mounts: [
-      { type: 'gun57', z: 42, x: 0, deck: 0, face: 0, arc: 2.6 }, { type: 'ram', z: -22, x: 0, deck: 6.4, face: P, arc: 2.6 },
-      { type: 'ashm', z: 10, x: 0, deck: 9.6, face: -1.57, n: 4 }, { type: 'hmg', z: 14, x: 7, deck: 6.4, face: 1.4, arc: 1.4 },
+      { type: 'gun57', z: 42, x: 0, deck: 0, face: 0, arc: 2.6 }, { type: 'ram', z: -22, x: 0, deck: 0, face: P, arc: 2.6 },
+      { type: 'ashm', z: 8, x: -3, deck: 0, face: -1.57, n: 4 }, { type: 'hmg', z: 12, x: 7.4, deck: 0, face: 1.4, arc: 1.4 },
     ],
     pads: [{ z: -44, x: 0 }], wing: ['heli'], hangar: { z0: -30, z1: -24, w: 14, h: 6 },
     boats: 3, ncu: NCU_ESCORT, crewmen: 100,
     vmax: 20, acc: 0.55, turnR: 180, hp: 2200, ecm: true, sections: 5,
   },
   t_corvette: {
+    // Project 20380: a compact stealthy superstructure with the pyramid mast, 100 mm forward with the VLS behind it,
+    // the funnel and the hangar aft
     key: 't_corvette', faction: 'torsa', team: 1, cls: 'corvette', name: 'TNN Zatziyana', hullNo: '530', label: 'CORVETTE',
     L: 104, B: 13, T: 3.7, D: 6, bowRise: 2.4, fine: 2.7, transom: 0.72, flare: 1.08, rake: 4,
     blocks: [
-      { kind: 'bridge', z0: 8, z1: 26, w: 11, x: 0, base: 0, levels: 3, inset: 0.6, bridgeLevel: 2 },
-      { kind: 'house', z0: -28, z1: 8, w: 10.5, x: 0, base: 0, levels: 2, inset: 0.5 },
+      { kind: 'bridge', z0: 10, z1: 26, w: 11, x: 0, base: 0, levels: 3, inset: 0, bridgeLevel: 2 },
+      { kind: 'house', z0: -28, z1: 8.8, w: 10.5, x: 0, base: 0, levels: 2, inset: 0 },
     ],
-    masts: [{ z: 16, x: 0, base: 9, h: 13, type: 'pyramid' }],
-    radars: [{ z: 16, x: 0, y: 17, type: 'faces', size: 2 }, { z: 16, x: 0, y: 23, type: 'rot', size: 1.6 }],
-    funnels: [{ z: -10, x: 0, w: 3.5, d: 5, base: 6, h: 3.5 }],
+    masts: [{ z: 17, x: 0, base: 15, h: 11, type: 'pyramid' }],
+    radars: [{ z: 22, x: 0, y: 11.5, type: 'faces', size: 1.8 }, { z: 17, x: 0, y: 26.6, type: 'rot', size: 1.6 }],
+    funnels: [{ z: -12, x: 0, w: 3.5, d: 5, base: 12, h: 3 }],
     mounts: [
-      { type: 'gun100', z: 38, x: 0, deck: 0, face: 0, arc: 2.6 }, { type: 'vls', z: 29, x: 0, deck: 0, cells: 12, round: true },
-      { type: 'ashm', z: -16, x: 0, deck: 6, face: 1.57, n: 4 }, { type: 'ciws', z: 4, x: 4.6, deck: 6, face: 1.4, arc: 1.7 },
-      { type: 'ciws', z: -24, x: 0, deck: 6, face: P, arc: 2.2 },
+      { type: 'gun100', z: 38, x: 0, deck: 0, face: 0, arc: 2.6 }, { type: 'vls', z: 30, x: 0, deck: 0, cells: 12, round: true },
+      { type: 'ashm', z: -2, x: 0, deck: 0, face: 1.57, n: 4 }, { type: 'ciws', z: 4, x: 0, deck: 0, face: 0, arc: 2.2 },
+      { type: 'ciws', z: -24, x: 0, deck: 0, face: P, arc: 2.2 },
     ],
     pads: [{ z: -42, x: 0 }], wing: ['heli'], hangar: { z0: -34, z1: -28, w: 10, h: 5.5 },
     boats: 3, ncu: NCU_ESCORT, crewmen: 100,
@@ -262,7 +309,7 @@ export const SHIP_DEFS = {
     key: 'p_amphib', faction: 'pampalona', team: 0, cls: 'amphib', name: 'PNV Aria Mantis', hullNo: '17', label: 'AMPHIBIOUS ASSAULT SHIP',
     L: 208, B: 31.9, T: 7, D: 9, bowRise: 3.2, fine: 2.2, transom: 0.84, flare: 1.05, rake: 6,
     blocks: [
-      { kind: 'bridge', z0: 34, z1: 70, w: 27, x: 0, base: 0, levels: 4, inset: 0.8, bridgeLevel: 3 },
+      { kind: 'bridge', z0: 34, z1: 70, w: 27, x: 0, base: 0, levels: 4, inset: 0, bridgeLevel: 3 },
       { kind: 'house', z0: -26, z1: 34, w: 29, x: 0, base: 0, levels: 3, inset: 0.5 },
       { kind: 'hangar', z0: -40, z1: -26, w: 24, x: 0, base: 0, levels: 2, inset: 0 },
     ],
@@ -271,8 +318,8 @@ export const SHIP_DEFS = {
     funnels: [],
     mounts: [
       { type: 'ram', z: 74, x: 8, deck: 2.4, face: 0.5, arc: 1.8 }, { type: 'ram', z: -33, x: -8, deck: 0, face: P - 0.5, arc: 1.8 },
-      { type: 'gun57', z: 80, x: 0, deck: 0, face: 0, arc: 2.4 }, { type: 'hmg', z: 30, x: 14.5, deck: 9, face: 1.5, arc: 1.5 },
-      { type: 'hmg', z: 30, x: -14.5, deck: 9, face: -1.5, arc: 1.5 },
+      { type: 'gun57', z: 80, x: 0, deck: 0, face: 0, arc: 2.4 }, { type: 'hmg', z: 28, x: 11.5, deck: 0, face: 1.5, arc: 1.5 },
+      { type: 'hmg', z: 28, x: -11.5, deck: 0, face: -1.5, arc: 1.5 },
     ],
     flightDeck: { y: 9, z0: -104, z1: -40, port: 15.8, stbd: 15.8, angle: 0, aftOnly: true },
     wellDeck: { z0: -104, z1: -46, w: 15, y: -1.2 },

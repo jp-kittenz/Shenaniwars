@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { box, cyl, paint, merge, smoothNormals, top as top_, fuselage, sphere, DARK, STEEL, GLASS, LENS } from '../entities/models/kit.js';
 import { fitRoom, fitPassage, fitWellDeck, wtDoorFrame, roomPlan, shipPalette } from './ship-fit.js';
 import { SHIP_PAINT, ANTIFOUL, BOOT } from './ship-defs.js';
+import { dressBlocks, dressDeck, dressCarrier } from './ship-dress.js';
 
 /**
  * Procedural ship models with walkable layouts.
@@ -167,7 +168,26 @@ function buildHull(def, S, P, col) {
   g.userData.noInflate = true;
   P.push(g);
   // deck edge outline (for the deck cap, rails, walkway)
-  return R.map((r) => r[r.length - 1]);
+  const E = R.map((r) => r[r.length - 1]);
+  E.rows = R;
+  return E;
+}
+
+/** Half-beam of the hull mesh as built (the facets, not the lofted curve) at local (z, y): decals sit on this. */
+function meshX(R, z, y) {
+  const rowAt = (r) => {
+    if (y <= r[0][1]) return [r[0][0], r[0][2]];
+    for (let j = 0; j < r.length - 1; j++) if (y <= r[j + 1][1]) { const k = (y - r[j][1]) / (r[j + 1][1] - r[j][1] || 1); return [r[j][0] + (r[j + 1][0] - r[j][0]) * k, r[j][2] + (r[j + 1][2] - r[j][2]) * k]; }
+    const l = r[r.length - 1]; return [l[0], l[2]];
+  };
+  let prev = rowAt(R[0]);
+  if (z <= prev[1]) return prev[0];
+  for (let i = 1; i < R.length; i++) {
+    const cur = rowAt(R[i]);
+    if (z <= cur[1]) { const k = (z - prev[1]) / (cur[1] - prev[1] || 1); return prev[0] + (cur[0] - prev[0]) * k; }
+    prev = cur;
+  }
+  return prev[0];
 }
 
 /** Deck edge half-width at local z, interpolated along the edge outline. */
@@ -395,9 +415,18 @@ export function buildShipModel(def) {
   if (def.wellDeck) buildWellDeck(Bd, def.wellDeck, col, S, fd);
 
   // ------------------------------------------------------------------ masts, radars, funnels
-  for (const m of def.masts || []) buildMast(Bd, m, col);
-  for (const r of def.radars || []) buildRadar(Bd, r, col);
-  for (const f of def.funnels || []) if (!f.skip) buildFunnel(Bd, f, col);
+  // (each stands on whatever surface is under it — a roof follows the sheer, so the def's heights are only nominal:
+  // masts and funnels are seated on the roof, the radars on a mast move with it, domes sit on their roof)
+  Bd.masts = (def.masts || []).map((m) => { const b = deckYAt(Bd, m.z, m.x); return { ...m, base: b, dy: b - m.base }; });
+  for (const m of Bd.masts) buildMast(Bd, m, col);
+  for (const r0 of def.radars || []) {
+    const r = { ...r0 }, m = Bd.masts.find((q) => Math.hypot(q.x - r.x, q.z - r.z) < 6.5);
+    if (r.type === 'rot' && m) r.y += m.dy;
+    else if (r.type === 'dome') r.y = deckYAt(Bd, r.z, r.x) + 0.9 + r.size * 0.02;
+    else if (r.type === 'cyl') r.y = deckYAt(Bd, r.z, r.x);
+    buildRadar(Bd, r, col);
+  }
+  for (const f of def.funnels || []) if (!f.skip) buildFunnel(Bd, { ...f, base: deckYAt(Bd, f.z, f.x) - 0.05 }, col);
 
   // ------------------------------------------------------------------ mounts (pedestals here, turrets separate)
   for (const m of def.mounts) {
@@ -419,6 +448,11 @@ export function buildShipModel(def) {
   buildBoats(Bd, def, col, S);
   buildBrows(Bd, def);
   hullNumber(Bd, def, S);
+  // ------------------------------------------------------------------ dressing (fittings, antennas, galleries)
+  const H = { beam, deckYAt, edgeAt, edgeY, meshX, skinRing };
+  dressBlocks(Bd, col, H);
+  dressDeck(Bd, col, H);
+  dressCarrier(Bd, col, H);
 
   // ------------------------------------------------------------------ open-deck waypoints and links to doors
   deckGraph(Bd, def, fullFD ? fd.y : D);
@@ -772,7 +806,8 @@ function buildBlock(Bd, b, bi, col, deckBase) {
   // the skin: its slope, its gap to the walls at a level's floor, the walls' step in per level (ledges where the
   // def's inset is wider than the slope's)
   const slope = isHangar ? 0.04 : SKS, G = 0.12 + slope * (hLev - SLAB), KL = slope * hLev;
-  const stepX = Math.max(b.inset || 0, KL), stepZ = Math.max((b.inset || 0) * 1.4, KL);
+  // (one continuous sloped face from the deck to the roof: the walls step in under it level by level, no ledges)
+  const stepX = KL, stepZ = KL;
   const bx = b.x || 0;
   if (!Bd.skin) Bd.skin = new Skin();
   const sk = Bd.skin, rev = new THREE.Color(col.super).multiplyScalar(0.82).getHex();
@@ -807,7 +842,7 @@ function buildBlock(Bd, b, bi, col, deckBase) {
     const ops = (len) => {
       const o = [];
       if (bridge) { for (let u = 0.9; u < len - 0.9; u += 1.5) o.push({ u, w: 1.1, y0: 1.05, y1: 2.35, tint: 0x24414f }); }
-      else if (!isHangar) for (let u = 1.6; u < len - 1.6; u += 4.5) o.push({ u, w: 0.5, y0: 1.3, y1: 1.8, tint: 0x2a3a44 });
+      // (warship superstructures are blind but for the bridge: no rows of portholes)
       return o;
     };
     // side doors on level 0 (to the deck) and on the bridge (to the wings); an aft door on level 0
@@ -865,8 +900,7 @@ function buildBlock(Bd, b, bi, col, deckBase) {
       roofRail(Bd, x0, x1, z0, z1, top + SLAB);
     } else {
       // ledge between this level's walls and the next level's (walkable roof)
-      const ni = (b.inset || 0) * (i + 1);
-      if (ni > 0.5) { walk(L, x0, x1, z0, z1, top + SLAB); }
+
     }
     const room = { id: ri, kind, level: -1 - i, block: bi, y, h: top - y, x0, x1, z0, z1, section: 0, side: 0, interior: false, door: L.doors.length - 1 };
     L.rooms.push(room);
@@ -1114,15 +1148,7 @@ function buildFlightDeck(Bd, fd, col, S) {
     sg.computeVertexNormals(); sg.userData.noInflate = true; Bd.ext.push(sg);
     L.decks.push({ kind: 'ski', z0: sk.z0, z1: sk.z1, hw: wAt(sk.z1), y0: y, y1: y + sk.h });
   }
-  // markings: centreline dashes, angled deck lines, the foul line, the island's safe parking line
-  const mk = (x, z, w, d, c = DECKLINE, rot = 0) => Bd.ext.push(box(w, 0.03, d, x, y + 0.016, z, c, 0, rot, 0));
-  for (let z = O.z0 + 8; z < O.z1 - 8; z += 9) mk(0, z, 0.3, 4.5);
-  if (fd.angle) {
-    const a = fd.angle, len = fd.angleZ1 - fd.angleZ0;
-    for (let k = 0; k < len; k += 9) { const z = fd.angleZ0 + k, x = 6 + (z - fd.angleZ0) * Math.tan(a); mk(x, z, 0.3, 4.5, DECKLINE, a); }
-    for (const s of [-1, 1]) { const zc = (fd.angleZ0 + fd.angleZ1) / 2, xc = 6 + (zc - fd.angleZ0) * Math.tan(a) + s * 13; mk(xc, zc, 0.22, len, PADLINE, a); }
-  }
-  for (const c of fd.cats || []) mk(c[0], (c[1] + c[2]) / 2, 0.6, c[2] - c[1], 0x2a2c2e);
+  flightMarks(Bd, fd, O, y);
   // the main dynamic deck for aircraft (one big rectangle; the ski-jump has its own)
   L.decks.push({ kind: 'flight', z0: O.z0 + 2, z1: O.z1 - 2, x0: -Math.min(O.stbd(0), fd.stbd) + 1, x1: Math.min(O.port(0), fd.port) - 1, y });
   L.colliders.push({ x: (fd.port - fd.stbd) / 2, y: y - th / 2, z: (O.z0 + O.z1) / 2, hx: (fd.port + fd.stbd) / 2, hy: th / 2, hz: (O.z1 - O.z0) / 2 });
@@ -1239,8 +1265,36 @@ function buildRadar(Bd, r, col) {
     P.push(box(0.12, s * 1.5, hz, lv.x1 + at(lv.o.p) + 0.08, yy, zc, c, 0, 0, sl(lv.o.p)));
     P.push(box(0.12, s * 1.5, hz, lv.x0 - at(lv.o.s) - 0.08, yy, zc, c, 0, 0, -sl(lv.o.s)));
   } else if (r.type === 'rot') {
-    pedestalTo(Bd, r.x, r.z, r.y - 1.0);
-    P.push(cyl(0.3, 0.4, 1.0, 8, r.x, r.y - 0.5, r.z, DARK), box(s * 2.2, s * 0.7, 0.35, r.x, r.y + s * 0.35, r.z, 0x5b6268));
+    // on a mast nearby: a railed platform out from the mast (or its cap, above its top) carries the antenna;
+    // otherwise a squat housing down to the deck under it
+    const m = (Bd.masts || []).find((q) => Math.hypot(q.x - r.x, q.z - r.z) < 6.5);
+    let rx = r.x, rz = r.z, ry = r.y;
+    if (m) {
+      const top = m.base + m.h;
+      if (ry > top - 0.6) { rx = m.x; rz = m.z; ry = top + 1.25; P.push(box(2.2, 0.14, 2.2, rx, top + 0.07, rz, DARK)); }
+      else {
+        const dz = rz - m.z, len = Math.abs(dz) + 1.6, zc = m.z + dz / 2 + Math.sign(dz || 1) * 0.3, py = ry - 1.0;
+        rx = m.x;
+        P.push(box(2.6, 0.14, len, rx, py - 0.07, zc, DARK));
+        for (const sd of [-1, 1]) {
+          beam(P, [rx + sd * 1.3, py + 0.9, zc - len / 2], [rx + sd * 1.3, py + 0.9, zc + len / 2], 0.045, 0x9aa1a6);
+          for (const e of [-1, 1]) P.push(box(0.05, 0.9, 0.05, rx + sd * 1.3, py + 0.45, zc + e * (len / 2 - 0.03), 0x9aa1a6));
+        }
+        beam(P, [rx, py - 1.6, m.z], [rx, py - 0.14, rz], 0.14, DARK);
+      }
+    } else pedestalTo(Bd, rx, rz, ry - 1.0);
+    P.push(cyl(0.3, 0.4, 1.0, 8, rx, ry - 0.5, rz, DARK), box(s * 2.2, s * 0.7, 0.35, rx, ry + s * 0.35, rz, 0x5b6268));
+    P.push(box(s * 2.2, 0.12, 0.12, rx, ry + 0.06, rz - 0.42, DARK), box(0.12, 0.12, 0.6, rx, ry + 0.06, rz - 0.2, DARK));
+  } else if (r.type === 'cyl') {
+    // the big cylindrical antenna housing crowning a Torsa island: an octagonal stalk off the roof, the drum with its
+    // dark window band, a shallow conical cap, the stub mast on top
+    const y0 = r.y, st = 2.2, h = s * 1.25, yc = y0 + st;
+    P.push(cyl(s * 0.55, s * 0.7, st + 0.05, 8, r.x, y0 + st / 2, r.z, col.super, 0, Math.PI / 8));
+    P.push(cyl(s * 0.72, s * 0.58, 0.4, 16, r.x, yc + 0.2, r.z, col.super));
+    P.push(cyl(s, s, h, 20, r.x, yc + 0.4 + h / 2, r.z, 0xa7aeb3));
+    P.push(cyl(s + 0.03, s + 0.03, h * 0.28, 20, r.x, yc + 0.4 + h * 0.58, r.z, 0x3a4046));
+    P.push(cyl(s * 0.3, s + 0.05, s * 0.35, 20, r.x, yc + 0.4 + h + s * 0.175, r.z, 0x9aa2a8));
+    P.push(cyl(0.12, 0.16, 3.2, 6, r.x, yc + 0.4 + h + s * 0.35 + 1.6, r.z, STEEL));
   } else if (r.type === 'dome') {
     pedestalTo(Bd, r.x, r.z, r.y - 0.9);
     P.push(cyl(0.4, 0.5, 0.9, 8, r.x, r.y - 0.45, r.z, DARK));
@@ -1381,12 +1435,96 @@ export function shipMountGeo(type, faction, col) {
 // ---------------------------------------------------------------------------------------------------- pads, boats, ladders, markings
 
 function padMarks(P, x, y, z, r) {
-  const n = 16;
+  // painted flat on the deck (3 cm proud): the yellow circle, the white cross
+  const sk = new Skin(), n = 28, yy = y + 0.03, w = 0.3, up = [0, 1, 0];
   for (let i = 0; i < n; i++) {
-    const a = i / n * Math.PI * 2, b = (i + 1) / n * Math.PI * 2;
-    beam(P, [x + Math.cos(a) * r, y + 0.03, z + Math.sin(a) * r], [x + Math.cos(b) * r, y + 0.03, z + Math.sin(b) * r], 0.25, PADLINE);
+    const a = i / n * Math.PI * 2, b = (i + 1) / n * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+    sk.quad([x + ca * (r - w), yy, z + sa * (r - w)], [x + ca * r, yy, z + sa * r], [x + cb * r, yy, z + sb * r], [x + cb * (r - w), yy, z + sb * (r - w)], PADLINE, up);
   }
-  P.push(box(0.4, 0.03, 4, x, y + 0.025, z, DECKLINE), box(3, 0.03, 0.4, x, y + 0.025, z, DECKLINE));
+  sk.quad([x - 0.2, yy, z - 2], [x + 0.2, yy, z - 2], [x + 0.2, yy, z + 2], [x - 0.2, yy, z + 2], DECKLINE, up);
+  sk.quad([x - 1.5, yy, z - 0.2], [x - 0.2, yy, z - 0.2], [x - 0.2, yy, z + 0.2], [x - 1.5, yy, z + 0.2], DECKLINE, up);
+  sk.quad([x + 0.2, yy, z - 0.2], [x + 1.5, yy, z - 0.2], [x + 1.5, yy, z + 0.2], [x + 0.2, yy, z + 0.2], DECKLINE, up);
+  P.push(sk.geometry());
+}
+
+/**
+ * Flight deck paint: every line flat on the deck (3.5 cm proud) and clipped to the deck's outline and off the island:
+ * the landing area (edge lines, the dashed centreline, the arresting wires across it), the bow and waist catapult
+ * tracks with their blast deflector panels, the taxi lines, the elevators' outlines, the hull number on the bow.
+ */
+function flightMarks(Bd, fd, O, y) {
+  const sk = new Skin(), up = [0, 1, 0], yM = y + 0.035, RED_M = 0xb3392e, DARK_M = 0x25282a;
+  const isl = (Bd.def.blocks || []).filter((b) => b.base).map((b) => ({ x0: (b.x || 0) - b.w / 2 - 1, x1: (b.x || 0) + b.w / 2 + 1, z0: b.z0 - 1, z1: b.z1 + 1 }));
+  const inDeck = (x, z) => z > O.z0 + 0.8 && z < O.z1 - 0.8 && x < O.port(z) - 0.9 && x > -O.stbd(z) + 0.9 && !isl.some((r) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1);
+  /** A painted stripe from (x0, z0) to (x1, z1), w wide; dashed when dash > 0. Clipped to the deck in 1 m steps. */
+  const stripe = (x0, z0, x1, z1, w, c, dash = 0, gap = 0, lift = 0) => {
+    const yS = yM + lift;
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    if (len < 0.05) return;
+    const ux = (x1 - x0) / len, uz = (z1 - z0) / len, nx = -uz * w / 2, nz = ux * w / 2;
+    const P = (t) => [x0 + ux * t, z0 + uz * t];
+    const ok = (t) => { const p = P(t); return inDeck(p[0] + nx, p[1] + nz) && inDeck(p[0] - nx, p[1] - nz); };
+    const emit = (ta, tb) => {
+      if (tb - ta < 0.05) return;
+      const a = P(ta), b = P(tb);
+      sk.quad([a[0] - nx, yS, a[1] - nz], [a[0] + nx, yS, a[1] + nz], [b[0] + nx, yS, b[1] + nz], [b[0] - nx, yS, b[1] - nz], c, up);
+    };
+    const period = dash > 0 ? dash + gap : len;
+    for (let s0 = 0; s0 < len; s0 += period) {
+      const s1 = Math.min(len, s0 + (dash > 0 ? dash : len));
+      let run = -1;
+      for (let t = s0; t <= s1 + 1e-6; t = t < s1 && t + 1 > s1 ? s1 : t + 1) {
+        if (ok(t)) { if (run < 0) run = t; } else if (run >= 0) { emit(run, t - 1 > run ? t - 1 : run); run = -1; }
+        if (t >= s1) break;
+      }
+      if (run >= 0) emit(run, s1);
+    }
+  };
+  const rect = (x0, z0, x1, z1, w, c) => { stripe(x0, z0, x1, z0, w, c); stripe(x1, z0, x1, z1, w, c); stripe(x1, z1, x0, z1, w, c); stripe(x0, z1, x0, z0, w, c); };
+  // landing area along the angled deck (or the centreline on a straight deck)
+  const a = fd.angle || 0, ta = Math.tan(a), lz0 = fd.angleZ0 ?? O.z0 + 4, lz1 = fd.angleZ1 ?? O.z1 - 30, lx0 = a ? (fd.angleX ?? 6) : 0;
+  const LX = (z) => lx0 + (z - lz0) * ta, hw = fd.landW || 12;
+  const ca = Math.cos(a);
+  stripe(LX(lz0) - hw / ca, lz0, LX(lz1) - hw / ca, lz1, 0.45, DECKLINE);
+  stripe(LX(lz0) + hw / ca, lz0, LX(lz1) + hw / ca, lz1, 0.45, DECKLINE);
+  stripe(LX(lz0), lz0 + 6, LX(lz1), lz1, 0.4, DECKLINE, 7, 5);
+  // the "ladder" edge marks either side of the landing area every 9 m (the Nimitz photo's white blocks)
+  if (fd.ladder) for (let z = lz0 + 10; z < lz1 - 4; z += 9) for (const sd of [-1, 1]) stripe(LX(z) + sd * (hw + 0.25) / ca, z, LX(z) + sd * (hw + 2.6) / ca, z, 0.9, DECKLINE);
+  // arresting wires: four cables across the landing area, aft
+  for (let k = 0; k < 4; k++) { const z = lz0 + 42 + k * 12; stripe(LX(z) - hw * 0.95, z + hw * 0.95 * ta, LX(z) + hw * 0.95, z - hw * 0.95 * ta, 0.09, DARK_M, 0, 0, 0.014); }
+  // the touchdown aim point and the red stern ramp edge
+  stripe(LX(lz0 + 70) - 2.5, lz0 + 70, LX(lz0 + 70) + 2.5, lz0 + 70, 1.6, DECKLINE, 0, 0, 0.008);
+  stripe(-O.stbd(O.z0 + 1.5) + 1, O.z0 + 1.5, O.port(O.z0 + 1.5) - 1, O.z0 + 1.5, 0.8, RED_M, 2, 2);
+  // catapult tracks (a dark slot), the shuttle's start box, the jet-blast deflector panel behind it (flush, lowered)
+  for (const c of fd.cats || []) {
+    const ang = c[3] || 0, t = Math.tan(ang), x0 = c[0], x1 = c[0] + (c[2] - c[1]) * t;
+    stripe(x0, c[1] - 1, x1, c[2], 2.4, 0x3a3e40);
+    stripe(x0, c[1], x1, c[2], 0.35, DARK_M, 0, 0, 0.012);
+    rect(x0 - 3.2, c[1] - 9, x0 + 3.2, c[1] - 3, 0.25, PADLINE);
+    stripe(x0 - 2.9, c[1] - 6, x0 + 2.9, c[1] - 6, 5.6, 0x55595c);
+  }
+  // takeoff positions on a ski-jump deck: three lines converging on the ramp
+  for (const tp of fd.takeoff || []) stripe(tp[0], tp[1], tp[2] ?? 0, O.z1 - 1, 0.35, PADLINE, 0, 0, 0.005);
+  // the deck-edge elevators: outlined in yellow with a black edge
+  for (const e of fd.elevators || []) {
+    const xo = e.side > 0 ? O.port((e.z0 + e.z1) / 2) : -O.stbd((e.z0 + e.z1) / 2), xi = xo - e.side * e.d;
+    rect(Math.min(xi, xo) + 0.3, e.z0, Math.max(xi, xo) - 0.3, e.z1, 0.3, PADLINE);
+    stripe(xi, e.z0 + 0.6, xi, e.z1 - 0.6, 0.6, DARK_M, 1.2, 1.2, 0.012);
+  }
+  // yellow taxi lines: bow to the landing area's end, round the island
+  for (const tl of fd.taxi || []) for (let i = 0; i < tl.length - 1; i++) stripe(tl[i][0], tl[i][1], tl[i + 1][0], tl[i + 1][1], 0.3, PADLINE, 0, 0, 0.005);
+  // the hull number painted large on the bow end of the deck (read from aft), and on the stern end
+  if (fd.deckNo) {
+    const txt = String(Bd.def.hullNo), h = 9, w = 5, gapC = 2.5, zc = O.z1 - (fd.ski ? 4 : 16);
+    for (let ci = 0; ci < txt.length; ci++) {
+      const xc = fd.deckNoX ?? 0, x = xc + ((txt.length - 1) / 2 - ci) * (w + gapC);
+      for (const sg of SEG7[txt[ci]] || '') {
+        const pts = { a: [[w / 2, h / 2], [-w / 2, h / 2]], g: [[w / 2, 0], [-w / 2, 0]], d: [[w / 2, -h / 2], [-w / 2, -h / 2]], b: [[-w / 2, h / 2], [-w / 2, 0]], c: [[-w / 2, 0], [-w / 2, -h / 2]], e: [[w / 2, 0], [w / 2, -h / 2]], f: [[w / 2, h / 2], [w / 2, 0]] }[sg];
+        stripe(x + pts[0][0], zc + pts[0][1], x + pts[1][0], zc + pts[1][1], 0.9, DECKLINE);
+      }
+    }
+  }
+  if (sk.pos.length) Bd.ext.push(sk.geometry());
 }
 
 function buildBoats(Bd, def, col, S) {
@@ -1503,7 +1641,8 @@ function hullNumber(Bd, def, S) {
         const z = zc + dz * (s > 0 ? -1 : 1), y = yC + dy;
         // a decal laid on the hull's surface (a strip of small quads following its curve, 2 cm proud)
         const nz = Math.max(1, Math.ceil(lz / 0.4)), ny = Math.max(1, Math.ceil(ly / 0.4));
-        const V = (zz, yy) => [s * (surfX(S, zz, yy) + 0.02), yy, zz];
+        // (on the facets as built: a decal on the smooth curve dips under the flat facets and shows as shards)
+        const V = (zz, yy) => [s * (meshX(Bd.E.rows, zz, yy) + 0.05), yy, zz];
         for (let a = 0; a < nz; a++) for (let b2 = 0; b2 < ny; b2++) {
           const za = z - lz / 2 + lz * a / nz, zb = z - lz / 2 + lz * (a + 1) / nz, ya = y - ly / 2 + ly * b2 / ny, yb = y - ly / 2 + ly * (b2 + 1) / ny;
           dec.quad(V(za, ya), V(zb, ya), V(zb, yb), V(za, yb), WHITE, [s, 0, 0]);
