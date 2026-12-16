@@ -92,6 +92,8 @@ const _rk = new Int32Array(1024);
 /** Shortest gap between rendered frames (ms): 60 Hz screens draw every refresh, faster ones every other. */
 const MIN_FRAME_MS = 1000 / 72;
 const IDLE_FRAME_MS = 1000 / 32;
+/** The steady 30 FPS lock of a device that cannot hold 60 (Game._pace; a hair under 33.3 ms for rAF jitter). */
+const LOCK30_MS = 1000 / 31;
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
 
 /**
@@ -674,8 +676,10 @@ export class Game {
     // Frame cap (about 60 FPS): on 90-144 Hz screens rendering every refresh doubles the GPU/CPU load for little
     // gain and drives phones and laptops into thermal throttling, which then costs far more frame rate than it won.
     // Menus and pause screens need far less: 30 FPS there keeps the device cool for the match itself.
-    const minMs = this.mode === 'playing' || this.mode === 'over' || this.mode === 'replay' ? MIN_FRAME_MS : IDLE_FRAME_MS;
+    const live = this.mode === 'playing' || this.mode === 'over' || this.mode === 'replay';
+    const minMs = live ? (this._lock30 ? LOCK30_MS : MIN_FRAME_MS) : IDLE_FRAME_MS;
     if (now - this._last < minMs) return;
+    if (live) this._pace(now - this._last, now);
     const dt = Math.min(CONFIG.maxFrameDt, Math.max(0.0005, (now - this._last) / 1000));
     this._last = now;
     // FPS readout (hud.js): frames presented over the last half second
@@ -691,6 +695,25 @@ export class Game {
       this.bus.emit('fatal', err);
       throw err;
     }
+  }
+
+  /**
+   * Frame pacing for devices that cannot hold the 60 FPS cap: once the render resolution is already down to its
+   * floor and frames still come slower than ~48 FPS for 8 s, the loop locks to an even 30 FPS — steady pacing in
+   * place of a 35-50 FPS judder, and half the work (heat, battery) for the same picture. Every 45 s it tries 60
+   * again for a few seconds and keeps it if the device now copes (cooled down, lighter scene).
+   * @param {number} ms time since the last presented frame @param {number} now
+   */
+  _pace(ms, now) {
+    const a = this._paceAvg = (this._paceAvg || 16.7) + (Math.min(ms, 100) - (this._paceAvg || 16.7)) * 0.05;
+    const r = this.render, atFloor = r.resScale <= r._resMin + 1e-3;
+    if (!this._lock30) {
+      if (a > 20.8 && atFloor) { if (!this._slowT) this._slowT = now; else if (now - this._slowT > 8000) { this._lock30 = true; this._slowT = 0; this._probeT = now + 45000; } }
+      else this._slowT = 0;
+      if (this._probing && now - this._probing > 4000) { this._probing = 0; if (a > 18.5) { this._lock30 = true; this._probeT = now + 45000; } }
+    } else if (now > this._probeT) { this._lock30 = false; this._probing = now; this._paceAvg = 16.7; }
+    // (the resolution governor aims at the frame time of the rate the loop runs at)
+    r.frameTarget = this._lock30 ? 33.3 : 16.7;
   }
 
   /** One simulation frame. Order matters and is the single source of truth for it. */

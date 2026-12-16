@@ -684,6 +684,7 @@ export class ShipSystem {
       d.minX = d.x - r; d.maxX = d.x + r; d.minZ = d.z - r; d.maxZ = d.z + r;
       d.alive = s.sinking < 0.35 && (d.kind !== 'ramp' || (s.gateT || 0) > 0.98);
     }
+    this.terrain.deckEpoch++;
   }
 
   // ------------------------------------------------------------------------------------------------ queries (walkers)

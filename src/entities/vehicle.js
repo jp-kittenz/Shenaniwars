@@ -33,6 +33,56 @@ function makePennant(v) {
   return g;
 }
 
+// ---- far proxy: a parked vehicle far off drawn as one mesh baked from its exact pose (same picture, a tenth of the
+// draw calls: a harbour of parked aircraft cost hundreds of calls, one per part per airframe)
+const PROXY_FAR2 = 300 * 300;
+const _pm = new THREE.Matrix4(), _pi = new THREE.Matrix4(), _pv = new THREE.Vector3(), _pn = new THREE.Vector3(), _pc = new THREE.Color();
+/** Pose signature of the parts that move (a new bake when it changes). */
+function proxySig(v) {
+  const vis = v.visual;
+  let s = (vis.gear && vis.gear.visible ? 1 : 0) + (vis.interior.visible ? 2 : 0) + (v.alive ? 4 : 0);
+  for (const m of vis.mounts) if (m) s += m.yaw.rotation.y * 13.1 + m.pitch.rotation.x * 7.3 + (m.pitch.visible ? 0.5 : 0);
+  if (vis.trailer) s += vis.trailer.rotation.y * 3.7 + vis.trailer.rotation.x * 2.9;
+  for (let i = 0; i < v.hatchOpen.length; i++) s += v.hatchOpen[i] * (i + 1.7);
+  for (let i = 0; i < v.doorOpen.length; i++) s += v.doorOpen[i] * (i + 2.3);
+  for (const r of vis.rotors) s += r.node.rotation.x + r.node.rotation.y * 1.3 + r.node.rotation.z * 1.7;
+  return s;
+}
+/** Bakes the visible opaque parts under vis.full into one geometry in the root's frame. */
+function bakeProxy(v) {
+  const vis = v.visual, root = vis.root;
+  root.updateMatrixWorld(true);
+  _pi.copy(root.matrixWorld).invert();
+  const P = [], N = [], C = [];
+  const add = (geo, M) => {
+    const pos = geo.attributes.position, nor = geo.attributes.normal, col = geo.attributes.color, idx = geo.index;
+    if (!pos || !nor) return;
+    const n = idx ? idx.count : pos.count;
+    const nm = new THREE.Matrix3().getNormalMatrix(M);
+    for (let k = 0; k < n; k++) {
+      const i = idx ? idx.getX(k) : k;
+      _pv.fromBufferAttribute(pos, i).applyMatrix4(M); P.push(_pv.x, _pv.y, _pv.z);
+      _pn.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize(); N.push(_pn.x, _pn.y, _pn.z);
+      if (col) C.push(col.getX(i), col.getY(i), col.getZ(i)); else C.push(1, 1, 1);
+    }
+  };
+  vis.full.traverseVisible((o) => {
+    if (!o.isMesh || !o.material || o.material.transparent || !o.material.vertexColors) return;
+    if (o.isInstancedMesh) {
+      for (let j = 0; j < o.count; j++) { o.getMatrixAt(j, _pm); _pm.premultiply(o.matrixWorld).premultiply(_pi); add(o.geometry, _pm); }
+    } else { _pm.multiplyMatrices(_pi, o.matrixWorld); add(o.geometry, _pm); }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  g.computeBoundingSphere();
+  if (vis.proxy) { vis.proxy.geometry.dispose(); vis.proxy.geometry = g; }
+  else { vis.proxy = new THREE.Mesh(g, vis.material); vis.proxy.receiveShadow = true; root.add(vis.proxy); }
+  vis.proxy.castShadow = false;
+  v._proxySig = proxySig(v);
+}
+
 const _qi = new THREE.Quaternion();
 const _up = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
@@ -241,6 +291,9 @@ export class Vehicle {
 
     if (this.trailer) this._trailerReset();
     this.visual = buildVehicleVisual(def, spawn.team, ctx.setupMaterial);
+    // (everything built so far under one node: the far proxy stands in for it; later additions — pennant, chute —
+    // stay outside and show either way)
+    { const vr = this.visual.root, full = new THREE.Group(); while (vr.children.length) full.add(vr.children[0]); vr.add(full); if (this.visual.glass) vr.add(this.visual.glass); this.visual.full = full; this.visual.proxy = null; this._proxyOn = false; }
     for (const h of this.visual.hatches) this._hasHatch[h.seat] = 1;
     this.doorOpen = new Float32Array(this.visual.doors.length);
     if (ctx.scene) ctx.scene.add(this.visual.root);
@@ -1160,7 +1213,8 @@ export class Vehicle {
     this._updateHatches(dt);
     // Glazed cabs and cockpits: the interior shows through the windows from outside when near.
     // Full quality at any range: no distance-based level of detail on vehicles.
-    vis.interior.visible = this.seatView || vis.ins.open || !!vis.cabin;
+    // (a cabin's interior only through the tinted glass up close: past 90 m it is not to be made out)
+    vis.interior.visible = this.seatView || vis.ins.open || (!!vis.cabin && camDistSq < 8100);
     if (vis.doorGlass.length && vis.doorGlass[0].visible !== vis.interior.visible) for (const g of vis.doorGlass) g.visible = vis.interior.visible;
     if (vis.glass) vis.glass.visible = true;
     this._animateParts();
@@ -1212,6 +1266,18 @@ export class Vehicle {
     if (vis.spinners.length && this.alive && this.occupied) for (const s of vis.spinners) s.node.rotation.y += s.rate * dt;
     if (!this._detailOn) { this._detailOn = true; for (const d of vis.detail) d.visible = true; }
     if (vis.wheels) vis.wheels.visible = true;
+    // far off, parked and unmanned: the baked proxy (re-baked whenever a moving part has moved)
+    const still = this._lash || (this.vel.lengthSq() < 0.04 && Math.abs(this.rotorSpeed || 0) < 1e-3);
+    const proxy = camDistSq > PROXY_FAR2 && !this.ctx.noProxy && !this.occupied && !this.seatView && still && !this.def.static && !this._towed;
+    if (proxy) {
+      if (!vis.proxy || (this._proxyChk = (this._proxyChk || 0) + 1) % 15 === 0 && proxySig(this) !== this._proxySig) {
+        vis.full.visible = true;
+        bakeProxy(this);
+      }
+      if (vis.full.visible || !vis.proxy.visible) { this._proxyOn = true; vis.full.visible = false; vis.proxy.visible = true; }
+    } else if (this._proxyOn) {
+      this._proxyOn = false; vis.full.visible = true; vis.proxy.visible = false;
+    }
     if (this.def.static) vis.root.visible = this.alive || this.wreckTimer > 0;
     // Shadows: every vehicle inside the shadow range casts (beyond it the cascades do not reach anyway).
     const shadowR = 180;

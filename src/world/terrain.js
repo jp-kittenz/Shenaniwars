@@ -2,7 +2,7 @@ import { clamp } from '../core/math.js';
 import { CONFIG } from '../core/config.js';
 
 /** Deck lookup bin (m). */
-const DECK_BIN = 64;
+const DECK_BIN = 64, DYN_BIN = 128;
 /** Height of a standing deck at (x, z), or -Infinity off it. */
 function deckY(d, x, z) {
   if (!d.alive || x < d.minX || x > d.maxX || z < d.minZ || z > d.maxZ) return -Infinity;
@@ -46,6 +46,8 @@ export class Terrain {
      */
     this.decks = [];
     /** @type {any} */
+    /** Bumped whenever a moving deck is placed (its grid is rebuilt at the next query). */
+    this.deckEpoch = 0; this._dynEpoch = -1;
     this.hitDeck = null;
     this._binnedLen = -1; this._bn = 0; /** @type {any[]} */ this._bins = []; /** @type {any[]} */ this._dynDecks = [];
   }
@@ -88,14 +90,38 @@ export class Terrain {
     // aircraft parked on it)
     let best = h, hit = null;
     if (L) for (let i = 0; i < L.length; i++) { const y = deckY(L[i], x, z); if (y > best && y <= yMax) { best = y; hit = L[i]; } }
-    const D = this._dynDecks;
-    for (let i = 0; i < D.length; i++) { const y = deckY(D[i], x, z); if (y > best && y <= yMax) { best = y; hit = D[i]; } }
+    // moving decks (ships, gangways, aircraft ramps) in a coarse grid rebuilt whenever one of them has been placed
+    // (deckEpoch): a hundred of them were tested by every query of every wheel, soldier and shell
+    if (this._dynEpoch !== this.deckEpoch) this._binDyn();
+    const dx = ((x + this.half) / DYN_BIN) | 0, dz = ((z + this.half) / DYN_BIN) | 0;
+    if (dx >= 0 && dz >= 0 && dx < this._dn && dz < this._dn) {
+      const D = this._dynBins[dz * this._dn + dx];
+      for (let i = 0; i < D.length; i++) { const y = deckY(D[i], x, z); if (y > best && y <= yMax) { best = y; hit = D[i]; } }
+    }
     // (the deck the last query stood on: a wheel on a moving ship's deck grips the deck's own motion)
     this.hitDeck = hit;
     return best;
   }
 
+  _binDyn() {
+    this._dynEpoch = this.deckEpoch;
+    const nb = this._dn = Math.ceil(this.size / DYN_BIN);
+    if (!this._dynBins) { this._dynBins = []; for (let i = 0; i < nb * nb; i++) this._dynBins.push([]); this._dynTouched = []; }
+    const B = this._dynBins, T = this._dynTouched;
+    for (let i = 0; i < T.length; i++) B[T[i]].length = 0;
+    T.length = 0;
+    const D = this._dynDecks;
+    for (let i = 0; i < D.length; i++) {
+      const d = D[i];
+      if (!(d.maxX >= d.minX) || !(d.maxZ >= d.minZ)) continue;
+      const x0 = Math.max(0, ((d.minX + this.half) / DYN_BIN) | 0), x1 = Math.min(nb - 1, ((d.maxX + this.half) / DYN_BIN) | 0);
+      const z0 = Math.max(0, ((d.minZ + this.half) / DYN_BIN) | 0), z1 = Math.min(nb - 1, ((d.maxZ + this.half) / DYN_BIN) | 0);
+      for (let bz = z0; bz <= z1; bz++) for (let bx = x0; bx <= x1; bx++) { const k = bz * nb + bx; if (!B[k].length) T.push(k); B[k].push(d); }
+    }
+  }
+
   _binDecks() {
+    this._dynEpoch = -1;
     this._binnedLen = this.decks.length;
     const nb = this._bn = Math.ceil(this.size / DECK_BIN);
     this._bins = new Array(nb * nb).fill(null);

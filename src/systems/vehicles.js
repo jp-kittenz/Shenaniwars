@@ -374,6 +374,7 @@ export class VehicleSystem {
    */
   _updateDecks() {
     const T = this.game.map.terrain;
+    T.deckEpoch++;
     for (const v of this.list) {
       const R = v.def.rampDeck;
       if (!R) continue;
