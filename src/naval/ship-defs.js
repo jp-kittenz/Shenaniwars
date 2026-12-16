@@ -63,9 +63,8 @@ export const SHIP_DEFS = {
     L: 316, B: 40, T: 11, D: 10, bowRise: 2, fine: 2.2, transom: 0.72, flare: 1.08, rake: 9,
     flightDeck: {
       y: 19, z0: -158, z1: 160, port: 40, stbd: 36, angle: 0.16, angleZ0: -150, angleZ1: 34, angleX: 6, landW: 12, ladder: true, bow: 'square',
-      cats: [[-6, 74, 138], [8, 80, 138], [17, -46, 22, 0.16], [26, -56, 8, 0.16]],
       elevators: [{ side: -1, z0: 66, z1: 86, d: 16 }, { side: -1, z0: 36, z1: 56, d: 16 }, { side: -1, z0: -92, z1: -72, d: 16 }, { side: 1, z0: -64, z1: -46, d: 15 }],
-      taxi: [[[-12, 146], [-12, -24]], [[18, 146], [18, 52], [8, 56], [8, 76]], [[16, -40], [4, 0], [-12, 20]], [[-12, 50], [-6, 52], [-6, 72]]], deckNo: true,
+      deckNo: true,
     },
     hangar: { z0: -100, z1: 70, w: 30, y0: 10, h: 7.5 },
     blocks: [{ kind: 'island', z0: -62, z1: -32, w: 10, x: -31, base: 19, levels: 5, inset: 0, bridgeLevel: 3 }],
@@ -77,17 +76,20 @@ export const SHIP_DEFS = {
       { type: 'ciws', z: 140, x: 33, deck: 16, face: 0.8, arc: 1.7 }, { type: 'ciws', z: -152, x: -26, deck: 16, face: P + 0.6, arc: 1.7 },
       { type: 'sam', z: 120, x: -32, deck: 16, face: -0.6, arc: 1.5 }, { type: 'sam', z: -140, x: -30, deck: 16, face: P + 0.4, arc: 1.5 },
     ],
-    // the air wing (16): twelve fighters parked herringbone along the deck edges, clear of the catapults and the landing
-    // area (noses inboard: each leaves its slot forward under its own power), four helicopters on the after spots
-    pads: [{ z: -108, x: -19 }, { z: -130, x: -18 }, { z: -148, x: -14 }, { z: -86, x: -26 }],
+    // the air wing (16, per the deck-handling diagram): five fighters along the starboard edge forward of the island,
+    // two abeam the island, two fighters and the light attack aircraft across the port bow, two on the port quarter by
+    // the preps box; the helicopters (transport, two gunships, attack) on the starboard spots aft
+    pads: [{ z: -80, x: -25 }, { z: -100, x: -24 }, { z: -120, x: -23 }, { z: -141, x: -21 }],
     spots: [
-      { z: 132, x: -28, yaw: 2.34, kind: 'jet' }, { z: 113, x: -28, yaw: 2.34, kind: 'jet' }, { z: 94, x: -28, yaw: 2.34, kind: 'jet' }, { z: 75, x: -28, yaw: 2.34, kind: 'jet' },
-      { z: 56, x: -28, yaw: 0.8, kind: 'jet' }, { z: 37, x: -28, yaw: 0.8, kind: 'jet' }, { z: 18, x: -28, yaw: 0.8, kind: 'jet' }, { z: -1, x: -28, yaw: 0.8, kind: 'jet' }, { z: -20, x: -28, yaw: 0.8, kind: 'jet' },
-      { z: 132, x: 30, yaw: -2.34, kind: 'jet' }, { z: 113, x: 30, yaw: -2.34, kind: 'jet' }, { z: 94, x: 30, yaw: -2.34, kind: 'jet' },
+      { z: 124, x: -27, yaw: 2.17, kind: 'jet', via: 'S' }, { z: 106, x: -27, yaw: 2.17, kind: 'jet', via: 'S' }, { z: 88, x: -27, yaw: 2.17, kind: 'jet', via: 'S' },
+      { z: 70, x: -27, yaw: 2.17, kind: 'jet', via: 'S' }, { z: 52, x: -27, yaw: 2.17, kind: 'jet', via: 'S' },
+      { z: -38, x: -15, yaw: 1.571, kind: 'jet', via: 'T' }, { z: -56, x: -15, yaw: 1.571, kind: 'jet', via: 'T' },
+      { z: 116, x: 13, yaw: -2.17, kind: 'jet', via: 'M' }, { z: 98, x: 14, yaw: -2.17, kind: 'jet', via: 'M' }, { z: 80, x: 15, yaw: -2.17, kind: 'jet', via: 'M' },
+      { z: -106, x: 33, yaw: -1.571, kind: 'jet', via: 'P' }, { z: -124, x: 33, yaw: -1.571, kind: 'jet', via: 'P' },
     ],
-    wing: ['fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'transportheli', 'transportheli', 'attackheli', 'heli'],
-    // deck taxi: the streets (x of the painted lines the aircraft follow), the turn-offs from the landing area
-    deckTaxi: { stbd: -12, port: 18, exitS: [4, 0], exitP: [18, 40] },
+    wing: ['fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'lightattack', 'fighter', 'fighter', 'transportheli', 'gunship', 'gunship', 'attackheli'],
+    // deck traffic (deck-net.js): the streets, the junction on the taxi line, the preps box on the angled deck
+    deckNet: { S: -14, M: 1, sEnd: 14, mEnd: 40, jz: -4, prep: -128 },
     boats: 8, ncu: NCU_CARRIER, crewmen: 100,
     vmax: 15, acc: 0.25, turnR: 500, hp: 9000, ecm: true, sections: 8,
   },
@@ -99,9 +101,7 @@ export const SHIP_DEFS = {
     L: 304, B: 36, T: 10, D: 10, bowRise: 3, fine: 2.4, transom: 0.7, flare: 1.1, rake: 10,
     flightDeck: {
       y: 19, z0: -152, z1: 150, port: 37, stbd: 34, angle: 0.123, angleZ0: -146, angleZ1: 48, angleX: 4, landW: 11, ski: { z0: 104, z1: 150, h: 7.5 }, bow: 'ski',
-      takeoff: [[-7, 36, -2], [7, 36, 2], [19, -42, 3]],
       elevators: [{ side: -1, z0: -4, z1: 13, d: 15 }, { side: -1, z0: -84, z1: -67, d: 15 }],
-      taxi: [[[-13, 98], [-13, -62]], [[16, 98], [16, 46], [24, 30]], [[14, -40], [0, -10], [-13, 0]], [[-13, 8], [-7, 12], [-7, 34]], [[-13, 8], [7, 12], [7, 34]]],
     },
     hangar: { z0: -95, z1: 60, w: 30, y0: 10, h: 7.5 },
     blocks: [{ kind: 'island', z0: -56, z1: -16, w: 10, x: -29, base: 19, levels: 5, inset: 0, bridgeLevel: 3 }],
@@ -117,15 +117,19 @@ export const SHIP_DEFS = {
       { type: 'ciws', z: 125, x: -30, deck: 16, face: -0.7, arc: 1.7 }, { type: 'ciws', z: -145, x: 30, deck: 16, face: P - 0.6, arc: 1.7 },
       { type: 'ciws', z: 60, x: 36, deck: 16, face: 1.4, arc: 1.5 }, { type: 'ciws', z: -80, x: -33, deck: 16, face: -1.6, arc: 1.5 },
     ],
-    // the air wing (14): ten fighters herringbone along the edges forward of the island and one aft, four helicopters aft
-    pads: [{ z: -100, x: -12 }, { z: -124, x: -12 }, { z: -146, x: -10 }, { z: -112, x: -27 }],
+    // the air wing (17, per the deck-handling diagram): six fighters along the starboard edge forward of the island,
+    // two abeam the island, two fighters and the light attack aircraft across the port bow, two on the port quarter by
+    // the preps box; the helicopters (two gunships, transport, attack) on the starboard spots aft
+    pads: [{ z: -78, x: -25 }, { z: -98, x: -25 }, { z: -118, x: -24 }, { z: -139, x: -22 }],
     spots: [
-      { z: 92, x: -26, yaw: 2.34, kind: 'jet' }, { z: 74, x: -26, yaw: 2.34, kind: 'jet' }, { z: 56, x: -26, yaw: 2.34, kind: 'jet' }, { z: 38, x: -26, yaw: 2.34, kind: 'jet' }, { z: 20, x: -26, yaw: 2.34, kind: 'jet' }, { z: 2, x: -26, yaw: 2.34, kind: 'jet' },
-      { z: 92, x: 26, yaw: -2.34, kind: 'jet' }, { z: 74, x: 26, yaw: -2.34, kind: 'jet' }, { z: 56, x: 26, yaw: -2.34, kind: 'jet' },
-      { z: -72, x: -22, yaw: 0.8, kind: 'jet' },
+      { z: 96, x: -25, yaw: 2.17, kind: 'jet', via: 'S' }, { z: 80, x: -25, yaw: 2.17, kind: 'jet', via: 'S' }, { z: 64, x: -25, yaw: 2.17, kind: 'jet', via: 'S' },
+      { z: 48, x: -25, yaw: 2.17, kind: 'jet', via: 'S' }, { z: 32, x: -25, yaw: 2.17, kind: 'jet', via: 'S' }, { z: 16, x: -25, yaw: 2.17, kind: 'jet', via: 'S' },
+      { z: -28, x: -15, yaw: 1.571, kind: 'jet', via: 'T' }, { z: -44, x: -15, yaw: 1.571, kind: 'jet', via: 'T' },
+      { z: 92, x: 11, yaw: -2.17, kind: 'jet', via: 'M' }, { z: 76, x: 12, yaw: -2.17, kind: 'jet', via: 'M' }, { z: 60, x: 13, yaw: -2.17, kind: 'jet', via: 'M' },
+      { z: -96, x: 29, yaw: -1.571, kind: 'jet', via: 'P' }, { z: -112, x: 29, yaw: -1.571, kind: 'jet', via: 'P' },
     ],
-    wing: ['fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'transportheli', 'attackheli', 'attackheli', 'heli'],
-    deckTaxi: { stbd: -13, port: 16, exitS: [0, -10], exitP: [16, 46] },
+    wing: ['fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'fighter', 'lightattack', 'fighter', 'fighter', 'gunship', 'gunship', 'transportheli', 'attackheli'],
+    deckNet: { S: -13, M: 1, sEnd: 20, mEnd: 44, jz: 6, prep: -118 },
     boats: 8, ncu: NCU_CARRIER, crewmen: 100,
     vmax: 14.5, acc: 0.25, turnR: 500, hp: 8800, ecm: true, sections: 8,
   },

@@ -731,6 +731,8 @@ export class Vehicle {
    */
   stepWheels(dt, throttle, steer, brake) {
     const body = this.body, def = this.def;
+    // (lashed to a ship's deck: the deck carries it, ships._lashStep)
+    if (this._lash) return;
     if (body.isSleeping()) {
       if (!this.driver && !this._towed) return;
       body.wakeUp();
@@ -751,6 +753,9 @@ export class Vehicle {
     // Two physics-engine calls per wheel per step, each building wasm vectors, were a large share of the frame.
     _J.set(0, 0, 0); _L.set(0, 0, 0);
     let com = null;
+    // (ground velocity under the wheels: zero ashore, the deck's on a ship)
+    let gx = 0, gz = 0, gw = 0;
+    this._groundShip = null;
 
     if (_up.y > 0.25) {
       for (let i = 0; i < nW; i++) {
@@ -763,11 +768,14 @@ export class Vehicle {
         let dist = (_wp.y - this.terrain.driveHeight(_wp.x, _wp.z, _wp.y + 1.2)) / _up.y;
         dist = (_wp.y - this.terrain.driveHeight(_wp.x - _up.x * dist, _wp.z - _up.z * dist, _wp.y + 1.2)) / _up.y;
         if (dist >= maxLen) { this.wheelDist[i] = maxLen; continue; }
+        // a ship's deck moves: the tyre works against the deck under it (the ship's way and her turn), not the sea bed
+        const hd = this.terrain.hitDeck, gs = hd && hd.ship;
+        if (gs) { gx = gs.vel.x + gs.yawRate * (_wp.z - gs.pos.z); gz = gs.vel.z - gs.yawRate * (_wp.x - gs.pos.x); gw = gs.yawRate; this._groundShip = gs; }
         grounded++;
         this.wheelDist[i] = Math.max(dist, def.wheelRadius * 0.6);
         _cp.copy(_wp).addScaledVector(_up, -dist);
         // Velocity of the anchor point: v + w x r.
-        _vp.set(lv.x + av.y * _r.z - av.z * _r.y, lv.y + av.z * _r.x - av.x * _r.z, lv.z + av.x * _r.y - av.y * _r.x);
+        _vp.set(lv.x + av.y * _r.z - av.z * _r.y - gx, lv.y + av.z * _r.x - av.x * _r.z, lv.z + av.x * _r.y - av.y * _r.x - gz);
         const comp = Math.min(maxLen - dist, def.suspRest + 0.25);
         let load = this._k * comp - this._c * _vp.dot(_up);
         load = clamp(load, 0, this.mass * 9.81 * 2.2);
@@ -784,7 +792,7 @@ export class Vehicle {
         _ws.crossVectors(_n, _wf);
         const vF = _vp.dot(_wf);
         // Skid-steer hulls resist side slip at the hull, not per bogie, so they can pivot.
-        const vS = skid ? lv.x * _ws.x + lv.y * _ws.y + lv.z * _ws.z : _vp.dot(_ws);
+        const vS = skid ? (lv.x - gx) * _ws.x + lv.y * _ws.y + (lv.z - gz) * _ws.z : _vp.dot(_ws);
 
         let thr = throttle;
         if (skid) thr = clamp(throttle + (w.pos[0] > 0 ? -steer : steer) * 0.9, -1, 1);
@@ -815,7 +823,8 @@ export class Vehicle {
       if (this._flipTimer > 4) { this._flipTimer = 0; this._selfRight(); }
     }
     this.grounded = grounded;
-    this.wheelSpin += (fwdSpeed / Math.max(def.wheelRadius, 0.1)) * dt;
+    if (gx || gz) this.speed = (lv.x - gx) * _fwd.x + lv.y * _fwd.y + (lv.z - gz) * _fwd.z;
+    this.wheelSpin += (this.speed / Math.max(def.wheelRadius, 0.1)) * dt;
     this.steerAngle = steerAngle;
     // Amphibious hulls float and swim: buoyancy up to the waterline, track / water-jet thrust and drag in water.
     if (def.amphibious) {
@@ -837,7 +846,7 @@ export class Vehicle {
 
     if (skid && grounded >= 3) {
       const yawRate = av.x * _up.x + av.y * _up.y + av.z * _up.z;
-      const target = steer * def.turnRate * (throttle < -0.1 ? -1 : 1);
+      const target = steer * def.turnRate * (throttle < -0.1 ? -1 : 1) + gw;
       const j = (target - yawRate) * this._yawInertia * Math.min(1, 9 * dt);
       _imp.x = _up.x * j; _imp.y = _up.y * j; _imp.z = _up.z * j;
       body.applyTorqueImpulse(_imp, true);

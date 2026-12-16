@@ -45,6 +45,8 @@ export class Terrain {
      * @type {{x:number, z:number, c:number, s:number, hw:number, hl:number, y0:number, y1:number, alive:boolean, minX:number, maxX:number, minZ:number, maxZ:number}[]}
      */
     this.decks = [];
+    /** @type {any} */
+    this.hitDeck = null;
     this._binnedLen = -1; this._bn = 0; /** @type {any[]} */ this._bins = []; /** @type {any[]} */ this._dynDecks = [];
   }
 
@@ -84,10 +86,12 @@ export class Terrain {
     const L = bx >= 0 && bz >= 0 && bx < this._bn && bz < this._bn ? this._bins[bz * this._bn + bx] : null;
     // (the highest one at or under yMax: a pier under a carrier's overhanging flight deck is not the ground of the
     // aircraft parked on it)
-    let best = h;
-    if (L) for (let i = 0; i < L.length; i++) { const y = deckY(L[i], x, z); if (y > best && y <= yMax) best = y; }
+    let best = h, hit = null;
+    if (L) for (let i = 0; i < L.length; i++) { const y = deckY(L[i], x, z); if (y > best && y <= yMax) { best = y; hit = L[i]; } }
     const D = this._dynDecks;
-    for (let i = 0; i < D.length; i++) { const y = deckY(D[i], x, z); if (y > best && y <= yMax) best = y; }
+    for (let i = 0; i < D.length; i++) { const y = deckY(D[i], x, z); if (y > best && y <= yMax) { best = y; hit = D[i]; } }
+    // (the deck the last query stood on: a wheel on a moving ship's deck grips the deck's own motion)
+    this.hitDeck = hit;
     return best;
   }
 

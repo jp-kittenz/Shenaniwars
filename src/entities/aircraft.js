@@ -112,8 +112,9 @@ export function stepJet(v, dt) {
   // Roll-out: wheel brakes plus spoilers / drag chute slow a landed aircraft at ~8 m/s² (the wheel friction
   // alone let it run off the end of a 440 m strip).
   if (piloted && c.brake && v.grounded > 0) {
-    const lv0 = body.linvel(), hs = Math.hypot(lv0.x, lv0.z);
-    if (hs > 1) { const dv = Math.min(hs, 8 * dt) / hs, m0 = v.mass; body.applyImpulse({ x: -lv0.x * dv * m0, y: 0, z: -lv0.z * dv * m0 }, true); }
+    // (over the ground: on a carrier, over her moving deck)
+    const lv0 = body.linvel(), gs = v._groundShip, rx = gs ? lv0.x - gs.vel.x : lv0.x, rz = gs ? lv0.z - gs.vel.z : lv0.z, hs = Math.hypot(rx, rz);
+    if (hs > 1) { const dv = Math.min(hs, 8 * dt) / hs, m0 = v.mass; body.applyImpulse({ x: -rx * dv * m0, y: 0, z: -rz * dv * m0 }, true); }
   }
 
   const q = body.rotation(), lv = body.linvel(), av = body.angvel();

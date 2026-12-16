@@ -1,3 +1,4 @@
+import { deckNet } from './deck-net.js';
 import * as THREE from 'three';
 import { box, cyl, paint, merge, smoothNormals, top as top_, fuselage, sphere, DARK, STEEL, GLASS, LENS } from '../entities/models/kit.js';
 import { fitRoom, fitPassage, wtDoorFrame, roomPlan, shipPalette } from './ship-fit.js';
@@ -128,7 +129,10 @@ function buildHull(def, S, P, col) {
     const ys = [yK, yK * 0.96, yK * 0.88, yK * 0.76, yK * 0.6, yK * 0.42, yK * 0.24, yK * 0.1];
     ys.push(-0.35, -0.12, 0, 0.45);
     for (const f of [0.3, 0.55, 0.78, 0.92, 1]) ys.push(0.45 + (yD - 0.45) * f);
-    const pts = ys.filter((y, i) => i === 0 || y > ys[i - 1] + 0.02).map((y) => [sectionWidth(S, t, y), y, S.zAt(t, y)]);
+    // every section keeps the same point count (a dropped point shifts the rows against each other and the quads
+    // between them fold out as fins along the waterline where the keel rises to the bow): crowd instead of drop
+    for (let i = 1; i < ys.length; i++) if (ys[i] < ys[i - 1] + 0.02) ys[i] = ys[i - 1] + 0.02;
+    const pts = ys.map((y) => [sectionWidth(S, t, y), y, S.zAt(t, y)]);
     pts.unshift([0, yK, S.zAt(t, yK)]);
     return pts;
   };
@@ -563,7 +567,10 @@ function buildInterior(Bd, levels, zI0, zI1, mainY, col) {
     while (z < zI1 - 6) {
       const len = Math.min(zI1 - z, 9 + Math.floor(Bd.rng() * 4));
       const z1 = z + len;
-      const wHull = Math.min(hullWidthAt(S, z, y + 0.05), hullWidthAt(S, z1, y + 0.05), hullWidthAt(S, z, top), hullWidthAt(S, z1, top)) - 0.45;
+      // (the hull as meshed, its flat facets inside the lofted curve, so the room walls never show through the side)
+      let wHull = Math.min(hullWidthAt(S, z, y + 0.05), hullWidthAt(S, z1, y + 0.05), hullWidthAt(S, z, top), hullWidthAt(S, z1, top));
+      for (let k = 0; k <= 4; k++) for (const yy of [y + 0.05, (y + top) / 2, top]) wHull = Math.min(wHull, meshX(Bd.E.rows, z + (z1 - z) * k / 4, yy));
+      wHull -= 0.45;
       if (wHull < 3.4) { z = z1; continue; }
       const W = Math.min(wHull, 14);
       segs.push({ z0: z, z1, W, kind: plan[(2 * k) % plan.length], kind2: plan[(2 * k + 1) % plan.length] });
@@ -1202,8 +1209,18 @@ function buildFlightDeck(Bd, fd, col, S) {
   }
   flightMarks(Bd, fd, O, y);
   // the main dynamic deck for aircraft (one big rectangle; the ski-jump has its own)
-  L.decks.push({ kind: 'flight', z0: O.z0 + 2, z1: O.z1 - 2, x0: -Math.min(O.stbd(0), fd.stbd) + 1, x1: Math.min(O.port(0), fd.port) - 1, y });
-  L.colliders.push({ x: (fd.port - fd.stbd) / 2, y: y - th / 2, z: (O.z0 + O.z1) / 2, hx: (fd.port + fd.stbd) / 2, hy: th / 2, hz: (O.z1 - O.z0) / 2 });
+  // (in slices along the deck that follow its outline: the deck narrows forward of the angled deck and at the bow,
+  // and one rectangle there stood aircraft on nothing, out over the water)
+  {
+    const za = O.z0 + 2, zb = O.z1 - 2, n = Math.ceil((zb - za) / 10);
+    for (let i = 0; i < n; i++) {
+      const z0 = za + (zb - za) * i / n, z1 = za + (zb - za) * (i + 1) / n;
+      let p = 1e9, sb = 1e9;
+      for (let k = 0; k <= 4; k++) { const z = z0 + (z1 - z0) * k / 4; p = Math.min(p, O.port(z)); sb = Math.min(sb, O.stbd(z)); }
+      L.decks.push({ kind: 'flight', z0, z1, x0: -sb + 0.6, x1: p - 0.6, y });
+      L.colliders.push({ x: (p - sb) / 2, y: y - th / 2, z: (z0 + z1) / 2, hx: (p + sb) / 2, hy: th / 2, hz: (z1 - z0) / 2 });
+    }
+  }
   // deck nodes on the flight deck
   for (let z = O.z0 + 10; z < O.z1 - 6; z += 18) for (const x of [-O.stbd(z) * 0.45, 0, O.port(z) * 0.45]) L.deckNodes.push(node(L, x, y, z));
   L.fd = { y, O };
@@ -1583,6 +1600,19 @@ function flightMarks(Bd, fd, O, y) {
   }
   // yellow taxi lines: bow to the landing area's end, round the island
   for (const tl of fd.taxi || []) for (let i = 0; i < tl.length - 1; i++) stripe(tl[i][0], tl[i][1], tl[i + 1][0], tl[i + 1][1], 0.3, PADLINE, 0, 0, 0.005);
+  // the deck traffic plan's lines (deck-net.js): streets, connectors, the taxi line, the loop into the preps box, the
+  // box itself and the parking marks (a short lead-in line and a cross at each spot)
+  const net = deckNet(Bd.def);
+  if (net) {
+    for (const tl of net.lines) for (let i = 0; i < tl.length - 1; i++) stripe(tl[i][0], tl[i][1], tl[i + 1][0], tl[i + 1][1], 0.3, PADLINE, 0, 0, 0.005);
+    const [px, pz] = net.prep, ta = Math.tan(fd.angle);
+    for (const [a0, b0, a1, b1] of [[-5, -6, 5, -6], [5, -6, 5, 8], [5, 8, -5, 8], [-5, 8, -5, -6]]) stripe(px + a0 + b0 * ta, pz + b0, px + a1 + b1 * ta, pz + b1, 0.35, PADLINE, 0, 0, 0.006);
+    for (const sp of Bd.def.spots || []) {
+      const fx = Math.sin(sp.yaw), fz = Math.cos(sp.yaw);
+      stripe(sp.x, sp.z, sp.x + fx * 9, sp.z + fz * 9, 0.3, PADLINE, 0, 0, 0.005);
+      stripe(sp.x - fz * 1.5, sp.z + fx * 1.5, sp.x + fz * 1.5, sp.z - fx * 1.5, 0.3, PADLINE, 0, 0, 0.005);
+    }
+  }
   // the hull number painted large on the bow end of the deck (read from aft), and on the stern end
   if (fd.deckNo) {
     const txt = String(Bd.def.hullNo), h = 9, w = 5, gapC = 2.5, zc = O.z1 - (fd.ski ? 4 : 16);

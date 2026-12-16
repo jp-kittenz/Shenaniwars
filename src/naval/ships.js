@@ -30,7 +30,7 @@ import { berthFor, PIER, PIERS } from './harbour.js';
 /** How far a dock ship rises when she deballasts alongside (her dock floor comes clear of the water). */
 const BALLAST_RISE = 3.0;
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _v = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
-const _l = new THREE.Vector3(), _q2 = new THREE.Quaternion();
+const _l = new THREE.Vector3(), _q2 = new THREE.Quaternion(), _ls = new THREE.Vector3(), _lv = { x: 0, y: 0, z: 0 }, _zero = { x: 0, y: 0, z: 0 };
 const _dm = new THREE.Matrix4(), _dq = new THREE.Quaternion(), _dv = new THREE.Vector3(), _ds = new THREE.Vector3(), _dUp = new THREE.Vector3(0, 1, 0);
 const CELL = 4;          // layout grid cell (m)
 const STEP = 0.65;       // step-up height for walkers
@@ -1037,26 +1037,49 @@ export class ShipSystem {
     const list = this.game.vehicles.list;
     for (let i = 0; i < list.length; i++) {
       const v = list[i];
-      if (!v.alive || !v.body) continue;
-      const s = this._deckShip(v);
+      if (!v.alive || !v.body) { v._lash = null; continue; }
       v._carried = false;
-      if (!s) continue;
-      // (one resting on the deck on its hull or skids is already dragged along by the moving deck's contact: carrying
-      // it as well doubled its speed and slid it off the bow; only wheels, which do not take the deck's motion, are)
-      const lv = v.body.linvel();
-      if (Math.abs(lv.x - s.vel.x) + Math.abs(lv.z - s.vel.z) < 1.2 && Math.abs(s.vel.x) + Math.abs(s.vel.z) > 0.3) continue;
-      v._carried = true; // (its body's velocity is then over the deck: naval-air deckSpeed)
-      const t = v.body.translation();
-      _l.set(t.x, t.y, t.z).applyMatrix4(_m.copy(s.prev).invert()).applyMatrix4(s.mat);
-      v.body.setTranslation({ x: _l.x, y: _l.y, z: _l.z }, true);
-      const pe = s.prev.elements;
-      let dy = s.yaw - Math.atan2(pe[8], pe[10]); dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-      if (Math.abs(dy) > 1e-7) {
-        const r = v.body.rotation();
-        _q.set(r.x, r.y, r.z, r.w).premultiply(_q2.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, dy));
-        v.body.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }, true);
+      // lashed down: an unmanned aircraft or vehicle at rest on her deck is chained to it, and rides exactly with the
+      // deck's motion (heave, pitch, roll and turns) until someone takes it over, a tow comes, or she goes down
+      const Ls = v._lash;
+      if (Ls) {
+        const s = Ls.s;
+        if (v.occupied || v._towed || s.sunk || s.sinking >= 0.35 || v.navLaunch || v.deckTaxi) { v._lash = null; v.body.wakeUp(); }
+        else { this._lashStep(v, s, Ls.m); continue; }
       }
+      const s = this._deckShip(v);
+      if (!s) continue;
+      const lv = v.body.linvel();
+      if (!v.occupied && !v._towed && !v.navLaunch && !v.deckTaxi && s.sinking < 0.35) {
+        const rx = v.pos.x - s.pos.x, rz = v.pos.z - s.pos.z;
+        const gx = s.vel.x + s.yawRate * rz, gz = s.vel.z - s.yawRate * rx;
+        if (Math.abs(lv.x - gx) + Math.abs(lv.z - gz) + Math.abs(lv.y) < 0.5) {
+          const t = v.body.translation(), r = v.body.rotation();
+          const m = (v._lashM || (v._lashM = new THREE.Matrix4()));
+          m.compose(_l.set(t.x, t.y, t.z), _q.set(r.x, r.y, r.z, r.w), _s).premultiply(_m.copy(s.mat).invert());
+          v._lash = { s, m };
+          this._lashStep(v, s, m);
+          continue;
+        }
+      }
+      // Not lashed: on its wheels the tyres grip the moving deck (vehicle.stepWheels), on its hull or skids the deck's
+      // contact drags it; either way it has her way already. (Moving it with her as well — the old carry — doubled
+      // that whenever it bounced off its wheels for a step, and threw taxiing aircraft forward along the deck.)
     }
+  }
+
+  /** A lashed vehicle's pose from the deck (no wheel work: vehicle.stepWheels skips it). */
+  _lashStep(v, s, m) {
+    _m.multiplyMatrices(s.mat, m).decompose(_l, _q, _ls);
+    // (kept awake at the deck's velocity: a sleeping body reads still, and the crash check took the difference from
+    // her way for an impact)
+    const b = v.body;
+    b.setTranslation(_l, true); b.setRotation(_q, true);
+    const rx = _l.x - s.pos.x, rz = _l.z - s.pos.z;
+    _lv.x = s.vel.x + s.yawRate * rz; _lv.y = 0; _lv.z = s.vel.z - s.yawRate * rx;
+    b.setLinvel(_lv, true); b.setAngvel(_zero, true);
+    v._lastVel.set(_lv.x, 0, _lv.z);
+    v.grounded = v.def.wheels ? v.def.wheels.length : 1;
   }
 
   /** Presentation (after the camera has moved). */
@@ -1170,7 +1193,10 @@ export class ShipSystem {
     else s.tvx = s.tvz = 0;
     s.pos.x += s.vel.x * dt; s.pos.z += s.vel.z * dt;
     const lim = this.terrain.seaHalf - def.L / 2 - 10;
-    s.pos.x = Math.max(-lim, Math.min(lim, s.pos.x)); s.pos.z = Math.max(-lim, Math.min(lim, s.pos.z));
+    // (at the edge of the sea area she is held, and loses her way: her velocity is what the deck under the aircraft and
+    // vehicles aboard does — a velocity she was not making slid everything on deck forward)
+    if (Math.abs(s.pos.x) > lim) { s.pos.x = Math.sign(s.pos.x) * lim; s.vel.x = 0; s.speed *= Math.max(0, 1 - dt * 0.5); }
+    if (Math.abs(s.pos.z) > lim) { s.pos.z = Math.sign(s.pos.z) * lim; s.vel.z = 0; s.speed *= Math.max(0, 1 - dt * 0.5); }
     // grounding: a ship driven onto a shoal stops dead
     if (this.depthAt(s.pos.x + fx * def.L * 0.45, s.pos.z + fz * def.L * 0.45) < def.T * 0.8) { s.speed *= Math.max(0, 1 - dt * 2); }
     // sea-keeping: heave, pitch and roll from the swell under the hull, heavy and slow (low-passed by size)
