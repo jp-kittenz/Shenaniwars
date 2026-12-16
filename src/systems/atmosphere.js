@@ -25,15 +25,17 @@ const dirFrom = (elev, az) => new THREE.Vector3(Math.cos(elev) * Math.sin(az), M
 
 /** Time-of-day presets (colours are linear). */
 export const TIMES = {
+  // Daytime per the reference footage: high-key, a pale white-blue haze at the horizon (strong aerial perspective),
+  // crisp sun shadows, a clean blue sky overhead.
   morning: {
-    label: 'MORNING', sun: dirFrom(0.26, -2.1), sunColor: C(1.0, 0.78, 0.55), sunI: 2.0, skySun: C(1.0, 0.72, 0.45),
-    zenith: C(0.2, 0.36, 0.64), horizon: C(0.86, 0.72, 0.6), hemiSky: C(0.78, 0.82, 0.92), hemiGround: C(0.42, 0.36, 0.26), hemiI: 1.0,
-    fog: C(0.8, 0.74, 0.66), exposure: 0.95, dark: 0.15,
+    label: 'MORNING', sun: dirFrom(0.42, -2.1), sunColor: C(1.0, 0.9, 0.76), sunI: 2.5, skySun: C(1.0, 0.86, 0.66),
+    zenith: C(0.2, 0.4, 0.74), horizon: C(0.8, 0.86, 0.93), hemiSky: C(0.8, 0.87, 0.98), hemiGround: C(0.4, 0.37, 0.28), hemiI: 1.12,
+    fog: C(0.79, 0.85, 0.92), exposure: 1.0, dark: 0.05,
   },
   midday: {
-    label: 'MIDDAY', sun: new THREE.Vector3(0.45, 0.72, 0.53).normalize(), sunColor: C(1.0, 0.945, 0.84), sunI: 2.6, skySun: C(1.0, 0.86, 0.62),
-    zenith: C(0.16, 0.36, 0.72), horizon: C(0.62, 0.76, 0.88), hemiSky: C(0.81, 0.89, 1.0), hemiGround: C(0.42, 0.38, 0.28), hemiI: 1.15,
-    fog: C(0.62, 0.76, 0.88), exposure: 0.92, dark: 0,
+    label: 'MIDDAY', sun: new THREE.Vector3(0.45, 0.72, 0.53).normalize(), sunColor: C(1.0, 0.96, 0.88), sunI: 2.85, skySun: C(1.0, 0.9, 0.72),
+    zenith: C(0.17, 0.39, 0.76), horizon: C(0.82, 0.89, 0.96), hemiSky: C(0.82, 0.9, 1.0), hemiGround: C(0.42, 0.39, 0.3), hemiI: 1.2,
+    fog: C(0.81, 0.88, 0.95), exposure: 1.0, dark: 0,
   },
   evening: {
     label: 'EVENING', sun: dirFrom(0.13, 2.2), sunColor: C(1.0, 0.55, 0.3), sunI: 1.7, skySun: C(1.0, 0.5, 0.25),
@@ -78,11 +80,11 @@ for (const k of ORDERED_TIMES) { const v = TIMES[k]; delete TIMES[k]; TIMES[k] =
 
 /** Weather presets: sun / sky dimming, fog distances (fraction of view distance), rain (intensity), sight. */
 export const WEATHERS = {
-  clear: { label: 'CLEAR', sunMul: 1, hemiMul: 1, grey: 0, fogNear: 0.62, fogFar: 1.0, rain: 0, sight: 1 },
-  overcast: { label: 'OVERCAST', sunMul: 0.3, hemiMul: 1.12, grey: 0.65, fogNear: 0.42, fogFar: 0.95, rain: 0, sight: 0.95 },
-  light_rain: { label: 'LIGHT RAIN', sunMul: 0.2, hemiMul: 0.97, grey: 0.8, fogNear: 0.18, fogFar: 0.7, rain: 0.7, sight: 0.78 },
-  storm: { label: 'HEAVY STORM', sunMul: 0.07, hemiMul: 0.8, grey: 0.95, fogNear: 0.05, fogFar: 0.38, rain: 1.6, sight: 0.52 },
-  coastal_fog: { label: 'COASTAL FOG', sunMul: 0.4, hemiMul: 1.05, grey: 0.9, fogNear: 0.02, fogFar: 0.3, rain: 0, sight: 0.42 },
+  clear: { label: 'CLEAR', cloud: 0.32, sunMul: 1, hemiMul: 1, grey: 0, fogNear: 0.3, fogFar: 1.0, rain: 0, sight: 1 },
+  overcast: { label: 'OVERCAST', cloud: 0.9, sunMul: 0.3, hemiMul: 1.12, grey: 0.65, fogNear: 0.42, fogFar: 0.95, rain: 0, sight: 0.95 },
+  light_rain: { label: 'LIGHT RAIN', cloud: 0.97, sunMul: 0.2, hemiMul: 0.97, grey: 0.8, fogNear: 0.18, fogFar: 0.7, rain: 0.7, sight: 0.78 },
+  storm: { label: 'HEAVY STORM', cloud: 1, sunMul: 0.07, hemiMul: 0.8, grey: 0.95, fogNear: 0.05, fogFar: 0.38, rain: 1.6, sight: 0.52 },
+  coastal_fog: { label: 'COASTAL FOG', cloud: 0.7, sunMul: 0.4, hemiMul: 1.05, grey: 0.9, fogNear: 0.02, fogFar: 0.3, rain: 0, sight: 0.42 },
 };
 /** Older saved settings / URLs. */
 const WEATHER_ALIAS = { rain: 'light_rain', fog: 'coastal_fog' };
@@ -276,15 +278,16 @@ export class AtmosphereSystem {
     const mixGrey = (c, k) => c.clone().lerp(greyOf(c).clone().multiplyScalar(0.9), k);
     // Clear air stays crisp to the middle distance: fog starts no closer than 460 m (blended in smoothly as the
     // weather clears, so a transition never jumps).
-    const clearK = clamp((W.fogNear - 0.42) / 0.2, 0, 1);
-    const fogNear = vd * W.fogNear + clearK * Math.max(0, 460 - vd * W.fogNear);
+    // (clear air: a long, soft haze from 260 m out to the horizon, as aerial perspective rather than murk)
+    const clearK = clamp((W.fogNear - 0.22) / 0.08, 0, 1);
+    const fogNear = vd * W.fogNear + clearK * Math.max(0, 260 - vd * W.fogNear);
     const fogFar = Math.max(vd * W.fogFar, fogNear + 100 * clearK);
     render.setLighting({
       sunDir: T.sun, sunColor: mixGrey(T.sunColor, grey * 0.6), sunIntensity: T.sunI * W.sunMul,
       skySun: T.skySun.clone().multiplyScalar(Math.max(0.04, 1 - grey * 1.05)), zenith: mixGrey(T.zenith, grey), horizon: mixGrey(T.horizon, grey),
       hemiSky: mixGrey(T.hemiSky, grey * 0.5), hemiGround: T.hemiGround, hemiIntensity: T.hemiI * W.hemiMul,
       fog: mixGrey(T.fog, grey * 0.8).multiplyScalar(W.sight < 0.5 && W.rain === 0 ? 1.05 : 1), fogNear, fogFar,
-      exposure: T.exposure,
+      exposure: T.exposure, cloud: W.cloud,
     });
     // Lamps matter in the dark and in murky weather.
     this.dark = clamp(night + (grey > 0.6 ? 0.25 : 0), 0, 1);

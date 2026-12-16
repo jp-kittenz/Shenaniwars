@@ -120,7 +120,7 @@ float rf = 1.0 - smoothstep(8.0, 45.0, dCam);
 gW += rf * 0.05 * vec2(cos(dot(vWPos.xz, vec2(0.83, 0.55)) * 1.9 - uTime * 4.3), cos(dot(vWPos.xz, vec2(-0.47, 0.88)) * 2.6 - uTime * 5.1));
 vec3 nW = normalize(vec3(-gW.x, 1.0, -gW.y));
 float d = max(vDepth - vWPos.y, 0.0);
-vec3 shallow = vec3(0.16, 0.52, 0.52), deep = vec3(0.035, 0.16, 0.25);
+vec3 shallow = vec3(0.1, 0.6, 0.58), deep = vec3(0.025, 0.2, 0.27);
 vec3 wCol = mix(shallow, deep, 1.0 - exp(-d / 6.0));
 float wA = mix(0.4, 0.97, smoothstep(0.0, 7.0, d));
 // surf: bands rolling in over the last metre of depth, broken up by noise; whitecaps on the swell tops

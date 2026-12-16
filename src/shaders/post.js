@@ -207,7 +207,7 @@ void main() {
 
   // Split-tone grade: cool shadows, warm highlights, gentle S-curve and saturation lift.
   float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  col = mix(vec3(luma), col, 1.14);
+  col = mix(vec3(luma), col, 1.06);
   col *= mix(vec3(0.94, 1.0, 1.07), vec3(1.06, 1.01, 0.93), smoothstep(0.0, 0.8, luma));
   col = mix(col, col * col * (3.0 - 2.0 * col), 0.35);
 

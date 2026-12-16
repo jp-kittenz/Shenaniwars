@@ -5,6 +5,8 @@ import { clamp } from '../core/math.js';
 import { FULLSCREEN_VERT, BRIGHT_FRAG, BLUR_FRAG, COMPOSITE_FRAG } from '../shaders/post.js';
 import { SKY_VERT, SKY_FRAG } from '../shaders/sky.js';
 
+const _cloudC = new THREE.Color();
+
 const _cc = new THREE.Color();
 
 const SUN_DIR = new THREE.Vector3(0.45, 0.72, 0.53).normalize(); // direction *toward* the sun
@@ -70,9 +72,12 @@ export class RenderSystem {
       new THREE.SphereGeometry(1, 24, 12),
       new THREE.ShaderMaterial({
         vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false,
+        // (clouds: 4 noise octaves and a second, sunward sample for their shading on MEDIUM / HIGH; 3 and none on LOW)
+        defines: q.post ? { CLOUD_OCT: 4, CLOUD_SHADE: '' } : { CLOUD_OCT: 3 },
         uniforms: {
           sunDir: { value: SUN_DIR }, zenith: { value: ZENITH }, horizon: { value: HORIZON },
           sunColor: { value: new THREE.Color(1.0, 0.86, 0.62) },
+          uCloud: { value: 0.35 }, uCloudLit: { value: new THREE.Color(1.1, 1.1, 1.08) }, uCloudShade: { value: new THREE.Color(0.62, 0.68, 0.76) }, uTime: { value: 0 },
         },
       }));
     this.sky.frustumCulled = false;
@@ -236,11 +241,15 @@ gl_FragColor.a = HEAT_A;`);
    * hemisphere, fog and exposure.
    * @param {{sunDir: THREE.Vector3, sunColor: THREE.Color, sunIntensity: number, skySun: THREE.Color, zenith: THREE.Color,
    *   horizon: THREE.Color, hemiSky: THREE.Color, hemiGround: THREE.Color, hemiIntensity: number, fog: THREE.Color,
-   *   fogNear: number, fogFar: number, exposure: number}} L  fogNear / fogFar in metres
+   *   fogNear: number, fogFar: number, exposure: number, cloud?: number}} L  fogNear / fogFar in metres
    */
   setLighting(L) {
     const u = /** @type {THREE.ShaderMaterial} */ (this.sky.material).uniforms;
     u.sunDir.value.copy(L.sunDir); u.zenith.value.copy(L.zenith); u.horizon.value.copy(L.horizon); u.sunColor.value.copy(L.skySun);
+    // clouds lit by the sun and the sky (dark at night), their bases in the sky's own light
+    if (L.cloud !== undefined) u.uCloud.value = L.cloud;
+    u.uCloudLit.value.copy(L.sunColor).multiplyScalar(L.sunIntensity * 0.3).add(_cloudC.copy(L.hemiSky).multiplyScalar(L.hemiIntensity * 0.55));
+    u.uCloudShade.value.copy(L.hemiSky).multiplyScalar(L.hemiIntensity * 0.62).lerp(L.horizon, 0.25);
     const fog = /** @type {THREE.Fog} */ (this.scene.fog);
     fog.color.copy(L.fog); fog.near = L.fogNear; fog.far = L.fogFar;
     this.hemi.color.copy(L.hemiSky); this.hemi.groundColor.copy(L.hemiGround); this.hemi.intensity = L.hemiIntensity;
@@ -320,6 +329,7 @@ gl_FragColor.a = HEAT_A;`);
     const r = this.renderer, cam = this.camera;
     r.info.reset();
     this.sky.position.copy(cam.position);
+    /** @type {THREE.ShaderMaterial} */ (this.sky.material).uniforms.uTime.value += dt;
     if (this.csm) {
       this.csm.update();
       // Staggered shadow cascades: the near cascade (where moving shadows are seen) renders every frame, the
