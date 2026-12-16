@@ -1136,7 +1136,7 @@ function shipRun(a, v, s, agl, time, D) {
   if (w && flat < 1300 && flat > 260 && agl > 40) {
     v.forward(_tl3);
     const L = D.length() || 1, cos = (_tl3.x * D.x + _tl3.y * D.y + _tl3.z * D.z) / L;
-    if (cos > 0.996 && w.canFire()) {
+    if (cos > 0.985 && w.canFire()) {
       v.getMuzzle(mi, _pos, _dir);
       _fo.vehicle = v; _fo.mount = mi; _fo.lock = null; _fo.air = null;
       a.game.combat.fire(a.s, w, _pos, _dir, 1, _fo);
@@ -1205,7 +1205,7 @@ export function flyJet(a, v, dt) {
   if (a.jetHold && v.grounded > 0) { c.throttle = 0; c.brake = true; c.yaw = 0; c.pitch = 0; c.roll = 0; return; }
   // Bounced on touchdown: power off, wings level, let it settle (a real go-around only if it is well up again).
   if (a.landRw && (a.landPhase === 'roll' || a.landPhase === 'taxi') && v.grounded === 0) {
-    if (v.altitude > 12) { a.landPhase = 'gate'; if (g._landDbg) g._landDbg.push(`${v.id} GA3 bounce`); }
+    if (v.altitude > 12) { a.landPhase = 'gate'; }
     else { c.throttle = 0; c.roll = 0; c.pitch = 0.05; c.yaw = 0; c.brake = true; return; }
   }
   // Landing roll-out and taxi (runway landings: own base, friendly airstrips).
@@ -1539,14 +1539,13 @@ export function flyJet(a, v, dt) {
       const vt = fl.stall * (cv ? 1.12 : 1.28);
       throttle = agl2 < 4 && !cv ? 0 : speed < vt ? 0.75 : speed > vt + 6 ? 0.05 : 0.35;
       // Badly off the centreline or too high close in: go around via the gate.
-      if (g._landDbg && rw.carrier && (a._ldT = (a._ldT || 0) + 1) % 15 === 0) g._landDbg.push(`${v.id} al=${along.toFixed(0)} lat=${lat.toFixed(0)} y=${(p.y - v.def.ride).toFixed(1)} gl=${glide.toFixed(1)} thy=${thy.toFixed(1)} agl2=${agl2.toFixed(1)} sp=${speed.toFixed(0)} gr=${v.grounded}`);
-      if ((Math.abs(lat) > 130 && along > -700) || (along > -150 && p.y - v.def.ride - glide > 25)) { if (g._landDbg) g._landDbg.push(`${v.id} GA1 al=${along.toFixed(0)} lat=${lat.toFixed(0)}`); a.landPhase = 'gate'; a.goAround = time + 10; if (g.airLedger) g.airLedger.goAround(); }
+      if ((Math.abs(lat) > 130 && along > -700) || (along > -150 && p.y - v.def.ride - glide > 25)) { a.landPhase = 'gate'; a.goAround = time + 10; if (g.airLedger) g.airLedger.goAround(); }
       // Runway occupied (an aircraft on the strip ahead) on short final: go around.
       if (along > -400 && along < 60 && (a._rwChk = (a._rwChk || 0) + 1) % 10 === 0) {
         for (const o of g.vehicles.list) {
           if (o === v || !o.alive || !o.isAircraft || !(o.grounded > 0)) continue;
           const oal = (o.pos.x - thx) * ux + (o.pos.z - thz) * uz, olat = (o.pos.x - thx) * -uz + (o.pos.z - thz) * ux;
-          if (Math.abs(olat) < 16 && oal > -30 && oal < rw.len && !(rw.carrier && o.navShip === rw.ship && o.def.kind !== 'jet')) { if (g._landDbg) g._landDbg.push(`${v.id} GA2 by ${o.id} ${o.def.key} oal=${oal.toFixed(0)} olat=${olat.toFixed(0)}`); a.landPhase = 'gate'; a.goAround = time + 12; if (g.airLedger) g.airLedger.goAround(); break; }
+          if (Math.abs(olat) < 16 && oal > -30 && oal < rw.len && !(rw.carrier && o.navShip === rw.ship && o.def.kind !== 'jet')) { a.landPhase = 'gate'; a.goAround = time + 12; if (g.airLedger) g.airLedger.goAround(); break; }
         }
       }
     }

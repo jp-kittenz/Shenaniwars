@@ -116,7 +116,8 @@ export class NavalAir {
   }
 
   _onOwnDeck(v) {
-    return v.navShip && v.grounded > 0 && this.game.ships._deckShip(v) === v.navShip;
+    // (a parked aircraft's body sleeps, and its wheel contacts are not counted then: on the deck by its height too)
+    return v.navShip && (v.grounded > 0 || v.altitude < 1.2) && this.game.ships._deckShip(v) === v.navShip;
   }
 
   update(dt) {
@@ -132,8 +133,9 @@ export class NavalAir {
       // a helicopter over its moving pad matches the deck's speed (flyHeli)
       a.padVel = s.vel;
       if (v.def.kind !== 'jet') {
-        if (a.heliLand && a.landed && this._onOwnDeck(v) && !v._padLanded) { v._padLanded = true; this.stats.heliLandings++; }
-        else if (!a.landed) v._padLanded = false;
+        // (a landing is counted once per flight: down on her deck after having been up)
+        if (v.altitude > 6) v._padUp = true;
+        else if (v._padUp && a.landed && this._onOwnDeck(v)) { v._padUp = false; this.stats.heliLandings++; }
         continue;
       }
       // recovering to the carrier: the taxi target is the spot on the moving deck; once the wire has stopped it,

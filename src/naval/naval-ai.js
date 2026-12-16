@@ -252,7 +252,11 @@ export class NavalTasking {
     if (op.phase === 'transit') {
       const d = Math.hypot(op.tgt.sx - s.pos.x, op.tgt.sz - s.pos.z);
       if (d < Math.max(160, s.def.L * 0.8) && Math.abs(s.speed) < 2.5) { op.phase = 'launch'; op.tl = this.time; sys.hold(s); }
-      else if (this.time - op.t0 > 900) { op.why = 'transit too long'; return true; }
+      else {
+        // (out of harbour first, often away from the target: given up only once she stops closing it)
+        if (!(d > (op.bestD ?? 1e9) - 40)) { op.bestD = d; op.tp = this.time; }
+        if (this.time - (op.tp ?? op.t0) > 600 || this.time - op.t0 > 2400) { op.why = 'transit too long'; return true; }
+      }
       // the target was taken meanwhile
       if (op.tgt.flag && op.tgt.flag.owner === op.team) { op.why = 'objective already ours'; return true; }
       return false;
@@ -374,6 +378,7 @@ export class NavalTasking {
     for (let k = this.craft.length - 1; k >= 0; k--) {
       const c = this.craft[k];
       c.t += dt;
+      if (c.beached) { if (this._craftHome(c, dt)) this._removeCraft(c, k); continue; }
       if (!c.crew.some((u) => u.alive)) { this._removeCraft(c, k); continue; }
       // clear of the ship's stern first, then straight for the beach; she grounds and drops her ramp
       const away = c.t < 12;
@@ -385,10 +390,33 @@ export class NavalTasking {
       c.pos.y = wl + (g.water ? g.water.height(c.pos.x, c.pos.z) : 0) * 0.8 - 0.2;
       if (g.water && c.speed > 1) g.water.splat(c.pos.x - Math.sin(c.yaw) * 10, c.pos.z - Math.cos(c.yaw) * 10, 3, 0.7);
       const ahead = T.baseHeight(c.pos.x + Math.sin(c.yaw) * 12, c.pos.z + Math.cos(c.yaw) * 12);
-      if (!away && (ahead > wl - 0.7 || c.t > 400)) { this._beach(c); this._removeCraft(c, k); continue; }
+      if (!away && (ahead > wl - 0.7 || c.t > 400)) { this._beach(c); c.beached = true; c.bt = 0; c.speed = 0; continue; }
       c.mesh.position.set(c.pos.x, c.pos.y, c.pos.z);
       c.mesh.rotation.set(0, c.yaw, 0);
     }
+  }
+
+  /** Ramp down on the sand a while, then back off, come about and run home into her well deck. True when recovered. */
+  _craftHome(c, dt) {
+    const g = this.game, wl = CONFIG.world.waterLevel, s = c.op && c.op.ship;
+    c.bt += dt;
+    if (c.bt < 22) c.speed = 0;
+    else if (c.bt < 36) c.speed = Math.max(-2.5, c.speed - dt * 0.6);
+    else {
+      if (!s || !s.alive || c.bt > 420) return true;
+      const sx = s.pos.x - Math.sin(s.yaw) * (s.def.L * 0.5), sz = s.pos.z - Math.cos(s.yaw) * (s.def.L * 0.5);
+      const d = Math.hypot(sx - c.pos.x, sz - c.pos.z);
+      if (d < 25) return true;
+      let err = Math.atan2(sx - c.pos.x, sz - c.pos.z) - c.yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
+      c.yaw += Math.max(-0.2 * dt, Math.min(0.2 * dt, err));
+      c.speed = Math.min(Math.abs(err) > 1 ? 3 : 7, c.speed + dt * 0.5);
+    }
+    c.pos.x += Math.sin(c.yaw) * c.speed * dt; c.pos.z += Math.cos(c.yaw) * c.speed * dt;
+    c.pos.y = wl + (g.water ? g.water.height(c.pos.x, c.pos.z) : 0) * 0.8 - 0.2;
+    if (g.water && Math.abs(c.speed) > 1) g.water.splat(c.pos.x - Math.sin(c.yaw) * 10, c.pos.z - Math.cos(c.yaw) * 10, 3, 0.7);
+    c.mesh.position.set(c.pos.x, c.pos.y, c.pos.z);
+    c.mesh.rotation.set(0, c.yaw, 0);
+    return false;
   }
 
   /** Per frame after the ships moved: the troops aboard the landing craft, in rows. */

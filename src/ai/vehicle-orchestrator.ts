@@ -642,12 +642,15 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     q.vehicle = heli; q.posture = Posture.MOUNTED;
     q.order = Order.AIRLIFT;
     const far = Math.hypot(q.cx - v.pos.x, q.cz - v.pos.z);
-    if (far > 300 && v.isAircraft && man.archetype === A.TRANSPORT_HELI) {
+    // (a ship's helicopter always goes to fetch it: a squad cannot walk out onto her flight deck)
+    if ((far > 300 || (v as any).navShip) && v.isAircraft && man.archetype === A.TRANSPORT_HELI) {
       // Squad out in the field: the helicopter flies to it, lands beside it and picks it up there (the squad waits
       // where it is; its seats are reserved when the helicopter is down).
       for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0) this.releaseTicket(man.ticket[i]);
       man.reserved = 1; man.fieldPickup = true;
-      man.dismountX = q.cx; man.dismountZ = q.cz; man.lzMarked = false;
+      // (the landing spot: open ground near the squad — not the roof of the barracks it is standing beside)
+      this.heliLz(q.cx, q.cz, P2);
+      man.dismountX = P2[0]; man.dismountZ = P2[1]; man.lzMarked = false;
       q.destX = q.cx; q.destZ = q.cz; q.destR = 12;
       man.setMode(VMode.EGRESS, time);
       this.stats.fieldPickups++;
@@ -699,6 +702,24 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   }
 
   /** A building under (or just behind) the aircraft, where a vehicle dropped now would come down. */
+  /** Open ground for a helicopter to set down near (x, z): clear of buildings, trees and water, within ~90 m. */
+  private heliLz(x: number, z: number, out: number[] | Float32Array): void {
+    const T = this.game.map.terrain, B = (this.game.map as any).buildings as any[];
+    const clear = (px: number, pz: number) => {
+      if (!T.inBounds(px, pz, 30) || T.height(px, pz) < 0.5 || this.foliage.at(px, pz) > 0.25) return false;
+      if (Math.abs(T.height(px + 6, pz) - T.height(px - 6, pz)) + Math.abs(T.height(px, pz + 6) - T.height(px, pz - 6)) > 3) return false;
+      for (const b of B) { const r = Math.max(b.w || 0, b.d || 0) / 2 + 12; if (Math.abs(b.x - px) < r && Math.abs(b.z - pz) < r) return false; }
+      return true;
+    };
+    for (let r = 0; r <= 90; r += 15) {
+      for (let k = 0, n = r ? 8 : 1; k < n; k++) {
+        const a = (k / n) * Math.PI * 2 + r * 0.05, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+        if (clear(px, pz)) { out[0] = px; out[1] = pz; return; }
+      }
+    }
+    out[0] = x; out[1] = z;
+  }
+
   private roofBelow(v: VehicleLike): boolean {
     const bx = v.pos.x - Math.sin(v.yaw) * 20, bz = v.pos.z - Math.cos(v.yaw) * 20;
     for (const b of (this.game.map as any).buildings) {
@@ -3794,6 +3815,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     const aboard = this.passengersAboard(v, man) + this.carriedGunners(v, man);
     a.heliLand = false; a.heliHover = false;
     if (man.mode !== VMode.ROPE) v.ropes = false;
+    // (rotors back on for any job: the stand-by flag was only ever cleared in the parked branch, so one tasked straight
+    // from the pad to a pick-up sat there at full collective with its rotors stopped)
+    if (man.mode !== VMode.PARKED && (v as any).idleStandby) (v as any).idleStandby = false;
     switch (man.mode) {
       case VMode.PARKED: case VMode.BOARDING: {
         if (man.mode === VMode.BOARDING) v.holdDoors();

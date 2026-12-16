@@ -1121,7 +1121,7 @@ export class ShipSystem {
     const goalD = Math.hypot(o.x - s.pos.x, o.z - s.pos.z);
     let thr = o.speed ?? 1;
     // slow for a hard turn, and ease in to the goal (a big ship carries her way a long time)
-    thr *= 1 - Math.min(0.6, Math.abs(err) * 0.5);
+    thr *= 1 - Math.min(0.35, Math.abs(err) * 0.3);
     const stopD = s.speed * s.speed / (2 * s.def.acc * 0.7) + s.def.L * 0.4;
     if (last && goalD < stopD) thr = Math.min(thr, Math.max(0, (goalD - s.def.L * 0.3) / stopD));
     if (last && goalD < s.def.L * 0.6) { thr = 0; if (o.kind === 'goto') o.kind = 'hold'; }
