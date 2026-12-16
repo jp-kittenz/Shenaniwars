@@ -47,6 +47,21 @@ export class AIAgent {
     /** Current action / vehicle mode name (debug, telemetry). */
     this.state = 'patrol';
     this.reset();
+    // Fields the movement, driving and flying code keeps on the agent, declared here so that every agent has the same
+    // shape (hidden class): added on the fly, ~620 agents had ~70 shapes and every field access in the AI took the slow,
+    // generic path. A number field starts as NaN, which every use of it reads as it read the field being absent
+    // (comparisons, `|| 0`, arithmetic), and keeps it a plain number field; fields whose absence is tested stay undefined.
+    this.duT = NaN; this._plX = NaN; this._plZ = NaN; this._dcT = NaN; this._pl = undefined; this._dcX = NaN;
+    this.padVel = undefined; this._dcZ = NaN; this._asT = NaN; this._dcOk = undefined; this.hAlt = undefined; this.stopWhy = undefined;
+    this.hvx = undefined; this.hvz = NaN; this.dodgedAt = NaN; this.bridgeWaitSince = NaN; this.hlvx = undefined; this._onGear = undefined;
+    this.hlvz = undefined; this.towDrive = undefined; this.hax = NaN; this.towHooked = undefined; this.lastYaw = undefined; this.gBlockT = NaN;
+    this.haz = NaN; this.steerOut = NaN; this.depart = undefined; this.whiskerT = NaN; this.formLead = undefined; this._gbCounted = undefined;
+    this.gBlockLog = undefined; this.armT = undefined; this.stuckPath = NaN; this.taxiVia = undefined; this.revT = NaN; this.gSideLog = undefined;
+    this.rotateT = NaN; this.lineUp = undefined; this.revX = NaN; this.progressYaw = undefined; this.gBlockBy = undefined; this._taxiLine = undefined;
+    this.revZ = NaN; this._nap = undefined; this._taxiKey = undefined; this.revLast = NaN; this._taxiIdx = NaN; this.shipPick = NaN;
+    this.lastStuckCause = undefined; this.orbits = NaN; this.sepNext = NaN; this.shipT = undefined; this.stuckEvents = NaN; this.sepWith = undefined;
+    this.shipPass = NaN; this.stuckAt = NaN; this.detour = undefined; this.jDx = undefined; this.airSepT = NaN; this.jDy = NaN;
+    this.jDz = NaN; this.jRollErr = undefined; this.jPitchErr = undefined; this.jdR = NaN; this.jdP = NaN; this.climbOut = undefined;
   }
 
   reset() {

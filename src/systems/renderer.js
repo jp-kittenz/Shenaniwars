@@ -36,7 +36,7 @@ const _cc = new THREE.Color();
 // left out, and no shadow either.
 const _frus = new THREE.Frustum(), _sfr = [new THREE.Frustum(), new THREE.Frustum(), new THREE.Frustum(), new THREE.Frustum()];
 const _cpm = new THREE.Matrix4(), _csph = new THREE.Sphere(), _cm = new THREE.Matrix4(), _ci = new THREE.Matrix4(), _cv = new THREE.Vector3();
-const _cstack = [];
+const _cstack = [], _ident = new THREE.Matrix4();
 /** Radius about the root's origin holding every mesh under it (shown or not), with room for turning parts. */
 function cullRadius(root) {
   let R = 0;
@@ -434,21 +434,30 @@ gl_FragColor.a = HEAT_A;`);
       }
     }
     const f = this._cullFrame = (this._cullFrame || 0) + 1;
+    const sc = this.scene;
+    if (sc.matrixAutoUpdate) sc.updateMatrix();
+    const sceneId = sc.parent === null && sc.matrix.equals(_ident);
     let k = 0;
     for (let a = 0; a < lists.length; a++) {
       const L = lists[a];
       for (let i = 0; i < L.length; i++, k++) {
         const vis = L[i].visual, o = vis && vis.root;
         if (!o || !o.visible || o.parent === null) continue;
-        o.updateWorldMatrix(true, false);
+        // (a model straight under the untransformed scene is where its position says: its world matrix is left to
+        // the render, or set below when it is hidden)
+        const top = o.parent === this.scene && sceneId;
+        if (!top) o.updateWorldMatrix(true, false);
         // (re-measured every few seconds: parts open, fold, get added)
         if (o._cullR === undefined || (f + k) % 180 === 0) o._cullR = cullRadius(o);
-        const e = o.matrixWorld.elements;
-        _csph.center.set(e[12], e[13], e[14]); _csph.radius = o._cullR * Math.max(o.scale.x, o.scale.y, o.scale.z);
+        if (top) _csph.center.copy(o.position);
+        else { const e = o.matrixWorld.elements; _csph.center.set(e[12], e[13], e[14]); }
+        _csph.radius = o._cullR * Math.max(o.scale.x, o.scale.y, o.scale.z);
         if (_frus.intersectsSphere(_csph)) continue;
         let seen = false;
         for (let j = 0; j < ns; j++) if (_sfr[j].intersectsSphere(_csph)) { seen = true; break; }
         if (seen) continue;
+        // (its root's world matrix stays current while hidden: the aircraft lights read it)
+        if (top) { if (o.matrixAutoUpdate) o.updateMatrix(); o.matrixWorld.copy(o.matrix); }
         o.visible = false; H.push(o);
       }
     }

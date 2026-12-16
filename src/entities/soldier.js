@@ -148,6 +148,26 @@ export class Soldier {
     this.swimming = false; this._preSwim = 0;
     /** The ship he stands aboard (carried with her), or null. */
     this.ship = null;
+    // Fields other systems keep on the soldier, declared here so that every soldier has the same shape (hidden class).
+    // Added on the fly in whatever order each soldier met those systems, 1024 soldiers had ~140 different shapes, and
+    // every read and write of a soldier's fields anywhere (AI, movement, rendering) took the slow, generic path. The
+    // starting values read the same as the field being absent did to every use of it (comparisons with the clock,
+    // `|| 0`, `?? -1`, truthiness); fields whose absence is tested for stay undefined.
+    this.hosp = null; this._armDecided = 0; this.armChoice = 0; this.dragLoad = 0; this.downed = false;
+    this.desant = undefined; this.desantV = undefined; this.ncuAmb = undefined;
+    this.naval = undefined; this.navalShip = undefined; this.post = undefined; this.crewJob = undefined;
+    // (learning.js register(): the same values)
+    this.lifeGeneration = 0; this.tAlive = 0; this.tRoleTenure = 0; this.timeSinceLastCheckpoint = 0; this.learningGraceTimer = 0;
+    this.hasCompletedSpecialistAction = false; this.roleBlendRemaining = 0;
+    this._mlpProfile = 0; this._mlpPrevVeh = false; this._mlpPrevChute = false; this._mlpPrevPow = false;
+    this._mlpElig = false; this._mlpCover = 0; this._mlpFront = 0; this._mlpMA = 0; this._mlpTraceT = 0; this._mlpShots = 0; this._mlpWoundT = -1e9;
+    this._muzzle = undefined; this.kit = undefined; this.boostT = 0; this.painT = 0; this.thermal = false;
+    this._avFor = undefined; this._avT = 0; this._readyT = 0; this._kept = 0; this.wading = 0; this.dragT = 0; this._bcT = 0;
+    // (soldier-renderer.js: distance to the camera, pose bookkeeping; never rendered yet)
+    this.camDist2 = Infinity; this._postKey = -1; this.poseT = -1; this.poseRow = -1; this._fade = -1;
+    this._wLoad = null; this._wCode = 0; this._gShip = null; this._gMat = null;
+    this.nextUtil = 0; this.mortarTarget = undefined; this.signalUntil = 0; this.signalYaw = 0; this.lootT = 0;
+    this.exitSlot = 0; this.bodyYaw = undefined; this._knockHit = false; this._flew = false; this.bailT = undefined;
   }
 
   /** @param {string[]} loadout */

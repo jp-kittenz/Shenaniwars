@@ -327,6 +327,8 @@ export class Vehicle {
     /** The player is looking from one of this vehicle's seats (interior drawn). */
     this.seatView = false;
 
+    // (the compound hull's collider list only exists on some: declared for all, so every vehicle has the same shape)
+    this.colliders = undefined; this.collider = undefined;
     const R = ctx.physics.R;
     const y = this._restHeight(spawn.x, spawn.z);
     const desc = (def.static ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic()).setTranslation(spawn.x, y, spawn.z)
@@ -390,6 +392,18 @@ export class Vehicle {
     { const vr = this.visual.root, full = new THREE.Group(); while (vr.children.length) full.add(vr.children[0]); vr.add(full); if (this.visual.glass) vr.add(this.visual.glass); this.visual.full = full; this.visual.proxy = null; this._proxyOn = false; }
     for (const h of this.visual.hatches) this._hasHatch[h.seat] = 1;
     this.doorOpen = new Float32Array(this.visual.doors.length);
+    // Fields other systems keep on the vehicle, declared here so that every vehicle has the same shape (hidden class):
+    // added on the fly, ~200 vehicles had ~55 shapes and every field access in the driving, flying and rendering code
+    // took the slow, generic path. Number fields start as NaN (read by every use as the field being absent was);
+    // fields whose absence is tested stay undefined.
+    this._wheelSig = NaN;
+    this.pooled = undefined; this.navShip = undefined; this.medevac = undefined; this.poolable = undefined; this.knockedOut = undefined; this._proxySig = NaN;
+    this._carried = undefined; this._groundShip = undefined; this.dockShip = undefined; this._settle = NaN; this._lashM = undefined; this.tel = undefined;
+    this._lash = undefined; this._decks = undefined; this._bigHit = undefined; this.rampDown = undefined; this._jlMat = undefined; this._assist = undefined;
+    this._proxyChk = NaN; this._proxyDirty = undefined; this.oppNext = undefined; this._jl = undefined; this._proxyCool = NaN; this.lureT = NaN;
+    this._jlState = undefined; this.logisticsRoute = undefined; this._padUp = undefined; this.crewBB = undefined; this.crates = undefined; this.idleStandby = undefined;
+    this.cratesMax = undefined; this.prepWanted = NaN; this.hazard = NaN; this.dockDrive = undefined; this._rearming = undefined; this._pennant = undefined;
+    this._rearmedAt = NaN; this.crashes = NaN; this._clock = NaN; this._ashore = undefined; this.crashT = NaN;
     if (ctx.scene) ctx.scene.add(this.visual.root);
     this._syncVisual();
   }
