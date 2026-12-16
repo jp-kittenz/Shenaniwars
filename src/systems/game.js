@@ -49,6 +49,7 @@ import { ShipSystem } from '../naval/ships.js';
 import { ShipCrew, musterNavalCrews } from '../naval/crew.js';
 import { NavalWeapons } from '../naval/naval-weapons.js';
 import { NavalAir, shipWingSpawns } from '../naval/naval-air.js';
+import { DockOps, dockSpawns } from '../naval/dock-ops.js';
 import { ShipRaids } from '../naval/ship-raid.js';
 import { CoastalBatteries } from '../naval/coastal.js';
 import { NavalTasking } from '../naval/naval-ai.js';
@@ -265,6 +266,7 @@ export class Game {
     this.soldierRenderer.recoil = this.recoil;
     // (the warships' air wings start on their decks: naval-air.js)
     shipWingSpawns(this.map);
+    dockSpawns(this.map);
     this.vehicles = new VehicleSystem(this);
     /** Time of day and weather (lighting, lamps, rain, sight for the AI). */
     this.atmosphere = new AtmosphereSystem(this);
@@ -280,6 +282,8 @@ export class Game {
     this.shipCrew = new ShipCrew(this);
     this.navalWeapons = new NavalWeapons(this);
     this.navalAir = new NavalAir(this);
+    /** Dock ships alongside: embarked vehicles driven out and back over the stern ramp (naval/dock-ops.js). */
+    this.dockOps = new DockOps(this);
     this.shipRaids = new ShipRaids(this);
     /** Coastal batteries at the bases, the harbour objectives and PAPA (naval/coastal.js). */
     this.coastal = new CoastalBatteries(this);
@@ -710,6 +714,7 @@ export class Game {
     this.shipCrew.update(dt);
     this.navalWeapons.update(dt);
     this.navalAir.update(dt);
+    this.dockOps.update(dt);
     this.shipRaids.update(dt);
     this.coastal.update(dt);
     this.navalAI.update(dt);

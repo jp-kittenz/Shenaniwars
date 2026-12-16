@@ -377,7 +377,7 @@ export class ShipCrew {
       if (sh.sunk) continue;
       if (sh.abandon && !sh._mustered) this._abandon(sh);
       for (const s of sh.crew) {
-        if (!s.alive) continue;
+        if (!s.alive || s.vehicle) continue; // (driving one of her dock vehicles: dock-ops.js)
         if (!s.pinned) continue; // knocked down, wounded, swimming: the soldier's own physics
         const j = s.crewJob;
         if (s.downed || s.knocked || s.bodyDown) { s.pinned = false; s.ncuAct = 0; continue; }
@@ -401,7 +401,7 @@ export class ShipCrew {
     for (const sh of this.sys.list) {
       if (sh.sunk) continue;
       for (const s of sh.crew) {
-        if (!s.alive || !s.pinned) continue;
+        if (!s.alive || !s.pinned || s.vehicle) continue;
         const j = s.crewJob;
         if (j.state === 'boat') continue;
         sh.toWorld(j.lx, j.ly + (s.ncuAct === NCU_ACT.SIT ? NCU_SEAT_Y : 0), j.lz, _v);

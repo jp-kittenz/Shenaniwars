@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { box, cyl, paint, merge, smoothNormals, top as top_, fuselage, sphere, DARK, STEEL, GLASS, LENS } from '../entities/models/kit.js';
-import { fitRoom, fitPassage, fitWellDeck, wtDoorFrame, roomPlan, shipPalette } from './ship-fit.js';
+import { fitRoom, fitPassage, wtDoorFrame, roomPlan, shipPalette } from './ship-fit.js';
 import { SHIP_PAINT, ANTIFOUL, BOOT } from './ship-defs.js';
 import { dressBlocks, dressDeck, dressCarrier } from './ship-dress.js';
 
@@ -152,9 +152,24 @@ function buildHull(def, S, P, col) {
       tri(A, Bq, C); tri(A, C, Dq);
     }
   }
-  // transom: fan over the stern section
-  const st = R[0];
-  for (let j = 0; j < m - 1; j++) {
+  // transom: fan over the stern section (with the stern gate's opening cut in it on a dock ship)
+  const st = R[0], G = gateOpening(def);
+  if (G) {
+    const at = (y) => {
+      if (y <= st[0][1]) return [st[0][0], st[0][2]];
+      for (let j = 0; j < st.length - 1; j++) if (y <= st[j + 1][1]) { const k = (y - st[j][1]) / (st[j + 1][1] - st[j][1] || 1); return [st[j][0] + (st[j + 1][0] - st[j][0]) * k, st[j][2] + (st[j + 1][2] - st[j][2]) * k]; }
+      const l = st[st.length - 1]; return [l[0], l[2]];
+    };
+    const ys = [...new Set(st.map((p) => p[1]).concat([G.y0, G.y1]).filter((y) => y >= st[0][1] && y <= st[st.length - 1][1]))].sort((a, b) => a - b);
+    for (let j = 0; j < ys.length - 1; j++) {
+      const ya = ys[j], yb = ys[j + 1];
+      if (yb - ya < 1e-4) continue;
+      const [wa, za] = at(ya), [wb, zb] = at(yb), xi = ya >= G.y0 - 1e-3 && yb <= G.y1 + 1e-3 ? G.gw : 0;
+      if (wa <= xi && wb <= xi) continue;
+      tri([xi, ya, za], [wa, ya, za], [wb, yb, zb]); tri([xi, ya, za], [wb, yb, zb], [xi, yb, zb]);
+      tri([-xi, ya, za], [-wb, yb, zb], [-wa, ya, za]); tri([-xi, ya, za], [-xi, yb, zb], [-wb, yb, zb]);
+    }
+  } else for (let j = 0; j < m - 1; j++) {
     const a = st[j], b = st[j + 1];
     tri([0, a[1], a[2]], [a[0], a[1], a[2]], [b[0], b[1], b[2]]);
     tri([0, a[1], a[2]], [-b[0], b[1], b[2]], [-a[0], a[1], a[2]]);
@@ -171,6 +186,14 @@ function buildHull(def, S, P, col) {
   const E = R.map((r) => r[r.length - 1]);
   E.rows = R;
   return E;
+}
+
+/** The stern gate's opening in the transom of a dock ship (null without a well deck): half-width, bottom, top. */
+function gateOpening(def) {
+  const wd = def.wellDeck;
+  if (!wd) return null;
+  const fd = def.flightDeck, roof = fd ? fd.y - 0.6 : def.D;
+  return { gw: wd.w / 2 - 0.3, y0: wd.y, y1: Math.min(roof, wd.y + 11) };
 }
 
 /** Half-beam of the hull mesh as built (the facets, not the lofted curve) at local (z, y): decals sit on this. */
@@ -1200,21 +1223,39 @@ function buildHangar(Bd, hg, col, S) {
 
 function buildWellDeck(Bd, wd, col, S, fd) {
   const L = Bd.L, x0 = -wd.w / 2, x1 = wd.w / 2, y = wd.y;
-  // a flooded dock in the stern (the stern gate down): landing craft float in and out; side wing walls with walkways
-  const roof = fd ? fd.y - 0.6 : Bd.def.D;
+  // the dock in the stern: flooded at sea (landing craft float in and out), pumped dry alongside with the ship
+  // deballasted (ships.js), when the stern gate comes down onto the quay as a ramp and vehicles drive in and out.
+  // (its walls, deckhead and floor are part of the outside: they are what is seen through the open gate)
+  const roof = fd ? fd.y - 0.6 : Bd.def.D, zm = (wd.z0 + wd.z1) / 2, len = wd.z1 - wd.z0;
+  const P = Bd.ext, G = gateOpening(Bd.def);
   for (const s of [-1, 1]) {
-    Bd.int.push(box(WT, roof - y, wd.z1 - wd.z0, s * wd.w / 2, (y + roof) / 2, (wd.z0 + wd.z1) / 2, 0x6f7478));
-    // wing-wall walkway (catwalk) 2 m above the water
-    Bd.int.push(box(1.4, 0.15, wd.z1 - wd.z0 - 2, s * (wd.w / 2 - 0.7), 2.6, (wd.z0 + wd.z1) / 2 + 1, 0x5a5f62));
-    walk(L, s > 0 ? wd.w / 2 - 1.4 : -wd.w / 2, s > 0 ? wd.w / 2 : -wd.w / 2 + 1.4, wd.z0 + 1, wd.z1 - 1, 2.68);
+    P.push(box(WT, roof - y, len, s * wd.w / 2, (y + roof) / 2, zm, 0x6f7478));
+    // wing-wall walkway (catwalk) 2 m above the floor, with its rail; frames along the walls
+    P.push(box(1.4, 0.15, len - 2, s * (wd.w / 2 - 0.7), y + 3.8, zm + 1, 0x5a5f62));
+    P.push(box(0.05, 0.05, len - 2, s * (wd.w / 2 - 1.38), y + 4.85, zm + 1, 0xc9c2b0));
+    for (let z = wd.z0 + 3; z < wd.z1 - 1; z += 4) {
+      P.push(box(0.04, 1.0, 0.04, s * (wd.w / 2 - 1.38), y + 4.35, z, 0x9aa1a6));
+      P.push(box(0.22, roof - y - 0.2, 0.3, s * (wd.w / 2 - 0.12), (y + roof) / 2, z, 0x62676b));
+    }
+    walk(L, s > 0 ? wd.w / 2 - 1.4 : -wd.w / 2, s > 0 ? wd.w / 2 : -wd.w / 2 + 1.4, wd.z0 + 1, wd.z1 - 1, y + 3.88);
+    L.colliders.push({ x: s * wd.w / 2, y: (y + roof) / 2, z: zm, hx: 0.2, hy: (roof - y) / 2, hz: len / 2 });
   }
-  Bd.int.push(box(wd.w, 0.1, wd.z1 - wd.z0, 0, roof - 0.65, (wd.z0 + wd.z1) / 2, 0xbfc3c0));
-  // dock floor below the water and the stern gate (lowered)
-  Bd.int.push(box(wd.w, 0.3, wd.z1 - wd.z0, 0, y - 0.15, (wd.z0 + wd.z1) / 2, 0x3c4144));
-  Bd.ext.push(box(wd.w - 0.4, 0.4, 6, 0, y - 0.6, wd.z0 - 3, 0x55595b, -0.12, 0, 0));
-  fitWellDeck(Bd, wd, roof, Bd.fit);
+  // deckhead with its lights, the forward end bulkhead, the floor (non-skid, the vehicle lane markings)
+  P.push(box(wd.w, 0.1, len, 0, roof - 0.05, zm, 0x9a9f9c));
+  for (let z = wd.z0 + 4; z < wd.z1; z += 8) for (const lx of [-3, 3]) P.push(box(1.2, 0.06, 0.25, lx, roof - 0.12, z, 0xf1ecd6));
+  P.push(box(wd.w, roof - y, 0.2, 0, (y + roof) / 2, wd.z1 + 0.1, 0x6a6f73));
+  L.colliders.push({ x: 0, y: (y + roof) / 2, z: wd.z1 + 0.1, hx: wd.w / 2, hy: (roof - y) / 2, hz: 0.2 });
+  P.push(box(wd.w, 0.3, len, 0, y - 0.15, zm, 0x4a4f52));
+  for (const lx of [-3.2, 3.2]) P.push(box(0.14, 0.02, len - 2, lx, y + 0.01, zm, 0xd8b23a));
   L.well = { x0, x1, z0: wd.z0, z1: wd.z1, y };
   L.hole = true;
+  // the stern gate: one leaf hinged at the dock floor, up in the transom opening at sea, down onto the quay alongside
+  const gl = G.y1 - G.y0, gw = G.gw * 2 + 0.4, gp = [box(gw, gl, 0.4, 0, gl / 2, -0.2, col.hull)];
+  for (let k = 1.2; k < gl - 0.4; k += 1.6) gp.push(box(gw - 0.6, 0.18, 0.2, 0, k, 0.1, 0x5c6165));
+  for (const lx of [-3.2, 3.2]) gp.push(box(0.14, gl - 0.6, 0.02, lx, gl / 2, 0.21, 0xd8b23a));
+  for (let k = 0.6; k < gl; k += 0.5) gp.push(box(gw - 0.8, 0.04, 0.03, 0, k, 0.215, 0x55595c));
+  for (const sx of [-1, 1]) gp.push(box(0.6, 0.6, 0.8, sx * (gw / 2 - 0.5), 0.3, -0.1, 0x3a3d40));
+  L.gate = { y: G.y0, z: wd.z0, len: gl, w: gw, geo: gp };
 }
 
 // ---------------------------------------------------------------------------------------------------- masts, radars, funnels

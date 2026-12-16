@@ -18,6 +18,15 @@ export const PIERS = [{ v: -150 }, { v: -20 }, { v: 100 }];
 const BERTH_OF = { carrier: [0, 1, 0], amphib: [0, -1, 0], cruiser: [1, -1, 0], destroyer: [1, 1, 0], frigate: [2, -1, 0], corvette: [2, 1, 0] };
 /** gap between the quay edge and the stern of the first ship, and between ships end to end */
 const QUAY_GAP = 10, END_GAP = 14;
+/**
+ * A dock ship's stern stands off the quay edge by her lowered gate's run, less half a metre: the gate's toe rests on
+ * the quay top (4.5 m) once she has deballasted (3 m), the leaf clear of the quay wall below it.
+ */
+function dockGap(def) {
+  const wd = def.wellDeck, fd = def.flightDeck, roof = fd ? fd.y - 0.6 : def.D;
+  const len = Math.min(roof, wd.y + 11) - wd.y, dh = Math.min(len * 0.9, 4.5 - (wd.y + 3));
+  return Math.sqrt(len * len - dh * dh) - 0.5;
+}
 
 export function baseOf(team) { return BASES.find((q) => q.team === team) || BASES[team]; }
 
@@ -33,7 +42,8 @@ export function berthFor(def, defs) {
   if (!k) return null;
   const b = baseOf(def.team), [pi, side, place] = k;
   // the ships berthed before her on the same side of the same pier (nearer the quay)
-  let u = BASE.coast - QUAY_GAP;
+  // (a dock ship lies close in to the quay: her stern gate comes down onto it as a ramp)
+  let u = BASE.coast - (def.wellDeck && place === 0 ? dockGap(def) : QUAY_GAP);
   for (const o of defs) {
     const ko = BERTH_OF[o.cls];
     if (ko && ko[0] === pi && ko[1] === side && ko[2] < place) u -= o.L + END_GAP;

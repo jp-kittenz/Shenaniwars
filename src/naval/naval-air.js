@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SHIP_DEFS } from './ship-defs.js';
 import { FACTIONS } from '../entities/factions.js';
 import { VEHICLE_DEFS } from '../entities/vehicle-defs.js';
+import { clamp, angleDelta as angleD } from '../core/math.js';
 
 /**
  * Shipborne aviation. Each warship's air wing (ship-defs `wing`) starts on its deck: helicopters on the pads, jets on
@@ -56,7 +57,7 @@ export class NavalAir {
     this.stats = { launches: 0, traps: 0, heliLandings: 0, diverted: 0, lostWithShip: 0, bolters: 0 };
     const sys = game.ships;
     /** @type {any[]} */
-    this.list = game.vehicles.list.filter((v) => v.spawn.ship);
+    this.list = game.vehicles.list.filter((v) => v.spawn.ship && !v.spawn.embarked);
     /** deck "runways" of the carriers (angled deck, moved with the ship every frame) */
     this.decks = new Map();
     for (const s of sys.list) {
@@ -67,7 +68,8 @@ export class NavalAir {
         lx0: 6, lz0: fd.angleZ0, lx1: 6 + (fd.angleZ1 - fd.angleZ0) * Math.tan(fd.angle), lz1: fd.angleZ1, y: fd.y });
     }
     for (const s of sys.list) sys._placeDecks(s);
-    for (const v of this.list) {
+    for (const v of game.vehicles.list) {
+      if (!v.spawn.ship) continue;
       v.navShip = sys.list.find((s) => s.def.key === v.spawn.ship) || null;
       if (!v.navShip) continue;
       this._home(v);
@@ -123,10 +125,15 @@ export class NavalAir {
         else if (!a.landed) v._padLanded = false;
         continue;
       }
-      // recovering to the carrier: the taxi target is the spot on the moving deck
-      if (a.landRw && a.landRw.carrier) { a.taxiX = v.spawn.x; a.taxiZ = v.spawn.z; }
+      // recovering to the carrier: the taxi target is the spot on the moving deck; once the wire has stopped it,
+      // the aircraft taxis itself to a free slot along the lines
+      if (a.landRw && a.landRw.carrier) {
+        a.taxiX = v.spawn.x; a.taxiZ = v.spawn.z;
+        if (a.landPhase === 'taxi' && !v.deckTaxi && !v._deckParked && Math.abs(v.speed) < 3 && this._onOwnDeck(v)) this._beginPark(v, s);
+      }
+      if (v.altitude > 6) v._deckParked = false;
       // launch: on its own deck, cleared to go (full power, not held, not recovering)
-      if (!v.navLaunch && this._onOwnDeck(v) && !a.jetHold && !a.landRw && !a.tug && (v.controls.throttle || 0) > 0.85 && s.modules.aviation >= 0.3) this._beginLaunch(v, s);
+      if (!v.navLaunch && !v.deckTaxi && this._onOwnDeck(v) && !a.jetHold && !a.landRw && !a.tug && (v.controls.throttle || 0) > 0.85 && s.modules.aviation >= 0.3) this._beginLaunch(v, s);
     }
   }
 
@@ -141,10 +148,21 @@ export class NavalAir {
     if (!man || man.ticket[0] < 0) return;
     const t = orch.tickets[man.ticket[0]], u = t && t.soldierId >= 0 ? g.soldiers[t.soldierId] : null;
     if (!u || !u.alive || u.vehicle || u.downed || u.pinned || u.isPlayer) return;
-    if (Math.hypot(u.pos.x - v.pos.x, u.pos.z - v.pos.z) < 30 && Math.abs(u.pos.y - v.pos.y) < 4) return;
-    const sp = v.spawn, side = sp.lx > 0 ? -1 : 1;
-    s.toWorld(sp.lx + side * 6, 0, sp.lz, _w);
-    const y = this.game.map.terrain.height(_w.x, _w.z);
+    const d = Math.hypot(u.pos.x - v.pos.x, u.pos.z - v.pos.z);
+    if (d < 30 && Math.abs(u.pos.y - v.pos.y) < 4) {
+      // at the aircraft: up the ladder (a pilot who has walked over to it on the crowded deck and stopped short of
+      // the boarding reach — wings, the next aircraft — climbs in from where he is)
+      if (d < 11 && !(Math.hypot(u.vel ? u.vel.x : 0, u.vel ? u.vel.z : 0) > 0.6)) orch.tryBoard(u);
+      return;
+    }
+    // (only to an aircraft standing on her deck, and once a while per pilot: one that is away taxiing, aloft or
+    // diverted is boarded where it is when it gets back)
+    if (!this._onOwnDeck(v) || Math.abs(v.speed) > 1 || g.time - (u._readyT || -1e9) < 25) return;
+    u._readyT = g.time;
+    s.toLocal(v.pos.x, v.pos.y, v.pos.z, _w);
+    const side = _w.x > 0 ? -1 : 1;
+    s.toWorld(_w.x + side * 5, 0, _w.z, _w);
+    const y = this.game.map.terrain.driveHeight(_w.x, _w.z, v.pos.y + 2);
     u.pos.set(_w.x, y, _w.z); u.ship = s;
     if (u.vel) u.vel.set(0, 0, 0);
     if (u.ai && u.ai.reset) u.ai.reset();
@@ -159,14 +177,167 @@ export class NavalAir {
       const k = (v.id + this.stats.launches) % Math.min(2, fd.cats.length), c = fd.cats[k];
       return { x0: c[0], z0: c[1], x1: c[0], z1: c[2], ski: 0 };
     }
+    if (fd.ski && fd.takeoff) {
+      const k = (v.id + this.stats.launches) % Math.min(2, fd.takeoff.length), t = fd.takeoff[k];
+      return { x0: t[0], z0: t[1], x1: t[0] * 0.3, z1: fd.z1, ski: 0.21 };
+    }
     if (fd.ski) return { x0: -6, z0: fd.ski.z0 - 95, x1: -6, z1: fd.z1, ski: 0.21 };
     return { x0: 0, z0: 0, x1: 0, z1: fd.z1 - 10, ski: 0 };
   }
 
   _beginLaunch(v, s) {
-    const L = this._launchLine(v, s);
+    // (a catapult another aircraft is already taxiing to or waiting on: the other one)
+    let L = this._launchLine(v, s);
+    for (const o of s.wing || []) if (o !== v && o.navLaunch && o.navLaunch.L.x0 === L.x0 && o.navLaunch.L.z0 === L.z0) { this.stats.launches++; L = this._launchLine(v, s); this.stats.launches--; break; }
+    v.navLaunch = { s, L, phase: -1, t: 0, lx: 0, lz: 0, lyaw: 0 };
+    this._taxiTo(v, s, this._departure(v, s, L), Math.atan2(L.x1 - L.x0, L.z1 - L.z0), 'launch', -1);
+  }
+
+  // ------------------------------------------------------------------------------------------------ deck taxi
+  //
+  // Aircraft move about the flight deck on their own power, following the painted lines: the streets along the deck
+  // edges, the turn-offs from the landing area and the leads onto the catapults / take-off positions. Steering is the
+  // nose wheel, with the slow-speed pivot on the brakes for the tight turns into and out of the herringbone slots.
+  // Nothing is moved by hand: no tug, no snapping. Two aircraft meeting on a street: the one with the higher id waits.
+
+  /** The way from where the aircraft stands to its launch position (ship-local [x, z] points). */
+  _departure(v, s, L) {
+    const D = s.def.deckTaxi, pts = [];
     s.toLocal(v.pos.x, v.pos.y, v.pos.z, _v);
-    v.navLaunch = { s, L, phase: 0, t: 0, lx: _v.x, lz: _v.z, lyaw: v.yaw - s.yaw };
+    const lyaw = v.yaw - s.yaw, fx = Math.sin(lyaw), fz = Math.cos(lyaw);
+    if (!D) { pts.push([L.x0, L.z0 - 20], [L.x0, L.z0]); return pts; }
+    const st = _v.x < 0 ? D.stbd : D.port, az = L.z0 - 24;
+    // out of the slot nose first, onto the street, along it to abeam the lead, the lead, the launch position
+    if (Math.abs(_v.x - st) > 4) pts.push([_v.x + fx * 12, _v.z + fz * 12]);
+    pts.push([st, az - 4], [L.x0 + (st - L.x0) * 0.15, az], [L.x0, L.z0]);
+    return pts;
+  }
+
+  /** The way from the landing area to a parking slot, and the slot's heading. */
+  _arrival(v, s, slot) {
+    const D = s.def.deckTaxi, pts = [];
+    s.toLocal(v.pos.x, v.pos.y, v.pos.z, _v);
+    const fx = Math.sin(slot.yaw), fz = Math.cos(slot.yaw), p1x = slot.x - fx * 7, p1z = slot.z - fz * 7;
+    if (D) {
+      const st = slot.x < 0 ? D.stbd : D.port, ex = slot.x < 0 ? D.exitS : D.exitP;
+      // (the turn-off only if the slot lies ahead: the slot aft of the island is reached straight across)
+      if (p1z > _v.z + 10 && _v.z < ex[1] - 4) pts.push(ex);
+      const zA = p1z > _v.z ? p1z - 10 : p1z + 10;
+      pts.push([st, zA]);
+    }
+    pts.push([p1x, p1z], [slot.x, slot.z]);
+    return pts;
+  }
+
+  /** Free parking slot for a recovered jet: its own if free, else the nearest free one. */
+  _freeSlot(v, s) {
+    const spots = (s.def.spots || []).filter((p) => p.kind === 'jet');
+    let best = null, bd = 1e9;
+    for (let k = 0; k < spots.length; k++) {
+      const p = spots[k];
+      s.toWorld(p.x, 0, p.z, _w);
+      let taken = false;
+      for (const o of s.wing || []) {
+        if (o === v || !o.alive) continue;
+        if (o.deckTaxi && o.deckTaxi.slot === k) { taken = true; break; }
+        if (Math.hypot(o.pos.x - _w.x, o.pos.z - _w.z) < 9 && o.altitude < 3) { taken = true; break; }
+      }
+      if (taken) continue;
+      const own = p.x === v.spawn.lx && p.z === v.spawn.lz;
+      const d = own ? -1 : Math.hypot(_w.x - v.pos.x, _w.z - v.pos.z);
+      if (d < bd) { bd = d; best = k; }
+    }
+    return best === null ? -1 : best;
+  }
+
+  _beginPark(v, s) {
+    const spots = (s.def.spots || []).filter((p) => p.kind === 'jet');
+    const k = this._freeSlot(v, s);
+    if (k < 0) { v._deckParked = true; return; }
+    const slot = spots[k];
+    v.spawn.lx = slot.x; v.spawn.lz = slot.z; v.spawn.lyaw = slot.yaw;
+    this._home(v);
+    this._taxiTo(v, s, this._arrival(v, s, slot), slot.yaw, 'park', k);
+  }
+
+  _taxiTo(v, s, pts, yaw, mode, slot) {
+    v.deckTaxi = { s, pts, i: 0, yaw, mode, slot, t: 0, hold: 0 };
+    this.stats.deckTaxis = (this.stats.deckTaxis || 0) + 1;
+  }
+
+  /**
+   * Drives a taxiing aircraft (called from the jet pilot in place of its own ground handling).
+   * @returns {boolean} true while the deck taxi has the controls
+   */
+  taxiDrive(v, a, c, dt) {
+    const T = v.deckTaxi, s = T && T.s;
+    if (!T || !s || !s.alive || !(v.grounded > 0) || !this._onOwnDeck(v) || T.t > 300) {
+      v.deckTaxi = null;
+      if (v.navLaunch && v.navLaunch.phase < 0) v.navLaunch = null;
+      return false;
+    }
+    T.t += dt;
+    c.pitch = 0; c.roll = 0;
+    const last = T.i >= T.pts.length - 1, P = T.pts[Math.min(T.i, T.pts.length - 1)];
+    s.toWorld(P[0], 0, P[1], _w);
+    const dx = _w.x - v.pos.x, dz = _w.z - v.pos.z, d = Math.hypot(dx, dz), sp = Math.abs(v.speed);
+    const wantYaw = s.yaw + T.yaw;
+    // on the mark: stop, then pivot onto the heading
+    if (last && (d < 0.9 || T.done)) {
+      T.done = true;
+      const herr = angleD(v.yaw, wantYaw);
+      if (Math.abs(herr) > 0.05 && T.t < 240) {
+        c.brake = sp > 0.6; c.throttle = sp < 0.5 ? 0.07 : 0; c.yaw = Math.sign(herr) * Math.min(1, 0.35 + Math.abs(herr) * 1.5);
+        return true;
+      }
+      c.throttle = 0; c.brake = true; c.yaw = 0;
+      if (sp > 0.3) return true;
+      this._taxiDone(v, a, T);
+      return true;
+    }
+    if (!last && d < 3.5) { T.i++; return true; }
+    // someone in the way: wait (the higher id gives way when two meet)
+    if (this._blocked(v, s)) {
+      c.throttle = 0; c.brake = true; c.yaw = 0; T.hold += dt;
+      if (T.hold < 90) return true;
+    } else T.hold = 0;
+    const err = angleD(v.yaw, Math.atan2(dx, dz));
+    if (Math.abs(err) > 0.9) {
+      // too sharp for the nose wheel: slow right down and pivot on the brakes
+      c.brake = sp > 1; c.throttle = sp < 0.8 ? 0.07 : 0; c.yaw = Math.sign(err);
+      return true;
+    }
+    c.yaw = clamp(err * 2.4, -1, 1);
+    const vmax = last ? Math.min(3.5, 0.6 + d * 0.3) : Math.abs(err) > 0.35 ? 2 : 4.5;
+    c.throttle = sp < vmax - 0.4 ? (sp < 1 ? 0.3 : 0.18) : 0.05;
+    c.brake = sp > vmax + 0.8;
+    return true;
+  }
+
+  /** Another aircraft (or a vehicle) close ahead on the deck. */
+  _blocked(v, s) {
+    const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
+    for (const o of s.wing || []) {
+      if (o === v || !o.alive || o.altitude > 4) continue;
+      const ox = o.pos.x - v.pos.x, oz = o.pos.z - v.pos.z, ahead = ox * fx + oz * fz;
+      if (ahead < 3 || ahead > 26) continue;
+      const lat = Math.abs(ox * fz - oz * fx);
+      if (lat > 9) continue;
+      // (a parked aircraft beside the street is not in the way; one moving, or taxiing itself, is)
+      const busy = o.deckTaxi || o.navLaunch || Math.abs(o.speed || 0) > 0.5;
+      if (!busy && lat > 5) continue;
+      if (o.deckTaxi && o.id < v.id) return true;
+      if (!o.deckTaxi || ahead < 14) return true;
+    }
+    return false;
+  }
+
+  _taxiDone(v, a, T) {
+    v.deckTaxi = null;
+    if (T.mode === 'park') { v._deckParked = true; a.landed = true; this.stats.parked = (this.stats.parked || 0) + 1; return; }
+    // at the launch position: hooked up / chocks out, then the run
+    const N = v.navLaunch;
+    if (N) { N.phase = 0; N.t = 0; }
   }
 
   /** Fixed step: the deck crew's moves, catapult strokes and arresting wires. */
@@ -181,40 +352,26 @@ export class NavalAir {
         if (!v._trapped) { v._trapped = true; this.stats.traps++; }
         if (sp > 0.5) { const k = Math.max(0, sp - 42 * h) / sp; v.body.setLinvel({ x: lv.x * k, y: Math.min(lv.y, 0), z: lv.z * k }, true); }
       } else if (v._trapped && !(v.grounded > 0)) v._trapped = false;
-      // parked (no pilot, or held for the turnaround) on its own deck: the handlers move it onto its spot
-      if ((!a || a.jetHold || (a.heliLand && a.landed)) && this._onOwnDeck(v) && !v.navLaunch) this._spot(v, h);
     }
-  }
-
-  _spot(v, h) {
-    const s = v.navShip, sp = v.spawn;
-    // (the body, not v.pos: that is the interpolated pose a step behind, and the ship has moved since)
-    const t = v.body.translation();
-    s.toLocal(t.x, t.y, t.z, _v);
-    const dx = sp.lx - _v.x, dz = sp.lz - _v.z, d = Math.hypot(dx, dz);
-    const yawWant = s.yaw + sp.lyaw, r = v.body.rotation(), yaw = Math.atan2(2 * (r.w * r.y + r.x * r.z), 1 - 2 * (r.y * r.y + r.x * r.x));
-    let dy = yawWant - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-    if (d < 0.05 && Math.abs(dy) < 0.005) return;
-    if (d > 40) return; // (not this ship's handlers' job: somewhere else on deck after a bad landing)
-    const k = Math.min(1, 1.2 * h / Math.max(d, 1e-3));
-    s.toWorld(_v.x + dx * k, _v.y, _v.z + dz * k, _w);
-    v.tugTo(_w.x, _w.z, yaw + Math.max(-0.3 * h, Math.min(0.3 * h, dy)));
   }
 
   _launchStep(v, h) {
     const N = v.navLaunch, s = N.s, L = N.L;
     if (!s.alive) { v.navLaunch = null; return; }
-    const ux = L.x1 - L.x0, uz = L.z1 - L.z0, len = Math.hypot(ux, uz), lyaw = Math.atan2(ux, uz);
+    let ux = L.x1 - L.x0, uz = L.z1 - L.z0, len = Math.hypot(ux, uz);
+    const lyaw = Math.atan2(ux, uz);
     const T = this.game.map.terrain, ride = v.def.ride;
+    if (N.phase < 0) return; // (taxiing to the launch position: taxiDrive)
     if (N.phase === 0) {
-      // the deck crew moves it to the launch position (3 m/s, turning onto the line)
-      const dx = L.x0 - N.lx, dz = L.z0 - N.lz, d = Math.hypot(dx, dz), m = 3 * h;
-      if (d > m) { N.lx += dx / d * m; N.lz += dz / d * m; } else { N.lx = L.x0; N.lz = L.z0; }
-      let dy = lyaw - N.lyaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-      N.lyaw += Math.max(-0.5 * h, Math.min(0.5 * h, dy));
-      s.toWorld(N.lx, 0, N.lz, _w);
-      v.tugTo(_w.x, _w.z, s.yaw + N.lyaw);
-      if (d <= m && Math.abs(dy) < 0.01) { N.phase = 1; N.t = 0; }
+      // hooked up to the shuttle (or at the take-off mark, brakes on, run up): a few seconds, then the run from
+      // where it actually stands, along the launch line
+      N.t += h;
+      if (N.t < 3) return;
+      const t = v.body.translation();
+      s.toLocal(t.x, t.y, t.z, _v);
+      const along = (_v.x - L.x0) * ux / len + (_v.z - L.z0) * uz / len;
+      L.x0 = _v.x; L.z0 = _v.z; L.x1 = _v.x + ux / len * (len - along); L.z1 = _v.z + uz / len * (len - along);
+      N.phase = 1; N.t = 0;
       return;
     }
     // the stroke: constant acceleration to flying speed over the run

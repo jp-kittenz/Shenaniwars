@@ -59,7 +59,7 @@ export class Terrain {
    * read the full 0.9 m crater bowl hung in the air while the hull sat on the original surface: no traction, a dead
    * stop — the largest share of "stuck" vehicles. Bridge decks as height().
    */
-  driveHeight(x, z) {
+  driveHeight(x, z, yMax = Infinity) {
     let h = this.baseHeight(x, z);
     const P = this.physH;
     if (P) {
@@ -69,21 +69,22 @@ export class Terrain {
       const hp = a + (b - a) * tx + (c - a) * tz + (a - b - c + d) * tx * tz;
       h = clamp(h, hp - 0.3, hp + 0.3);
     }
-    return this._decked(x, z, h);
+    return this._decked(x, z, h, yMax);
   }
 
   /** Snapshot of the heightfield the physics collider was built from (see driveHeight). */
   freezePhysics() { this.physH = this.heights.slice(); }
 
-  _decked(x, z, h) {
+  /** (yMax: decks higher than this are a deckhead overhead, not ground: a vehicle in a ship's dock under her flight deck) */
+  _decked(x, z, h, yMax = Infinity) {
     // (every height query of every soldier, wheel and shell comes through here: the fixed decks — bridges, piers,
     // passages — are looked up in a 64 m bin; the few aircraft ramp / hold decks are checked as before)
     if (this._binnedLen !== this.decks.length) this._binDecks();
     const bx = ((x + this.half) / DECK_BIN) | 0, bz = ((z + this.half) / DECK_BIN) | 0;
     const L = bx >= 0 && bz >= 0 && bx < this._bn && bz < this._bn ? this._bins[bz * this._bn + bx] : null;
-    if (L) for (let i = 0; i < L.length; i++) { const y = deckY(L[i], x, z); if (y > h) return y; }
+    if (L) for (let i = 0; i < L.length; i++) { const y = deckY(L[i], x, z); if (y > h && y <= yMax) return y; }
     const D = this._dynDecks;
-    for (let i = 0; i < D.length; i++) { const y = deckY(D[i], x, z); if (y > h) return y; }
+    for (let i = 0; i < D.length; i++) { const y = deckY(D[i], x, z); if (y > h && y <= yMax) return y; }
     return h;
   }
 
@@ -102,7 +103,7 @@ export class Terrain {
   }
 
   /** The standing deck under (x, z) (bridge, a parked aircraft's ramp or hold floor), or null. */
-  deckAt(x, z) {
+  deckAt(x, z, yMax = Infinity) {
     let best = null, by = -1e9;
     for (let i = 0; i < this.decks.length; i++) {
       const d = this.decks[i];
@@ -111,7 +112,7 @@ export class Terrain {
       const lx = dx * d.c - dz * d.s, lz = dx * d.s + dz * d.c;
       if (Math.abs(lx) > d.hw || Math.abs(lz) > d.hl) continue;
       const y = d.y0 + (d.y1 - d.y0) * (lz / d.hl * 0.5 + 0.5);
-      if (y > by) { by = y; best = d; }
+      if (y > by && y <= yMax) { by = y; best = d; }
     }
     return best;
   }

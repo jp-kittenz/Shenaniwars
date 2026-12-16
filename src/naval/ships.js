@@ -27,6 +27,8 @@ import { berthFor, PIER, PIERS } from './harbour.js';
  *    boats. A sunk ship never comes back.
  */
 
+/** How far a dock ship rises when she deballasts alongside (her dock floor comes clear of the water). */
+const BALLAST_RISE = 3.0;
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _v = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
 const _l = new THREE.Vector3(), _q2 = new THREE.Quaternion();
 const _dm = new THREE.Matrix4(), _dq = new THREE.Quaternion(), _dv = new THREE.Vector3(), _ds = new THREE.Vector3(), _dUp = new THREE.Vector3(0, 1, 0);
@@ -420,7 +422,14 @@ export class ShipSystem {
       const docs = new THREE.InstancedMesh(this.docGeo, this.material, Math.max(1, s.docs.length));
       docs.count = s.docs.length; docs.frustumCulled = false; docs.visible = false;
       root.add(docs);
-      s.visual = { root, ext, int, doors, docs, turrets: [] };
+      s.visual = { root, ext, int, doors, docs, turrets: [], gate: null };
+      if (s.L.gate) {
+        const Gt = s.L.gate, node = new THREE.Object3D();
+        node.position.set(0, Gt.y, Gt.z);
+        const gm = new THREE.Mesh(merge(Gt.geo.map((x) => { const c = x.clone(); if (!c.attributes.normal) c.computeVertexNormals(); return c; }), 0, false), this.material);
+        gm.castShadow = true; node.add(gm); root.add(node);
+        s.visual.gate = node;
+      }
       // turrets (yaw / pitch nodes) for every trainable mount
       for (const mt of s.L.mounts) {
         if (mt.static) { s.visual.turrets.push(null); continue; }
@@ -504,13 +513,16 @@ export class ShipSystem {
       T.decks.push(deck);
       // stowed: lying flat along the pier, swung landward about the hinge
       const stowYaw = Math.atan2(-B.sx, -B.sz);
-      const gw = { ship: s, hinge, inner, lines, deck, t: s.atBerth ? 1 : 0, rot, pitch, stowYaw };
+      const gw = { ship: s, hinge, inner, lines, deck, t: s.atBerth ? 1 : 0, rot, pitch, stowYaw, dy, hlen, ty, rise: 0 };
       this.gangways.push(gw);
       this._poseGangway(gw);
     }
   }
 
   _poseGangway(gw) {
+    // (a dock ship deballasted alongside stands higher: the brow tilts up with her)
+    gw.rise = (gw.ship.ballast || 0) * BALLAST_RISE;
+    gw.pitch = Math.atan2(gw.dy + gw.rise, gw.hlen); gw.deck.y1 = gw.ty + gw.rise;
     const e = gw.t * gw.t * (3 - 2 * gw.t);
     let dy = gw.rot - gw.stowYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     gw.hinge.rotation.set(0, gw.stowYaw + dy * e, 0);
@@ -523,7 +535,7 @@ export class ShipSystem {
   _gangwayStep(dt) {
     for (const gw of this.gangways || []) {
       const want = gw.ship.atBerth && gw.ship.moored && !gw.ship.sunk ? 1 : 0;
-      if (gw.t === want) { if (gw.deck.alive !== (want === 1 && gw.ship.atBerth)) this._poseGangway(gw); continue; }
+      if (gw.t === want) { if (gw.deck.alive !== (want === 1 && gw.ship.atBerth) || gw.rise !== (gw.ship.ballast || 0) * BALLAST_RISE) this._poseGangway(gw); continue; }
       gw.t = want > gw.t ? Math.min(1, gw.t + dt / 9) : Math.max(0, gw.t - dt / 7);
       this._poseGangway(gw);
     }
@@ -619,6 +631,12 @@ export class ShipSystem {
         ph.userData.set(col.handle, { kind: 'ship', ref: s, part: c });
         s.colliders.push(col);
       }
+      if (s.L.gate) {
+        const Gt = s.L.gate;
+        s.gateCol = world.createCollider(R.ColliderDesc.cuboid(Gt.w / 2, Gt.len / 2, 0.25).setTranslation(0, Gt.y + Gt.len / 2, Gt.z - 0.2)
+          .setCollisionGroups(groups(GROUP.WORLD, 0xffff)).setFriction(0.9), body);
+        ph.userData.set(s.gateCol.handle, { kind: 'ship', ref: s, part: null });
+      }
     }
   }
 
@@ -631,6 +649,16 @@ export class ShipSystem {
         const deck = { alive: true, group: 'ship' + s.id, ship: s, kind: d.kind, lx: d.x0 !== undefined ? (d.x0 + d.x1) / 2 : 0, lz: (d.z0 + d.z1) / 2,
           hw: d.x0 !== undefined ? (d.x1 - d.x0) / 2 : d.hw, hl: (d.z1 - d.z0) / 2, ly0: d.y0 ?? d.y, ly1: d.y1 ?? d.y, x: 0, z: 0, c: 1, s: 0, y0: 0, y1: 0, minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
         s.decks.push(deck); T.decks.push(deck);
+      }
+      const W = s.L.well, Gt = s.L.gate;
+      if (W && Gt) {
+        // the dock floor (vehicles), and the lowered gate as a ramp to the quay (its slope set by _gateStep)
+        for (const kind of ['dock', 'ramp']) {
+          const deck = { alive: kind === 'dock', group: 'ship' + s.id, ship: s, kind, lx: 0, lz: kind === 'dock' ? (W.z0 + W.z1) / 2 - 0.2 : Gt.z - 5, hw: Gt.w / 2 - 0.4,
+            hl: kind === 'dock' ? (W.z1 - W.z0) / 2 + 0.2 : 5, ly0: W.y, ly1: W.y, x: 0, z: 0, c: 1, s: 0, y0: 0, y1: 0, minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+          s.decks.push(deck); T.decks.push(deck);
+          if (kind === 'ramp') s.rampDeck = deck;
+        }
       }
       for (const p of s.L.pads) {
         if (s.L.decks.some((d) => d.kind === 'flight' && p.z > d.z0 && p.z < d.z1)) continue;
@@ -652,7 +680,7 @@ export class ShipSystem {
       d.x = _v.x; d.z = _v.z; d.c = c; d.s = sn;
       d.y0 = _v.y - (d.ly1 - d.ly0) / 2 + dp; d.y1 = _v.y + (d.ly1 - d.ly0) / 2 - dp;
       d.minX = d.x - r; d.maxX = d.x + r; d.minZ = d.z - r; d.maxZ = d.z + r;
-      d.alive = s.sinking < 0.35;
+      d.alive = s.sinking < 0.35 && (d.kind !== 'ramp' || (s.gateT || 0) > 0.98);
     }
   }
 
@@ -916,6 +944,39 @@ export class ShipSystem {
       this._doors(s, dt);
     }
     this._gangwayStep(dt);
+    for (const sh of this.list) if (sh.L.gate && !sh.sunk) this._gateStep(sh, dt);
+  }
+
+  /**
+   * A dock ship alongside: she deballasts (rises ~3 m, the dock drains), then her stern gate comes down onto the quay
+   * as a ramp; before she sails the gate goes up and she ballasts down again. (Vehicles drive in and out over it.)
+   */
+  _gateStep(s, dt) {
+    const Gt = s.L.gate, want = (s.atBerth && s.moored || s.dockBusy) && s.alive && !s.abandon ? 1 : 0;
+    s.ballast = s.ballast || 0; s.gateT = s.gateT || 0;
+    if (want) {
+      if (s.ballast < 1) s.ballast = Math.min(1, s.ballast + dt / 45);
+      else if (s.gateT < 1) s.gateT = Math.min(1, s.gateT + dt / 16);
+    } else if (s.gateT > 0) s.gateT = Math.max(0, s.gateT - dt / 14);
+    else if (s.ballast > 0) s.ballast = Math.max(0, s.ballast - dt / 40);
+    if (s.gateT === s._gateShown && s.ballast === s._ballastShown) return;
+    s._gateShown = s.gateT; s._ballastShown = s.ballast;
+    // the quay under the ramp's toe (sampled once she is in), the opening angle that rests the toe on it
+    if (s.quayY === undefined || s.gateT === 0) {
+      s.toWorld(0, 0, Gt.z - Gt.len - 0.5, _v);
+      s.quayY = this.terrain.baseHeight(_v.x, _v.z);
+    }
+    const hingeY = s.heave + Gt.y; // (the heave carries the rise)
+    const c = Math.max(-0.9, Math.min(0.9, (s.quayY + 0.08 - hingeY) / Gt.len));
+    const aOpen = -Math.acos(c), e = s.gateT * s.gateT * (3 - 2 * s.gateT);
+    if (s.visual && s.visual.gate) s.visual.gate.rotation.x = aOpen * e;
+    if (s.gateCol) s.gateCol.setEnabled(s.gateT < 0.5);
+    // the ramp deck along the lowered leaf
+    const R = s.rampDeck;
+    if (R) {
+      const reach = Gt.len * Math.sin(-aOpen);
+      R.lz = Gt.z - reach / 2; R.hl = reach / 2 + 0.3; R.ly0 = Gt.y + Gt.len * c + 0.15; R.ly1 = Gt.y + 0.15;
+    }
   }
 
   /** Fixed physics step: helm, engines, sea-keeping; the kinematic hull and its decks; vehicles parked aboard ride. */
@@ -998,7 +1059,7 @@ export class ShipSystem {
     // leaving her berth: the brow comes in first, then straight out along the berth line past the pier heads
     if (s.depart) {
       const B = s.berth, D = s.depart;
-      if (this.time < D.at) { s.throttle = 0; s.rudder = 0; return; }
+      if (this.time < D.at || (s.gateT || 0) > 0 || (s.ballast || 0) > 0.05) { s.throttle = 0; s.rudder = 0; return; }
       const along = (s.pos.x - B.x) * B.sx + (s.pos.z - B.z) * B.sz, across = (s.pos.x - B.x) * B.lx + (s.pos.z - B.z) * B.lz;
       if (along > B.reach - s.def.L * 0.2) { s.depart = null; }
       else {
@@ -1103,7 +1164,7 @@ export class ShipSystem {
       + (s.listDir || 0) * (s.sinking * 0.3 + flooded * 0.05);
     // (alongside in the basin: the swell barely reaches her)
     const calm = s.atBerth ? 0.25 : 1;
-    s.heave += (wantHeave * calm - s.heave) * k;
+    s.heave += (wantHeave * calm + (s.ballast || 0) * BALLAST_RISE - s.heave) * k;
     s.pitch += (wantPitch * calm - s.pitch) * k;
     s.roll += (wantRoll * calm - s.roll) * k;
   }
@@ -1170,7 +1231,7 @@ export class ShipSystem {
 
   /** The ship whose deck a vehicle rests on (null if none). */
   _deckShip(v) {
-    const t = v.body.translation(), d = this.terrain.deckAt(t.x, t.z);
+    const t = v.body.translation(), d = this.terrain.deckAt(t.x, t.z, t.y + 1.5);
     if (!d || !d.ship) return null;
     const lz = (t.x - d.x) * d.s + (t.z - d.z) * d.c, dy = d.y0 + (d.y1 - d.y0) * (lz / d.hl * 0.5 + 0.5);
     return Math.abs(t.y - (v.def.ride || 0) - dy) < 2.5 ? d.ship : null;

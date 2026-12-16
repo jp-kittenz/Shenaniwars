@@ -157,7 +157,8 @@ export class AIAgent {
       s.sprinting = false;
       s.alert = true;
       s.stance = 0;
-      if (s.seat === 0 && !v.def.static) {
+      // (a ship's dock vehicle is driven by her dock routine: naval/dock-ops.js)
+      if (s.seat === 0 && !v.def.static && !v.dockDrive) {
         if (v.def.kind === 'heli') { flyHeli(this, v, dt); aircraftGuard(this, v, dt); }
         else if (v.def.kind === 'jet') { flyJet(this, v, dt); aircraftGuard(this, v, dt); }
         else driveGround(this, v, dt);

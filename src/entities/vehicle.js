@@ -759,8 +759,9 @@ export class Vehicle {
         _r.copy(_wp);
         _wp.x += t.x; _wp.y += t.y; _wp.z += t.z;
         // Ray along -up against the heightfield (two fixed-point refinements).
-        let dist = (_wp.y - this.terrain.driveHeight(_wp.x, _wp.z)) / _up.y;
-        dist = (_wp.y - this.terrain.driveHeight(_wp.x - _up.x * dist, _wp.z - _up.z * dist)) / _up.y;
+        // (a deck well above the wheel is a deckhead: a vehicle in a ship's dock under her flight deck)
+        let dist = (_wp.y - this.terrain.driveHeight(_wp.x, _wp.z, _wp.y + 1.2)) / _up.y;
+        dist = (_wp.y - this.terrain.driveHeight(_wp.x - _up.x * dist, _wp.z - _up.z * dist, _wp.y + 1.2)) / _up.y;
         if (dist >= maxLen) { this.wheelDist[i] = maxLen; continue; }
         grounded++;
         this.wheelDist[i] = Math.max(dist, def.wheelRadius * 0.6);

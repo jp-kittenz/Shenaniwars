@@ -1131,6 +1131,8 @@ export function flyJet(a, v, dt) {
 
   // Under tow (ground crew): the tug has it.
   if (a.tug && tugStep(a, v, dt)) return;
+  // On a carrier's flight deck: taxiing itself along the deck lines (naval-air.js).
+  if (v.deckTaxi && g.navalAir && g.navalAir.taxiDrive(v, a, c, dt)) return;
   // Held on the ground (boarding, loading, waiting for a job): engines idle, brakes on.
   if (a.jetHold && v.grounded > 0) { c.throttle = 0; c.brake = true; c.yaw = 0; c.pitch = 0; c.roll = 0; return; }
   // Bounced on touchdown: power off, wings level, let it settle (a real go-around only if it is well up again).
