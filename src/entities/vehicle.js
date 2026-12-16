@@ -397,7 +397,7 @@ export class Vehicle {
     // took the slow, generic path. Number fields start as NaN (read by every use as the field being absent was);
     // fields whose absence is tested stay undefined.
     this._wheelSig = NaN;
-    this.pooled = undefined; this.navShip = undefined; this.medevac = undefined; this.poolable = undefined; this.knockedOut = undefined; this._proxySig = NaN;
+    this.pooled = undefined; this.navShip = undefined; this.medevac = undefined; this.poolable = undefined; this.knockedOut = undefined; this._proxySig = NaN; this.deathKind = undefined; this._turretGone = null; this._tossMesh = null;
     this._carried = undefined; this._groundShip = undefined; this.dockShip = undefined; this._settle = NaN; this._lashM = undefined; this.tel = undefined;
     this._lash = undefined; this._decks = undefined; this._bigHit = undefined; this.rampDown = undefined; this._jlMat = undefined; this._assist = undefined;
     this._proxyChk = NaN; this._proxyDirty = undefined; this.oppNext = undefined; this._jl = undefined; this._proxyCool = NaN; this.lureT = NaN;
@@ -790,7 +790,8 @@ export class Vehicle {
     if (!this.alive) return;
     this.alive = false;
     this.wreckTimer = 14;
-    this.visual.material.color.setScalar(0.22);
+    // (burnt black by a cook-off, a fuel fire or a blast; only battered when it is merely beyond repair)
+    this.visual.material.color.setScalar(this.deathKind === 'wreck' ? 0.5 : 0.22);
     this.ctx.bus.emit('vehicle:destroyed', this, this.lastAttacker);
   }
 
@@ -806,6 +807,9 @@ export class Vehicle {
     }
     this.alive = true;
     this.knockedOut = false;
+    this.deathKind = undefined;
+    if (this._turretGone) { this._turretGone.visible = true; this._turretGone = null; }
+    this._tossMesh = null;
     this.team = s.team;
     this.rotorSpeed = 0;
     this.hatchOpen.fill(0); this._combatT = 0; this._doorT = 0; this.seatView = false; this.doorManual = null; this.hatchPref = null; this.hatchHold = -1;

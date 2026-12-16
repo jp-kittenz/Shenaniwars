@@ -16,6 +16,7 @@
  *
  * No allocation per hit: module tables are built once per vehicle type, per-vehicle state is fixed typed arrays.
  */
+import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { ammoOf, resolveImpact, Outcome, spallCone, SPALL, AmmoKind, Mat, isKinetic, deflect, OUT3, type AmmoProfile } from '../systems/ballistics.ts';
 
@@ -53,6 +54,8 @@ export interface ArmourProfile {
   layout: 'tank' | 'ifv' | 'truck' | 'car' | 'heli' | 'jet' | 'static';
   /** Bustle ammunition (turret rear) instead of a hull carousel. */
   bustle?: boolean;
+  /** Blow-out panels over the bustle rack: a rack fire vents out of the turret rear and the crew lives. */
+  blowout?: boolean;
   engineFront?: boolean;
   /** Turret starts at this fraction of the hull half-height above the centre. */
   turretY?: number;
@@ -74,7 +77,11 @@ export interface ArmourProfile {
 }
 
 const A = (name: string, hull: number[], turret: number[] | null, layout: ArmourProfile['layout'], o: Partial<ArmourProfile> = {}): ArmourProfile =>
-  ({ name, hull, turret, layout, matFront: o.matFront ?? o.mat ?? Mat.RHA, mat: o.mat ?? Mat.RHA, era: o.era ?? [0, 0, 0, 0], ford: o.ford ?? 1.0, ...o } as ArmourProfile);
+  ({ name, hull, turret, layout, matFront: o.matFront ?? o.mat ?? Mat.RHA, mat: o.mat ?? Mat.RHA, era: o.era ?? [0, 0, 0, 0], ford: o.ford ?? 1.0, blowout: o.blowout ?? !!o.bustle, ...o } as ArmourProfile);
+
+/** Structural wear past which a vehicle is beyond repair (see VehicleDamageState.wear). */
+export const IRREPARABLE = 2.4;
+const _hp = { x: 0, y: 0, z: 0 };
 
 /** Per vehicle type (vehicle-defs.js). Figures from the M5 roster; types it does not list are given close analogues. */
 export const ARMOUR: Record<string, ArmourProfile> = {
@@ -265,6 +272,15 @@ export class VehicleDamageState {
   cage = 0;
   cookAt = 0; cookTnt = 0;
   fireUntil = 0; fireCharges = 2; fireNext = 0;
+  /** When the fire took hold (it spreads to the ammunition the longer it burns). */
+  fireSince = 0;
+  /** Blow-out panels vented the rack: flame out of the turret bustle until then (the crew lives). */
+  blowUntil = 0; blown = false;
+  /**
+   * Structural wear: every hit that gets in, every module wrecked and every patch-up leaves the hull weaker. Repairs
+   * can only bring a module back to cap() (1 − wear·0.35); past IRREPARABLE the vehicle is beyond repair.
+   */
+  wear = 0;
   flood = 0;
   /** Tow: a vehicle id towing this one (-1 none; the latest of `towN` ropes on it) and the one this tows. */
   towedBy = -1; towing = -1; towN = 0;
@@ -286,6 +302,7 @@ export class VehicleDamageState {
     const p = armourOfDef(def);
     this.era.fill(0); this.era[0] = p.era[0]; this.era[1] = p.era[1]; this.era[4] = p.era[2]; this.era[5] = p.era[3];
     this.cookAt = 0; this.cookTnt = 0; this.fireUntil = 0; this.fireCharges = 2; this.fireNext = 0; this.flood = 0;
+    this.fireSince = 0; this.blowUntil = 0; this.blown = false; this.wear = 0;
     this.towedBy = -1; this.towing = -1; this.towN = 0; this.smokeAt = -1e9; this.cage = 0;
     this.cond = 1; this.condDirty = false; this.hadCrew = false;
   }
@@ -310,10 +327,12 @@ export class VehicleDamageState {
     return c;
   }
   has(m: number): boolean { for (let i = 0; i < this.table.n; i++) if (this.table.type[i] === m) return true; return false; }
-  /** Most damaged module index (−1 when all are whole). */
+  /** What a repair can still bring a module back to. */
+  cap(): number { return Math.max(0.15, 1 - this.wear * 0.35); }
+  /** Most damaged module index that a repair can still improve (−1 when none). */
   mostDamaged(): number {
-    let best = -1, w = 1;
-    for (let i = 0; i < this.table.n; i++) if (this.integ[i] < w - 1e-4) { w = this.integ[i]; best = i; }
+    let best = -1, w = this.cap() - 1e-4;
+    for (let i = 0; i < this.table.n; i++) if (this.integ[i] < w) { w = this.integ[i]; best = i; }
     return best;
   }
 }
@@ -379,6 +398,7 @@ export const EXIT = { ok: false, x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, frac: 0,
 
 const _seat = { x: 0, y: 0, z: 0 } as any;
 const PICK: number[] = new Array(16).fill(0);
+const _wp = new THREE.Vector3();
 
 // Tow ropes: pool size, cable length (hitch to hitch at hook-up), slack past which it parts, spring rate (rad/s).
 const MAX_ROPES = 24, ROPE_MAX = 18, ROPE_SNAP = 6, ROPE_W = 2 * Math.PI * 0.9;
@@ -409,6 +429,8 @@ export class VehicleDamageSystem {
   };
   readonly byModuleRed = new Uint16Array(12);
   private tick = 0;
+  /** Kind of the round being resolved (AmmoKind; −1 blast / fire / crash): decides whether fuel lights. */
+  hitKind = -1;
   /** Tow ropes in use (first `nRopes` of the pool). */
   readonly ropes: TowRope[] = [];
   nRopes = 0;
@@ -430,10 +452,18 @@ export class VehicleDamageSystem {
    */
   hit(v: any, wdef: any, base: number, attacker: any, hx: number, hy: number, hz: number, dx: number, dy: number, dz: number,
     nx: number, ny: number, nz: number, dist: number, water = 0, ammo: AmmoProfile | null = null): number {
+    const out = this.hitInner(v, wdef, base, attacker, hx, hy, hz, dx, dy, dz, nx, ny, nz, dist, water, ammo);
+    this.hitKind = -1;
+    return out;
+  }
+
+  private hitInner(v: any, wdef: any, base: number, attacker: any, hx: number, hy: number, hz: number, dx: number, dy: number, dz: number,
+    nx: number, ny: number, nz: number, dist: number, water = 0, ammo: AmmoProfile | null = null): number {
     EXIT.ok = false;
     if (!v.alive) return Outcome.NONE;
     const S = this.state(v), def = v.def, prof = armourOfDef(def), h = def.half;
     const a = ammo || this.ammoFor(wdef, v);
+    this.hitKind = a.kind;
     this.stats.hits++; S.hits++;
     // Into the body frame (a hit on an articulated trailer: through the trailer's frame, unfolded behind the hitch).
     rigLocal(v, hx, hy, hz, dx, dy, dz, nx, ny, nz);
@@ -593,8 +623,9 @@ export class VehicleDamageSystem {
     if (!s.alive) {
       this.stats.crewKills++;
       if (attacker) this.game.bus.emit('vdmg:crew', v, s, attacker);
-      // Every crewman inside is dead: the vehicle is knocked out (a kill, as in War Thunder).
-      if (S.hadCrew && !v.occupied && v.alive) { this.stats.knockedOut++; v.knockedOut = true; if (attacker) v.lastAttacker = attacker; v.destroy(); }
+      // Every crewman inside is dead: the crew is knocked out, but the vehicle is not — it stays where it is, still
+      // operable by whoever moves the bodies and climbs in (only irreparability, a cook-off or a fire kill a vehicle).
+      if (S.hadCrew && !v.occupied && v.alive) { this.stats.knockedOut++; if (attacker) v.lastAttacker = attacker; this.game.bus.emit('vehicle:crewDead', v, attacker); }
     }
   }
 
@@ -636,6 +667,8 @@ export class VehicleDamageSystem {
     const air = prof.layout === 'heli' || prof.layout === 'jet';
     const soft = v.def.armor === 'soft' || air;
     const f = amount / v.def.health;
+    // (blasts, fires and crashes are incendiary; mines and the like too)
+    this.hitKind = -1;
     let tot = 0;
     for (let i = 0; i < T.n; i++) tot += MOD_HP[T.type[i]];
     const share = kind === 'crash' ? 0.9 : kind === 'fire' ? 1 : v.def.armor === 'heavy' ? 0.35 : v.def.armor === 'light' ? 0.7 : 1;
@@ -690,7 +723,7 @@ export class VehicleDamageSystem {
     const S = v.dmgState as VehicleDamageState | undefined;
     if (!S) return;
     if (S.condDirty) this.condition(v);
-    if (S.cond < 0.12) { this.stats.wrecked++; if (attacker) v.lastAttacker = attacker; v.destroy(); }
+    if (S.cond < 0.12 || S.wear >= IRREPARABLE) { this.stats.wrecked++; if (attacker) v.lastAttacker = attacker; v.deathKind = 'wreck'; v.destroy(); }
   }
 
   /** A mine under the hull: running gear gone, the belly blast reaches light / soft vehicles' crew. */
@@ -742,28 +775,38 @@ export class VehicleDamageSystem {
   damageModule(v: any, S: VehicleDamageState, i: number, dmg: number, attacker: any): void {
     if (dmg <= 0 || S.integ[i] <= 0) return;
     const m = S.table.type[i];
+    const was = S.integ[i];
     S.integ[i] = Math.max(0, S.integ[i] - dmg / MOD_HP[m]);
     S.condDirty = true;
+    S.wear += (was - S.integ[i]) * 0.12 + (S.integ[i] <= 0 ? 0.16 : 0);
     // M1 radio CREW callouts (radio-dialogue.ts): probabilistic battle-damage assessments by the shooter's crew.
     if (attacker) this.game.bus.emit('vdmg:module', v, m, S.integ[i], attacker);
     if (S.integ[i] > 0) return;
     this.stats.moduleRed++; this.byModuleRed[m]++;
     const g = this.game, time = g.time;
-    if (m === Mod.AMMO_RACK && S.cookAt === 0) {
+    if (m === Mod.AMMO_RACK && S.cookAt === 0 && !S.blown) {
       const frac = this.ammoFraction(v);
+      if (frac >= 0.02 && armourOfDef(v.def).blowout) { this.blowout(v, S); return; }
       if (frac < 0.02) {
         this.stats.cookoffInert++;
         if (g.fires) g.fires.ignite(v.pos.x, v.pos.y, v.pos.z, 0.8, 8);
       } else {
-        // 3 s of vertical flame, then the rack goes: the crew bails out now.
-        S.cookAt = time + 3; S.cookTnt = this.rackTnt(v) * frac; this.stats.cookoffs++;
+        // Up to 3 s of flame jetting out of every hatch, then the rack goes: whoever is still inside dies with it.
+        S.cookAt = time + 0.6 + Math.random() * 2.4; S.cookTnt = this.rackTnt(v) * frac; this.stats.cookoffs++;
         if (attacker) v.lastAttacker = attacker;
         g.bus.emit('vehicle:cookoff', v);
         g.bus.emit('notice', v.seats.some((s: any) => s && s.isPlayer) ? 'AMMO FIRE — BAIL OUT!' : '');
       }
     } else if (m === Mod.FUEL_TANK && S.fireUntil <= time) {
-      S.fireUntil = time + 30; S.fireCharges = 2; S.fireNext = time + 2; this.stats.fires++;
-      if (attacker) v.lastAttacker = attacker;
+      // Fuel goes up only for a round that can light it: HE, shaped charges and burning fragments nearly always;
+      // a hot kinetic penetrator sometimes; rifle-calibre ball rarely (diesel is hard to light, petrol less so).
+      const k = this.hitKind, soft = v.def.armor === 'soft';
+      const pIgnite = k === -1 ? 1 : k === AmmoKind.HE || k === AmmoKind.HEAT || k === AmmoKind.APHE ? 0.88 : k === AmmoKind.APFSDS || k === AmmoKind.AP ? 0.5 : soft ? 0.3 : 0.12;
+      if (Math.random() < pIgnite) {
+        S.fireUntil = time + 30; S.fireCharges = 2; S.fireNext = time + 2; S.fireSince = time; this.stats.fires++;
+        if (attacker) v.lastAttacker = attacker;
+        this.fuelFlash(v, attacker);
+      }
     }
     this.refresh(v);
   }
@@ -856,7 +899,8 @@ export class VehicleDamageSystem {
       return true;
     }
     // Fires go out and cook-offs cannot be stopped by a spanner.
-    S.integ[i] = Math.min(1, S.integ[i] + amount / MOD_HP[S.table.type[i]] * 1.5);
+    S.integ[i] = Math.min(S.cap(), S.integ[i] + amount / MOD_HP[S.table.type[i]] * 1.5);
+    S.wear += amount / MOD_HP[S.table.type[i]] * 0.02;   // (patched, not new)
     S.condDirty = true;
     if (S.table.type[i] === Mod.FUEL_TANK && S.integ[i] > 0) S.fireUntil = 0;
     this.stats.modRepairs++;
@@ -886,16 +930,22 @@ export class VehicleDamageSystem {
       if (((this.tick + i) & 3) === 0 && !v.isAircraft && !v.def.static) this.flooding(v, dt * 4, time);
       if (!S) continue;
       if (S.cookAt > 0) {
-        // Vertical flame from the hatches until the rack goes.
-        if (g.particles && (this.tick & 1)) g.particles.emit(v.pos.x, v.pos.y + v.def.half[1] + 0.4, v.pos.z, (Math.random() - 0.5) * 1.5, 9 + Math.random() * 6, (Math.random() - 0.5) * 1.5, 0.5, 0.5, 1, 0.75, 0.3, 1, true, -2, 0.4);
+        // Flame roaring out of every hatch (and the gun's breech ports) until the rack goes.
+        if (g.particles) this.hatchFlames(v, 1);
         if (time >= S.cookAt) this.detonate(v, S);
         continue;
       }
+      if (S.blowUntil > time && g.particles) this.ventFlames(v);
       if (S.fireUntil > time) {
         // The fire eats engine, fuel and ammunition (12 points a second) and scorches the crew compartment.
         if ((this.tick & 7) === 0) {
+          // (the longer it burns the more of the hull it has: after ~8 s it is at the ammunition in earnest)
+          const spread = time - S.fireSince > 8 ? 2.4 : 1;
+          this.hitKind = -1;
           this.damageType(v, S, Mod.ENGINE, 12 * dt * 8, null); this.damageType(v, S, Mod.FUEL_TANK, 12 * dt * 8, null);
-          this.damageType(v, S, Mod.AMMO_RACK, 6 * dt * 8, null);
+          this.damageType(v, S, Mod.AMMO_RACK, 6 * spread * dt * 8, null); this.damageType(v, S, Mod.TRANSMISSION, 3 * spread * dt * 8, null);
+          S.wear += 0.006 * spread * dt * 8;
+          if (S.cookAt > 0) continue;
           for (let k = 0; k < v.seats.length; k++) { const s0 = v.seats[k]; if (s0 && s0.alive && !v.def.seats[k].exterior) this.crewHit(v, s0, 2.5 * dt * 8, v.lastAttacker); }
           S.condDirty = true;
           if (!v.alive) continue;
@@ -906,15 +956,76 @@ export class VehicleDamageSystem {
           if (Math.random() < 0.65) { S.fireUntil = 0; this.stats.fireOut++; }
         }
         // Both charges spent and still burning when the fire has run its course: the vehicle is burnt out.
-        if (S.fireUntil > 0 && S.fireUntil - time < dt * 1.5 && S.fireCharges === 0) { this.stats.burntOut++; S.fireUntil = 0; v.destroy(); continue; }
+        if (S.fireUntil > 0 && S.fireUntil - time < dt * 1.5 && S.fireCharges === 0) { this.stats.burntOut++; S.fireUntil = 0; v.deathKind = 'fuel'; v.destroy(); continue; }
+        if (S.wear >= IRREPARABLE) { this.checkKill(v, v.lastAttacker); if (!v.alive) continue; }
+        // flames licking out of the engine deck while it burns
+        if (g.particles && (this.tick & 3) === 0) this.hatchFlames(v, 0.35);
       }
       if (S.towing >= 0 || S.towedBy >= 0) this.tow(v, S, dt);
     }
   }
 
+  /** Flame jets out of the hatches (cook-off: strength 1; a fuel fire: weaker, lazier). */
+  private hatchFlames(v: any, k: number): void {
+    const g = this.game, hs = v.visual && v.visual.hatches, h = v.def.half;
+    const n = hs && hs.length ? hs.length : 1;
+    for (let j = 0; j < n; j++) {
+      if (Math.random() > k) continue;
+      if (hs && hs.length) { hs[j].node.getWorldPosition(_wp); _hp.x = _wp.x; _hp.y = _wp.y + 0.2; _hp.z = _wp.z; }
+      else { _hp.x = v.pos.x; _hp.y = v.pos.y + h[1] + 0.3; _hp.z = v.pos.z; }
+      const up = k >= 1 ? 10 + Math.random() * 8 : 2.5 + Math.random() * 2;
+      g.particles.emit(_hp.x, _hp.y, _hp.z, (Math.random() - 0.5) * 1.6, up, (Math.random() - 0.5) * 1.6, k >= 1 ? 0.55 : 0.8, k >= 1 ? 0.55 : 0.4, k >= 1 ? 1.3 : 0.9, 1, 0.62, 0.22, 1, true, -1.5, 0.5);
+      if (k >= 1 && Math.random() < 0.3) g.particles.emit(_hp.x, _hp.y + 1, _hp.z, (Math.random() - 0.5), 6, (Math.random() - 0.5), 1.4, 0.8, 2.6, 0.12, 0.11, 0.1, 0.6, false, -0.5, 0.8);
+    }
+  }
+
+  /** Blow-out panels venting: a jet of flame up and back out of the turret bustle, away from the crew. */
+  private ventFlames(v: any): void {
+    const g = this.game, m = v.visual && v.visual.mounts && v.visual.mounts[0], h = v.def.half;
+    const yaw = (v.yaw || 0) + (v.mountYaw ? v.mountYaw[0] : 0), bx = -Math.sin(yaw), bz = -Math.cos(yaw);
+    if (m && m.yaw) m.yaw.getWorldPosition(_wp); else _wp.set(v.pos.x, v.pos.y + h[1], v.pos.z);
+    const x = _wp.x + bx * h[2] * 0.45, y = _wp.y + 0.5, z = _wp.z + bz * h[2] * 0.45;
+    for (let j = 0; j < 2; j++) g.particles.emit(x, y, z, bx * 4 + (Math.random() - 0.5) * 2, 9 + Math.random() * 6, bz * 4 + (Math.random() - 0.5) * 2, 0.5, 0.5, 1.4, 1, 0.66, 0.25, 1, true, -1.5, 0.4);
+    if ((this.tick & 3) === 0) g.particles.smoke(x, y + 2, z, 1.4);
+  }
+
+  /** The rack goes up behind blow-out panels: they blow, the flame vents out of the bustle, the crew lives. */
+  private blowout(v: any, S: VehicleDamageState): void {
+    const g = this.game;
+    S.blown = true; S.blowUntil = g.time + 7;
+    this.stats.cookoffs++;
+    // (the bustle's rounds are gone; what is in the ready rack by the gun is all there is)
+    const w = v.weapons && v.weapons[0];
+    if (w && w.reserve !== Infinity) w.reserve = 0;
+    g.bus.emit('sound', 'explosion', v.pos.x, v.pos.y + v.def.half[1], v.pos.z);
+    g.bus.emit('vehicle:blowout', v);
+    if (v.seats.some((s: any) => s && s.isPlayer)) g.bus.emit('notice', 'AMMO FIRE — BLOW-OUT PANELS VENTED');
+    this.refresh(v);
+  }
+
+  /** Fuel lights: a flash through the compartment — burns, sometimes worse, for whoever is inside. */
+  private fuelFlash(v: any, attacker: any): void {
+    const g = this.game, h = v.def.half;
+    if (g.particles) for (let j = 0; j < 8; j++) g.particles.emit(v.pos.x + (Math.random() - 0.5) * h[0], v.pos.y + h[1] * 0.5, v.pos.z + (Math.random() - 0.5) * h[2], (Math.random() - 0.5) * 4, 3 + Math.random() * 4, (Math.random() - 0.5) * 4, 0.7, 0.8, 2.2, 1, 0.55, 0.2, 1, true, -1, 0.6);
+    g.bus.emit('sound', 'rocket', v.pos.x, v.pos.y + 1, v.pos.z);
+    for (let k = 0; k < v.seats.length; k++) {
+      const s0 = v.seats[k];
+      if (!s0 || !s0.alive || v.def.seats[k].exterior) continue;
+      // (not always lethal: who sits nearest the tank takes the worst of it)
+      this.crewHit(v, s0, 12 + Math.random() * (Math.random() < 0.3 ? 70 : 30), attacker);
+    }
+    if (v.seats.some((s: any) => s && s.isPlayer)) g.bus.emit('notice', 'FUEL FIRE!');
+  }
+
   private detonate(v: any, S: VehicleDamageState): void {
     const g = this.game, W = S.cookTnt;
     S.cookAt = 0;
+    v.deathKind = 'ammo';
+    // A last roar out of every hatch as the rack goes.
+    if (g.particles) for (let j = 0; j < 4; j++) this.hatchFlames(v, 1);
+    // A carousel / hull rack under the turret ring lifts the turret clean off (often).
+    const prof = armourOfDef(v.def);
+    if (prof.turret && !prof.blowout && W > 8 && Math.random() < 0.6 && g.turretToss) g.turretToss(v, W);
     const R = 2.4 * Math.pow(Math.max(0.1, W), 0.38);
     v.coldWreck = true;
     if (g.combat) {

@@ -16,6 +16,8 @@
  */
 import * as THREE from 'three';
 import { buildingParts, K, SOLID } from './buildings.js';
+// @ts-ignore (plain JS module)
+import { bakeHulk, hulkMaterial } from '../entities/wreck-bake.js';
 import { tierOf } from '../core/quality.js';
 
 export const VOXEL = 0.4;
@@ -895,13 +897,34 @@ export class WreckRing {
       for (let i = 0; i < this.cap; i++) this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
       scene.add(this.mesh);
     } else this.mesh = null;
-    game.bus.on('vehicle:destroyed', (v: any) => this.add(v));
+    // (when the vehicle itself leaves the field for its pad, its hulk takes its place)
+    game.bus.on('vehicle:hulk', (v: any) => this.add(v));
   }
+
+  /** Newest hulks drawn from the real model (the rest fall back to the plain box). */
+  readonly hulk: any[] = [];
+  readonly extra: any[] = [];
+  private hulkOrder: number[] = [];
 
   add(v: any): void {
     if (!v || v.isAircraft || v.def.static || v.def.kind !== 'ground') return;
     const i = this.next; this.next = (i + 1) % this.cap;
     if (this.alive[i]) { this.remove(i); this.stats.recycled++; }
+    // The real model, burnt (cook-off, fuel fire, a blast) or only wrecked (beyond repair).
+    const scene = this.game.render && this.game.render.scene;
+    if (scene && v.visual) {
+      const geo = bakeHulk(v, { burnt: v.deathKind === 'wreck' ? 0 : 1 });
+      if (geo) {
+        const m = new THREE.Mesh(geo, hulkMaterial(this.game.render));
+        m.castShadow = true; m.receiveShadow = true; m.matrixAutoUpdate = false;
+        scene.add(m);
+        this.hulk[i] = m;
+        this.hulkOrder.push(i);
+        const keep = tierOf(this.game).wrecks >= 72 ? 16 : tierOf(this.game).wrecks >= 54 ? 10 : 6;
+        while (this.hulkOrder.length > keep) { const j = this.hulkOrder.shift() as number; this.dropHulk(j); if (this.alive[j]) this.place(j); }
+      }
+    }
+    if (v._tossMesh) { this.extra[i] = v._tossMesh; v._tossMesh = null; }
     const h = v.def.half;
     this.x[i] = v.pos.x; this.z[i] = v.pos.z; this.yaw[i] = v.yaw; this.hx[i] = h[0]; this.hz[i] = h[2]; this.hy[i] = Math.min(1.1, h[1]);
     this.alive[i] = 1;
@@ -919,8 +942,15 @@ export class WreckRing {
     if (this.game.coverGrid) this.game.coverGrid.wreck(v.pos.x, v.pos.z, Math.max(h[0], h[2]), 1);
   }
 
+  private dropHulk(i: number): void {
+    const m = this.hulk[i];
+    if (m) { m.parent && m.parent.remove(m); m.geometry.dispose(); this.hulk[i] = null; }
+    const k = this.hulkOrder.indexOf(i); if (k >= 0) this.hulkOrder.splice(k, 1);
+  }
+
   private place(i: number): void {
     if (!this.mesh) return;
+    if (this.hulk[i]) { this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0)); this.mesh.instanceMatrix.needsUpdate = true; return; }
     const y = this.game.map.terrain.height(this.x[i], this.z[i]);
     this.e.set(0, this.yaw[i], 0);
     this.m.compose(this.p.set(this.x[i], y + this.hy[i], this.z[i]), this.q.setFromEuler(this.e), this.s.set(this.hx[i] * 0.9, this.hy[i], this.hz[i] * 0.9));
@@ -930,6 +960,8 @@ export class WreckRing {
   remove(i: number): void {
     if (!this.alive[i]) return;
     this.alive[i] = 0;
+    this.dropHulk(i);
+    const x = this.extra[i]; if (x) { x.parent && x.parent.remove(x); x.geometry.dispose(); this.extra[i] = null; }
     const ph = this.game.physics, col = this.colliders[i];
     if (ph && col) { ph.userData.delete(col.handle); ph.world.removeCollider(col, false); }
     this.colliders[i] = null;

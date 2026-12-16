@@ -994,10 +994,28 @@ export class CombatSystem {
 
   /** @param {import('../entities/vehicle.js').Vehicle} v */
   _onVehicleDestroyed(v, attacker) {
-    const g = this.game;
-    // Knocked out (the whole crew dead) or burnt out: no fireball, the hulk smokes; anything else goes up.
-    if (v.knockedOut) { g.particles.smoke(v.pos.x, v.pos.y + 1, v.pos.z, 2.2); }
-    else if (g.explosions) g.explosions.blast(v.pos.x, v.pos.y, v.pos.z, 9, 'vehicle', null); else g.particles.explosionCtx(v.pos.x, v.pos.y, v.pos.z, 9, 'vehicle');
+    const g = this.game, kind = v.deathKind;
+    // Death by irreparability: it simply stops — battered, smoking, no fire; the crew climb out alive.
+    if (kind === 'wreck') {
+      g.particles.smoke(v.pos.x, v.pos.y + 1, v.pos.z, 2.2);
+      g.bus.emit('sound', 'clank', v.pos.x, v.pos.y + 1, v.pos.z);
+      for (let i = 0; i < v.seats.length; i++) { const s = v.seats[i]; if (s && s.alive) v.exit(s); }
+      if (v.seats.some((s) => s && s.isPlayer)) g.bus.emit('notice', 'VEHICLE BEYOND REPAIR');
+      return;
+    }
+    // Burnt out (a fuel fire nobody put out): no blast, a long blaze; whoever stayed inside burnt with it.
+    if (kind === 'fuel') {
+      g.particles.smoke(v.pos.x, v.pos.y + 1, v.pos.z, 2.6);
+      if (g.fires) g.fires.ignite(v.pos.x, v.pos.y, v.pos.z, Math.min(2.4, v.def.half[0] + 0.4), 60 + Math.random() * 40);
+      for (let i = 0; i < v.seats.length; i++) {
+        const s = v.seats[i];
+        if (!s) continue;
+        if (v.def.seats[i].exterior) v.exit(s); else this.kill(s, attacker && attacker.team !== s.team ? attacker : null, 0, 1, 0, 'BURNED');
+      }
+      return;
+    }
+    // Cook-off (the rack's blast already went off) and everything else: it goes up.
+    if (g.explosions) g.explosions.blast(v.pos.x, v.pos.y, v.pos.z, 9, 'vehicle', null); else g.particles.explosionCtx(v.pos.x, v.pos.y, v.pos.z, 9, 'vehicle');
     // The wreck burns.
     if (g.fires && !v.isAircraft) g.fires.ignite(v.pos.x, v.pos.y, v.pos.z, Math.min(2.4, v.def.half[0] + 0.4), 45 + Math.random() * 30);
     g.bus.emit('sound', 'explosion', v.pos.x, v.pos.y, v.pos.z);

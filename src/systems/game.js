@@ -57,6 +57,7 @@ import { ShipLights } from '../naval/ship-lights.js';
 import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
 import { Soundscape, engineKind } from './soundscape.js';
+import { TurretToss } from './turret-toss.js';
 import { AudioSystem } from './audio.js';
 import { InputSystem } from './input.js';
 import { Soldier } from '../entities/soldier.js';
@@ -302,6 +303,7 @@ export class Game {
     this.navalAI = new NavalTasking(this);
     /** Milestone 5: module damage, crew seats, cook-offs, fires, flooding, smoke launchers, tows (vehicle-damage.ts). */
     this.vdmg = new VehicleDamageSystem(this);
+    this.turretTosser = new TurretToss(this);
     /** Air operations ledger: whether air activity worked (air-ledger.js). */
     this.airLedger = new AirLedger(this);
     this.airspace = new Airspace(this);
@@ -817,6 +819,7 @@ export class Game {
       this.ragdoll.step(dt, cp.x, cp.z, this.player ? this.player.squad : null);
     }
     this.vdmg.update(dt);
+    this.turretTosser.update(dt);
     this.airspace.update(dt);
     this.airLedger.update(dt);
     this.voxels.update(dt);

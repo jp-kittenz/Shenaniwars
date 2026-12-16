@@ -138,7 +138,7 @@ const fakeVehicle = (type, crew = true) => {
     D.damageModule(v, S, i, 1e4, null);
     const w = fakeVehicle('mbt'); w.weapons.forEach((x) => { x.ammo = 0; x.reserve = 0; }); const S2 = D.state(w);
     D.damageModule(w, S2, S2.table.type.indexOf(Mod.AMMO_RACK), 1e4, null);
-    check('AMMO_RACK red: 3 s cook-off when loaded, inert when empty', Math.abs(S.cookAt - 3) < 1e-6 && S.cookTnt > 0 && S2.cookAt === 0);
+    check('AMMO_RACK red: a cook-off within 3 s when loaded, inert when empty', S.cookAt > 0.5 && S.cookAt <= 3 + 1e-6 && S.cookTnt > 0 && S2.cookAt === 0);
   }
   // Mobility kill and repair.
   {
@@ -166,7 +166,7 @@ const fakeVehicle = (type, crew = true) => {
     for (const sx of t.seats) if (sx) { sx.health = 1; }
     D.hit(t, { id: 'cannon125', damage: 950 }, 950, null, t.def.half[0], 0.2, 0, -1, 0, 0, 1, 0, 0, 100, 0, null);
     const any = t.seats.some((x) => x && x.alive);
-    check('crew knock-out: when every crewman inside is dead the vehicle is out', any || !t.alive);
+    check('crew knock-out: every crewman dead leaves the vehicle standing and operable', any || t.alive);
     const f = fakeVehicle('ifv'), FS = D.state(f);
     D.damageModule(f, FS, FS.table.type.indexOf(Mod.FUEL_TANK), 1e4, null);
     check('a fire caps the condition at 20 %', D.condition(f) <= 0.2);

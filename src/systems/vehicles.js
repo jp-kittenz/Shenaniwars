@@ -497,6 +497,8 @@ export class VehicleSystem {
         v.wreckTimer -= dt;
         if (puff) particles.smoke(v.pos.x, v.pos.y + 1, v.pos.z, 1.3, 0.55);
         if (v.wreckTimer <= 0) {
+          // (its hulk stays where it died: voxel-destruction.ts WreckRing)
+          this.game.bus.emit('vehicle:hulk', v);
           v.visual.root.visible = false;
           // Park the body out of the simulation entirely until it respawns.
           if (!v.def.static) { v.body.setLinvel({ x: 0, y: 0, z: 0 }, false); v.body.setAngvel({ x: 0, y: 0, z: 0 }, false); }
