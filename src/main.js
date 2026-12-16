@@ -5,6 +5,8 @@ import { FactionManifests, MapManifests } from './core/manifests.ts';
 import { canSelect } from './core/entitlements.ts';
 import { TIMES, WEATHERS, TIME_KEYS, WEATHER_KEYS } from './systems/atmosphere.js';
 
+const RELAUNCH_KEY = 'shenaniwars.relaunch';
+
 /**
  * Bootstrap: picks a quality tier, builds the game behind a loading bar,
  * wires the menus, and handles the mobile shell concerns (landscape lock,
@@ -176,16 +178,28 @@ async function boot() {
     setTimeout(() => { $('btn-save').textContent = 'SAVE'; }, 1200);
     $('btn-load').classList.remove('hidden');
   });
+  // Restart and mid-match loads start from a freshly built world (a reload straight back into the match): restoring
+  // in place left ships, their crews, lifeboats, air operations and fires in the old match while the soldiers and
+  // vehicles went back to the start (aircraft parked on decks that had sailed away).
+  const relaunch = (load) => {
+    try { sessionStorage.setItem(RELAUNCH_KEY, JSON.stringify({ team: game.player.team, load })); } catch { /* ignore */ }
+    game.stop();
+    $('loading').classList.remove('hidden');
+    $('loading-text').textContent = load ? 'Loading save…' : 'Restarting…';
+    location.reload();
+  };
   $('btn-load').addEventListener('click', () => {
+    if (!game.state.hasSave()) { $('btn-load').textContent = 'NO SAVE'; return; }
+    if (game.mode !== 'menu') { relaunch(true); return; }
     if (!game.loadSave()) { $('btn-load').textContent = 'NO SAVE'; return; }
-    if (game.mode === 'menu') game.deploy(); else game.resume();
+    game.deploy();
   });
   $('btn-mute').addEventListener('click', () => {
     game.audio.unlock();
     game.audio.setMuted(!game.audio.muted);
     $('btn-mute').textContent = game.audio.muted ? 'SOUND OFF' : 'SOUND ON';
   });
-  $('btn-restart').addEventListener('click', () => { over.classList.add('hidden'); game.restart(); });
+  $('btn-restart').addEventListener('click', () => { over.classList.add('hidden'); relaunch(false); });
   // M1-7 replay theater (from the pause menu or the end screen; EXIT returns there).
   $('btn-replay').addEventListener('click', () => { if (game.theater.enter()) menu.classList.add('hidden'); });
   $('btn-replay-over').addEventListener('click', () => game.theater.enter());
@@ -245,6 +259,15 @@ async function boot() {
   // Block the iOS double-tap zoom and pinch gestures that would steal thumbs.
   document.addEventListener('gesturestart', (e) => e.preventDefault());
   document.addEventListener('dblclick', (e) => e.preventDefault());
+
+  // back from a restart / load relaunch: same side, the save restored, straight into the match
+  let back = null;
+  try { back = JSON.parse(sessionStorage.getItem(RELAUNCH_KEY) || 'null'); sessionStorage.removeItem(RELAUNCH_KEY); } catch { /* ignore */ }
+  if (back) {
+    if (back.team !== game.player.team) { game.setPlayerTeam(back.team); markSide(); }
+    if (back.load) game.loadSave();
+    game.deploy();
+  }
 
   game.start();
 }

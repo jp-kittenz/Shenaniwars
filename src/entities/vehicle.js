@@ -1224,7 +1224,8 @@ export class Vehicle {
 
   serialize() {
     const p = this.curPos, q = this.curQuat;
-    return { id: this.id, p: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w], mods: this.dmgState ? Array.from(this.dmgState.integ) : null, alive: this.alive, team: this.team, rt: this.respawnTimer };
+    const lv = this.vel;
+    return { id: this.id, p: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w], lv: [lv.x, lv.y, lv.z], mods: this.dmgState ? Array.from(this.dmgState.integ) : null, alive: this.alive, team: this.team, rt: this.respawnTimer };
   }
 
   deserialize(d) {
@@ -1234,6 +1235,8 @@ export class Vehicle {
     this.team = d.team; this.respawnTimer = d.rt || 0;
     if (d.mods && this.ctx.vdmg) { const S = this.ctx.vdmg.state(this); S.integ.set(d.mods); this.ctx.vdmg.refresh(this); }
     if (!d.alive) { this.alive = false; this.wreckTimer = 3; this.visual.material.color.setScalar(0.22); }
+    // (its way: an aircraft saved in flight keeps flying; read as no impact by the crash check)
+    if (d.lv && d.alive) this.body.setLinvel({ x: d.lv[0], y: d.lv[1], z: d.lv[2] }, true);
     this.teleported();
   }
 }

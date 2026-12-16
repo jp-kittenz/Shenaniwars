@@ -1332,7 +1332,7 @@ export class ShipSystem {
   hold(s) { s.order = { kind: 'hold', x: s.pos.x, z: s.pos.z, t: this.time }; }
 
   serialize() {
-    return this.list.map((s) => [s.pos.x, s.pos.z, s.yaw, s.speed, s.modules.engine, s.sinking, s.sunk ? 1 : 0, Array.from(s.flood), s.docs.map((d) => d.taken)]);
+    return this.list.map((s) => [s.pos.x, s.pos.z, s.yaw, s.speed, s.modules.engine, s.sinking, s.sunk ? 1 : 0, Array.from(s.flood), s.docs.map((d) => d.taken), s.atBerth ? 1 : 0]);
   }
 
   deserialize(a) {
@@ -1345,7 +1345,23 @@ export class ShipSystem {
       (r[7] || []).forEach((f, k) => { s.flood[k] = f; });
       (r[8] || []).forEach((t, k) => { if (s.docs[k]) s.docs[k].taken = t; });
       this._syncDocs(s);
+      // away from the berth: hold where she lies (the naval tasking gives her the next order)
+      if (r[9] === 0 || (r[9] === undefined && s.berth && Math.hypot(s.pos.x - s.berth.x, s.pos.z - s.berth.z) > 30)) {
+        s.atBerth = false; s.moored = false; s.depart = null; s.order = { kind: 'hold', x: s.pos.x, z: s.pos.z, t: this.time };
+      }
+      s.vel.set(Math.sin(s.yaw) * s.speed, 0, Math.cos(s.yaw) * s.speed);
       s._updateMatrix(); s.prev.copy(s.mat);
+      this._placeDecks(s);
+      // the hull's body jumps there (a kinematic move would sweep her from the berth in one step and fling whatever
+      // stands where she arrives), and whatever was lashed to her old place lets go (vehicles come back after this)
+      if (s.body) {
+        _q.setFromEuler(_e.set(s.pitch, s.yaw, s.roll, 'YXZ'));
+        s.body.setTranslation({ x: s.pos.x, y: s.heave, z: s.pos.z }, true);
+        s.body.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }, true);
+        s.body.setNextKinematicTranslation({ x: s.pos.x, y: s.heave, z: s.pos.z });
+        s.body.setNextKinematicRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
+      }
     });
+    for (const v of this.game.vehicles.list) if (v._lash) v._lash = null;
   }
 }

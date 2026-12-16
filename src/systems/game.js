@@ -433,6 +433,8 @@ export class Game {
       },
     });
     st.register('structures', this.structures);
+    // (ships before vehicles: the aircraft saved on a deck come back onto that deck where the ship lies)
+    st.register('ships', this.ships);
     st.register('vehicles', this.vehicles);
     st.register('capture', this.capture);
     st.register('logistics', this.logistics);
@@ -444,6 +446,9 @@ export class Game {
           if (!s) return;
           s.deserialize(d);
           if (s.ai) s.ai.reset();
+          // back in his seat (vehicles are restored first, with their seats empty)
+          const veh = d.v && s.alive ? this.vehicles.list[d.v[0]] : null;
+          if (veh && veh.alive && !veh.seats[d.v[1]]) veh.enter(s, d.v[1]);
         });
         this.ai.reset();
         this.combat.projectiles.releaseAll();

@@ -394,6 +394,8 @@ export class Soldier {
     return {
       p: [this.pos.x, this.pos.y, this.pos.z], yaw: this.yaw, hp: this.health, alive: this.alive, rt: this.respawnTimer,
       k: this.kills, d: this.deaths, w: w.map((s) => [s.ammo, s.reserve === Infinity ? -1 : s.reserve]),
+      // (the seat: a pilot saved in flight is back at the controls, not dropped out of the sky)
+      v: this.vehicle && this.alive ? [this.vehicle.id, this.seat] : null,
     };
   }
 
