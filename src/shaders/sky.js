@@ -18,7 +18,9 @@ uniform float uCloud;       // cover 0 (none) .. 1 (overcast)
 uniform vec3 uCloudLit;     // sunlit tops
 uniform vec3 uCloudShade;   // shaded bases
 uniform float uTime;
+uniform float uNight;       // 0 day … 1 night: the disc is the moon, the stars come out
 varying vec3 vDir;
+float sh3(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 // Cumulus noise: four fbm octaves baked once into a tiling texture (cloudNoiseTexture), read as hi + lo bytes
 uniform sampler2D tCloud;
 float cFbm(vec2 p) { vec2 t = texture2D(tCloud, p * 0.0625).rg; return t.r + t.g * (1.0 / 255.0); }
@@ -46,7 +48,24 @@ void main() {
     vec3 cc = mix(uCloudShade, uCloudLit, lit) + sunColor * pow(s, 8.0) * 0.35 * (1.0 - lit);
     col = mix(col, mix(cc, horizon, smoothstep(0.25, 0.0, d.y) * 0.6), c * 0.96);
   }
-  col += sunColor * (pow(s, 600.0) * 12.0 * (1.0 - c) + pow(s, 12.0) * 0.28);
+  // sun: a bright disc and a wide glow; moon: a small, sharp disc with a faint halo
+  float disc = mix(pow(s, 600.0) * 12.0, smoothstep(0.99985, 0.99992, s) * 2.6 + pow(s, 90.0) * 0.06, uNight);
+  col += sunColor * (disc * (1.0 - c) + pow(s, 12.0) * mix(0.28, 0.05, uNight));
+  // stars: one in a few hundred cells of a fine grid on the sky dome, twinkling, hidden by cloud and the horizon haze
+  if (uNight > 0.01 && d.y > 0.0) {
+    vec3 sp = d * 260.0, cell = floor(sp);
+    float hs = sh3(cell);
+    if (hs > 0.985) {
+      vec3 o = sp - cell - (0.25 + 0.5 * vec3(sh3(cell + 7.1), sh3(cell + 3.7), sh3(cell + 1.9)));
+      float star = smoothstep(0.16, 0.0, length(o)) * (hs - 0.985) * 66.0;
+      star *= 0.7 + 0.3 * sin(uTime * (2.0 + hs * 9.0) + hs * 60.0);
+      vec3 tint = mix(vec3(0.75, 0.82, 1.0), vec3(1.0, 0.88, 0.72), sh3(cell + 11.0));
+      col += tint * star * 0.09 * uNight * (1.0 - c) * smoothstep(0.02, 0.25, d.y);
+    }
+    // the Milky Way: a faint band of unresolved stars
+    float band = exp(-pow(dot(d, normalize(vec3(0.4, 0.3, -0.86))) * 4.0, 2.0));
+    col += vec3(0.010, 0.011, 0.015) * band * (0.6 + 0.4 * n) * uNight * (1.0 - c) * smoothstep(0.05, 0.4, d.y);
+  }
   col = mix(col, horizon * 0.92, smoothstep(0.0, -0.12, d.y));
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>

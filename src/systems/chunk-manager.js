@@ -133,7 +133,9 @@ export class ChunkManager {
     // Biome colouring: sand at the shore, grass, exposed rock on slopes, dirt roads.
     const v = 0.5 + 0.5 * noise2(x / 23, z / 23, seed + 900);
     const v2 = 0.5 + 0.5 * noise2(x / 5.1, z / 5.1, seed + 901);
-    let r = 0.085 + 0.05 * v, g = 0.19 + 0.085 * v + 0.03 * v2, b = 0.045 + 0.02 * v;
+    // (a natural, slightly olive grass: real turf is far less saturated than a pure green; dry tufts in the mix)
+    const tuft = smoothstep(0.62, 0.9, v2) * 0.35;
+    let r = 0.112 + 0.05 * v + 0.05 * tuft, g = 0.148 + 0.06 * v + 0.022 * v2 + 0.015 * tuft, b = 0.056 + 0.016 * v + 0.01 * tuft;
     const dry = smoothstep(26, 44, h + v * 6);
     r += (0.21 - r) * dry * 0.6; g += (0.2 - g) * dry * 0.6; b += (0.1 - b) * dry * 0.6;
     const rock = smoothstep(0.55, 0.85, 1 - _n.y + (1 - _n.y) * 1.4);

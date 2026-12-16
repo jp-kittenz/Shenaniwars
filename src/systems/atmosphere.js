@@ -20,6 +20,7 @@ import { clamp } from '../core/math.js';
 
 const _v = new THREE.Vector3();
 const _c = new THREE.Color();
+const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 const C = (r, g, b) => new THREE.Color(r, g, b);
 const dirFrom = (elev, az) => new THREE.Vector3(Math.cos(elev) * Math.sin(az), Math.sin(elev), Math.cos(elev) * Math.cos(az));
 
@@ -28,24 +29,24 @@ export const TIMES = {
   // Daytime per the reference footage: high-key, a pale white-blue haze at the horizon (strong aerial perspective),
   // crisp sun shadows, a clean blue sky overhead.
   morning: {
-    label: 'MORNING', sun: dirFrom(0.42, -2.1), sunColor: C(1.0, 0.9, 0.76), sunI: 2.5, skySun: C(1.0, 0.86, 0.66),
-    zenith: C(0.2, 0.4, 0.74), horizon: C(0.8, 0.86, 0.93), hemiSky: C(0.8, 0.87, 0.98), hemiGround: C(0.4, 0.37, 0.28), hemiI: 1.12,
-    fog: C(0.79, 0.85, 0.92), exposure: 1.0, dark: 0.05,
+    label: 'MORNING', sun: dirFrom(0.42, -2.1), sunColor: C(1.0, 0.88, 0.72), sunI: 3.0, skySun: C(1.0, 0.86, 0.66),
+    zenith: C(0.2, 0.4, 0.74), horizon: C(0.8, 0.86, 0.93), hemiSky: C(0.74, 0.84, 1.0), hemiGround: C(0.36, 0.33, 0.25), hemiI: 0.84,
+    fog: C(0.79, 0.85, 0.92), exposure: 1.04, dark: 0.05,
   },
   midday: {
-    label: 'MIDDAY', sun: new THREE.Vector3(0.45, 0.72, 0.53).normalize(), sunColor: C(1.0, 0.96, 0.88), sunI: 2.85, skySun: C(1.0, 0.9, 0.72),
-    zenith: C(0.17, 0.39, 0.76), horizon: C(0.82, 0.89, 0.96), hemiSky: C(0.82, 0.9, 1.0), hemiGround: C(0.42, 0.39, 0.3), hemiI: 1.2,
+    label: 'MIDDAY', sun: new THREE.Vector3(0.45, 0.72, 0.53).normalize(), sunColor: C(1.0, 0.95, 0.86), sunI: 3.3, skySun: C(1.0, 0.9, 0.72),
+    zenith: C(0.17, 0.39, 0.76), horizon: C(0.82, 0.89, 0.96), hemiSky: C(0.76, 0.86, 1.0), hemiGround: C(0.38, 0.35, 0.27), hemiI: 0.86,
     fog: C(0.81, 0.88, 0.95), exposure: 1.0, dark: 0,
   },
   evening: {
-    label: 'EVENING', sun: dirFrom(0.13, 2.2), sunColor: C(1.0, 0.55, 0.3), sunI: 1.7, skySun: C(1.0, 0.5, 0.25),
-    zenith: C(0.12, 0.16, 0.36), horizon: C(0.92, 0.5, 0.32), hemiSky: C(0.6, 0.55, 0.62), hemiGround: C(0.3, 0.24, 0.18), hemiI: 0.85,
+    label: 'EVENING', sun: dirFrom(0.13, 2.2), sunColor: C(1.0, 0.52, 0.26), sunI: 2.1, skySun: C(1.0, 0.5, 0.25),
+    zenith: C(0.12, 0.16, 0.36), horizon: C(0.92, 0.5, 0.32), hemiSky: C(0.55, 0.52, 0.64), hemiGround: C(0.26, 0.2, 0.15), hemiI: 0.62,
     fog: C(0.62, 0.42, 0.36), exposure: 1.0, dark: 0.55,
   },
   night: {
-    label: 'NIGHT', sun: dirFrom(0.75, 0.6), sunColor: C(0.55, 0.66, 0.95), sunI: 0.38, skySun: C(0.35, 0.4, 0.52),
-    zenith: C(0.008, 0.014, 0.035), horizon: C(0.04, 0.06, 0.1), hemiSky: C(0.3, 0.38, 0.6), hemiGround: C(0.08, 0.08, 0.1), hemiI: 0.42,
-    fog: C(0.03, 0.045, 0.08), exposure: 1.25, dark: 1,
+    label: 'NIGHT', sun: dirFrom(0.75, 0.6), sunColor: C(0.52, 0.64, 1.0), sunI: 0.15, skySun: C(0.26, 0.29, 0.36),
+    zenith: C(0.0024, 0.0038, 0.0095), horizon: C(0.009, 0.013, 0.024), hemiSky: C(0.24, 0.32, 0.58), hemiGround: C(0.03, 0.03, 0.04), hemiI: 0.11,
+    fog: C(0.006, 0.009, 0.017), exposure: 1.15, dark: 1,
   },
 };
 
@@ -73,7 +74,7 @@ TIMES.evening.label = 'SUNSET';
 Object.assign(TIMES, {
   sunrise: blendTime(TIMES.night, TIMES.morning, 0.68, 'SUNRISE'),
   dusk: blendTime(TIMES.evening, TIMES.night, 0.55, 'DUSK'),
-  midnight: { ...blendTime(TIMES.night, TIMES.night, 0, 'MIDNIGHT'), sunI: 0.22, hemiI: 0.3, exposure: 1.35, zenith: C(0.004, 0.007, 0.02), horizon: C(0.02, 0.03, 0.06), fog: C(0.015, 0.022, 0.04) },
+  midnight: { ...blendTime(TIMES.night, TIMES.night, 0, 'MIDNIGHT'), sunI: 0.085, hemiI: 0.07, exposure: 1.15, zenith: C(0.0013, 0.0021, 0.006), horizon: C(0.005, 0.0075, 0.014), fog: C(0.0035, 0.0055, 0.011) },
 });
 const ORDERED_TIMES = ['sunrise', 'morning', 'midday', 'evening', 'dusk', 'night', 'midnight'];
 for (const k of ORDERED_TIMES) { const v = TIMES[k]; delete TIMES[k]; TIMES[k] = v; }
@@ -115,6 +116,46 @@ void main() {
   if (a <= 0.003) discard;
   gl_FragColor = vec4(vCol * a, a);
 }`;
+
+// Lamp light on the ground at night: a soft pool under each street / flood lamp, and a faint cone of light in the air
+// down to it (brighter in fog and rain). Instanced: two draw calls for every lamp on the map.
+const POOL_VERT = /* glsl */ `
+uniform float uOn;
+varying vec2 vP;
+varying vec3 vCol;
+void main() {
+  vP = position.xz;
+  vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vec4 mv = viewMatrix * wp;
+  vCol = instanceColor * uOn * (1.0 - smoothstep(90.0, 260.0, -mv.z));
+  gl_Position = projectionMatrix * mv;
+}`;
+const POOL_FRAG = /* glsl */ `
+varying vec2 vP;
+varying vec3 vCol;
+void main() {
+  float r = length(vP);
+  float a = pow(max(0.0, 1.0 - r), 1.7) * (0.8 + 0.6 * exp(-r * r * 9.0));
+  if (a < 0.002) discard;
+  gl_FragColor = vec4(vCol * a, 1.0);
+}`;
+const CONE_VERT = /* glsl */ `
+uniform float uOn;
+varying float vK;
+varying vec3 vCol;
+void main() {
+  vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vec4 mv = viewMatrix * wp;
+  vec3 n = normalize(mat3(viewMatrix) * mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+  // (bright through the middle of the cone's silhouette, nothing at its edges; strongest near the lamp)
+  vK = pow(abs(dot(n, normalize(-mv.xyz))), 1.6) * (0.25 + 0.75 * (position.y + 1.0) * 0.5);
+  vCol = instanceColor * uOn * (1.0 - smoothstep(70.0, 200.0, -mv.z));
+  gl_Position = projectionMatrix * mv;
+}`;
+const CONE_FRAG = /* glsl */ `
+varying float vK;
+varying vec3 vCol;
+void main() { gl_FragColor = vec4(vCol * vK, 1.0); }`;
 
 const RAIN_VERT = /* glsl */ `
 attribute vec3 seed;   // xz offset in the box, phase
@@ -172,6 +213,35 @@ export class AtmosphereSystem {
     this.glows.frustumCulled = false;
     this.glows.renderOrder = 6;
     render.scene.add(this.glows);
+
+    // Pools of lamp light on the ground and faint cones of light under the street and flood lamps.
+    const lit = [];
+    lights.forEach((l, i) => { if (l.kind === 'street' || l.kind === 'flood') lit.push(i); });
+    /** light index -> pool / cone instance */
+    this._poolOf = new Map(lit.map((li, k) => [li, k]));
+    const poolMat = (vert, frag) => new THREE.ShaderMaterial({
+      vertexShader: vert, fragmentShader: frag, uniforms: { uOn: { value: 0 } }, transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+    });
+    const disc = new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2);
+    const cone = new THREE.ConeGeometry(1, 2, 16, 1, true);   // apex at y +1 (the lamp), base at -1 (the ground)
+    this.pools = new THREE.InstancedMesh(disc, poolMat(POOL_VERT, POOL_FRAG), Math.max(1, lit.length));
+    this.cones = new THREE.InstancedMesh(cone, poolMat(CONE_VERT, CONE_FRAG), Math.max(1, lit.length));
+    this.cones.material.side = THREE.DoubleSide; this.cones.material.polygonOffset = false;
+    this._poolM = []; this._coneM = [];
+    const T = game.map.terrain, M = new THREE.Matrix4(), col = new THREE.Color();
+    lit.forEach((li, k) => {
+      const l = lights[li], flood = l.kind === 'flood', gy = T.baseHeight(l.x, l.z), hgt = Math.max(1, l.y - gy - 0.3);
+      const R = flood ? 15 : 8.5, c = KIND_COLOR[l.kind];
+      M.makeScale(R, 1, R).setPosition(l.x, gy + 0.06, l.z);
+      this.pools.setMatrixAt(k, M); this._poolM.push(M.clone());
+      M.makeScale(R * 0.55, hgt / 2, R * 0.55).setPosition(l.x, gy + hgt / 2, l.z);
+      this.cones.setMatrixAt(k, M); this._coneM.push(M.clone());
+      this.pools.setColorAt(k, col.setRGB(c[0], c[1], c[2]).multiplyScalar(flood ? 0.3 : 0.24));
+      this.cones.setColorAt(k, col.setRGB(c[0], c[1], c[2]).multiplyScalar(flood ? 0.05 : 0.04));
+    });
+    if (!lit.length) { this.pools.count = 0; this.cones.count = 0; }
+    for (const m of [this.pools, this.cones]) { m.frustumCulled = false; m.renderOrder = 5; m.visible = false; render.scene.add(m); }
 
     // Headlights (two per occupied ground vehicle), rebuilt each frame while it is dark.
     const V = game.vehicles.list.length * 7 + 96 + 48 + 2;
@@ -287,11 +357,15 @@ export class AtmosphereSystem {
       skySun: T.skySun.clone().multiplyScalar(Math.max(0.04, 1 - grey * 1.05)), zenith: mixGrey(T.zenith, grey), horizon: mixGrey(T.horizon, grey),
       hemiSky: mixGrey(T.hemiSky, grey * 0.5), hemiGround: T.hemiGround, hemiIntensity: T.hemiI * W.hemiMul,
       fog: mixGrey(T.fog, grey * 0.8).multiplyScalar(W.sight < 0.5 && W.rain === 0 ? 1.05 : 1), fogNear, fogFar,
-      exposure: T.exposure, cloud: W.cloud,
+      exposure: T.exposure, cloud: W.cloud, night: clamp((night - 0.55) / 0.4, 0, 1), haze: clamp(1 - W.sight, 0, 1) * 0.5 + W.rain * 0.15,
     });
     // Lamps matter in the dark and in murky weather.
     this.dark = clamp(night + (grey > 0.6 ? 0.25 : 0), 0, 1);
     this.glowMat.uniforms.uOn.value = this.dark > 0.2 ? Math.min(1, this.dark * 1.2) : 0;
+    const pool = this.dark > 0.35 ? Math.min(1, (this.dark - 0.35) * 2.2) : 0;
+    this.pools.material.uniforms.uOn.value = pool; this.pools.visible = pool > 0;
+    // (cones show more in fog and rain: more in the air to scatter the light)
+    this.cones.material.uniforms.uOn.value = pool * (W.sight < 0.6 ? 2.2 : 1) * (W.rain > 0 ? 1.5 : 1); this.cones.visible = pool > 0;
     this.headMat.uniforms.uOn.value = 0;
     // Headlights on at dusk, night, midnight, in a storm and in fog.
     this.headlightsOn = night > 0.6 || W.rain > 1.2 || W.sight < 0.5;
@@ -335,7 +409,15 @@ export class AtmosphereSystem {
         }
         const alive = (l.prop < 0 || props[l.prop].alive) && (l.building < 0 || l.kind === 'tunnel' || g.map.buildings[l.building].state < 2);
         const want = alive ? this._glowSize[i] : 0;
-        if (attr.array[i * 4 + 3] !== want) { attr.array[i * 4 + 3] = want; changed = true; }
+        if (attr.array[i * 4 + 3] !== want) {
+          attr.array[i * 4 + 3] = want; changed = true;
+          // (its pool and cone go out with it)
+          const k = this._poolOf.get(i);
+          if (k !== undefined) {
+            this.pools.setMatrixAt(k, want ? this._poolM[k] : _zero); this.cones.setMatrixAt(k, want ? this._coneM[k] : _zero);
+            this.pools.instanceMatrix.needsUpdate = true; this.cones.instanceMatrix.needsUpdate = true;
+          }
+        }
       }
       if (changed) attr.needsUpdate = true;
     }

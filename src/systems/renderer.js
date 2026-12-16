@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CSM } from 'three/addons/csm/CSM.js';
 import { QUALITY } from '../core/config.js';
 import { clamp } from '../core/math.js';
-import { FULLSCREEN_VERT, BRIGHT_FRAG, BLUR_FRAG, COMPOSITE_FRAG } from '../shaders/post.js';
+import { FULLSCREEN_VERT, BRIGHT_FRAG, BLUR_FRAG, COMPOSITE_FRAG, RAYS_FRAG } from '../shaders/post.js';
 import { SKY_VERT, SKY_FRAG, cloudNoiseTexture } from '../shaders/sky.js';
 
 const _cloudC = new THREE.Color();
@@ -26,6 +26,7 @@ THREE.Object3D.prototype.updateMatrixWorld = function (force) {
 };
 
 const _cc = new THREE.Color();
+const _vp = new THREE.Matrix4(), _ivp = new THREE.Matrix4(), _sv = new THREE.Vector3(), _fw = new THREE.Vector3();
 
 // ---------------------------------------------------------------- whole-model culling
 // three tests every visible mesh against the view on its own: a vehicle is twenty-odd meshes, a ship hundreds, so
@@ -135,7 +136,7 @@ export class RenderSystem {
           sunDir: { value: SUN_DIR }, zenith: { value: ZENITH }, horizon: { value: HORIZON },
           sunColor: { value: new THREE.Color(1.0, 0.86, 0.62) },
           uCloud: { value: 0.35 }, uCloudLit: { value: new THREE.Color(1.1, 1.1, 1.08) }, uCloudShade: { value: new THREE.Color(0.62, 0.68, 0.76) }, uTime: { value: 0 },
-          tCloud: { value: cloudNoiseTexture(THREE) },
+          tCloud: { value: cloudNoiseTexture(THREE) }, uNight: { value: 0 },
         },
       }));
     this.sky.frustumCulled = false;
@@ -281,18 +282,22 @@ gl_FragColor.a = HEAT_A;`);
     /** Scene of the half-resolution layer: its own, so the main scene's light state is never touched by the pass. */
     this.fxScene = new THREE.Scene();
     this.post = {
-      sceneRT, bright: small(), blurA: small(), blurB: small(), quad, fxRT, fxDirty: true,
+      sceneRT, bright: small(), blurA: small(), blurB: small(), blurC: small(), blurD: small(), rays: small(), quad, fxRT, fxDirty: true,
+      prevVP: new THREE.Matrix4(), prevCam: new THREE.Vector3(), hasPrev: false, frame: 0,
+      raysMat: mat(RAYS_FRAG, { tDepth: { value: sceneRT.depthTexture }, tScene: { value: sceneRT.texture }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1 }, uFrame: { value: 0 } }),
       camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
       brightMat: mat(BRIGHT_FRAG, { tScene: { value: null }, tFx: { value: fxRT.texture }, texel: { value: new THREE.Vector2() }, threshold: { value: 1.05 } }),
       blurMat: mat(BLUR_FRAG, { tInput: { value: null }, dir: { value: new THREE.Vector2() } }),
       compositeMat: mat(COMPOSITE_FRAG, {
         tScene: { value: sceneRT.texture }, tBloom: { value: null }, tDepth: { value: sceneRT.depthTexture || null }, tFx: { value: fxRT.texture },
         texel: { value: new THREE.Vector2() }, near: { value: 0.1 }, far: { value: 100 },
-        bloomStrength: { value: 0.55 }, aoStrength: { value: 0.85 }, damage: { value: 0 }, exposure: { value: 0.92 }, uTrauma: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector3() },
+        bloomStrength: { value: 0.42 }, aoStrength: { value: 0.85 }, damage: { value: 0 }, exposure: { value: 0.92 }, uTrauma: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector3() },
         tMask: { value: null }, uVeil: { value: 0 }, uOptic: { value: new THREE.Vector4() }, uAspect: { value: 1 }, uTime: { value: 0 },
         uLink: { value: new THREE.Vector3() },
         uPane: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
         uPaneVis: { value: new Float32Array(6) },
+        tRays: { value: null }, uRayColor: { value: new THREE.Color(0, 0, 0) }, tBloom2: { value: null },
+        uReproj: { value: new THREE.Matrix4() }, uMotion: { value: 0 }, uNight: { value: 0 }, uFlare: { value: new THREE.Vector3() },
       }, q.ssao ? { USE_SSAO: '' } : {}),
       /** M2-4 sensor-veil mask (same size as the scene, no depth: the veil tests the scene depth itself). */
       maskRT: new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false }),
@@ -312,6 +317,8 @@ gl_FragColor.a = HEAT_A;`);
     u.sunDir.value.copy(L.sunDir); u.zenith.value.copy(L.zenith); u.horizon.value.copy(L.horizon); u.sunColor.value.copy(L.skySun);
     // clouds lit by the sun and the sky (dark at night), their bases in the sky's own light
     if (L.cloud !== undefined) u.uCloud.value = L.cloud;
+    u.uNight.value = L.night || 0;
+    this.night = L.night || 0; this.haze = L.haze || 0;
     u.uCloudLit.value.copy(L.sunColor).multiplyScalar(L.sunIntensity * 0.3).add(_cloudC.copy(L.hemiSky).multiplyScalar(L.hemiIntensity * 0.55));
     u.uCloudShade.value.copy(L.hemiSky).multiplyScalar(L.hemiIntensity * 0.62).lerp(L.horizon, 0.25);
     const fog = /** @type {THREE.Fog} */ (this.scene.fog);
@@ -328,6 +335,9 @@ gl_FragColor.a = HEAT_A;`);
       this.sun.position.copy(L.sunDir).multiplyScalar(100);
       this.sun.color.copy(L.sunColor); this.sun.intensity = L.sunIntensity;
     }
+    // (the light shafts take the sun's / moon's colour; clouds and murk thin them, haze makes more of them)
+    this._rayCol = (this._rayCol || new THREE.Color()).copy(L.sunColor).multiplyScalar(L.sunIntensity * (L.night > 0.5 ? 0.9 : 0.16)
+      * Math.max(0.15, 1 - (L.cloud || 0) * 0.7) * (1 + (L.haze || 0)));
     if (this.post) this.post.compositeMat.uniforms.exposure.value = L.exposure;
     else this.renderer.toneMappingExposure = L.exposure * 1.08;
   }
@@ -354,6 +364,9 @@ gl_FragColor.a = HEAT_A;`);
       p.bright.setSize(pw >> 1, ph >> 1);
       p.blurA.setSize(pw >> 2, ph >> 2);
       p.blurB.setSize(pw >> 2, ph >> 2);
+      p.blurC.setSize(Math.max(1, pw >> 3), Math.max(1, ph >> 3));
+      p.blurD.setSize(Math.max(1, pw >> 3), Math.max(1, ph >> 3));
+      p.rays.setSize(Math.max(1, pw >> 2), Math.max(1, ph >> 2));
       p.brightMat.uniforms.texel.value.set(1 / pw, 1 / ph);
       p.compositeMat.uniforms.texel.value.set(1 / pw, 1 / ph);
     }
@@ -543,8 +556,43 @@ gl_FragColor.a = HEAT_A;`);
     pass(p.blurMat, p.blurA);
     bu.tInput.value = p.blurA.texture; bu.dir.value.set(0, 1 / p.blurB.height);
     pass(p.blurMat, p.blurB);
+    // wide bloom: the blurred quarter-res bloom blurred again at an eighth (a soft halo round bright lights and the sun)
+    bu.tInput.value = p.blurB.texture; bu.dir.value.set(1.5 / p.blurC.width, 0);
+    pass(p.blurMat, p.blurC);
+    bu.tInput.value = p.blurC.texture; bu.dir.value.set(0, 1.5 / p.blurD.height);
+    pass(p.blurMat, p.blurD);
     const cu = p.compositeMat.uniforms;
-    cu.tBloom.value = p.blurB.texture;
+    cu.tBloom.value = p.blurB.texture; cu.tBloom2.value = p.blurD.texture;
+    // Light shafts: the sun (or moon) on or near the screen and above the horizon.
+    const sd = /** @type {THREE.ShaderMaterial} */ (this.sky.material).uniforms.sunDir.value;
+    cam.getWorldDirection(_fw);
+    const facing = _fw.dot(sd), rc = this._rayCol;
+    let rays = 0;
+    if (rc && facing > 0.05 && sd.y > -0.02 && !this.link && !this.optic) {
+      _sv.copy(sd).multiplyScalar(1000).add(cam.position).project(cam);
+      const sx = _sv.x * 0.5 + 0.5, sy = _sv.y * 0.5 + 0.5;
+      // (fades in as the disc comes within half a screen of the view, and as it clears the horizon)
+      rays = Math.min(1, (facing - 0.05) * 3) * clamp(1.6 - Math.max(Math.abs(sx - 0.5), Math.abs(sy - 0.5)) * 1.6, 0, 1) * clamp((sd.y + 0.02) * 12, 0, 1);
+      if (rays > 0.01) {
+        const ru = p.raysMat.uniforms;
+        ru.uSun.value.set(sx, sy); ru.uAspect.value = p.sceneRT.width / Math.max(1, p.sceneRT.height); ru.uFrame.value = p.frame % 64;
+        pass(p.raysMat, p.rays);
+        cu.tRays.value = p.rays.texture;
+        // lens ghosts only for the sun itself on screen
+        cu.uFlare.value.set(sx, sy, this.night < 0.5 && sx > 0 && sx < 1 && sy > 0 && sy < 1 ? 0.05 * rays : 0);
+      }
+    }
+    if (!(rays > 0.01)) { cu.tRays.value = p.blurD.texture; cu.uRayColor.value.setRGB(0, 0, 0); cu.uFlare.value.set(0, 0, 0); }
+    else cu.uRayColor.value.copy(rc).multiplyScalar(rays);
+    cu.uNight.value = this.night || 0;
+    // Camera motion blur: this frame's clip space back into the last frame's (no blur across a cut or a teleport).
+    _vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    const jump = p.prevCam.distanceToSquared(cam.position) > 25;
+    if (p.hasPrev && !jump && !this.link && this.motionBlur !== false) {
+      cu.uReproj.value.multiplyMatrices(p.prevVP, _ivp.copy(_vp).invert());
+      cu.uMotion.value = 0.5;
+    } else cu.uMotion.value = 0;
+    p.prevVP.copy(_vp); p.prevCam.copy(cam.position); p.hasPrev = true; p.frame++;
     cu.near.value = cam.near; cu.far.value = cam.far;
     cu.damage.value = this.damage;
     cu.uTrauma.value.copy(this.trauma); cu.uLens.value.copy(this.lens);
@@ -554,7 +602,7 @@ gl_FragColor.a = HEAT_A;`);
 
   dispose() {
     if (this.csm) { this.csm.remove(); this.csm.dispose(); }
-    if (this.post) for (const k of ['sceneRT', 'bright', 'blurA', 'blurB', 'fxRT', 'maskRT']) this.post[k].dispose();
+    if (this.post) for (const k of ['sceneRT', 'bright', 'blurA', 'blurB', 'blurC', 'blurD', 'rays', 'fxRT', 'maskRT']) this.post[k].dispose();
     this.renderer.dispose();
   }
 }

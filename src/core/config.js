@@ -27,7 +27,7 @@ export const QUALITY = {
     post: false, ssao: false, msaa: 0, viewDist: 2400, chunkDist: 480, hiLodDist: 110, particles: 512,
   },
   medium: {
-    maxPixelRatio: 2, minPixelRatio: 1.25, cascades: 2, shadowMapSize: 1024, shadowFar: 110,
+    maxPixelRatio: 2, minPixelRatio: 1.25, cascades: 2, shadowMapSize: 2048, shadowFar: 160,
     post: true, ssao: false, msaa: 2, viewDist: 3000, chunkDist: 600, hiLodDist: 150, particles: 1024,
   },
   high: {

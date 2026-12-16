@@ -48,6 +48,36 @@ void main() {
 }`;
 
 /**
+ * Light shafts (quarter resolution): from each pixel a march toward the sun / moon on screen, gathering the open sky
+ * around the disc (its depth is the far plane) weighted by its brightness — what scenery and clouds block leaves a
+ * shadow in the shafts. Interleaved-gradient jitter per pixel and frame hides the step pattern.
+ */
+export const RAYS_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D tDepth;
+uniform sampler2D tScene;
+uniform vec2 uSun;
+uniform float uAspect;
+uniform float uFrame;
+varying vec2 vUv;
+float src(vec2 uv) {
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
+  float sky = step(0.99999, texture2D(tDepth, uv).x);
+  vec2 d = (uv - uSun) * vec2(uAspect, 1.0);
+  float glow = exp(-dot(d, d) * 14.0);
+  float l = dot(texture2D(tScene, uv).rgb, vec3(0.2126, 0.7152, 0.0722));
+  return sky * glow * (0.3 + min(l, 4.0));
+}
+void main() {
+  vec2 delta = (uSun - vUv) * (0.92 / 28.0);
+  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uFrame * 5.588238, vec2(0.06711056, 0.00583715))));
+  vec2 uv = vUv + delta * j;
+  float sum = 0.0, w = 1.0;
+  for (int i = 0; i < 28; i++) { sum += src(uv) * w; w *= 0.96; uv += delta; }
+  gl_FragColor = vec4(vec3(sum * (1.0 / 28.0)), 1.0);
+}`;
+
+/**
  * Composite: crease-style SSAO from the depth buffer, the half-resolution smoke layer, bloom add, ACES tone
  * map, stylised split-tone colour grade, vignette, damage flash, sRGB encode.
  * SSAO is compiled out entirely unless USE_SSAO is defined.
@@ -79,6 +109,15 @@ uniform float uAspect;
 uniform float uTime;
 // FPV video link: x static 0..1, y no image 0..1, z analog feed (its always-on look) 0..1.
 uniform vec3 uLink;
+// Light shafts (quarter-res rays, the sun / moon colour), the wide bloom level, camera motion blur (previous frame's
+// clip from this one's: uReproj; uMotion shutter, 0 off), night (scotopic vision, grain) and the sun's lens ghosts.
+uniform sampler2D tRays;
+uniform vec3 uRayColor;
+uniform sampler2D tBloom2;
+uniform mat4 uReproj;
+uniform float uMotion;
+uniform float uNight;
+uniform vec3 uFlare;
 // Veil panes' optics: (severity, seed a, seed b, width / height) per pane (the mask's red carries mode + 4·fx + 24·pane).
 uniform vec4 uPane[6];
 uniform float uPaneVis[6];
@@ -161,6 +200,26 @@ void main() {
     }
   }
   vec3 col = texture2D(tScene, suv).rgb;
+  // camera motion blur: the pixel's world point reprojected into the last frame gives its screen motion; the picture
+  // is averaged along it (the first-person gun and arms, drawn in front of everything, are left sharp)
+  if (uMotion > 0.0) {
+    float dz = texture2D(tDepth, suv).x;
+    if (dz > 0.1) {
+      vec4 pp = uReproj * vec4(suv * 2.0 - 1.0, dz * 2.0 - 1.0, 1.0);
+      vec2 mv = (suv - (pp.xy / pp.w * 0.5 + 0.5)) * uMotion;
+      float ml = length(mv);
+      if (ml * 2.0 > texel.x + texel.y) {
+        mv *= min(1.0, 0.035 / ml);
+        vec3 acc = col; float wn = 1.0;
+        for (int i = 0; i < 6; i++) {
+          vec2 u = suv + mv * ((float(i) + 0.5) / 6.0 - 0.5);
+          float ok = step(0.1, texture2D(tDepth, u).x);
+          acc += texture2D(tScene, u).rgb * ok; wn += ok;
+        }
+        col = acc / wn;
+      }
+    }
+  }
   // dazed (a helmet hit, a blast): the picture swims and blurs for a moment
   if (uTrauma.y > 0.001) {
     float r = 0.007 * uTrauma.y;
@@ -202,14 +261,29 @@ void main() {
   vec4 fx = texture2D(tFx, vUv);
   col = col * (1.0 - fx.a) + fx.rgb;
 
-  col += texture2D(tBloom, vUv).rgb * bloomStrength;
+  vec3 bl = texture2D(tBloom, vUv).rgb + texture2D(tBloom2, vUv).rgb * 0.9;
+  col += bl * bloomStrength;
+  col += texture2D(tRays, vUv).r * uRayColor;
+  // sun in view: faint lens ghosts of the bright pass, mirrored through the centre (a real lens's internal flare)
+  if (uFlare.z > 0.0) {
+    vec2 gv = 0.5 - vUv;
+    vec3 gh = texture2D(tBloom2, vUv + gv * 0.7).rgb * vec3(0.9, 0.7, 0.4) + texture2D(tBloom2, vUv + gv * 1.45).rgb * vec3(0.35, 0.6, 1.0)
+      + texture2D(tBloom, vUv + gv * 2.3).rgb * vec3(0.6, 1.0, 0.6) * 0.5;
+    col += gh * uFlare.z;
+  }
+  // night: the eye's rods take over in the dark — colour drains to a cold blue-grey, lamps and fires keep theirs
+  if (uNight > 0.0) {
+    float L = dot(col, vec3(0.2126, 0.7152, 0.0722)) * exposure;
+    float rod = uNight * (1.0 - smoothstep(0.02, 0.4, L));
+    col = mix(col, vec3(dot(col, vec3(0.1, 0.45, 0.45))) * vec3(0.66, 0.8, 1.05), rod * 0.85);
+  }
   col = aces(col * exposure);
 
   // Split-tone grade: cool shadows, warm highlights, gentle S-curve and saturation lift.
   float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  col = mix(vec3(luma), col, 1.06);
-  col *= mix(vec3(0.94, 1.0, 1.07), vec3(1.06, 1.01, 0.93), smoothstep(0.0, 0.8, luma));
-  col = mix(col, col * col * (3.0 - 2.0 * col), 0.35);
+  col = mix(vec3(luma), col, 0.96);
+  col *= mix(vec3(0.95, 1.0, 1.06), vec3(1.05, 1.01, 0.95), smoothstep(0.0, 0.8, luma));
+  col = mix(col, col * col * (3.0 - 2.0 * col), 0.28);
 
   // --- Diegetic sensor veil (AR panes): inside, the optic's picture (1 plain, 2 thermal, 3 night vision) with a
   // hard 2 px frame and a soft inner glow; just outside the panes, a subtle outer glow. Damage tears the picture.
@@ -319,5 +393,8 @@ void main() {
     col = mix(col, col * vec3(0.5, 0.07, 0.05) + vec3(0.09, 0.0, 0.0), clamp(m * 0.9, 0.0, 0.9));
   }
 
-  gl_FragColor = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+  vec3 outc = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+  // fine film grain (stronger in the dark, where a real eye / sensor is noisy): breaks up banding in the sky gradients
+  outc += (h21(gl_FragCoord.xy + fract(uTime * 13.7) * vec2(71.0, 113.0)) - 0.5) * (0.012 + 0.022 * uNight);
+  gl_FragColor = vec4(outc, 1.0);
 }`;
