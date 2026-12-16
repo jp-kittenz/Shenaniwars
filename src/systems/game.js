@@ -53,6 +53,7 @@ import { DockOps, dockSpawns } from '../naval/dock-ops.js';
 import { ShipRaids } from '../naval/ship-raid.js';
 import { CoastalBatteries } from '../naval/coastal.js';
 import { NavalTasking } from '../naval/naval-ai.js';
+import { ShipLights } from '../naval/ship-lights.js';
 import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
 import { AudioSystem } from './audio.js';
@@ -280,6 +281,7 @@ export class Game {
     /** Naval vessels: six per side, module damage, flooding, sinking; never respawned (naval/ships.js). */
     this.ships = new ShipSystem(this);
     this.shipCrew = new ShipCrew(this);
+    this.shipLights = new ShipLights(this);
     this.navalWeapons = new NavalWeapons(this);
     this.navalAir = new NavalAir(this);
     /** Dock ships alongside: embarked vehicles driven out and back over the stern ramp (naval/dock-ops.js). */
@@ -817,6 +819,7 @@ export class Game {
     this.ships.render(dt, cam.position);
     this.shipCrew.render(dt, cam.position);
     this.navalWeapons.render(cam.position);
+    this.shipLights.render(dt, cam.position);
     this.water.interact(this, dt, cam.position);
     this.optics.update(dt);
     this.traumaFx.update(dt);

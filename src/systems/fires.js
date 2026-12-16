@@ -16,7 +16,7 @@ import { tierOf } from '../core/quality.js';
 // MM1: at most 32 burning sites (oldest dropped first).
 const MAX = 32;
 const EMBERS = 640;
-const _UP = new THREE.Vector3(0, 1, 0);
+const _UP = new THREE.Vector3(0, 1, 0), _L = new THREE.Vector3();
 /** sRGB of a 2,100 K blackbody (normalised), the colour of wood / fuel fire. */
 export const FIRE_RGB_2100K = [1.0, 0.56, 0.17];
 
@@ -76,14 +76,22 @@ export class FireSystem {
    * Starts a fire (merged into one already burning close by).
    * @param {number} [incendiary] 0..1 (Q7 of the explosion evaluator); ≥ 0.7 or a large fire makes a smoke site.
    */
-  ignite(x, y, z, size, seconds, incendiary = 0.2) {
+  ignite(x, y, z, size, seconds, incendiary = 0.2, ship = undefined) {
     const t = this.game.time;
-    for (const f of this.list) if ((f.x - x) ** 2 + (f.z - z) ** 2 < (f.size + size) ** 2) {
+    // a fire aboard a ship burns on her and goes with her (ship-local point; gone when she floods there or sinks)
+    if (ship === undefined) {
+      const sh = this.game.ships && this.game.ships.shipAt(x, z);
+      ship = sh && !sh.sunk && y > sh.pos.y - 3 && Math.abs(sh.toLocal(x, y, z, _L).x) < sh.def.B * 0.7 + 4 ? sh : null;
+    }
+    // (nothing burns on the open water: a wreck there sinks)
+    if (!ship && y < 1.5 && this.game.map && this.game.map.terrain.baseHeight(x, z) < -0.5) return null;
+    for (const f of this.list) if (f.ship === ship && (f.x - x) ** 2 + (f.z - z) ** 2 < (f.size + size) ** 2) {
       f.until = Math.max(f.until, t + seconds); f.size = Math.min(4, Math.max(f.size, size)); f.inc = Math.max(f.inc, incendiary);
       return f;
     }
     if (this.list.length >= MAX) this.list.shift();
-    const f = { x, y, z, size, until: t + seconds, t0: t, acc: 0, inc: incendiary, plume: false, pAcc: 0 };
+    const f = { x, y, z, size, until: t + seconds, t0: t, acc: 0, inc: incendiary, plume: false, pAcc: 0, ship, lx: 0, ly: 0, lz: 0 };
+    if (ship) { ship.toLocal(x, y, z, _L); f.lx = _L.x; f.ly = _L.y; f.lz = _L.z; }
     this.list.push(f);
     this.stats.lit++;
     this._assignPlumes();
@@ -121,6 +129,12 @@ export class FireSystem {
       const f = this.list[i];
       // Rain: burns down 2.5× faster.
       if (rain) f.until -= dt * 1.5;
+      if (f.ship) {
+        // (rides the ship; put out by the sea once that part of her is under)
+        f.ship.toWorld(f.lx, f.ly, f.lz, _L);
+        f.x = _L.x; f.y = _L.y; f.z = _L.z;
+        if (f.ship.sunk || f.y < -0.4) f.until = Math.min(f.until, t);
+      }
       if (t > f.until) { if (rain) this.stats.rainOut++; this.list.splice(i, 1); removed = true; continue; }
       // Grows for the first seconds, dies down over the last quarter.
       const life = f.until - f.t0, age = t - f.t0;

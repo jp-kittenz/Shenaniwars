@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { box, cyl, sphere, place, merge } from '../entities/models/kit.js';
-import { NCU_ACT, NCU_SEAT_Y } from '../entities/soldier-rig.js';
+import { NCU_ACT, NCU_SEAT_Y, BONE, RIG, limbMatrix } from '../entities/soldier-rig.js';
+import { buildSoldierParts, isClothPart } from '../entities/models/soldier-model.js';
 import { CLASS } from '../entities/factions.js';
-import { Role, Profile, profileSkin, SKIN_AIRCREW, SKIN_AMBULANCE } from '../ai/roles.ts';
+import { Role, Profile, profileSkin, SKIN_AIRCREW, SKIN_AMBULANCE, SKIN_COUNT } from '../ai/roles.ts';
 import { packInstance } from '../entities/soldier-skeleton.ts';
 import { BASES, BASE, baseToWorld } from '../world/layout.js';
 import { shipsOfTeam, ncuList, NCU_ROLES } from './ship-defs.js';
+import { PIER, PIERS } from './harbour.js';
 import { davitBoatGeo } from './ship-model.js';
 
 /**
@@ -166,6 +168,65 @@ export function sailorGeo(team, pose) {
   return merge(parts, -minY, false);
 }
 
+const _bm = Array.from({ length: 11 }, () => new THREE.Matrix4()), _bt = new THREE.Matrix4(), _fwd = new THREE.Vector3(0, 0, 1);
+const _j = Array.from({ length: 4 }, () => new THREE.Vector3());
+/**
+ * A crewman built from the infantry soldier model (the same body, head and limbs, far detail), posed like
+ * sailorGeo and dressed for the sea: plain working coveralls in the side's navy colour and a ball cap; no helmet,
+ * plate carrier, goggles, pack or long gun. Faces +z, feet at y 0.
+ */
+export function crewmanGeo(team, pose) {
+  const P = SAILOR_POSE[pose], ALL = (1 << SKIN_COUNT) - 1;
+  const bones = buildSoldierParts(CONFIG.teams[team].faction, team, 1);
+  const suit = new THREE.Color(team === 0 ? 0x2c4370 : 0x2e3644), cap = new THREE.Color(team === 0 ? 0x1c2a44 : 0x17191d);
+  const lean = P[8], M = _bm;
+  // trunk: pelvis at the hips, torso at the waist (leaning into the work), head on the neck
+  M[BONE.PELVIS].makeTranslation(0, RIG.hipY, 0);
+  M[BONE.TORSO].copy(M[BONE.PELVIS]).multiply(_bt.makeTranslation(0, RIG.waist, 0)).multiply(_bt.makeRotationX(lean));
+  M[BONE.HEAD].copy(M[BONE.TORSO]).multiply(_bt.makeTranslation(0, RIG.neck, 0)).multiply(_bt.makeRotationX(-lean * 0.7));
+  const [a, b, c] = _j;
+  for (const [ub, fb, side, ai] of [[BONE.UARM_L, BONE.FARM_L, 1, 4], [BONE.UARM_R, BONE.FARM_R, -1, 6]]) {
+    a.set(side * RIG.shoulderX, RIG.shoulderY, 0).applyMatrix4(M[BONE.TORSO]);
+    const u = P[ai], e = P[ai + 1];
+    b.set(a.x + side * 0.03, a.y - Math.cos(u) * RIG.upperArm, a.z + Math.sin(u) * RIG.upperArm);
+    c.set(b.x - side * 0.01, b.y - Math.cos(u + e) * RIG.foreArm, b.z + Math.sin(u + e) * RIG.foreArm);
+    limbMatrix(a, b, _fwd, M[ub]); limbMatrix(b, c, _fwd, M[fb]);
+  }
+  for (const [tb, sb, side, li] of [[BONE.THIGH_L, BONE.SHIN_L, 1, 0], [BONE.THIGH_R, BONE.SHIN_R, -1, 2]]) {
+    a.set(side * RIG.hipX, -RIG.hipDrop, 0).applyMatrix4(M[BONE.PELVIS]);
+    const t = P[li], k = P[li + 1];
+    b.set(a.x, a.y - Math.cos(t) * RIG.thigh, a.z + Math.sin(t) * RIG.thigh);
+    c.set(b.x, b.y - Math.cos(t - k) * RIG.shin, b.z + Math.sin(t - k) * RIG.shin);
+    limbMatrix(a, b, _fwd, M[tb]); limbMatrix(b, c, _fwd, M[sb]);
+  }
+  const parts = [];
+  let minY = 9;
+  bones.forEach((list, bi) => {
+    for (const g of list) {
+      const r = g.userData.roles ?? 0, gc = (r >> 18) & 7, pk = (r >> 21) & 7;
+      // the common body only (no role kit, gear or weapons), and the ball cap
+      if (bi > BONE.SHIN_R || (r & ALL) !== ALL || gc !== 0 || (pk !== 0 && pk !== 2)) { g.dispose(); continue; }
+      const tint = pk === 2 ? cap : isClothPart(r) ? suit : null;
+      const geo = g.index ? g.toNonIndexed() : g;
+      if (geo !== g) g.dispose();
+      geo.applyMatrix4(M[bi]);
+      if (tint) {
+        const col = geo.attributes.color.array;
+        // (a little of the old shade kept: seams and folds still read)
+        for (let i = 0; i < col.length; i += 3) {
+          const l = 0.85 + (col[i] + col[i + 1] + col[i + 2]) * 0.1;
+          col[i] = tint.r * l; col[i + 1] = tint.g * l; col[i + 2] = tint.b * l;
+        }
+      }
+      if (!geo.attributes.normal) geo.computeVertexNormals();
+      const pa = geo.attributes.position.array;
+      for (let i = 1; i < pa.length; i += 3) if (pa[i] < minY) minY = pa[i];
+      parts.push(geo);
+    }
+  });
+  return merge(parts, -minY, false);
+}
+
 export class ShipCrew {
   constructor(game) {
     this.game = game;
@@ -186,6 +247,7 @@ export class ShipCrew {
     this.boats = [];
     this.saved = [0, 0];
     this.lost = [0, 0];
+    this.stats = { ashore: 0 };
     this._visuals();
   }
 
@@ -381,7 +443,7 @@ export class ShipCrew {
         if (!s.pinned) continue; // knocked down, wounded, swimming: the soldier's own physics
         const j = s.crewJob;
         if (s.downed || s.knocked || s.bodyDown) { s.pinned = false; s.ncuAct = 0; continue; }
-        if (j.state === 'boat') continue; // seated in a launched boat (the boat places him)
+        if (j.state === 'boat' || j.state === 'landing' || j.state === 'rest') continue; // in a launched boat / ashore from it
         this._job(sh, s, j, dt);
       }
       // fires: the firefighters on them put them out
@@ -393,6 +455,7 @@ export class ShipCrew {
       if (sh.abandon) this._musterStep(sh, dt);
     }
     this._boatsStep(dt);
+    this._shoreStep(dt);
     void g;
   }
 
@@ -403,7 +466,7 @@ export class ShipCrew {
       for (const s of sh.crew) {
         if (!s.alive || !s.pinned || s.vehicle) continue;
         const j = s.crewJob;
-        if (j.state === 'boat') continue;
+        if (j.state === 'boat' || j.state === 'landing' || j.state === 'rest') continue;
         sh.toWorld(j.lx, j.ly + (s.ncuAct === NCU_ACT.SIT ? NCU_SEAT_Y : 0), j.lz, _v);
         s.pos.copy(_v); s.yaw = sh.yaw + j.lyaw;
       }
@@ -460,23 +523,48 @@ export class ShipCrew {
   }
 
   _walk(sh, s, j, dt) {
-    const p = j.path[j.pi];
-    const dx = p[0] - j.lx, dy = p[1] - j.ly, dz = p[2] - j.lz, d = Math.hypot(dx, dz);
+    const p = j.path[j.pi], last = j.pi === j.path.length - 1;
+    // (his own line: keeps to the right of the passage by his own margin, straight through doorways; cuts the
+    // corners — on to the next point before he reaches this one)
+    if (j.lane === undefined) { j.lane = 0.22 + Math.random() * 0.2; j.pace = 0.88 + Math.random() * 0.24; }
+    let tx = p[0], tz = p[2];
+    if (!last && p[3] < 0) {
+      const q = j.path[j.pi + 1], ax = q[0] - (j.pi > 0 ? j.path[j.pi - 1][0] : j.lx), az = q[2] - (j.pi > 0 ? j.path[j.pi - 1][2] : j.lz), al = Math.hypot(ax, az) || 1;
+      tx += az / al * j.lane * -1; tz += -ax / al * j.lane * -1;
+    }
+    const dx = tx - j.lx, dy = p[1] - j.ly, dz = tz - j.lz, d = Math.hypot(dx, dz);
     // a door on this leg: open it as he comes up to it (it swings shut behind him)
     if (p[3] >= 0 && d < 2.6) this.sys.setDoor(sh, p[3], 1, 2.5);
-    const step = j.speed * dt;
-    if (d <= step + 0.02) {
-      j.lx = p[0]; j.ly = p[1]; j.lz = p[2];
+    // someone close ahead (on his way, or standing): he slows behind him, and steps round one who is standing
+    let k = 1, side = 0;
+    if (d > 0.01) for (const o of sh.crew) {
+      if (o === s || !o.alive || !o.pinned) continue;
+      const oj = o.crewJob, ox = oj.lx - j.lx, oz = oj.lz - j.lz;
+      if (Math.abs(oj.ly - j.ly) > 1.2 || Math.abs(ox) > 1.6 || Math.abs(oz) > 1.6) continue;
+      const along = (ox * dx + oz * dz) / d, across = (ox * dz - oz * dx) / d;
+      if (along > 0 && along < 1.4 && Math.abs(across) < 0.6) {
+        const moving = !!oj.path;
+        k = Math.min(k, moving ? Math.max(0.15, (along - 0.5) / 0.9) : 0.6);
+        if (!moving) side = across > 0 ? -1 : 1;
+      }
+    }
+    const step = j.speed * j.pace * k * dt;
+    if (d <= step + 0.02 || (!last && d < 0.45)) {
+      if (last) { j.lx = p[0]; j.ly = p[1]; j.lz = p[2]; }
+      else j.ly = p[1];
       if (++j.pi >= j.path.length) { j.path = null; if (j.goal && j.goal.yaw !== undefined) j.lyaw = j.goal.yaw; s.vx = s.vz = 0; s.speed = 0; return; }
       return;
     }
     // (stairs: height follows the leg)
-    j.lx += dx / d * step; j.lz += dz / d * step; j.ly += dy * Math.min(1, step / d);
-    j.lyaw = Math.atan2(dx, dz);
+    const ux = dx / d, uz = dz / d;
+    j.lx += (ux + uz * side * 0.5) * step; j.lz += (uz - ux * side * 0.5) * step; j.ly += dy * Math.min(1, step / d);
+    // (turns into the new heading rather than snapping to it)
+    let a = Math.atan2(dx, dz) - j.lyaw; a = Math.atan2(Math.sin(a), Math.cos(a));
+    j.lyaw += a * Math.min(1, dt * 7);
     s.ncuAct = NCU_ACT.WALK; s.stance = 0;
-    const w = sh.yaw + j.lyaw;
-    s.vx = Math.sin(w) * j.speed; s.vz = Math.cos(w) * j.speed; s.speed = j.speed;
-    s.walkPhase += j.speed * dt * 2.1;
+    const w = sh.yaw + j.lyaw, v = step / Math.max(1e-4, dt);
+    s.vx = Math.sin(w) * v; s.vz = Math.cos(w) * v; s.speed = v;
+    s.walkPhase += v * dt * 2.1;
   }
 
   _nearNode(L, x, y, z) {
@@ -525,9 +613,13 @@ export class ShipCrew {
       if (!s.alive || !s.pinned) continue;
       const j = s.crewJob, bi = this._boatFor(sh, j.lx, j.ly, j.lz);
       if (bi < 0) continue;
-      const b = L.boats[bi];
+      const b = L.boats[bi], n = (sh._mSlot || (sh._mSlot = {}))[bi] = ((sh._mSlot[bi] || 0) + 1);
       j.boat = bi; j.fire = null;
-      this._goTo(sh, s, j, { x: b.x, y: b.y, z: b.z, yaw: b.side > 0 ? Math.PI / 2 : -Math.PI / 2 }, 'muster', RUN * 0.8);
+      // (each to his own place in the boat party: rows of four along the deck inboard of the davits, not all on
+      // the one spot)
+      const row = Math.floor((n - 1) / 4), col = (n - 1) % 4;
+      const mx = b.x - Math.sign(b.side || 1) * Math.min(2.6, row * 0.85), mz = b.z + (col - 1.5) * 1.1 + (Math.random() - 0.5) * 0.3;
+      this._goTo(sh, s, j, { x: mx, y: b.y, z: mz, yaw: b.side > 0 ? Math.PI / 2 : -Math.PI / 2 }, 'muster', RUN * (0.65 + Math.random() * 0.3));
     }
     const C = sh.crewmen;
     for (let i = 0; i < C.n; i++) if (C.alive[i]) C.muster[i] = 20 + Math.random() * 90;
@@ -578,6 +670,34 @@ export class ShipCrew {
     }
   }
 
+  /**
+   * Landing beaches along a base's coast either side of its harbour (cached): the waterline where the shore shelves
+   * gently, with an approach point in the water off it. {x, z (the waterline), ax, az, u, v}
+   */
+  _beaches(base) {
+    this._bch = this._bch || new Map();
+    if (this._bch.has(base)) return this._bch.get(base);
+    const T = this.game.map.terrain, wl = CONFIG.world.waterLevel, out = [];
+    const vs = [];
+    for (let v = PIERS[0].v - 110; v > -BASE.halfLength - 260; v -= 24) vs.push(v);
+    for (let v = PIERS[PIERS.length - 1].v + 110; v < BASE.halfLength + 260; v += 24) vs.push(v);
+    for (const v of vs) {
+      let found = null;
+      for (let u = BASE.coast - 160; u < BASE.coast + 80; u += 2) {
+        const p = baseToWorld(base, u, v);
+        if (T.baseHeight(p.x, p.z) > wl - 0.4) { found = u; break; }
+      }
+      if (found === null) continue;
+      // a beach, not a wall: the ground rises gently inland of the waterline
+      const q = baseToWorld(base, found + 10, v), h = T.baseHeight(q.x, q.z);
+      if (h > wl + 3.5 || h < wl) continue;
+      const p = baseToWorld(base, found, v), a = baseToWorld(base, found - 30, v);
+      out.push({ x: p.x, z: p.z, ax: a.x, az: a.z, u: found, v });
+    }
+    this._bch.set(base, out);
+    return out;
+  }
+
   /** Lowers boat i of a ship with its load (empty: lost with the davits under water). */
   _launch(sh, i, lost) {
     sh.boatsLeft[i] = false;
@@ -591,10 +711,18 @@ export class ShipCrew {
     const boat = { team: sh.team, ship: sh, pos: _v.clone(), yaw: sh.yaw, speed: 0, crewmen: ld.n, crew: ld.crew.slice(), lower: Math.max(0, _v.y - 0.2), t: 0, mesh: null, done: false, player: null };
     // seats: two rows down the boat
     boat.crew.forEach((s, k) => { s.crewJob.state = 'boat'; s.crewJob.seat = k; s.ncuAct = NCU_ACT.SIT; s.pinned = true; });
-    // heading for home: the side's own coast off its base
-    const base = BASES.find((q) => q.team === sh.team) || BASES[sh.team];
-    const home = baseToWorld(base, BASE.coast + 10, -300);
-    boat.home = home;
+    // for a beach on her own side's coast (one of the nearer ones, so that the boats spread along the shore): out
+    // past the pier heads first if she is among the piers, along outside them, then straight in
+    const base = BASES.find((q) => q.team === sh.team) || BASES[sh.team], bch = this._beaches(base);
+    const near = bch.slice().sort((a, c) => Math.hypot(a.x - _v.x, a.z - _v.z) - Math.hypot(c.x - _v.x, c.z - _v.z)).slice(0, 4);
+    const B = near[Math.floor(Math.random() * near.length)] || { x: _v.x, z: _v.z, ax: _v.x, az: _v.z, u: 0, v: 0 };
+    const u0 = (_v.x - base.x) * base.inland, v0 = (_v.z - base.z) * base.inland, uOut = BASE.coast - PIER.len - 45 - Math.random() * 30;
+    const route = [];
+    const vMin = PIERS[0].v - 30, vMax = PIERS[PIERS.length - 1].v + 30;
+    if (u0 > uOut && v0 > vMin && v0 < vMax) { route.push(baseToWorld(base, uOut, v0), baseToWorld(base, uOut, B.v)); }
+    route.push({ x: B.ax, z: B.az });
+    boat.route = route; boat.ri = 0;
+    boat.home = { x: B.x, z: B.z };
     boat.mesh = new THREE.Mesh(this.boatGeo, this.sys.material);
     boat.mesh.castShadow = true;
     this.game.render.scene.add(boat.mesh);
@@ -612,26 +740,34 @@ export class ShipCrew {
         const d = Math.min(b.lower, dt * 1.2);
         b.lower -= d; b.pos.y -= d;
         if (b.lower <= 0) b.pos.y = wl;
+      } else if (b.beached) {
+        if (this._disembark(b, dt)) { this.boats.splice(k, 1); continue; }
       } else {
         // under way for home: hold off the ship first, then straight for the coast (round the islands by keeping to
         // deep water: a shoal ahead turns her along it)
-        const want = Math.atan2(b.home.x - b.pos.x, b.home.z - b.pos.z);
+        const R = b.route && b.ri < b.route.length ? b.route[b.ri] : b.home;
+        if (R !== b.home && Math.hypot(R.x - b.pos.x, R.z - b.pos.z) < 22) b.ri++;
+        const want = Math.atan2(R.x - b.pos.x, R.z - b.pos.z);
         let err = want - b.yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
-        b.yaw += Math.max(-0.25 * dt, Math.min(0.25 * dt, err));
-        b.speed = Math.min(4.5, b.speed + dt * 0.5);
+        // (each coxswain his own hand on the tiller and throttle)
+        b.helm = b.helm || 0.18 + Math.random() * 0.14; b.vmax = b.vmax || 3.8 + Math.random() * 1.4;
+        b.yaw += Math.max(-b.helm * dt, Math.min(b.helm * dt, err));
+        b.speed = Math.min(b.vmax, b.speed + dt * 0.5);
         const ax = b.pos.x + Math.sin(b.yaw) * 12, az = b.pos.z + Math.cos(b.yaw) * 12;
-        const near = Math.hypot(b.home.x - b.pos.x, b.home.z - b.pos.z) < 40;
-        if (T.baseHeight(ax, az) > wl - 1.2 && !near) b.yaw += dt * 0.6;
+        // (she runs on until her forefoot takes the beach, and stays there; short of the run in a shoal turns her)
+        const shoalAhead = T.baseHeight(ax, az) > wl - 1.2, home = R === b.home;
+        if (shoalAhead && !home) b.yaw += dt * 0.6;
         b.pos.x += Math.sin(b.yaw) * b.speed * dt; b.pos.z += Math.cos(b.yaw) * b.speed * dt;
         b.pos.y = wl + (this.game.water ? this.game.water.height(b.pos.x, b.pos.z) : 0) * 0.8 - 0.1;
         if (this.game.water && b.speed > 1) this.game.water.splat(b.pos.x - Math.sin(b.yaw) * 4.5, b.pos.z - Math.cos(b.yaw) * 4.5, 2.2, 0.6);
-        if (near || T.baseHeight(b.pos.x + Math.sin(b.yaw) * 5, b.pos.z + Math.cos(b.yaw) * 5) > wl - 0.6) { this._ashore(b); this.boats.splice(k, 1); continue; }
+        b.run = (b.run || 0) + dt;
+        if (T.baseHeight(b.pos.x + Math.sin(b.yaw) * 4.5, b.pos.z + Math.cos(b.yaw) * 4.5) > wl - 0.6 || b.run > 900) this._beach(b);
       }
       b.mesh.position.set(b.pos.x, b.pos.y + 0.6, b.pos.z);
       b.mesh.rotation.set(0, b.yaw, 0);
       // the people aboard, seated in two rows
       for (const s of b.crew) {
-        if (!s.alive) continue;
+        if (!s.alive || s.crewJob.state !== 'boat') continue;
         const i = s.crewJob.seat, row = Math.floor(i / 2), side = i % 2 ? 0.6 : -0.6;
         const lz = 2.6 - row * 0.6, c = Math.cos(b.yaw), sn = Math.sin(b.yaw);
         s.pos.set(b.pos.x + side * c + lz * sn, b.pos.y + 0.75, b.pos.z - side * sn + lz * c);
@@ -645,20 +781,86 @@ export class ShipCrew {
     }
   }
 
-  /** A boat reaches the coast: those aboard come ashore (saved). */
-  _ashore(b) {
-    const T = this.game.map.terrain;
-    this.saved[b.team] += b.crewmen + b.crew.filter((s) => s.alive).length;
-    let k = 0;
-    for (const s of b.crew) {
-      if (!s.alive) continue;
-      const x = b.pos.x + Math.sin(b.yaw) * 6 + (k % 5) * 1.2, z = b.pos.z + Math.cos(b.yaw) * 6 + Math.floor(k / 5) * 1.2;
-      s.pos.set(x, Math.max(T.height(x, z), CONFIG.world.waterLevel), z);
-      s.pinned = false; s.ncuAct = 0; s.crewJob.state = 'ashore'; k++;
+  /** A boat takes the ground: she stays there (drawn, pulled up a little), and her people come ashore one by one. */
+  _beach(b) {
+    const T = this.game.map.terrain, wl = CONFIG.world.waterLevel;
+    b.beached = true; b.speed = 0; b.outT = 1.2;
+    b.pos.y = Math.max(wl - 0.1, T.baseHeight(b.pos.x, b.pos.z) + 0.2);
+    // dry land ahead of her bow (a quay: the top of it)
+    const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw);
+    let d = 4;
+    while (d < 30 && T.height(b.pos.x + fx * d, b.pos.z + fz * d) < wl + 0.25) d += 1;
+    b.land = { x: b.pos.x + fx * (d + 1.5), z: b.pos.z + fz * (d + 1.5) };
+    this.saved[b.team] += b.crewmen;
+    this.game.bus.emit('notice', `${b.ship.name.toUpperCase()} LIFEBOAT ASHORE (${b.crewmen + b.crew.filter((s) => s.alive).length})`);
+    // the beached boats stay (the oldest go once there are many)
+    this.beached = this.beached || [];
+    this.beached.push(b);
+    if (this.beached.length > 30) { const o = this.beached.shift(); this.game.render.scene.remove(o.mesh); }
+  }
+
+  /** Those in a beached boat climb out over the bow one after another and walk up the shore, each his own way. */
+  _disembark(b, dt) {
+    if ((b.outT -= dt) > 0) return false;
+    b.outT = 0.6 + Math.random() * 0.9;
+    const s = b.crew.find((q) => q.alive && q.crewJob.state === 'boat');
+    if (!s) { if (b.player) { b.player.pinned = false; b.player = null; } return true; }
+    const T = this.game.map.terrain, fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), rx = fz, rz = -fx;
+    s.pos.set(b.pos.x + fx * 3.6, b.pos.y + 0.9, b.pos.z + fz * 3.6);
+    // up the shore to a spot of his own, then on toward the base
+    // (a dry spot: never back into the water)
+    const wl = CONFIG.world.waterLevel;
+    let gx = b.land.x + fx * 6, gz = b.land.z + fz * 6;
+    for (let t = 0; t < 10; t++) {
+      const a = (Math.random() - 0.5) * 1.6, r = 10 + Math.random() * 28, ca = Math.cos(a), sa = Math.sin(a);
+      const x = b.land.x + (fx * ca + rx * sa) * r, z = b.land.z + (fz * ca + rz * sa) * r;
+      if (T.height(x, z) > wl + 0.6) { gx = x; gz = z; break; }
     }
-    if (b.player) { b.player.pinned = false; b.player = null; }
-    this.game.render.scene.remove(b.mesh);
-    this.game.bus.emit('notice', `${b.ship.name.toUpperCase()} SURVIVORS ASHORE (${b.crewmen + k})`);
+    const j = s.crewJob;
+    j.state = 'landing'; j.shore = [b.land.x + rx * (Math.random() - 0.5) * 4, b.land.z + rz * (Math.random() - 0.5) * 4, gx, gz];
+    j.si = 0; j.pace = 1.1 + Math.random() * 0.6; j.home = b.home;
+    s.pinned = true; s.ncuAct = NCU_ACT.WALK;
+    (this.walkers || (this.walkers = [])).push(s);
+    return false;
+  }
+
+  /** Survivors walking up from their boat (kinematic); at his spot each is himself again and makes for the base. */
+  _shoreStep(dt) {
+    const W = this.walkers;
+    if (!W || !W.length) return;
+    const T = this.game.map.terrain, wl = CONFIG.world.waterLevel;
+    for (let i = W.length - 1; i >= 0; i--) {
+      const s = W[i], j = s.crewJob;
+      if (!s.alive || s.downed || s.knocked || (j.state !== 'landing' && j.state !== 'rest')) { s.pinned = false; s.ncuAct = 0; W.splice(i, 1); continue; }
+      if (j.state === 'rest') {
+        // on the beach, waiting to be picked up: sitting a while, getting up, walking over to someone, looking out
+        // to sea (each to his own rhythm)
+        if ((j.restT -= dt) <= 0) {
+          if (s.ncuAct === NCU_ACT.SIT || Math.random() < 0.45) {
+            j.restT = 8 + Math.random() * 25;
+            const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 9, x = s.pos.x + Math.cos(a) * r, z = s.pos.z + Math.sin(a) * r;
+            if (T.height(x, z) > wl + 0.6) { j.shore = [x, z]; j.si = 0; j.walking = true; } else j.restT = 3;
+          } else { j.restT = 20 + Math.random() * 40; s.ncuAct = NCU_ACT.SIT; j.walking = false; }
+        }
+        if (!j.walking) { s.vx = s.vz = 0; s.speed = 0; s.pos.y = T.height(s.pos.x, s.pos.z); continue; }
+      }
+      const tx = j.shore[j.si * 2], tz = j.shore[j.si * 2 + 1], dx = tx - s.pos.x, dz = tz - s.pos.z, d = Math.hypot(dx, dz);
+      if (d < 0.8) {
+        if (++j.si * 2 < j.shore.length) continue;
+        // there: he stands about where he is (or sits down), until he moves on
+        s.vx = s.vz = 0; s.speed = 0; j.walking = false;
+        if (j.state === 'landing') { j.state = 'rest'; this.stats.ashore++; }
+        j.restT = 4 + Math.random() * 20; s.ncuAct = Math.random() < 0.5 ? NCU_ACT.SIT : 0;
+        continue;
+      }
+      let a = Math.atan2(dx, dz) - s.yaw; a = Math.atan2(Math.sin(a), Math.cos(a));
+      s.yaw += a * Math.min(1, dt * 4);
+      const wet = T.height(s.pos.x, s.pos.z) < wl - 0.3, sp = j.pace * (wet ? 0.55 : 1) * Math.max(0.25, Math.cos(a));
+      s.vx = Math.sin(s.yaw) * sp; s.vz = Math.cos(s.yaw) * sp; s.speed = sp;
+      s.pos.x += s.vx * dt; s.pos.z += s.vz * dt;
+      s.pos.y = Math.max(T.height(s.pos.x, s.pos.z), wl - 1.0);
+      s.ncuAct = NCU_ACT.WALK; s.stance = 0; s.walkPhase += sp * dt * 2.1;
+    }
   }
 
   /** The ship has gone down: whoever is still inside her drowns; crewmen still aboard are lost. */
@@ -682,7 +884,7 @@ export class ShipCrew {
     const combat = this.game.combat;
     for (const s of this.game.soldiers) {
       if (!s.alive) continue;
-      const inBoat = s.crewJob && s.crewJob.state === 'boat';
+      const inBoat = s.crewJob && (s.crewJob.state === 'boat' || s.crewJob.state === 'landing' || s.crewJob.state === 'rest' || s.crewJob.state === 'ashore');
       if (inBoat) continue;
       // trapped aboard (a pinned NCU, or anyone inside the hull below the water)
       const aboard = (s.navalShip === sh && s.pinned) || (s.ship === sh);
@@ -730,9 +932,9 @@ export class ShipCrew {
     for (const sh of this.sys.list) {
       sh.visual.boats = sh.L.boats.map((b) => { const m = new THREE.Mesh(this.boatGeo, mat); m.position.set(b.boat.x, b.boat.y, b.boat.z); m.castShadow = true; sh.visual.root.add(m); return m; });
     }
-    // crewmen: an instanced sailor per side and pose (standing, two stride frames, working)
+    // crewmen: an instanced crewman (the soldier model in naval dress) per side and pose (standing, two stride frames, working)
     this.crewMesh = [0, 1].map((team) => [0, 1, 2, 3].map((pose) => {
-      const im = new THREE.InstancedMesh(sailorGeo(team, pose), mat, 900);
+      const im = new THREE.InstancedMesh(crewmanGeo(team, pose), mat, 900);
       im.count = 0; im.frustumCulled = false; im.castShadow = false;
       R.scene.add(im);
       return im;

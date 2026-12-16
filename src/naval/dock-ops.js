@@ -7,9 +7,9 @@ import { clamp, angleDelta } from '../core/math.js';
 /**
  * The amphibious ships' docks alongside. Each dock ship carries embarked vehicles in her dock (two lanes, parked nose
  * aft). Berthed stern to the quay she deballasts, her stern gate comes down onto the quay (ships.js _gateStep) and her
- * ground mechanics drive the vehicles out over the ramp onto the quay apron, run them there a while and drive them
- * back aboard to their lane: one at a time, on their own wheels (no towing, no placing). Before she sails the last
- * one is brought in and the gate waits for it.
+ * ground mechanics drive the vehicles out over the ramp onto the quay apron (once a port call), leave them there a
+ * while and drive them back aboard to their lane, where they stay until her next port call: one at a time, on their
+ * own wheels (no towing, no placing). Ordered out (an amphibious op), she takes them all back first; the gate waits.
  *
  * The vehicles are the ship's: the vehicle AI does not crew them (they are locked out of its pool).
  */
@@ -51,7 +51,7 @@ export class DockOps {
       if (!s.L.gate || !s.L.well) continue;
       const list = game.vehicles.list.filter((v) => v.spawn.embarked && v.spawn.ship === s.def.key);
       for (const v of list) { v.navShip = s; v.dockShip = s; this._stow(v, s); }
-      this.docks.push({ s, list, state: 'idle', t: 10 + s.id % 7 * 4, v: null, drv: null, path: null, i: 0, k: 0 });
+      this.docks.push({ s, list, phase: 'aboard', state: 'idle', called: false, t: 10 + s.id % 7 * 4, v: null, drv: null, path: null, i: 0 });
     }
     this._locked = false;
   }
@@ -82,72 +82,79 @@ export class DockOps {
 
   _dock(D, dt) {
     const s = D.s, open = (s.gateT || 0) >= 1, alongside = s.atBerth && s.moored && s.alive;
-    s.dockBusy = D.state === 'out' || D.state === 'in' || D.state === 'ashore';
+    // a port call: the vehicles go ashore one at a time and wait on the apron; then (after a while, or at once when
+    // she is ordered out) they come back aboard one at a time and stay aboard until her next port call
+    s.dockBusy = D.phase === 'unload' || D.phase === 'ashore' || D.phase === 'load' || !!D.v;
     if (!s.alive || s.sunk) { if (D.v) this._release(D); return; }
-    // a lost embarked vehicle respawned: back into her lane if she is alongside or at sea (not mid-shuttle)
+    if (!s.atBerth && !D.v && D.phase === 'aboard') D.called = false;
+    // a lost embarked vehicle respawned: back into her lane (it is not on the quay any more)
     for (const v of D.list) {
       if (!v.alive) v._dockDead = true;
-      else if (v._dockDead && D.v !== v) { v._dockDead = false; this._stow(v, s); }
+      else if (v._dockDead && D.v !== v) { v._dockDead = false; v._ashore = false; this._stow(v, s); }
     }
-    if (D.state === 'idle') {
-      if (!open || !alongside) return;
+    if (!D.v) {
+      if (D.phase === 'aboard') {
+        if (D.called || !open || !alongside || s.op) return;
+        if ((D.t -= dt) > 0) return;
+        D.phase = 'unload'; D.called = true;
+      }
+      if (D.phase === 'ashore') {
+        if ((D.t -= dt) > 0 && alongside && !s.op) return;
+        D.phase = 'load'; D.t = 0;
+      }
       if ((D.t -= dt) > 0) return;
-      // the next vehicle out: one in its lane, a mechanic free to drive it
-      const v = D.list.filter((x) => x.alive && !x.seats[0] && this._inDock(x, s))[D.k++ % Math.max(1, D.list.length)];
-      const drv = this._mechanic(s);
-      if (!v || !drv) { D.t = 15; return; }
-      if (v.enter(drv, 0) < 0) { D.t = 15; return; }
-      drv.pinned = false; v.dockDrive = true;
-      D.v = v; D.drv = drv; D.state = 'out'; D.i = 0; D.t = 0;
-      const Gt = s.L.gate, lane = v.spawn.lx;
-      // out: along the lane, over the gate, onto the quay and off to the side along the apron (ship-local points;
-      // a vehicle parked nose forward from last time backs out)
-      const side = Math.sign(lane) || 1;
-      D.path = [[lane, Gt.z + 4], [lane, Gt.z - 6], [lane, Gt.z - 13], [side * 9, Gt.z - 17], [side * 20, Gt.z - 17]];
+      if (D.phase === 'unload') {
+        if (!open || !alongside || s.op) { D.phase = 'load'; return; }
+        const v = D.list.find((x) => x.alive && !x._ashore && !x.seats[0] && this._inDock(x, s));
+        if (!v) { D.phase = 'ashore'; D.t = 150 + Math.random() * 150; return; }
+        if (!this._drive(D, v)) return;
+        const Gt = s.L.gate, lane = v.spawn.lx, side = Math.sign(lane) || 1;
+        // out: along the lane (backing out: she is stowed nose aft), over the gate, onto the quay and off to her
+        // spot on the apron, to the side of the ramp
+        D.path = [[lane, Gt.z + 4], [lane, Gt.z - 6], [lane, Gt.z - 13], [side * 9, Gt.z - 17], [side * 20, Gt.z - 17]];
+        D.state = 'out';
+        return;
+      }
+      if (D.phase === 'load') {
+        if (!open) { D.t = 5; return; }
+        const v = D.list.find((x) => x.alive && x._ashore && !x.seats[0]);
+        if (!v) { D.phase = 'aboard'; D.t = 20; return; }
+        if (!this._drive(D, v)) return;
+        const Gt = s.L.gate, lane = v.spawn.lx, side = Math.sign(lane) || 1;
+        // in: a K-turn on the apron, then she backs in down the ramp and along her lane to its slot (stowed nose
+        // aft, ready to drive out); [x, z, 1] is a leg driven in reverse
+        D.path = [[side * 24, Gt.z - 21], [side * 11, Gt.z - 15, 1], [lane, Gt.z - 10, 1], [lane, Gt.z - 2, 1], [lane, Gt.z + 4, 1], [lane, v.spawn.lz, 1]];
+        D.state = 'in';
+        return;
+      }
       return;
     }
     const v = D.v;
-    if (!v || !v.alive || !D.drv || !D.drv.alive || D.drv.vehicle !== v) { this._release(D); return; }
-    if (D.state === 'ashore') {
-      v.controls.throttle = 0; v.controls.steer = 0; v.controls.brake = true;
-      // engine run, checks; brought back in early when she is getting ready to sail
-      if ((D.t -= dt) > 0 && alongside) return;
-      const Gt = s.L.gate, lane = v.spawn.lx;
-      // in: round in a loop on the apron, back to abeam the ramp, down it and along the lane to its slot, nose forward
-      // (it backs out the next time)
-      const side = Math.sign(lane) || 1;
-      // (a K-turn on the apron, then she backs in down the ramp: stowed facing aft, ready to drive out again;
-      // [x, z, 1] is a leg driven in reverse)
-      D.path = [[side * 24, Gt.z - 21], [side * 11, Gt.z - 15, 1], [lane, Gt.z - 10, 1], [lane, Gt.z - 2, 1], [lane, Gt.z + 4, 1], [lane, v.spawn.lz, 1]];
-      D.state = 'in'; D.i = 0; D.t = 0;
-      return;
-    }
-    // driving (out / in)
+    if (!v.alive || !D.drv || !D.drv.alive || D.drv.vehicle !== v) { this._release(D); return; }
     D.t += dt;
     if (!open && D.state === 'out') { this._park(D); return; }
     const P = D.path[D.i], last = D.i === D.path.length - 1;
     s.toWorld(P[0], 0, P[1], _v);
     const dx = _v.x - v.pos.x, dz = _v.z - v.pos.z, d = Math.hypot(dx, dz), c = v.controls;
-    // (a waypoint is passed once she is within 3 m of it, or level with it along the leg: past it, short of the
-    // next)
+    // (a waypoint is passed once she is within 3 m of it, or level with it along the leg)
     let passed = false;
-    if (!last && D.i > 0) {
+    if (D.i > 0) {
       const Q = D.path[D.i - 1];
       s.toLocal(v.pos.x, v.pos.y, v.pos.z, _v2);
-      passed = (_v2.x - P[0]) * (P[0] - Q[0]) + (_v2.z - P[1]) * (P[1] - Q[1]) > 0;
+      passed = (_v2.x - P[0]) * (P[0] - Q[0]) + (_v2.z - P[1]) * (P[1] - Q[1]) > 0 && (!last || d < 5);
     }
     if (d < (last ? 2.5 : 3) || passed) {
       if (!last) { D.i++; return; }
       c.throttle = 0; c.steer = 0; c.brake = true;
       if (Math.abs(v.speed) > 0.3) return;
-      if (D.state === 'out') { D.state = 'ashore'; D.t = 40 + Math.random() * 50; this.stats.out++; return; }
-      this._park(D); this.stats.in++;
+      if (D.state === 'out') { v._ashore = true; this.stats.out++; } else { v._ashore = false; this.stats.in++; }
+      this._park(D); D.t = 6 + Math.random() * 8;
       return;
     }
     const err = angleDelta(v.yaw, Math.atan2(dx, dz));
-    // (a vehicle facing the wrong way backs round)
-    // (on a reversing leg a point that has come to lie ahead, overshot, is driven to forwards)
-    const back = P[2] === 1 ? Math.abs(err) > Math.PI / 2 : Math.abs(err) > 2.2 && d < 25;
+    // a reversing leg is driven astern all the way (no flipping to forwards and back again); a forward leg backs
+    // round only when the point is well behind her
+    const back = P[2] === 1 || (Math.abs(err) > 2.2 && d < 25);
     const vmax = last ? Math.min(back ? 2 : 3, 0.8 + d * 0.25) : back ? 2 : Math.abs(err) > 0.5 ? 2 : 4;
     c.steer = clamp((back ? -angleDelta(v.yaw + Math.PI, Math.atan2(dx, dz)) : err) * 1.7, -1, 1);
     const sp = back ? -v.speed : v.speed;
@@ -156,9 +163,18 @@ export class DockOps {
     c.brake = sp > vmax + 1.2;
     if (D.t > 240) {
       // (stuck: out, she stays where she is; coming back, she is stowed rather than left on the quay as the ship sails)
-      const v0 = D.v, back = D.state === 'in'; this._park(D);
-      if (back && v0 && v0.alive) this._stow(v0, s);
+      const v0 = D.v, inbound = D.state === 'in'; this._park(D);
+      if (v0 && v0.alive) { if (inbound) { this._stow(v0, s); v0._ashore = false; } else v0._ashore = true; }
     }
+  }
+
+  /** A mechanic of hers takes the wheel of `v`. @returns whether he did */
+  _drive(D, v) {
+    const drv = this._mechanic(D.s);
+    if (!drv || v.enter(drv, 0) < 0) { D.t = 15; return false; }
+    drv.pinned = false; v.dockDrive = true;
+    D.v = v; D.drv = drv; D.i = 0; D.t = 0;
+    return true;
   }
 
   /** In her dock (ship-local floor rect, at floor height). */
@@ -194,6 +210,6 @@ export class DockOps {
       const j = u.crewJob, s = D.s;
       if (j && s.alive) { u.pinned = true; j.state = 'post'; j.path = null; if (u.post) { j.lx = u.post.x; j.ly = u.post.y; j.lz = u.post.z; } }
     }
-    D.v = null; D.drv = null; D.state = 'idle'; D.t = 30 + Math.random() * 40; D.path = null;
+    D.v = null; D.drv = null; D.state = 'idle'; D.t = 8; D.path = null;
   }
 }

@@ -348,7 +348,7 @@ class Builder {
     this.ext = []; this.int = []; this.glass = [];
     this.L = {
       walk: [], walls: [], doors: [], rooms: [], nodes: [], adj: [], stations: [], docs: [], boats: [], mounts: [], pads: [], spots: [],
-      colliders: [], decks: [], ladders: [], holes: [], hatches: [], deckNodes: [],
+      colliders: [], decks: [], ladders: [], holes: [], hatches: [], deckNodes: [], lights: [],
     };
     this.rng = mulberry(hashStr(def.key));
     // (the fittings draw from their own stream: the ship's layout does not change with them)
@@ -442,6 +442,7 @@ export function buildShipModel(def) {
   // masts and funnels are seated on the roof, the radars on a mast move with it, domes sit on their roof)
   Bd.masts = (def.masts || []).map((m) => { const b = deckYAt(Bd, m.z, m.x); return { ...m, base: b, dy: b - m.base }; });
   for (const m of Bd.masts) buildMast(Bd, m, col);
+  shipLights(Bd, def, blockDefs, fd && fullFD ? fd : null);
   for (const r0 of def.radars || []) {
     const r = { ...r0 }, m = Bd.masts.find((q) => Math.hypot(q.x - r.x, q.z - r.z) < 6.5);
     if (r.type === 'rot' && m) r.y += m.dy;
@@ -505,6 +506,34 @@ function liftDeckheads(list) {
       if (ny > -0.6) continue;
       const x = na[o] * 0.4, y = 0.75, z = na[o + 2] * 0.4, l = Math.hypot(x, y, z);
       na[o] = x / l; na[o + 1] = y / l; na[o + 2] = z / l;
+    }
+  }
+}
+
+/**
+ * Her lights (ship-local anchors for ship-lights.js): the steaming lights (masthead white, red to port, green to
+ * starboard, stern white), the signal lamps on the bridge wings, a searchlight on the bridge roof, deck floodlights
+ * on the masts, and the flight deck's edge lights.
+ */
+function shipLights(Bd, def, blocks, fd) {
+  const out = Bd.L.lights;
+  const br = blocks.find((b) => b.kind === 'bridge' || b.kind === 'island') || blocks[0];
+  const m0 = Bd.masts[0];
+  if (m0) out.push({ kind: 'mast', x: m0.x, y: m0.base + m0.h + 0.5, z: m0.z });
+  for (const m of Bd.masts) out.push({ kind: 'flood', x: m.x, y: m.base + m.h * 0.45, z: m.z - 0.6 });
+  if (br) {
+    const bx = br.x || 0, zb = br.z1 - 1.2, roof = deckYAt(Bd, zb, bx), hw = br.w / 2 + 0.25;
+    // (+x is port)
+    out.push({ kind: 'port', x: bx + hw, y: roof - 1.4, z: zb }, { kind: 'stbd', x: bx - hw, y: roof - 1.4, z: zb });
+    out.push({ kind: 'signal', x: bx + hw - 0.4, y: roof + 0.9, z: zb - 1.5 }, { kind: 'signal', x: bx - hw + 0.4, y: roof + 0.9, z: zb - 1.5 });
+    out.push({ kind: 'search', x: bx, y: roof + 1.2, z: zb - 0.5 });
+  }
+  const zs = Bd.zStern + 1.5;
+  out.push({ kind: 'stern', x: 0, y: (fd && fd.z0 < zs + 4 ? fd.y : deckYAt(Bd, zs, 0)) + 1.2, z: zs });
+  if (fd) {
+    const O = fdOutline(fd, Bd.S);
+    for (let z = O.z0 + 5; z < O.z1 - 3; z += 14) {
+      out.push({ kind: 'deck', x: O.port(z) - 0.5, y: fd.y + 0.15, z }, { kind: 'deck', x: -O.stbd(z) + 0.5, y: fd.y + 0.15, z });
     }
   }
 }

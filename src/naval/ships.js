@@ -96,7 +96,9 @@ export class Ship {
     this.alive = true;           // afloat and fighting
     this.sinking = 0;            // 0 afloat … 1 gone
     this.sunk = false;
-    this.hp = def.hp; this.maxHp = def.hp;
+    // (no hit points: she is lost only to flooding — holes below the waterline, compartment by compartment — or a
+    // magazine going up; gunfire, fire and blast wreck her rooms and mounts. `tough` scales what one hit does.)
+    this.tough = def.hp;
     const nS = def.sections || 6;
     this.flood = new Float32Array(nS); this.leak = new Float32Array(nS);
     this.fires = [];              // {x,y,z (local), t, size}
@@ -873,35 +875,51 @@ export class ShipSystem {
     if (amount <= 0 || s.sunk) return;
     this.stats.hits++;
     if (shooter) s.lastHitBy = shooter;
-    s.hp = Math.max(0, s.hp - amount);
     s.toLocal(x, y, z, _l);
-    const L = s.L, nS = s.flood.length;
+    const L = s.L, nS = s.flood.length, T = s.tough;
     const sec = Math.max(0, Math.min(nS - 1, Math.floor((_l.z - s.model.zStern) / ((s.model.zBow - s.model.zStern) / nS))));
-    // holed at or below the waterline: that section takes water
-    if (splash > 0 && _l.y < 1.2) { s.leak[sec] += amount / s.maxHp * 2.4; this.stats.floods++; }
-    // fire where a shell / missile burst inside or on deck
-    // crewmen near the burst are killed
+    // holed at or below the waterline: that compartment takes water (a heavy burst opens its neighbours a little
+    // too; the watertight bulkheads hold the rest)
+    if (splash > 0 && _l.y < 1.2) {
+      const h = amount / T * (_l.y < -1 ? 1.2 : 0.7);
+      s.leak[sec] += h;
+      if (splash >= 10) { if (sec > 0) s.leak[sec - 1] += h * 0.25; if (sec < nS - 1) s.leak[sec + 1] += h * 0.25; }
+      this.stats.floods++;
+    }
+    // crewmen near the burst are killed; a burst inside or on deck may start a fire
     if (splash > 0 && this.game.shipCrew) this.game.shipCrew.crewBlast(s, _l.x, _l.y, _l.z, Math.min(30, splash * 1.4));
-    if (splash >= 2 && s.fires.length < 12 && Math.random() < 0.55) s.fires.push({ x: _l.x, y: Math.max(_l.y, -1), z: _l.z, size: Math.min(3, 0.6 + amount / 300), t: 0 });
-    // modules: the room struck (engine, bridge, magazine, radar spaces)
-    // (the burst reaches a room it is in or right against; a burst outside the hull is mostly stopped by the plating)
+    if (splash >= 2 && s.fires.length < 12 && Math.random() < 0.5) s.fires.push({ x: _l.x, y: Math.max(_l.y, -1), z: _l.z, size: Math.min(3, 0.6 + amount / 300), t: 0, room: -2 });
+    // the rooms the burst reaches (a burst outside the hull is mostly stopped by the plating)
     const reach = splash * 0.3, outside = Math.abs(_l.x) > s.model.shape.B * 0.5 + 0.5 || _l.y > s.def.D + 0.5;
     for (const r of L.rooms) {
       if (_l.x < r.x0 - reach || _l.x > r.x1 + reach || _l.z < r.z0 - reach || _l.z > r.z1 + reach || _l.y < r.y - reach || _l.y > r.y + r.h + reach) continue;
-      const k = Math.min(1, amount / (s.maxHp * (r.kind === 'magazine' ? 0.4 : 0.12)) * (outside && r.kind === 'magazine' ? 0.3 : 1));
-      if (r.kind === 'engine') s.modules.engine = Math.max(0, s.modules.engine - k);
-      else if (r.kind === 'bridge') { s.modules.bridge = Math.max(0, s.modules.bridge - k); s.modules.steering = Math.max(0.2, s.modules.steering - k * 0.5); }
-      else if (r.kind === 'cic' || r.kind === 'radio') s.modules.radar = Math.max(0, s.modules.radar - k * 0.7);
-      else if (r.kind === 'magazine') {
-        s.modules.magazine = Math.max(0, s.modules.magazine - k);
-        // a magazine set off: the ship's back is broken
-        if (s.modules.magazine <= 0 && !s._magGone) this._magazine(s, r, shooter);
-      } else if (r.kind === 'hangar') s.modules.aviation = Math.max(0, s.modules.aviation - k * 0.6);
+      this._wreckRoom(s, r, amount / (T * (r.kind === 'magazine' ? 0.5 : 0.25)) * (outside ? 0.35 : 1), shooter);
     }
     // mounts close to the hit are disabled
     for (const m of s.mounts) if (m && Math.hypot(m.lx - _l.x, m.lz - _l.z) < 3 + splash && Math.abs(m.ly - _l.y) < 4 + splash) m.hp = Math.max(0, m.hp - amount * 1.5);
-    if (s.hp <= 0 && s.alive) this._founder(s, cause || 'DAMAGE');
     this.game.bus.emit('ship:hit', s, amount, shooter);
+  }
+
+  /** Damage k (0..1 of the module) to the system a room houses. */
+  _wreckRoom(s, r, k, shooter) {
+    const M = s.modules;
+    k = Math.min(1, k);
+    if (r.kind === 'engine') M.engine = Math.max(0, M.engine - k);
+    else if (r.kind === 'bridge') { M.bridge = Math.max(0, M.bridge - k); M.steering = Math.max(0.2, M.steering - k * 0.5); }
+    else if (r.kind === 'cic' || r.kind === 'radio') M.radar = Math.max(0, M.radar - k * 0.7);
+    else if (r.kind === 'hangar') M.aviation = Math.max(0, M.aviation - k * 0.6);
+    else if (r.kind === 'magazine') {
+      M.magazine = Math.max(0, M.magazine - k);
+      // a magazine set off: her back is broken
+      if (M.magazine <= 0 && !s._magGone) this._magazine(s, r, shooter);
+    }
+  }
+
+  /** How fit she is to fight (0..1): flooding, engines, bridge (for the naval AI). */
+  condition(s) {
+    let fl = 0; for (let i = 0; i < s.flood.length; i++) fl += s.flood[i];
+    fl /= s.flood.length;
+    return Math.max(0, Math.min(1 - fl * 2.5, s.modules.engine, 0.3 + s.modules.bridge * 0.7));
   }
 
   _magazine(s, r, shooter) {
@@ -912,7 +930,6 @@ export class ShipSystem {
     // the blast kills those near it — not the whole crew
     if (g.combat) g.combat.blast(_v.x, _v.y, _v.z, 26, 900, shooter || null, 'MAGAZINE', true);
     for (let i = 0; i < s.flood.length; i++) s.leak[i] += Math.max(0, 1 - Math.abs(i - r.section) * 0.5) * 0.6;
-    s.hp = 0;
     this._founder(s, 'MAGAZINE');
     g.bus.emit('notice', `${s.name.toUpperCase()} — MAGAZINE DETONATION`);
   }
@@ -1189,13 +1206,17 @@ export class ShipSystem {
     for (let i = s.fires.length - 1; i >= 0; i--) {
       const f = s.fires[i];
       f.t += dt;
-      s.hp = Math.max(0, s.hp - f.size * dt * 1.5);
+      // a fire wrecks the room it burns in (a magazine it reaches may cook off)
+      if (f.room === undefined || f.room === -2) {
+        f.room = -1;
+        for (const r of s.L.rooms) if (f.x >= r.x0 - 0.5 && f.x <= r.x1 + 0.5 && f.z >= r.z0 - 0.5 && f.z <= r.z1 + 0.5 && f.y >= r.y - 0.5 && f.y <= r.y + r.h) { f.room = r.id; break; }
+      }
+      if (f.room >= 0) { const r = s.L.rooms.find((q) => q.id === f.room); if (r) this._wreckRoom(s, r, f.size * dt * (r.kind === 'magazine' ? 0.0025 : 0.004), s.lastHitBy); }
       // (a fire grows until the firefighters reach it: crew.js puts it out)
       f.size = Math.min(3.5, f.size + dt * (0.012 - dc * 0.004));
       if (f.size <= 0.05) { s.fires.splice(i, 1); continue; }
       if (f.size > 2 && s.fires.length < 12 && Math.random() < dt * 0.02) s.fires.push({ x: f.x + (Math.random() - 0.5) * 12, y: f.y, z: f.z + (Math.random() - 0.5) * 12, size: 0.5, t: 0 });
     }
-    if (s.hp <= 0 && s.alive) this._founder(s, 'FIRE');
     // too much water: she founders
     const nS = s.flood.length;
     let full = 0; for (let i = 0; i < nS; i++) if (s.flood[i] > 0.9) full++;
@@ -1242,16 +1263,21 @@ export class ShipSystem {
   _fx(s, dt, cam) {
     const P = this.game.particles;
     if (!P) return;
+    // her fires are the game's fires (flames, embers, glow, the smoke column), fixed to her and kept alight while
+    // they burn aboard
+    const F = this.game.fires;
+    if (F) for (const f of s.fires) {
+      if (!f.fx || !F.list.includes(f.fx)) {
+        s.toWorld(f.x, f.y + 0.3, f.z, _v);
+        if (_v.y < -0.4) continue;
+        f.fx = F.ignite(_v.x, _v.y, _v.z, f.size, 8, 0.8, s);
+      }
+      f.fx.size = Math.min(4, Math.max(0.3, f.size * 1.15)); f.fx.until = Math.max(f.fx.until, this.game.time + 5);
+    }
     const dx = cam.x - s.pos.x, dz = cam.z - s.pos.z, far = dx * dx + dz * dz > 2500 * 2500;
     s._fxT = (s._fxT || 0) - dt;
     if (s._fxT > 0 || far) return;
     s._fxT = 0.12;
-    for (const f of s.fires) {
-      s.toWorld(f.x, f.y + 0.5, f.z, _v);
-      if (_v.y < -0.5) continue;
-      P.emit(_v.x, _v.y, _v.z, (Math.random() - 0.5), 2 + Math.random() * 2, (Math.random() - 0.5), 1.2, 0.8 * f.size, 2.2 * f.size, 1, 0.55, 0.15, 0.9, true, -1, 0.5);
-      P.emit(_v.x, _v.y + 2, _v.z, 0, 4 + Math.random() * 2, 0, 6, 2 * f.size, 9 * f.size, 0.12, 0.12, 0.12, 0.5, false, -0.3, 0.2);
-    }
     // funnel haze under way, bow wave and wake foam
     if (s.speed > 1.5 && this.game.water) {
       const w = this.game.water, fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), L = s.def.L;
@@ -1274,7 +1300,7 @@ export class ShipSystem {
   hold(s) { s.order = { kind: 'hold', x: s.pos.x, z: s.pos.z, t: this.time }; }
 
   serialize() {
-    return this.list.map((s) => [s.pos.x, s.pos.z, s.yaw, s.speed, s.hp, s.sinking, s.sunk ? 1 : 0, Array.from(s.flood), s.docs.map((d) => d.taken)]);
+    return this.list.map((s) => [s.pos.x, s.pos.z, s.yaw, s.speed, s.modules.engine, s.sinking, s.sunk ? 1 : 0, Array.from(s.flood), s.docs.map((d) => d.taken)]);
   }
 
   deserialize(a) {
@@ -1282,7 +1308,7 @@ export class ShipSystem {
     a.forEach((r, i) => {
       const s = this.list[i];
       if (!s || !r) return;
-      s.pos.x = r[0]; s.pos.z = r[1]; s.yaw = r[2]; s.speed = r[3]; s.hp = r[4]; s.sinking = r[5];
+      s.pos.x = r[0]; s.pos.z = r[1]; s.yaw = r[2]; s.speed = r[3]; s.modules.engine = r[4]; s.sinking = r[5];
       if (r[6] && !s.sunk) { s.alive = false; this._sink(s); }
       (r[7] || []).forEach((f, k) => { s.flood[k] = f; });
       (r[8] || []).forEach((t, k) => { if (s.docs[k]) s.docs[k].taken = t; });

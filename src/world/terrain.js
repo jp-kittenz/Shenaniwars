@@ -82,10 +82,13 @@ export class Terrain {
     if (this._binnedLen !== this.decks.length) this._binDecks();
     const bx = ((x + this.half) / DECK_BIN) | 0, bz = ((z + this.half) / DECK_BIN) | 0;
     const L = bx >= 0 && bz >= 0 && bx < this._bn && bz < this._bn ? this._bins[bz * this._bn + bx] : null;
-    if (L) for (let i = 0; i < L.length; i++) { const y = deckY(L[i], x, z); if (y > h && y <= yMax) return y; }
+    // (the highest one at or under yMax: a pier under a carrier's overhanging flight deck is not the ground of the
+    // aircraft parked on it)
+    let best = h;
+    if (L) for (let i = 0; i < L.length; i++) { const y = deckY(L[i], x, z); if (y > best && y <= yMax) best = y; }
     const D = this._dynDecks;
-    for (let i = 0; i < D.length; i++) { const y = deckY(D[i], x, z); if (y > h && y <= yMax) return y; }
-    return h;
+    for (let i = 0; i < D.length; i++) { const y = deckY(D[i], x, z); if (y > best && y <= yMax) best = y; }
+    return best;
   }
 
   _binDecks() {

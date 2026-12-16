@@ -93,7 +93,7 @@ export const WEATHER_KEYS = /** @type {(keyof typeof WEATHERS)[]} */ (Object.key
 const KIND_COLOR = { interior: [1.0, 0.93, 0.8], street: [1.0, 0.74, 0.42], flood: [0.92, 0.95, 1.0], runway: [0.55, 0.75, 1.0], tunnel: [1.0, 0.8, 0.5], window: [1.0, 0.82, 0.5], beacon: [1.0, 0.2, 0.15] };
 const KIND_SIZE = { interior: 0.9, street: 2.2, flood: 3.4, runway: 1.0, tunnel: 1.4, window: 1.3, beacon: 2.6 };
 
-const GLOW_VERT = /* glsl */ `
+export const GLOW_VERT = /* glsl */ `
 attribute vec4 glow; // rgb colour, size
 uniform float uScale;
 uniform float uOn;
@@ -104,7 +104,7 @@ void main() {
   gl_PointSize = clamp(glow.a * uScale / max(1.0, -mv.z), 0.0, 96.0) * step(0.001, uOn * glow.a);
   gl_Position = projectionMatrix * mv;
 }`;
-const GLOW_FRAG = /* glsl */ `
+export const GLOW_FRAG = /* glsl */ `
 varying vec3 vCol;
 void main() {
   vec2 d = gl_PointCoord - 0.5;

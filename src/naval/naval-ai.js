@@ -70,7 +70,7 @@ export class NavalTasking {
     if (!s.alive || s.abandon || s.op) return;
     const flooded = s.flood.reduce((a, b) => a + b, 0) / s.flood.length;
     // badly hurt: back to her station and stay there
-    if (s.hp < s.maxHp * 0.35 || flooded > 0.25 || s.modules.engine < 0.35) {
+    if (sys.condition(s) < 0.4 || flooded > 0.2 || s.modules.engine < 0.35) {
       if (s.task !== 'retire') { s.task = 'retire'; this.stats.retired++; this._home(s, 0.7); }
       return;
     }
@@ -158,7 +158,7 @@ export class NavalTasking {
 
   _considerOp(team) {
     const g = this.game, sys = this.sys;
-    const amph = sys.list.find((s) => s.team === team && s.def.cls === 'amphib' && s.alive && !s.abandon && s.hp > s.maxHp * 0.6);
+    const amph = sys.list.find((s) => s.team === team && s.def.cls === 'amphib' && s.alive && !s.abandon && sys.condition(s) > 0.6);
     if (!amph || amph.task === 'retire') return;
     const squads = this._landingSquads(team, 2);
     if (squads.length < 2) return;
@@ -183,10 +183,11 @@ export class NavalTasking {
     }
     const escort = sys.list.filter((s) => s.team === team && s.alive && !s.abandon && !s.op && (s.def.cls === 'frigate' || s.def.cls === 'corvette' || s.def.cls === 'destroyer') && s.task !== 'retire')
       .sort((a, b) => (a.def.cls === 'frigate' ? 0 : 1) - (b.def.cls === 'frigate' ? 0 : 1))[0] || null;
-    const op = { team, ship: amph, escort, tgt, phase: 'transit', t0: this.time, squads, launched: false, why: '' };
+    // (alongside with her vehicles out on the quay: she takes them back aboard first, then sails)
+    const op = { team, ship: amph, escort, tgt, phase: amph.dockBusy ? 'embark' : 'transit', t0: this.time, squads, launched: false, why: '' };
     amph.op = op; amph.task = 'op';
     for (const q of squads) q.navalLanding = op;
-    sys.goTo(amph, tgt.sx, tgt.sz, 0.9);
+    if (op.phase === 'transit') sys.goTo(amph, tgt.sx, tgt.sz, 0.9);
     if (escort) {
       escort.op = op; escort.task = 'op';
       const dx = tgt.sx - amph.pos.x, dz = tgt.sz - amph.pos.z, d = Math.hypot(dx, dz) || 1;
@@ -238,6 +239,11 @@ export class NavalTasking {
   _opStep(op) {
     const g = this.game, s = op.ship, sys = this.sys;
     if (!s.alive || s.abandon) { op.why = 'ship lost'; return true; }
+    if (op.phase === 'embark') {
+      if (s.dockBusy && this.time - op.t0 < 400) return false;
+      op.phase = 'transit'; op.t0 = this.time; sys.goTo(s, op.tgt.sx, op.tgt.sz, 0.9);
+      return false;
+    }
     if (op.phase === 'transit') {
       const d = Math.hypot(op.tgt.sx - s.pos.x, op.tgt.sz - s.pos.z);
       if (d < Math.max(160, s.def.L * 0.8) && Math.abs(s.speed) < 2.5) { op.phase = 'launch'; op.tl = this.time; sys.hold(s); }

@@ -42,7 +42,7 @@ export class NavalWeapons {
     const sys = game.ships;
     for (const s of sys.list) {
       // stand-in launcher: rounds never strike their own ship (its kinematic body is excluded from their rays)
-      s.fireVeh = { id: 900 + s.id, team: s.team, body: s.body, alive: true, isAircraft: false, pos: s.pos, vel: s.vel, occupied: true, ship: s, def: { type: 'ship', kind: 'ship', role: 'ship', label: s.def.name, health: s.maxHp, mounts: [] } };
+      s.fireVeh = { id: 900 + s.id, team: s.team, body: s.body, alive: true, isAircraft: false, pos: s.pos, vel: s.vel, occupied: true, ship: s, def: { type: 'ship', kind: 'ship', role: 'ship', label: s.def.name, health: s.tough, mounts: [] } };
       s.mounts.length = 0;
       const L = s.L, dm = s.def.mounts, hasAshm = dm.some((m) => m.type === 'ashm');
       L.mounts.forEach((mt, i) => {

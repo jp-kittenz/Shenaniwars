@@ -478,7 +478,8 @@ export class VehicleSystem {
         }
         // Vehicles abandoned in the field are recovered to their pad after a while.
         const away = (v.pos.x - v.spawn.x) ** 2 + (v.pos.z - v.spawn.z) ** 2 > 30 * 30;
-        v.idleTime = v.occupied || v.cargoOf || !away ? 0 : (v.idleTime || 0) + dt;
+        // (an amphibious ship's own vehicles parked on the quay are hers to bring back: dock-ops.js)
+        v.idleTime = v.occupied || v.cargoOf || v.dockShip || !away ? 0 : (v.idleTime || 0) + dt;
         if (v.idleTime > (v.airdropped ? 240 : 55)) {
           const p = this.game.player;
           const nearPlayer = p.alive && (p.pos.x - v.pos.x) ** 2 + (p.pos.z - v.pos.z) ** 2 < 40 * 40;
