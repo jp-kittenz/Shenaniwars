@@ -405,7 +405,7 @@ export class Vehicle {
     this._lash = undefined; this._decks = undefined; this._bigHit = undefined; this.rampDown = undefined; this._jlMat = undefined; this._assist = undefined;
     this._proxyChk = NaN; this._proxyDirty = undefined; this.oppNext = undefined; this._jl = undefined; this._proxyCool = NaN; this.lureT = NaN;
     this._jlState = undefined; this.logisticsRoute = undefined; this._padUp = undefined; this.crewBB = undefined; this.crates = undefined; this.idleStandby = undefined;
-    this.cratesMax = undefined; this.prepWanted = NaN; this.hazard = NaN; this.dockDrive = undefined; this._rearming = undefined; this._pennant = undefined;
+    this.cratesMax = undefined; this.prepWanted = NaN; this.hazard = NaN; this.dockDrive = undefined; this.craftDrive = undefined; this.chained = undefined; this._rearming = undefined; this._pennant = undefined;
     this._rearmedAt = NaN; this.crashes = NaN; this._clock = NaN; this._ashore = undefined; this.crashT = NaN;
     if (ctx.scene) ctx.scene.add(this.visual.root);
     this._syncVisual();

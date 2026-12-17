@@ -1254,6 +1254,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       }
     } else man.noDriverT = -1;
     if (!a) return;
+    // Being driven aboard a landing craft (or riding in one): her loading routine sets the driver's goal (craft-ops.js)
+    if ((v as any).craftDrive) return;
     // An aircraft boxed in on the ground for 45 s (taxi blocked both ways): the insertion it was loading for is
     // called off and the squad gets out, instead of sitting aboard indefinitely.
     if (v.isAircraft && (a as any).gBlockT > 45 && man.insertSquad >= 0 && man.mode === VMode.BOARDING) {

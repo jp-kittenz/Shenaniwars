@@ -116,18 +116,33 @@ export class NavalPlanner {
     return out.slice(0, n).map((o) => o.q);
   }
 
-  /** Our armour and supply vehicles parked near a landing craft's slip, free for a lift. */
+  /**
+   * Our armour and supply vehicles, crewed and not on any task, within reach of a landing craft's slip: their own
+   * crews drive them to the slip and aboard. The nearest first.
+   */
   private liftVehicles(c: any, n: number, taken: Set<any>): any[] {
-    const g = this.game, orch = g.ai.orchestrator, B = c.berth;
-    if (!B || !B.edge) return [];
+    const g = this.game, orch = g.ai.orchestrator, B = c.berth, H = this.host;
+    if (!B || !B.edge || !c.L.craft || !c.L.craft.lane) return [];
+    const laneLen = c.L.craft.lane.z1 - c.L.craft.lane.z0, laneW = c.L.craft.lane.w;
     const out: { v: any; d: number }[] = [];
     for (const v of g.vehicles.list) {
-      if (!v.alive || v.occupied || v.team !== this.team() || !v.def || v.def.kind !== 'ground' || v.def.static || taken.has(v)) continue;
+      if (!v.alive || v.team !== this.team() || !v.def || v.def.kind !== 'ground' || v.def.static || taken.has(v)) continue;
       if (v.def.role !== 'armor' && v.def.role !== 'supply') continue;
-      if (v.craftLift || v._towed || v._lash || (orch && (orch.locked[v.id] || orch.manifests[v.id].squadId >= 0))) continue;
+      const d0 = v.seats && v.seats[0];
+      if (!d0 || !d0.alive || !d0.ai || d0.isPlayer) continue;
+      let player = false;
+      for (const s of v.seats) if (s && s.isPlayer) player = true;
+      if (player) continue;
+      if (v.craftLift || v._towed || v.cargoOf || (orch && orch.locked[v.id])) continue;
+      const man = orch && orch.manifests[v.id];
+      // (idle: parked, holding, on overwatch or coming back — not with a squad, not in one of the commander's operations)
+      if (man && (man.squadId >= 0 || man.riderSquad >= 0 || ![0, 4, 5, 6].includes(man.mode))) continue;
+      if (H.vehOp && H.vehOp[v.id] >= 0) continue;
       if (g.ships._deckShip && g.ships._deckShip(v)) continue;
+      const half = v.def.half || [1.5, 1, 3];
+      if (half[2] * 2 + 0.8 > laneLen || half[0] * 2 + 0.6 > laneW) continue;
       const d = Math.hypot(v.pos.x - B.edge.x, v.pos.z - B.edge.z);
-      if (d < 500) out.push({ v, d });
+      if (d < 1100) out.push({ v, d });
     }
     out.sort((a, b) => a.d - b.d);
     return out.slice(0, n).map((o) => o.v);
@@ -164,7 +179,8 @@ export class NavalPlanner {
 
     // --- search and rescue: where one of our ships went down (survivors in the water and in the liferafts)
     for (const site of C.sar) {
-      if (site.team !== team || site.cleared || site.taken || time - site.t > 420) continue;
+      // (people in the rafts last: the search goes on while any are out there)
+      if (site.team !== team || site.cleared || site.taken || time - site.t > (site.rafts > 0 ? 1800 : 420)) continue;
       const sw = this.swimmers(site.x, site.z), lives = sw + site.rafts;
       const boat = this.nearestFree([...C.free(team, 'rhib'), ...C.free(team, 'patrolboat')], site.x, site.z);
       let foe = 0;

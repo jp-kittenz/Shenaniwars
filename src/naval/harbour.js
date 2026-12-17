@@ -1,4 +1,5 @@
 import { BASE, BASES, baseToWorld } from '../world/layout.js';
+import { wellRoof } from './ship-model.js';
 
 /**
  * Naval harbour of each base (PT4, base frame: u inland, v along the coast): three long concrete piers running out to
@@ -26,7 +27,7 @@ const QUAY_GAP = 10, END_GAP = 14;
  * the quay top (4.5 m) once she has deballasted (3 m), the leaf clear of the quay wall below it.
  */
 function dockGap(def) {
-  const wd = def.wellDeck, fd = def.flightDeck, roof = fd ? fd.y - 0.6 : def.D;
+  const wd = def.wellDeck, roof = wellRoof(def);
   const len = Math.min(roof, wd.y + 11) - wd.y, dh = Math.min(len * 0.9, 4.5 - (wd.y + 3));
   return Math.sqrt(len * len - dh * dh) - 0.5;
 }

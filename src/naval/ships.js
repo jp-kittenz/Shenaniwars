@@ -677,6 +677,15 @@ export class ShipSystem {
           s.decks.push(deck); T.decks.push(deck);
           if (kind === 'ramp') s.rampDeck = deck;
         }
+        // a landing craft's ramp: a fillet where the toe meets the ground (a slip or a beach falls away from her ramp
+        // at an angle: the wheels roll over a curve, not into a V), shaped by _gateStep
+        if (s.def.small) {
+          s.apron = [];
+          for (let k = 0; k < 4; k++) {
+            const a = { alive: false, group: 'ship' + s.id, ship: s, kind: 'apron', lx: 0, lz: Gt.z, hw: Gt.w / 2 - 0.4, hl: 0.5, ly0: Gt.y, ly1: Gt.y, x: 0, z: 0, c: 1, s: 0, y0: 0, y1: 0, minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+            s.apron.push(a); s.decks.push(a); T.decks.push(a);
+          }
+        }
       }
       for (const p of s.L.pads) {
         if (s.L.decks.some((d) => d.kind === 'flight' && p.z > d.z0 && p.z < d.z1)) continue;
@@ -698,7 +707,7 @@ export class ShipSystem {
       d.x = _v.x; d.z = _v.z; d.c = c; d.s = sn;
       d.y0 = _v.y - (d.ly1 - d.ly0) / 2 + dp; d.y1 = _v.y + (d.ly1 - d.ly0) / 2 - dp;
       d.minX = d.x - r; d.maxX = d.x + r; d.minZ = d.z - r; d.maxZ = d.z + r;
-      d.alive = s.sinking < 0.35 && (d.kind !== 'ramp' || (s.gateT || 0) > 0.98);
+      d.alive = s.sinking < 0.35 && ((d.kind !== 'ramp' && d.kind !== 'apron') || (s.gateT || 0) > 0.98 && (d.kind !== 'apron' || d.hl > 0.3));
     }
     this.terrain.deckEpoch++;
   }
@@ -989,21 +998,29 @@ export class ShipSystem {
   _gateStep(s, dt) {
     const Gt = s.L.gate, dir = Gt.dir || -1, craft = !!s.def.small;
     // (a landing craft's bow ramp comes down at her slip and wherever her coxswain beaches her: s.rampWant)
-    const want = (craft ? s.rampWant || (s.atBerth && s.moored) : (s.atBerth && s.moored || s.dockBusy)) && s.alive && !s.abandon ? 1 : 0;
+    // (at sea, launching the craft in her dock: the gate comes down and the dock floods — no deballasting: craft-ops)
+    const flood = !craft && s.floodOut > this.time;
+    const want = (craft ? s.rampWant || (s.atBerth && s.moored) : (s.atBerth && s.moored || s.dockBusy || flood)) && s.alive && !s.abandon ? 1 : 0;
     s.ballast = s.ballast || 0; s.gateT = s.gateT || 0;
     if (want) {
-      if (s.ballast < 1 && !craft) s.ballast = Math.min(1, s.ballast + dt / 45);
+      if (s.ballast < 1 && !craft && !flood) s.ballast = Math.min(1, s.ballast + dt / 45);
       else if (s.gateT < 1) s.gateT = Math.min(1, s.gateT + dt / (craft ? 6 : 16));
     } else if (s.gateT > 0) s.gateT = Math.max(0, s.gateT - dt / (craft ? 6 : 14));
     else if (s.ballast > 0) s.ballast = Math.max(0, s.ballast - dt / 40);
     if (s.gateT === s._gateShown && s.ballast === s._ballastShown) return;
     s._gateShown = s.gateT; s._ballastShown = s.ballast;
     // the quay under the ramp's toe (sampled once she is in), the opening angle that rests the toe on it
-    if (s.quayY === undefined || s.gateT === 0) {
-      s.toWorld(0, 0, Gt.z + dir * (Gt.len + 0.5), _v);
-      s.quayY = this.terrain.baseHeight(_v.x, _v.z);
-    }
     const hingeY = s.heave + Gt.y; // (the heave carries the rise)
+    if (s.quayY === undefined || s.gateT === 0) {
+      // (where the toe actually lands: on a sloping slip or beach that is short of the horizontal reach, lower down)
+      let reach = Gt.len;
+      for (let k = 0; k < 4; k++) {
+        s.toWorld(0, 0, Gt.z + dir * (reach + 0.3), _v);
+        s.quayY = this.terrain.baseHeight(_v.x, _v.z);
+        const c0 = Math.max(-0.9, Math.min(0.9, (s.quayY + 0.08 - hingeY) / Gt.len));
+        reach = Gt.len * Math.sqrt(1 - c0 * c0);
+      }
+    }
     const c = Math.max(-0.9, Math.min(0.9, (s.quayY + 0.08 - hingeY) / Gt.len));
     const aOpen = dir * Math.acos(c), e = s.gateT * s.gateT * (3 - 2 * s.gateT);
     if (s.visual && s.visual.gate) s.visual.gate.rotation.x = aOpen * e;
@@ -1012,8 +1029,34 @@ export class ShipSystem {
     const R = s.rampDeck;
     if (R) {
       const reach = Gt.len * Math.abs(Math.sin(aOpen));
-      R.lz = Gt.z + dir * reach / 2; R.hl = reach / 2 + 0.3;
-      if (dir < 0) { R.ly0 = Gt.y + Gt.len * c + 0.15; R.ly1 = Gt.y + 0.15; } else { R.ly0 = Gt.y + 0.15; R.ly1 = Gt.y + Gt.len * c + 0.15; }
+      // (a landing craft's ramp runs on past its toe into the ground at the same slope: the deck is the higher of the
+      // two, so wheels roll from the beach or the slip onto the leaf without a lip at the toe)
+      const ext = craft ? 2.5 : 0, slope = reach > 0.1 ? Gt.len * c / reach : 0;
+      R.lz = Gt.z + dir * (reach + ext) / 2; R.hl = (reach + ext) / 2 + 0.3;
+      const toe = Gt.y + Gt.len * c + 0.15 + slope * ext;
+      if (dir < 0) { R.ly0 = toe; R.ly1 = Gt.y + 0.15; } else { R.ly0 = Gt.y + 0.15; R.ly1 = toe; }
+      if (s.apron && s.gateT >= 1) this._apron(s, reach, Gt.y + Gt.len * c + 0.15);
+    }
+  }
+
+  /**
+   * The fillet at a lowered craft ramp's toe: a quadratic curve from a point up the leaf, through the inside of the
+   * angle the leaf makes with the ground at the toe, to a point on the ground ahead — four deck strips along it.
+   * Craft-local; sampled from the ground once the ramp is down (she lies still on the slip or the beach then).
+   */
+  _apron(s, reach, toeY) {
+    const Gt = s.L.gate, dir = Gt.dir || -1, T = this.terrain, d = 2.4, ahead = 3.2;
+    const gy = (z) => { s.toWorld(0, 0, z, _v); return T.baseHeight(_v.x, _v.z) - s.heave; };
+    const zt = Gt.z + dir * reach;
+    // P0 on the leaf, V the toe (on the ground), P2 on the ground ahead
+    const z0 = zt - dir * d, y0 = toeY + (Gt.y + 0.15 - toeY) * (d / Math.max(reach, d));
+    const z2 = zt + dir * ahead, y2 = Math.max(gy(z2), toeY - 0.5) + 0.04, zv = zt, yv = Math.max(toeY, gy(zt) + 0.04);
+    const P = (t) => [(1 - t) * (1 - t) * z0 + 2 * t * (1 - t) * zv + t * t * z2, (1 - t) * (1 - t) * y0 + 2 * t * (1 - t) * yv + t * t * y2];
+    for (let k = 0; k < s.apron.length; k++) {
+      const a = s.apron[k], [za, ya] = P(k / s.apron.length), [zb, yb] = P((k + 1) / s.apron.length);
+      a.lz = (za + zb) / 2; a.hl = Math.abs(zb - za) / 2 + 0.05;
+      // (ly0 is the deck's −z end)
+      if (za < zb) { a.ly0 = ya; a.ly1 = yb; } else { a.ly0 = yb; a.ly1 = ya; }
     }
   }
 
@@ -1072,13 +1115,13 @@ export class ShipSystem {
       const Ls = v._lash;
       if (Ls) {
         const s = Ls.s;
-        if (v.occupied || v._towed || s.sunk || s.sinking >= 0.35 || v.navLaunch || v.deckTaxi) { v._lash = null; v.body.wakeUp(); }
+        if ((v.occupied && !v.chained) || v._towed || s.sunk || s.sinking >= 0.35 || v.navLaunch || v.deckTaxi) { v._lash = null; v.body.wakeUp(); }
         else { this._lashStep(v, s, Ls.m); continue; }
       }
       const s = this._deckShip(v);
       if (!s) continue;
       const lv = v.body.linvel();
-      if (!v.occupied && !v._towed && !v.navLaunch && !v.deckTaxi && s.sinking < 0.35) {
+      if ((!v.occupied || v.chained) && !v._towed && !v.navLaunch && !v.deckTaxi && s.sinking < 0.35) {
         const rx = v.pos.x - s.pos.x, rz = v.pos.z - s.pos.z;
         const gx = s.vel.x + s.yawRate * rz, gz = s.vel.z - s.yawRate * rx;
         if (Math.abs(lv.x - gx) + Math.abs(lv.z - gz) + Math.abs(lv.y) < 0.5) {
@@ -1127,7 +1170,7 @@ export class ShipSystem {
     // orders → throttle / rudder (the naval AI and moorings set s.order; a dead bridge or engine room limits them)
     const o = s.order;
     if (!s.alive) { s.throttle = Math.max(0, s.throttle - dt * 0.05); s.rudder *= 0.99; return; }
-    if (s.backOff && this.time < s.backOff) { s.throttle = -0.4; s.rudder = 0; s.tug = false; return; }
+    if (s.backOff && this.time < s.backOff) { s.throttle = this.time < (s.backOffFrom || 0) ? 0 : -0.4; s.rudder = 0; s.tug = false; return; }
     if (o.kind === 'moor' || o.kind === 'hold') { s.throttle = 0; s.rudder = 0; s.tug = false; return; }
     if (o.kind === 'berth') { this._berthing(s, o, dt); return; }
     s.tug = false;

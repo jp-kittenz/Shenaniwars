@@ -570,19 +570,28 @@ and "Respawnable craft at work" below.)
     1.5 m of water and the squad goes over the side and wades in, bounding. Otherwise she beaches and the squad goes
     over the bow (down the ramp on a landing craft) straight into the assault. She then lies off in support with her
     guns and goes home.
-  - *Landing craft*: armour and supply vehicles are driven aboard, never placed: out of the vehicle park to the
-    slip, a turn, then backed down the slip and up the ramp into the well. This is combat loading: what lands first
-    loads last. The troops walk up the ramp after them, then a roll call. **Way 1**: out to the amphibious ship's
-    rendezvous and into her well deck (up to 6 craft). While she is still alongside there is no room, so the craft
-    wait off her stern. They are launched with her assault. **Way 2**: the craft form a flotilla once every one of
+  - *Landing craft*: armour and supply vehicles are driven aboard by their own crews, never placed. Each crew drives
+    out of the vehicle park to a staging spot on open ground near the slip, then in turn to a lining-up point on the
+    slip's centreline. From there the driver backs and fills (tracked vehicles pivot) until square to the slip, and
+    drives down it and up the ramp into the well. A short fillet joins the ramp's toe to the slip, so a wheeled
+    vehicle does not hang on the edge. A driver who stalls backs off and tries again; one who cannot get aboard
+    is stood down and the craft sails without it. Loaded vehicles are chained down for the passage. This is combat
+    loading: what lands first loads last. The troops walk up the ramp after them, then a roll call. **Way 1**: out to
+    the amphibious ship's rendezvous and into her well deck. Her well holds as many craft as physically fit beside
+    and behind each other (vehicles she carries herself take its forward end); a craft that does not fit waits off
+    her stern. At the stand-off point she floods down, the stowed craft float off and back out of the well, and
+    they run in with her assault. **Way 2**: the craft form a flotilla once every one of
     them has called its roll, then run in line abreast and beach together. At the beach the troops go down the ramp
     first, then the vehicles drive off and their crews fight on.
-  - *Helicopters*: a transport helicopter hovers over a RHIB or boat holding a steady course. Her squad climbs the
-    rope up into it and is flown on, or a squad fast-ropes down onto her deck.
+  - *Helicopters*: the boat heaves to under a transport helicopter. Her squad climbs the rope up into it and is
+    flown on. Or a helicopter fetches a squad (from the pad or the field) and flies it out to the boat, wherever she
+    is by then, and the squad fast-ropes down onto her deck.
   - *Boarding a ship*: alongside a friendly ship, a hand drops a line and the squad climbs it (used to reinforce
     the amphibious ship's landing force).
-  - *Search and rescue*: RHIBs and patrol boats go to where a friendly ship went down. They pick up whoever is in
-    the water and take the survivors off the liferafts.
+  - *Search and rescue*: a ship's people who missed the boats go over the side in orange canopied liferafts (up to
+    eight to a raft), which drift downwind and ground on a beach. RHIBs and patrol boats go to where she went down.
+    They pick up whoever is in the water, nearest first, and come alongside each raft in turn to take its people
+    off.
   - *Missile boats*: land-attack cruise missile barrages fly low and dive on a ground target in reach. The reach is
     her own (about 2.6 km), or, when one of her side's mobile radar trucks is inside that range, the truck's radar
     circle too. Anti-ship missiles go at enemy ships, and the 76 mm gun covers squads she has landed.

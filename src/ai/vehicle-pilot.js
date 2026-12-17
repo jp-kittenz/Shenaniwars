@@ -317,8 +317,9 @@ function avoid(a, v, want) {
   const width = def.half[0] + 0.8;
   const vehicles = g.vehicles.list, soldiers = g.soldiers;
   // (driving into a cargo aircraft's hold: its parked footprint on the planning grid is where it is going)
-  const into = a.boardInto >= 0 ? vehicles[a.boardInto] : null;
-  const checkNav = !into || Math.hypot(into.pos.x - v.pos.x, into.pos.z - v.pos.z) > 40;
+  // (or into a landing craft at her slip: `boardAt`, her ramp — the slip and the craft are not obstacles then)
+  const into = a.boardInto >= 0 ? vehicles[a.boardInto] : null, bp = into ? into.pos : a.boardAt;
+  const checkNav = !bp || Math.hypot(bp.x - v.pos.x, bp.z - v.pos.z) > 40;
   // Candidates gathered once per call (not once per feeler): vehicles within reach, with their predicted offsets,
   // and friendly infantry on foot within the longest feeler. Same tests as before, a fraction of the iterations.
   let nv = 0, oncomingAny = 0;

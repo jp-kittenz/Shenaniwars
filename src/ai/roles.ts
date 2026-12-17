@@ -193,8 +193,10 @@ export const STRATEGIC_RESERVE_PER_SIDE = 50;
  * Per-soldier SoA slot capacity: MM2 headroom (500 v 500 = 1,000). MM1 fills 500 active plus the 2 × 2 × 25 PMC
  * contractors (indices 500..599); every per-soldier typed array is allocated at this size once, so MM2's activation
  * changes counts, not layouts. The Micro-MLP keeps its 500-slot layout (reserves decide at neutral 1×).
+ * The navy's ship crews and aircrews come on top (1,146 soldiers in all): a soldier past the end of these arrays read
+ * `undefined` from them, and a pilot's time step came out NaN — his helicopter froze in the air.
  */
-export const SOLDIER_CAPACITY = 1000;
+export const SOLDIER_CAPACITY = 2048;
 /** Soldier objects MM1 musters (active + reserves). */
 export const MM1_SOLDIERS = MAX_SOLDIERS + 2 * STRATEGIC_RESERVE_PER_SIDE;
 

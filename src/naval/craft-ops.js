@@ -60,6 +60,8 @@ export class CraftOps {
     this.tenders = [];
     /** where ships went down: {x, z, team, rafts, t} */
     this.sar = [];
+    /** Liferafts adrift where a ship went down: {site, x, z, n, vx, vz, mesh} (picked up by a SAR boat alongside). */
+    this.rafts = [];
     this.stats = { tasks: 0, inserted: 0, extracted: 0, rescued: 0, rafts: 0, lacm: 0, lacmMrt: 0, vehLoaded: 0, vehLanded: 0, bayStowed: 0, hoisted: 0, roped: 0, shipBoarded: 0, rollCalls: 0, fleets: 0, tenders: 0, supplies: 0, respawns: 0 };
     this.recent = [];
     game.bus.on('ship:sunk', (s) => this._sunk(s));
@@ -139,8 +141,18 @@ export class CraftOps {
     c.task = { kind: 'helo', phase: dir === 'up' ? 'embark' : 'station', t0: this.time, q, heli, dir, x, z, method, why, team: c.team, next: 0 };
     if (dir === 'up') this._callSquad(c, q, `helicopter transfer from ${c.def.name}`);
     else {
-      // she runs out to a clear patch of sea off the harbour and holds there for the helicopter
+      // she runs out to a clear patch of sea off the harbour and holds there; the squad boards the helicopter
+      // meanwhile (its own pickup: at the pad or in the field) and is flown out to her station to rope down
       const p = this._offHarbour(c, 380);
+      const orch = this.game.ai && this.game.ai.orchestrator;
+      let h = heli;
+      const free = (k) => k >= 0 && orch.manifests[k] && orch.manifests[k].mode === 0 && orch.manifests[k].insertSquad < 0 && orch.manifests[k].squadId < 0;
+      if (!orch || !free(h) || !orch.requestInsertion(h, q, p.x, p.z, Insert.ROPE, this.game.time)) {
+        h = orch && orch.idleTransport ? orch.idleTransport(c.team) : -1;
+        if (h < 0 || !orch.requestInsertion(h, q, p.x, p.z, Insert.ROPE, this.game.time)) { c.task = null; this._end(c, 'no helicopter free'); return false; }
+      }
+      c.task.heli = h;
+      q.held = `fast-rope onto ${c.def.name}`; q.navalLanding = c.task;
       this.sys.goTo(c, p.x, p.z, 1);
       c.task.sx = p.x; c.task.sz = p.z;
     }
@@ -162,10 +174,12 @@ export class CraftOps {
   lift(c, vehicles, squads, opt) {
     if (!this._take(c, 'lift', opt.why || '')) return false;
     const orch = this.game.ai && this.game.ai.orchestrator;
-    // combat loading: what must land first boards last (nearest the ramp)
-    const order = vehicles.slice().sort((a, b) => (b.def.armor === 'heavy' ? 1 : 0) - (a.def.armor === 'heavy' ? 1 : 0));
-    for (const v of order) { if (orch) orch.lock(v, true); v.craftLift = c; }
-    c.task = { kind: 'lift', phase: 'park', t0: this.time, veh: order, vi: 0, squads, amph: opt.amph || null, fleet: opt.fleet || null, beach: opt.beach || null, obj: opt.obj || null, why: opt.why || '', team: c.team, drv: null, path: null, pi: 0, dt: 0 };
+    // combat loading: what must land first boards last (nearest the ramp) — the armour lands first, so it goes
+    // aboard last; the supply vehicles first, at the after end of the well
+    const order = vehicles.slice().sort((a, b) => (a.def.role === 'armor' ? 1 : 0) - (b.def.role === 'armor' ? 1 : 0));
+    // (the crews keep their vehicles: withheld from other tasking, driven by the landing routine, not their own AI)
+    for (const v of order) { if (orch) orch.lock(v, true); v.craftLift = c; v.dockDrive = true; v.controls.throttle = 0; v.controls.brake = true; }
+    c.task = { kind: 'lift', phase: 'park', t0: this.time, veh: order, vi: 0, squads, amph: opt.amph || null, fleet: opt.fleet || null, beach: opt.beach || null, obj: opt.obj || null, why: opt.why || '', team: c.team, drives: [], staged: false };
     c.lane = 0;
     for (const q of squads) this._callSquad(c, q, `landing craft ${c.def.name}${opt.amph ? ` (to ${opt.amph.def.name})` : ''}`, true);
     return true;
@@ -218,10 +232,10 @@ export class CraftOps {
   /** The amphibious ship at her launch point: everything in her well deck goes, each craft on its run to the beach. */
   launchBay(amph, beach, obj) {
     const list = this.stowed(amph);
+    // her stern gate comes down and the dock floods to float them out (no deballasting at sea: ships.js _gateStep)
+    if (list.length) { amph.floodOut = this.time + 240; this.sys.hold(amph); }
     list.forEach((c, k) => {
-      const W = amph.L.well, lz = W ? W.z0 - c.def.L / 2 - 8 - k * 6 : -amph.def.L / 2 - c.def.L / 2 - 8;
-      amph.toWorld((k % 2 ? 1 : -1) * Math.min(6, k * 3), 0, lz, _v);
-      this._unstow(c, _v.x, _v.z, amph.yaw + Math.PI);
+      this._unstow(c);
       const b = this._spread(beach, k, list.length);
       if (!c.task) c.task = { kind: 'lift', phase: 'run', t0: this.time, veh: [], squads: [], team: c.team, why: 'assault wave' };
       c.task.phase = 'run'; c.task.beach = b; c.task.obj = obj; c.task.t0 = this.time; c.task.amph = null;
@@ -255,6 +269,7 @@ export class CraftOps {
     this.time += dt;
     this._climbStep(dt);
     this._tenderStep(dt);
+    this._raftStep(dt);
     if ((this._t += dt) < TICK) { this._driveStep(dt); return; }
     const T = this._t; this._t = 0;
     for (const c of this.craft) {
@@ -410,6 +425,7 @@ export class CraftOps {
 
   _sarStep(c, t) {
     const el = this.time - t.t0, site = t.site;
+    if (t.phase === 'home') { this._homeStep(c, t); return; }
     const seats = Math.max(4, (c.L.seats || []).length);
     // swimmers of our side round the wreck: the nearest first; pick up whoever comes within reach of her
     const reach = c.def.L * 0.5 + 6;
@@ -425,27 +441,86 @@ export class CraftOps {
       }
       if (d < nd) { nd = d; near = u; }
     }
-    if (!site.done && Math.hypot(site.x - c.pos.x, site.z - c.pos.z) < 45) {
-      site.done = true;
-      if (site.rafts > 0) {
-        this.stats.rafts += site.rafts;
-        const crew = this.game.shipCrew;
-        if (crew) crew.saved[c.team] += 0; // (the raft count was already credited as saved: they are fished out now)
-        this._radio(c.team, callsign(c), `${site.rafts} survivors out of the liferafts of ${site.name}. Searching the water.`);
-      }
+    // the liferafts: she comes alongside each one, slow, and takes its people off over the side
+    let raft = null, rd = 1e9;
+    for (const R of this.rafts.slice()) {
+      if (R.site !== site) continue;
+      const d = Math.hypot(R.x - c.pos.x, R.z - c.pos.z);
+      // (as many as she has room for: seats, and her deck packed — a full boat takes them home and comes back)
+      const room = seats + 8 - c.cargo.length - (t.survivors || 0);
+      if (d < reach && Math.abs(c.speed) < 3 && R.n <= room) { this._raftAboard(c, R, t); continue; }
+      if (R.n > room) continue;
+      if (d < rd) { rd = d; raft = R; }
     }
-    if (near && c.cargo.length < seats + 6 && el < 360) {
-      if (this.time > (t.retarget || 0)) { t.retarget = this.time + 6; this.sys.goTo(c, near.pos.x, near.pos.z, 0.45); }
+    site.rafts = this.rafts.filter((R) => R.site === site).reduce((n, R) => n + R.n, 0);
+    // (the nearer first: a swimmer before a raft at the same distance — a man in the water lasts less)
+    const goal = near && nd < rd + 40 ? near.pos : raft;
+    if (goal && el < 900) {
+      if (!site.done && !raft) site.done = true;
+      const gd = Math.hypot(goal.x - c.pos.x, goal.z - c.pos.z);
+      if (this.time > (t.retarget || 0) || t.goal !== goal) { t.retarget = this.time + 6; t.goal = goal; this.sys.goTo(c, goal.x, goal.z, gd < 60 ? 0.2 : 0.6); }
       return;
     }
-    if (!site.done && el < 360) return;
+    if (!site.done && Math.hypot(site.x - c.pos.x, site.z - c.pos.z) > 45 && el < 900) {
+      if (this.time > (t.retarget || 0)) { t.retarget = this.time + 6; this.sys.goTo(c, site.x, site.z, 0.6); }
+      return;
+    }
+    site.done = true;
     // nobody more in the water: home with them
     if (t.phase !== 'home') {
-      t.phase = 'home'; t.t0 = this.time; site.cleared = true;
-      if (c.cargo.length) this._radio(c.team, callsign(c), `Search complete: ${c.cargo.length} picked up from the water. Returning to base.`);
+      // (rafts still out there: the site is open again for the next boat)
+      t.phase = 'home'; t.t0 = this.time;
+      if (this.rafts.some((R) => R.site === site)) site.taken = false; else site.cleared = true;
+      const n = c.cargo.length + (t.survivors || 0);
+      if (n) this._radio(c.team, callsign(c), `Search complete: ${n} picked up${t.survivors ? ` (${t.survivors} from the liferafts)` : ''}. Returning to base.`);
       this.sys.returnToBerth(c, 1);
     }
     this._homeStep(c, t);
+  }
+
+  /** A liferaft adrift: an orange canopied raft on the water. */
+  _raft(site, x, z, n, vx, vz) {
+    if (!this._raftMat) {
+      this._raftMat = new THREE.MeshStandardMaterial({ color: 0xe8661c, roughness: 0.8 });
+      this._raftGeo = [new THREE.CylinderGeometry(1.25, 1.35, 0.42, 8), new THREE.ConeGeometry(1.15, 1.0, 8)];
+      this._raftGeo[1].translate(0, 0.7, 0);
+    }
+    const mesh = new THREE.Group();
+    for (const geo of this._raftGeo) { const m = new THREE.Mesh(geo, this._raftMat); m.castShadow = true; mesh.add(m); }
+    this.game.render.scene.add(mesh);
+    const R = { site, x, z, n, vx, vz, mesh, t: this.time };
+    this.rafts.push(R);
+    this._raftPlace(R);
+    return R;
+  }
+
+  _raftPlace(R) {
+    const wl = CONFIG.world.waterLevel, bob = Math.sin(this.time * 1.3 + R.x * 0.1) * 0.12;
+    R.mesh.position.set(R.x, wl + 0.18 + bob, R.z);
+    R.mesh.rotation.set(Math.sin(this.time * 0.9 + R.z) * 0.06, (R.x + R.z) * 0.05, Math.cos(this.time * 1.1 + R.x) * 0.06);
+  }
+
+  /** Rafts drift with the wind until a boat takes their people off (or they ground on a beach). */
+  _raftStep(dt) {
+    if (!this.rafts.length) return;
+    const T = this.game.map.terrain, wl = CONFIG.world.waterLevel;
+    for (let i = this.rafts.length - 1; i >= 0; i--) {
+      const R = this.rafts[i];
+      // (never found: after 40 minutes adrift the raft is given up)
+      if (this.time - R.t > 2400) { this.game.render.scene.remove(R.mesh); this.rafts.splice(i, 1); continue; }
+      const nx = R.x + R.vx * dt, nz = R.z + R.vz * dt;
+      if (T.height(nx, nz) < wl - 0.6) { R.x = nx; R.z = nz; } else { R.vx = 0; R.vz = 0; }
+      this._raftPlace(R);
+    }
+  }
+
+  /** Alongside a raft: its people come aboard over the side; the empty raft is cut adrift (and sinks). */
+  _raftAboard(c, R, t) {
+    this.stats.rafts += R.n;
+    this._radio(c.team, callsign(c), `${R.n} out of a liferaft of ${R.site.name}.`);
+    t.survivors = (t.survivors || 0) + R.n;
+    this.game.render.scene.remove(R.mesh);
+    this.rafts.splice(this.rafts.indexOf(R), 1);
   }
 
   _heloStep(c, t) {
@@ -477,6 +552,9 @@ export class CraftOps {
         return;
       }
       if (t.phase === 'hoist') {
+        // she heaves to as the helicopter comes in (it hovers over a boat lying still far steadier than one under way)
+        const hv = g.vehicles.list[t.heli];
+        if (hv && c.order.kind !== 'hold' && Math.hypot(hv.pos.x - c.pos.x, hv.pos.z - c.pos.z) < 300) this.sys.hold(c);
         // one man up the rope at a time while the helicopter is steady over her
         if (orch.hoistReady(t.heli) && this.time > t.next && !this.climbers.some((C) => C.craft === c)) {
           const u = c.cargo.find((x) => x.alive && x.craft === c);
@@ -503,17 +581,20 @@ export class CraftOps {
     }
     // down: a squad fast-ropes from a helicopter onto her deck
     if (t.phase === 'station') {
-      if (c.order.kind === 'hold' || el > 150) {
+      const pending = orch.insertionPending(t.heli, q.id);
+      if (!pending) { this._radio(c.team, callsign(c), 'Helicopter lift called off. Returning.'); q.held = ''; q.navalLanding = null; t.phase = 'home'; t.t0 = this.time; this.sys.returnToBerth(c, 1); return; }
+      // the helicopter makes for her wherever she is (its drop point follows her)
+      this._ropeMark(c, orch, t.heli);
+      // on station, or with the helicopter coming in over her: she lies still for it
+      const hv = g.vehicles.list[t.heli], dH = hv ? Math.hypot(hv.pos.x - c.pos.x, hv.pos.z - c.pos.z) : 1e9;
+      if ((c.order.kind === 'hold' && Math.hypot(c.pos.x - t.sx, c.pos.z - t.sz) < 80) || dH < 160 || el > 400) {
         this.sys.hold(c);
-        c.toWorld(0, 0, 0, _w);
-        const hp = c.L.craft.hoist; c.toWorld(hp.x, hp.y, hp.z, _w);
-        if (!orch.requestInsertion(t.heli, q, _w.x, _w.z, Insert.ROPE, g.time)) { this._end(c, 'helicopter not free'); return; }
         t.phase = 'rope'; t.t0 = this.time;
-        q.held = `fast-rope onto ${c.def.name}`; q.navalLanding = t;
       }
       return;
     }
     if (t.phase === 'rope') {
+      this._ropeMark(c, orch, t.heli);
       // the men on the ropes come down onto her deck: guided onto it in the last metres, then to their places
       const hp = c.L.craft.hoist;
       c.toWorld(hp.x, hp.y, hp.z, _w);
@@ -524,7 +605,7 @@ export class CraftOps {
         if (dh < 3.5 && u.pos.y < _w.y + 2.5) { this._board(c, u, u.pos, 0.6); this.stats.roped++; }
         else if (u.swimming && dh < c.def.L) { this._board(c, u, u.pos, 1.5); }
       }
-      const pending = orch.insertionPending(t.heli, q.id);
+      const pending = orch.insertionPending(t.heli, q.id) || this._members(q).some((u) => u.rappel || u.vehicle === g.vehicles.list[t.heli]);
       if ((!pending && el > 20) || el > 420) {
         this._rollCall(c, q);
         q.held = ''; q.navalLanding = null;
@@ -533,6 +614,17 @@ export class CraftOps {
       return;
     }
     if (t.phase === 'home') this._homeStep(c, t);
+  }
+
+  /** The rope helicopter's drop point kept on her hoist point (she may still be on her way out to her station). */
+  _ropeMark(c, orch, h) {
+    const m = h >= 0 && orch.manifests[h];
+    if (!m) return;
+    const hp = c.L.craft.hoist;
+    c.toWorld(hp.x, hp.y, hp.z, _w);
+    m.dropX = _w.x; m.dropZ = _w.z;
+    // (once the squad is aboard and flying: before that the dismount point is the pickup LZ)
+    if (m.insertSquad >= 0 && !m.fieldPickup && (m.mode === 2 || m.mode === 19)) { m.dismountX = _w.x; m.dismountZ = _w.z; }
   }
 
   _boardStep(c, t) {
@@ -594,7 +686,7 @@ export class CraftOps {
     const a = t.amph, el = this.time - t.t0;
     if (!a || !a.alive || a.abandon) { this._end(c, 'amphibious ship lost'); return; }
     const W = a.L.well, lz = W ? W.z0 - c.def.L / 2 - 30 : -a.def.L / 2 - 40;
-    const room = this.stowed(a).length < BAY_CAP;
+    const room = this.stowed(a).length < BAY_CAP && !!this._bayFit(a, c);
     const alongside = a.atBerth || a.moored || (a.gateT || 0) > 0.2 || (a.ballast || 0) > 0.1;
     a.toWorld(0, 0, lz - (alongside || !room ? 60 : 0), _w);
     const d = Math.hypot(_w.x - c.pos.x, _w.z - c.pos.z);
@@ -607,23 +699,54 @@ export class CraftOps {
     if (d < Math.max(30, c.def.L) && Math.abs(a.speed) < 4) this._stow(c, a);
   }
 
+  /**
+   * Where she fits in the amphibious ship's well deck: the dock floor less the forward end (her own vehicles stand
+   * there), craft side by side where two will go abreast, in file aft to forward, clear of every craft already in
+   * it. null when she does not fit (the well deck is as big as it is: nobody is hidden in the hull).
+   */
+  _bayFit(a, c) {
+    const W = a.L.well;
+    if (!W) return null;
+    const wHalf = (W.x1 - W.x0) / 2, L2 = c.def.L / 2, B2 = c.def.B / 2, zMax = W.z1 - 16;
+    if (B2 + 0.4 > wHalf) return null;
+    const xs = B2 + 0.4 <= wHalf / 2 + 0.2 ? [-(wHalf / 2), wHalf / 2, 0] : [0];
+    const others = this.stowed(a).filter((o) => o !== c && o.stowSlot);
+    let best = null;
+    for (const x of xs) {
+      if (Math.abs(x) + B2 + 0.3 > wHalf) continue;
+      for (let z = W.z0 + L2 + 1; z + L2 <= zMax; z += 0.5) {
+        const hit = others.find((o) => Math.abs(o.stowSlot.x - x) < B2 + o.def.B / 2 + 0.6 && Math.abs(o.stowSlot.z - z) < L2 + o.def.L / 2 + 1.2);
+        if (hit) { z = hit.stowSlot.z + hit.def.L / 2 + L2 + 1.2; continue; }
+        if (!best || z < best.z - 0.1) best = { x, z };
+        break;
+      }
+    }
+    return best;
+  }
+
   _stow(c, a) {
-    const k = this.stowed(a).length, W = a.L.well;
-    // in single file up the dock from the stern gate; those beyond its forward end are in her vehicle deck (hidden)
-    const z = W ? W.z0 + c.def.L / 2 + 1.5 + this.stowed(a).reduce((n, o) => n + o.def.L + 1.5, 0) : 0;
-    c.stowedIn = a; c.stowSlot = { x: 0, z, y: W ? W.y : 0 };
+    const k = this.stowed(a).length, W = a.L.well, f = this._bayFit(a, c);
+    if (!f) return;
+    c.stowedIn = a; c.stowSlot = { x: f.x, z: f.z, y: W ? W.y : 0 };
     c.speed = 0; c.order = { kind: 'hold', x: c.pos.x, z: c.pos.z, t: this.sys.time }; c.route = null;
-    c.visual.root.visible = !W || z + c.def.L / 2 < W.z1 + 2;
+    c.visual.root.visible = true;
     // (her colliders off while in the dock: the ship's own vehicles stow there too; lashed cargo rides her pose)
     for (const col of c.colliders || []) col.setEnabled(false);
     if (c.task) { c.task.phase = 'stowed'; c.task.t0 = this.time; }
     this.stats.bayStowed++;
-    this._radio(c.team, callsign(c), `In ${a.def.name}'s well deck (${k + 1} of ${BAY_CAP}).`);
+    this._radio(c.team, callsign(c), `In ${a.def.name}'s well deck (${k + 1} aboard).`);
   }
 
-  _unstow(c, x, z, yaw) {
+  /** Afloat again where she lies in the flooded dock: she backs out through the open stern gate under her own power. */
+  _unstow(c) {
+    const a = c.stowedIn, o = c.stowSlot, W = a && a.L.well;
     c.stowedIn = null; c.stowSlot = null;
-    c.pos.x = x; c.pos.z = z; c.yaw = yaw; c.pitch = c.roll = 0; c.speed = 1.5; c.heave = 0;
+    c.pitch = c.roll = 0; c.speed = 0; c.heave = 0;
+    c.order = { kind: 'hold', x: c.pos.x, z: c.pos.z, t: this.sys.time }; c.route = null;
+    // astern out of the dock: from her place to clear of the gate (≈ 2 m/s going astern)
+    const run = W && o ? o.z - W.z0 + c.def.L / 2 + 14 : 20;
+    // (once her mother's stern gate is down: ~16 s)
+    c.backOffFrom = this.sys.time + 18; c.backOff = c.backOffFrom + run / 2;
     c._updateMatrix(); c.prev.copy(c.mat); c.frame0.copy(c.mat);
     c.visual.root.visible = true;
     for (const col of c.colliders || []) col.setEnabled(true);
@@ -666,28 +789,45 @@ export class CraftOps {
     if (t.phase === 'park') {
       // at her slip with the ramp down on the concrete (from wherever she was: home first)
       if (!c.atBerth) { if (c.order.kind !== 'berth') this.sys.returnToBerth(c, 1); if (el > 400) this._end(c, 'could not reach her slip'); return; }
+      // the vehicles called to the slip: each crew drives to its place in the staging area while the ramp comes down
+      if (!t.staged) {
+        t.staged = true;
+        t.veh.forEach((v, k) => {
+          const sp = this._stagePoint(c, k);
+          t.drives.push({ v, mode: 'stage', sx: sp.x, sz: sp.z, t: 0, arrived: false });
+        });
+        if (t.veh.length) this._radio(c.team, callsign(c), `${t.veh.length} vehicle${t.veh.length > 1 ? 's' : ''} to the slip for loading.`);
+      }
       c.rampWant = true;
       if ((c.gateT || 0) >= 0.98) { t.phase = 'vehicles'; t.t0 = this.time; this._radio(c.team, callsign(c), 'Ramp down at the slip. Loading.'); }
       return;
     }
     if (t.phase === 'vehicles') {
       c.rampWant = true;
-      // one at a time, backed down the slip and up the ramp into the well (driveStep moves them)
-      if (!t.drv) {
-        const v = t.veh[t.vi];
-        if (!v) { t.phase = 'troops'; t.t0 = this.time; for (const q of t.squads) this._callSquad(c, q, `landing craft ${c.def.name}`, true); return; }
-        if (!v.alive || v.occupied && !(v.seats[0] && v.seats[0].ai)) { t.vi++; return; }
-        const len = (v.def.half ? v.def.half[2] * 2 : 6) + 0.8, lane = c.L.craft.lane;
-        if (c.lane + len > lane.z1 - lane.z0) { this._unlock(v); t.veh.splice(t.vi, 1); return; }
-        const drv = this._driverFor(v, t.squads);
-        if (!drv) { if (el > 90) { this._unlock(v); t.veh.splice(t.vi, 1); } return; }
-        // its slot: from the after end of the lane forward (stowed nose to the ramp)
-        const slotZ = lane.z0 + c.lane + len / 2;
-        v.craftSlot = slotZ; c.lane += len;
-        t.drv = { v, u: drv, path: this._loadPath(c, v, slotZ), i: 0, t: 0 };
-        v.dockDrive = true;
+      // one at a time: from the waiting place on the quay onto her centre line, down the slip and up the ramp into
+      // the well (driveStep: its own crew drives); the next waits its turn
+      if (t.drives.some((D) => D.mode === 'load' && !D.done)) return;
+      // (in loading order, but one still on its way does not hold up those waiting behind it)
+      let v = t.veh[t.vi];
+      if (v) {
+        const D0 = t.drives.find((x) => x.v === v);
+        if (D0 && !D0.done && !D0.arrived && D0.t < 300) {
+          const k = t.veh.findIndex((x, j) => j > t.vi && t.drives.some((y) => y.v === x && y.arrived && !y.done));
+          if (k < 0) return; // (still on its way to the slip)
+          v = t.veh.splice(k, 1)[0]; t.veh.splice(t.vi, 0, v);
+        }
       }
-      if (el > 600) { t.phase = 'troops'; t.t0 = this.time; }
+      if (!v) { t.phase = 'troops'; t.t0 = this.time; for (const q of t.squads) this._callSquad(c, q, `landing craft ${c.def.name}`, true); return; }
+      const D = t.drives.find((x) => x.v === v);
+      if (!v.alive || !D || D.done || !this._crewDriver(v, c.team)) { if (D) D.done = true; t.veh.splice(t.vi, 1); if (v.alive) this._unlock(v); return; }
+      const len = (v.def.half ? v.def.half[2] * 2 : 6) + 0.8, lane = c.L.craft.lane;
+      if (c.lane + len > lane.z1 - lane.z0) { D.done = true; t.veh.splice(t.vi, 1); this._unlock(v); return; }
+      // its slot: from the after end of the lane forward (driven in nose first, it backs out at the beach)
+      const slotZ = lane.z0 + c.lane + len / 2;
+      v.craftSlot = slotZ; c.lane += len;
+      Object.assign(D, { mode: 'load', slotZ, t: 0, len, lined: false, done: false });
+      t.vi++;
+      if (el > 1500) { t.phase = 'troops'; t.t0 = this.time; }
       return;
     }
     if (t.phase === 'troops') {
@@ -731,13 +871,13 @@ export class CraftOps {
       if (this.time < t.next) return;
       const u = c.cargo.find((x) => x.alive && x.craft === c);
       if (u) { this._dropOff(c, u, 'ramp', t.obj, Posture.ASSAULT); t.next = this.time + 0.35; return; }
-      if (!t.drv) {
+      if (!(t.drives || (t.drives = [])).some((D) => D.mode === 'out' && !D.done)) {
+        // the vehicles off, the one nearest the ramp first, each driven up the beach by its crew
         const v = c.vcargo.filter((x) => x.alive).sort((a, b) => (b.craftSlot || 0) - (a.craftSlot || 0))[0];
         if (v) {
-          const drv = this._driverFor(v, t.squads, true);
-          if (!drv) { this._release(v, t.obj); c.vcargo.splice(c.vcargo.indexOf(v), 1); return; }
-          t.drv = { v, u: drv, path: this._unloadPath(c, v), i: 0, t: 0, out: true };
-          v.dockDrive = true; v._lash = null;
+          if (!this._crewDriver(v, c.team)) { this._release(v, t.obj); c.vcargo.splice(c.vcargo.indexOf(v), 1); return; }
+          t.drives.push({ v, mode: 'out', path: this._unloadPath(c, v), i: 0, t: 0 });
+          v.dockDrive = true; v.chained = false; v._lash = null; v.controls.brake = false; v.body.wakeUp();
           return;
         }
         for (const q of t.squads) this._squadAshore(q, t.obj, Posture.ASSAULT);
@@ -862,10 +1002,20 @@ export class CraftOps {
 
   _homeStep(c, t) {
     if (c.atBerth) {
-      // ashore at her berth: whoever she brought back walks off (the slip's water edge, or the pier)
-      const p = this._boardPoint(c);
-      for (const u of c.cargo.slice()) if (u.alive) this._dropAt(c, u, p.x + (Math.random() - 0.5) * 4, p.z + (Math.random() - 0.5) * 4);
+      // ashore at her berth: whoever she brought back gets off — down the ramp of a landing craft, over the bow of a
+      // RHIB onto the slip, across onto the pier from a boat alongside; vehicles are driven off by their crews
+      if (c.L.gate && (c.gateT || 0) < 0.98) return;
+      if (this.time < (t.next || 0)) return;
+      const u = c.cargo.find((x) => x.alive && x.craft === c);
+      if (u) {
+        if (c.berth && c.berth.slip) this._dropOff(c, u, c.L.gate ? 'ramp' : 'bow', null, Posture.REGROUP);
+        else { const p = this._boardPoint(c); this._dropAt(c, u, p.x + (Math.random() - 0.5) * 3, p.z + (Math.random() - 0.5) * 3); }
+        t.next = this.time + 0.6;
+        return;
+      }
       c.cargo.length = 0;
+      for (const v of c.vcargo) this._release(v, null);
+      c.vcargo.length = 0;
       this._end(c, 'home');
       return;
     }
@@ -999,124 +1149,237 @@ export class CraftOps {
 
   // ------------------------------------------------------------------------------------------------ vehicles
 
+  /** The vehicle's own driver, when he is one of ours, alive and a bot (the crew drive their vehicle aboard). */
+  _crewDriver(v, team) {
+    const d = v.seats && v.seats[0];
+    return d && d.alive && d.ai && !d.isPlayer && d.team === team ? d : null;
+  }
+
+  /** Waypoint in her frame: x, z, and whether it is driven in reverse. */
+  _wp(x, z, back = false) { return { x, z, back }; }
+
   /**
-   * A driver for vehicle v from the squads lifted: loading, the nearest man not yet aboard (if he is far from it he
-   * is put beside it: the walk over is skipped); unloading, a man still in the well. null when nobody can.
+   * Her slip head, craft-local z along her centre line: where the concrete ramp of the slip meets the quay (the
+   * ground stops rising). Vehicles line up on the quay behind it and drive down the slip and over her ramp.
    */
-  _driverFor(v, squads, unloading = false) {
-    if (v.occupied) return null;
-    let best = null, bd = 1e9;
-    for (const q of squads || []) for (const u of this._members(q)) {
-      if (u.vehicle || u.downed || u.craftDriver) continue;
-      if (unloading ? u.craft !== v.craftLift : u.craft) continue;
-      const d = Math.hypot(u.pos.x - v.pos.x, u.pos.z - v.pos.z);
-      if (d < bd) { bd = d; best = u; }
+  _slipTop(c) {
+    if (c._top !== undefined) return c._top;
+    const T = this.game.map.terrain, Gt = c.L.gate;
+    c.toWorld(0, 0, Gt.z + 60, _w);
+    const quay = T.height(_w.x, _w.z);
+    let top = Gt.z + 12;
+    for (let z = Gt.z; z < Gt.z + 50; z += 0.5) { c.toWorld(0, 0, z, _w); if (T.height(_w.x, _w.z) > quay - 0.4) { top = z; break; } }
+    return (c._top = top);
+  }
+
+  /**
+   * Waiting place k for vehicles called to her slip: open ground inland of her loading line where a hull can turn
+   * (the quay behind a slip head is often hemmed in by crates and the harbour building). Craft-local.
+   */
+  _stagePoint(c, k) {
+    if (!c._stages) {
+      // open ground a hull can turn on (nothing blocked within ~7 m), in from the line on the quay, 14 m apart
+      const nav = this.game.nav, z0 = this._linePoint(c), L = [];
+      const open = (x, z) => { for (let a = 0; a < 8; a++) for (const r of [0, 4, 7]) { c.toWorld(x + Math.cos(a * 0.785) * r, 0, z + Math.sin(a * 0.785) * r, _w); if (nav.blocked(_w.x, _w.z, true)) return false; } return true; };
+      for (let z = z0 + 12; z < z0 + 90 && L.length < 8; z += 4) for (const x of [0, 12, -12, 24, -24, 36, -36]) {
+        if (L.length < 8 && open(x, z) && L.every((p) => Math.hypot(p.x - x, p.z - z) > 14)) L.push({ x, z });
+      }
+      if (!L.length) L.push({ x: 0, z: z0 + 20 });
+      c._stages = L;
     }
-    if (!best) return null;
-    const c = v.craftLift;
-    if (unloading) this._unseat(c, best);
-    else if (bd > 25) { const T = this.game.map.terrain, a = v.yaw + Math.PI / 2; best.pos.set(v.pos.x + Math.sin(a) * 2.5, T.height(v.pos.x, v.pos.z) + 0.05, v.pos.z + Math.cos(a) * 2.5); }
-    best.pinned = false; best.ncuAct = 0;
-    if (v.enter(best, 0) !== 0) return null;
-    best.craftDriver = v;
-    return best;
+    const L = c._stages;
+    return L[k % L.length];
   }
 
   /**
-   * The path aboard (craft-local x, z; [x, z, 1] driven in reverse): from the slip head inland, a turn, then backed
-   * down the slip, over the ramp and along the lane to her slot. The first leg is a ground route to the slip head.
+   * Where a vehicle starts down her loading line: on her centre line behind the slip head, in the open ground there
+   * (short of the harbour building or whatever stands across the line further back). Craft-local z.
    */
-  _loadPath(c, v, slotZ) {
-    const Gt = c.L.gate, nav = this.game.nav, out = [];
-    // to the slip head (ground route), the point 30 m up the slip line from her bow
-    c.toWorld(0, 0, Gt.z + 34, _w);
-    const buf = new Float32Array(256), n = nav && nav.findPath ? nav.findPath(v.pos.x, v.pos.z, _w.x, _w.z, true, buf) : 0;
-    for (let k = 1; k < n - 1 && k < 40; k += 2) { c.toLocal(buf[k * 2], 0, buf[k * 2 + 1], _v); out.push([_v.x, _v.z]); }
-    out.push([0, Gt.z + 34], [9, Gt.z + 44], [0, Gt.z + 22, 1], [0, Gt.z + 10, 1], [0, Gt.z + 2, 1], [0, slotZ, 1]);
-    return out;
+  _linePoint(c) {
+    if (c._lp !== undefined) return c._lp;
+    const nav = this.game.nav, top = this._slipTop(c);
+    let run = 40;
+    for (let k = 2; k <= 40; k++) { c.toWorld(0, 0, top + k, _w); if (nav.blocked(_w.x, _w.z, true)) { run = k; break; } }
+    return (c._lp = top + Math.max(8, Math.min(22, run - 5)));
   }
 
-  /** Off at the beach: forward along the lane, over the ramp and up the beach. */
+  /** Off at the beach: backed straight out along the lane, over the ramp and clear of its toe. */
   _unloadPath(c, v) {
-    const Gt = c.L.gate;
-    return [[0, Gt.z - 1], [0, Gt.z + 6], [0, Gt.z + 18], [(Math.random() - 0.5) * 16, Gt.z + 40]];
+    const Gt = c.L.gate, w = this._wp.bind(this), r = c.def.ramp ? c.def.ramp.len : 6, h = v.def.half ? v.def.half[2] : 3;
+    return [w(0, Gt.z - 1, true), w(0, Gt.z + r * 0.6, true), w(0, Gt.z + r + h + 6, true)];
   }
 
-  /** Per frame: the vehicle being driven aboard / off a landing craft follows its path (DockOps' way). */
+  /** The crew's own driver AI (ai-agent / vehicle-pilot driveGround) told where to go: its navigation, its unsticking. */
+  _steerAgent(v, u, x, z, r, cap, pursuit, boardAt) {
+    const a = u.ai;
+    v.dockDrive = false; v.craftDrive = true;
+    // (a new goal close to the last one: the driver's planner only re-plans for one 10 m away, so ask it now)
+    if (!pursuit && a.nav && Math.hypot(a.driveX - x, a.driveZ - z) > 1.5) { a.nav.tx = 1e9; a.repath = 0; a.settled = false; a.stuckRepeat = 0; }
+    a.driveX = x; a.driveZ = z; a.arriveR = r; a.speedCap = cap; a.pursuit = pursuit; a.holdVehicle = false;
+    a.faceYaw = NaN; a.boardAt = boardAt || null;
+  }
+
+  _holdAgent(v, u) {
+    const a = u.ai;
+    a.holdVehicle = true; a.driveX = v.pos.x; a.driveZ = v.pos.z; a.pursuit = false; a.boardAt = null;
+  }
+
+  /**
+   * Per frame: the vehicles a landing craft is lifting, each driven by its own crew. Staging and the approach are
+   * the driver's own (its path finding, obstacle avoidance and unsticking); the landing routine only tells it where
+   * — the waiting place on the quay, then a point running down her centre line ahead of it (down the slip, over the
+   * ramp, along the well), the way a loadmaster waves a vehicle aboard. Off at the beach it is backed out straight.
+   */
   _driveStep(dt) {
     for (const c of this.craft) {
-      const t = c.task, D = t && t.drv;
-      if (!D) continue;
-      const v = D.v, u = D.u;
-      if (!v.alive || !u.alive || u.vehicle !== v || !c.alive) { this._driveEnd(c, t, false); continue; }
-      D.t += dt;
-      const P = D.path[D.i], last = D.i === D.path.length - 1;
-      c.toWorld(P[0], 0, P[1], _v);
-      const dx = _v.x - v.pos.x, dz = _v.z - v.pos.z, d = Math.hypot(dx, dz), ctl = v.controls;
-      let passed = false;
-      if (D.i > 0) { const Q = D.path[D.i - 1]; c.toLocal(v.pos.x, v.pos.y, v.pos.z, _w); passed = (_w.x - P[0]) * (P[0] - Q[0]) + (_w.z - P[1]) * (P[1] - Q[1]) > 0 && (!last || d < 4); }
-      if (d < (last ? 1.8 : 3.5) || passed) {
-        if (!last) { D.i++; continue; }
-        ctl.throttle = 0; ctl.steer = 0; ctl.brake = true;
-        if (Math.abs(v.speed) > 0.3) continue;
-        this._driveEnd(c, t, true);
-        continue;
-      }
-      const err = angleDelta(v.yaw, Math.atan2(dx, dz));
-      const back = P[2] === 1 || (Math.abs(err) > 2.2 && d < 25);
-      const vmax = last ? Math.min(back ? 1.6 : 3, 0.6 + d * 0.25) : back ? 2 : Math.abs(err) > 0.5 ? 2.5 : 6;
-      ctl.steer = clamp((back ? -angleDelta(v.yaw + Math.PI, Math.atan2(dx, dz)) : err) * 1.7, -1, 1);
-      const sp = back ? -v.speed : v.speed;
-      ctl.throttle = (back ? -1 : 1) * (sp < vmax ? clamp(0.5 + (vmax - sp) * 0.35, 0, 1) : 0);
-      ctl.brake = sp > vmax + 1.2;
-      if (D.t > 180) {
-        // stuck: loading, it is put in its slot (it got there in the end); unloading, it is left where it is
-        if (!D.out) this._place(c, v);
-        this._driveEnd(c, t, true);
+      const t = c.task;
+      if (!t || !t.drives) continue;
+      for (const D of t.drives) {
+        if (D.done) continue;
+        const v = D.v, u = this._crewDriver(v, c.team);
+        if (!v.alive || !u || !c.alive) { this._driveEnd(c, t, D, false); continue; }
+        D.t += dt;
+        if (D.mode === 'stage') {
+          c.toWorld(D.sx, 0, D.sz, _v);
+          const d = Math.hypot(_v.x - v.pos.x, _v.z - v.pos.z);
+          if (D.arrived) { this._holdAgent(v, u); continue; }
+          this._steerAgent(v, u, _v.x, _v.z, 3, 9, false, null);
+          // there (or as near as it can get: boxed in close by counts — it is called forward from there)
+          D.still = Math.abs(v.speed) < 0.4 ? (D.still || 0) + dt : 0;
+          if ((d < 5 && D.still > 0.5) || (d < 16 && D.still > 5) || (d < 30 && u.ai.stuckRepeat >= 3)) { D.arrived = true; this._holdAgent(v, u); }
+          continue;
+        }
+        if (D.mode === 'load') { this._loadDrive(c, t, D, v, u, dt); continue; }
+        this._backOut(c, t, D, v, dt);
       }
     }
   }
 
-  _driveEnd(c, t, ok) {
-    const D = t.drv, v = D.v, u = D.u;
-    t.drv = null;
-    v.controls.throttle = 0; v.controls.steer = 0; v.controls.brake = true; v.dockDrive = false;
-    if (D.out) {
-      // off and up the beach: it is the landing force's again
-      c.vcargo.splice(c.vcargo.indexOf(v), 1);
-      this._release(v, t.obj);
-      if (ok) this.stats.vehLanded++;
-      if (u) u.craftDriver = null;
+  /** Driven aboard: lined up behind the slip head on her centre line, then down the slip and up the ramp to its slot. */
+  _loadDrive(c, t, D, v, u, dt) {
+    c.toLocal(v.pos.x, v.pos.y, v.pos.z, _w);
+    const lx = _w.x, lz = _w.z, top = this._slipTop(c), H = c.yaw + Math.PI, err = angleDelta(v.yaw, H);
+    // in the slot: brakes on, chocked and chained (the crew stays in)
+    if (lz <= D.slotZ + 0.7 && Math.abs(lx) < 1.8) { this._driveEnd(c, t, D, true); return; }
+    if (D.t > 600 || D.redo > 3) { this._driveEnd(c, t, D, false); return; }
+    // not square on her centre line by the slip head: round again from the start of the line
+    if (D.lined && lz < top + 5 && lz > top - 3 && (Math.abs(lx) > 2.2 || Math.abs(err) > 0.4)) { D.lined = false; D.redo = (D.redo || 0) + 1; }
+    if (!D.lined) {
+      // to the start of the line, on her centre line on the quay (its own driving, path found)
+      c.toWorld(0, 0, this._linePoint(c), _v);
+      const dP = Math.hypot(_v.x - v.pos.x, _v.z - v.pos.z);
+      D.still = Math.abs(v.speed) < 0.3 ? (D.still || 0) + dt : 0;
+      if (dP < 5 || (dP < 12 && D.still > 4)) { D.lined = true; D.linedT = this.time; D.leg = 0; D.legD = 0; D.stall = 0; }
+      else { this._steerAgent(v, u, _v.x, _v.z, 3, 6, false, null); return; }
+    }
+    // the ground guide's part: the driver is talked round to face down her line, then down the slip, over the ramp
+    // and along the well at a crawl (its own driving on the quay; this is the last few dozen metres)
+    v.dockDrive = true; v.craftDrive = true;
+    const ctl = v.controls, nav = this.game.nav, skid = v.def.maxSteer === 0, half = v.def.half ? v.def.half[2] : 3;
+    if (Math.abs(err) > (D.leg ? 0.25 : 0.45) && lz > top + 2) {
+      // turning: tracks pivot; wheels shunt, forward on full lock and back on the opposite lock, a car length a leg
+      if (skid) { ctl.throttle = 0; ctl.steer = clamp(err * 2, -1, 1); ctl.brake = false; D.leg = 1; return; }
+      if (!D.leg) { D.leg = 1; D.legD = 0; }
+      const fx = Math.sin(v.yaw) * D.leg, fz = Math.cos(v.yaw) * D.leg;
+      const px = v.pos.x + fx * (half + 3), pz = v.pos.z + fz * (half + 3);
+      c.toLocal(px, 0, pz, _v);
+      D.legD += Math.abs(v.speed) * dt;
+      const room = !nav.blocked(px, pz, true) && _v.z > top + 1;
+      if (D.legD > half * 1.4 || (!room && D.legD > 0.5) || (D.legD > 0.3 && Math.abs(v.speed) < 0.1 && (D.legT = (D.legT || 0) + dt) > 2.5)) { D.leg = -D.leg; D.legD = 0; D.legT = 0; }
+      const sd = err > 0 ? 1 : -1;
+      ctl.steer = D.leg > 0 ? sd : -sd;
+      ctl.throttle = Math.abs(v.speed) > 2 ? 0 : 0.6 * D.leg; ctl.brake = false;
       return;
     }
-    if (ok && v.alive) {
-      c.vcargo.push(v); t.vi++;
-      this.stats.vehLoaded++;
-      // the driver climbs out and takes a place in the well (unless it is the vehicle's own crew: they stay with it)
-      if (u && u.alive && u.vehicle === v && u.craftDriver) { v.exit(u, { quiet: true }); u.craftDriver = null; this._board(c, u, u.pos, 0.8); }
-    } else { if (v.alive) this._unlock(v); t.veh.splice(t.vi, 1); if (u) u.craftDriver = null; }
+    D.leg = 0;
+    // off the line on the slip (it would miss the ramp): stop, back straight up onto the quay, and try again
+    if (!D.backup && lz < top - 1 && lz > c.L.gate.z + 2 && Math.abs(lx) > 1.7) { D.backup = true; D.redo = (D.redo || 0) + 1; }
+    if (D.backup) {
+      if (lz > top + 7 || D.stall > 3) { D.backup = false; D.stall = 0; return; }
+      ctl.throttle = v.speed < -1.6 ? 0 : -0.6; ctl.brake = false;
+      ctl.steer = 0;
+      if (Math.abs(v.speed) < 0.2) D.stall = (D.stall || 0) + dt; else D.stall = 0;
+      return;
+    }
+    // down her line: steer for a point a few metres ahead on the centre line; never past the slot
+    const lead = Math.min(lz > top + 4 ? 9 : 6, lz - D.slotZ + 3.2);
+    c.toWorld(0, 0, Math.max(D.slotZ - 3.2, lz - lead), _v);
+    const want = Math.atan2(_v.x - v.pos.x, _v.z - v.pos.z), e = angleDelta(v.yaw, want);
+    const cap = lz < top + 4 ? 1.8 : 3;
+    ctl.steer = clamp(e * 1.8, -1, 1);
+    ctl.throttle = v.speed < cap ? clamp(0.5 + (cap - v.speed) * 0.4, 0, 1) : 0;
+    ctl.brake = v.speed > cap + 0.6;
+    // (wheels spinning against something: back off a little and try again)
+    if (D.shuffle > 0) { D.shuffle -= dt; ctl.throttle = -0.6; ctl.steer = 0; ctl.brake = false; return; }
+    if (Math.abs(v.speed) < 0.2 && ctl.throttle > 0.3) D.stall = (D.stall || 0) + dt; else D.stall = 0;
+    if (D.stall > 4) { D.stall = 0; D.shuffle = 2; D.shuffles = (D.shuffles || 0) + 1; if (D.shuffles % 3 === 0) { D.lined = false; D.redo = (D.redo || 0) + 1; } }
   }
 
-  /** Put a vehicle in its slot in the well (lashed by ships.js once at rest). */
-  _place(c, v) {
-    const lane = c.L.craft.lane;
-    c.toWorld(lane.x, lane.y + (v.def.ride || 0) + 0.15, v.craftSlot || (lane.z0 + lane.z1) / 2, _w);
-    v.body.setTranslation({ x: _w.x, y: _w.y, z: _w.z }, true);
-    const yw = c.yaw;
-    v.body.setRotation({ x: 0, y: Math.sin(yw / 2), z: 0, w: Math.cos(yw / 2) }, true);
-    v.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  /** Off at the beach: the driver backs it straight out over the ramp (DockOps' way), then it is the AI's again. */
+  _backOut(c, t, D, v, dt) {
+    v.dockDrive = true;
+    const P = D.path[D.i], last = D.i === D.path.length - 1, ctl = v.controls;
+    c.toWorld(P.x, 0, P.z, _v);
+    const dx = _v.x - v.pos.x, dz = _v.z - v.pos.z, d = Math.hypot(dx, dz);
+    c.toLocal(v.pos.x, v.pos.y, v.pos.z, _w);
+    if (d < (last ? 2 : 2.5) || _w.z > P.z) {
+      if (!last) { D.i++; D.stall = 0; return; }
+      this._driveEnd(c, t, D, true);
+      return;
+    }
+    if (D.shuffle > 0) { D.shuffle -= dt; ctl.throttle = D.shDir * 0.7; ctl.steer = 0; ctl.brake = false; return; }
+    const sp = -v.speed, vmax = 2.2;
+    // reversing: steer the tail along her centre line (heading error of the tail, flipped)
+    const steer = clamp(-angleDelta(v.yaw + Math.PI, Math.atan2(dx, dz)) * 1.8 - _w.x * 0.1, -1, 1);
+    ctl.steer = steer;
+    ctl.throttle = -(sp < vmax ? clamp(0.6 + (vmax - sp) * 0.35, 0, 1) : 0);
+    ctl.brake = sp > vmax + 1.2;
+    if (Math.abs(v.speed) < 0.25) D.stall = (D.stall || 0) + dt; else D.stall = 0;
+    if (D.stall > 3) { D.stall = 0; D.shuffle = 1.5; D.shDir = 1; D.shuffles = (D.shuffles || 0) + 1; }
+    if (D.t > 180) this._driveEnd(c, t, D, true);
+  }
+
+  /** A drive is over: aboard (lane slot reached), off at the beach, or given up. */
+  _driveEnd(c, t, D, ok) {
+    const v = D.v;
+    D.done = true;
+    v.controls.throttle = 0; v.controls.steer = 0; v.controls.brake = true;
+    if (D.mode === 'out') {
+      // off and up the beach: it is the landing force's again (its crew fights on)
+      const i = c.vcargo.indexOf(v);
+      if (i >= 0) c.vcargo.splice(i, 1);
+      this._release(v, t.obj);
+      if (ok) this.stats.vehLanded++;
+      return;
+    }
+    if (ok && v.alive && D.mode === 'load') {
+      // aboard, brakes on, the crew stays in it (dockDrive keeps it from driving off until the beach)
+      v.dockDrive = true; v.chained = true; // (chained down: it rides her deck, ships.js _carryVehicles)
+      const u = this._crewDriver(v, c.team);
+      if (u) this._holdAgent(v, u);
+      c.vcargo.push(v);
+      this.stats.vehLoaded++;
+      return;
+    }
+    // given up: its lane space freed when it was the one going aboard
+    if (D.mode === 'load' && D.len) c.lane -= D.len;
+    const k = t.veh.indexOf(v);
+    if (k >= 0) { t.veh.splice(k, 1); if (k < t.vi) t.vi--; }
+    if (v.alive) this._unlock(v);
   }
 
   _unlock(v) {
     const orch = this.game.ai && this.game.ai.orchestrator;
-    v.craftLift = null; v.dockDrive = false;
+    v.craftLift = null; v.dockDrive = false; v.craftDrive = false; v.chained = false;
+    const d = v.seats && v.seats[0];
+    if (d && d.ai) { d.ai.boardAt = null; d.ai.holdVehicle = false; }
     if (orch) orch.lock(v, false);
   }
 
   /** A landed vehicle handed back to the AI (its crew drives on to the objective). */
   _release(v, obj) {
     this._unlock(v);
-    v.craftSlot = undefined;
+    v.craftSlot = undefined; v.controls.brake = false;
     void obj;
   }
 
@@ -1265,7 +1528,7 @@ export class CraftOps {
   _end(c, why) {
     const t = c.task;
     if (!t) return;
-    if (t.drv) this._driveEnd(c, t, false);
+    for (const D of t.drives || []) if (!D.done && D.mode !== 'out' && !c.vcargo.includes(D.v)) this._driveEnd(c, t, D, false);
     // whoever is still aboard: ashore at the berth when she gets there (home task); a squad still held is released
     for (const q of [t.q, ...(t.squads || [])]) if (q && q.navalLanding === t) { q.navalLanding = null; if (q.held && !q.embarkedIn) q.held = ''; }
     for (const v of t.veh || []) if (v.craftLift === c && !c.vcargo.includes(v)) this._unlock(v);
@@ -1276,7 +1539,7 @@ export class CraftOps {
       c.task = { kind: 'home', phase: 'home', t0: this.time, team: c.team, squads: t.squads || [], veh: [] };
       if (c.beached) this.sys.unbeach(c);
       if (!c.atBerth) setTimeout0(() => this.sys.returnToBerth(c, 1), 0);
-      if (t.kind === 'home') { for (const u of c.cargo.slice()) this._dropAt(c, u, c.pos.x, c.pos.z); for (const v of c.vcargo) this._unlock(v); c.vcargo.length = 0; c.task = null; }
+      if (t.kind === 'home') { for (const u of c.cargo.slice()) this._dropAt(c, u, c.pos.x, c.pos.z); for (const v of c.vcargo) this._release(v, null); c.vcargo.length = 0; c.task = null; }
       return;
     }
     c.task = null;
@@ -1292,7 +1555,7 @@ export class CraftOps {
     if (t) {
       for (const q of [t.q, ...(t.squads || [])]) if (q && q.navalLanding === t) { q.navalLanding = null; q.held = ''; }
       for (const v of t.veh || []) this._unlock(v);
-      if (t.drv) { t.drv.v.dockDrive = false; t.drv = null; }
+      for (const D of t.drives || []) { D.done = true; if (D.v.craftLift === c) this._unlock(D.v); }
       this.recent.push(`${this.time.toFixed(0)}s ${c.def.name}: lost on ${t.kind}`);
     }
     c.task = null; c.stowedIn = null;
@@ -1303,8 +1566,20 @@ export class CraftOps {
     const C = s.crewmen;
     let rafts = 0;
     if (C) for (let i = 0; i < C.n; i++) if (C.alive[i] && C.muster[i] === -2) rafts++;
-    this.sar.push({ x: s.pos.x, z: s.pos.z, team: s.team, rafts, t: this.time, name: s.def.name, cls: s.def.cls });
+    const site = { x: s.pos.x, z: s.pos.z, team: s.team, rafts, t: this.time, name: s.def.name, cls: s.def.cls };
+    this.sar.push(site);
     if (this.sar.length > 8) this.sar.shift();
+    // the rafts themselves (up to eight aboard each), over the side round where she went down, drifting downwind
+    if (rafts > 0) {
+      const k = Math.min(12, Math.ceil(rafts / 8)), wind = (s.pos.x * 0.013 + s.pos.z * 0.007) % (Math.PI * 2);
+      for (let i = 0; i < k; i++) {
+        const n = Math.ceil(rafts / k) - (i < Math.ceil(rafts / k) * k - rafts ? 1 : 0);
+        if (n <= 0) continue;
+        const a = s.yaw + (i / k) * Math.PI * 2, r = s.def.B * 0.5 + 6 + (i % 2) * 7;
+        const sp = 0.25 + 0.1 * ((i * 37) % 5) / 5;
+        this._raft(site, s.pos.x + Math.sin(a) * r, s.pos.z + Math.cos(a) * r, n, Math.sin(wind + i * 0.15) * sp, Math.cos(wind + i * 0.15) * sp);
+      }
+    }
     if (s.def.small) this._lost(s);
     // craft stowed in a ship that went down go with her
     for (const c of this.craft) if (c.stowedIn === s) { c.stowedIn = null; if (c.alive) { this.sys._founder(c, 'LOST WITH HER SHIP'); c.sinking = 0.99; } }

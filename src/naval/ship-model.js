@@ -207,11 +207,22 @@ function buildHull(def, S, P, col) {
   return E;
 }
 
+/**
+ * The deckhead of a dock ship's well deck: under the flight deck (or the main deck), and under the hangar deck where
+ * the dock runs forward beneath the hangar.
+ */
+export function wellRoof(def) {
+  const wd = def.wellDeck, fd = def.flightDeck, hg = def.hangar;
+  let roof = fd ? fd.y - 0.6 : def.D;
+  if (wd && hg && wd.z1 > hg.z0 && wd.z0 < hg.z1) roof = Math.min(roof, hg.y0 - 0.4);
+  return roof;
+}
+
 /** The stern gate's opening in the transom of a dock ship (null without a well deck): half-width, bottom, top. */
 function gateOpening(def) {
   const wd = def.wellDeck;
   if (!wd) return null;
-  const fd = def.flightDeck, roof = fd ? fd.y - 0.6 : def.D;
+  const roof = wellRoof(def);
   return { gw: wd.w / 2 - 0.3, y0: wd.y, y1: Math.min(roof, wd.y + 11) };
 }
 
@@ -1291,7 +1302,7 @@ function buildWellDeck(Bd, wd, col, S, fd) {
   // the dock in the stern: flooded at sea (landing craft float in and out), pumped dry alongside with the ship
   // deballasted (ships.js), when the stern gate comes down onto the quay as a ramp and vehicles drive in and out.
   // (its walls, deckhead and floor are part of the outside: they are what is seen through the open gate)
-  const roof = fd ? fd.y - 0.6 : Bd.def.D, zm = (wd.z0 + wd.z1) / 2, len = wd.z1 - wd.z0;
+  const roof = wellRoof(Bd.def), zm = (wd.z0 + wd.z1) / 2, len = wd.z1 - wd.z0;
   const P = Bd.ext, G = gateOpening(Bd.def);
   for (const s of [-1, 1]) {
     P.push(box(WT, roof - y, len, s * wd.w / 2, (y + roof) / 2, zm, 0x6f7478));

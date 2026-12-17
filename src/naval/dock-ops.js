@@ -32,8 +32,9 @@ export function dockSpawns(map) {
       const e = roster.find((r) => VEHICLE_DEFS[r.type] && VEHICLE_DEFS[r.type].type === want && VEHICLE_DEFS[r.type].kind === 'ground');
       if (e) types.push(e.type);
     }
-    // one per lane (3.2 m either side of the centre line), midway along the dock: each has its lane clear astern
-    const zm = (wd.z0 + wd.z1) / 2 + 3, slots = [[-3.2, zm], [3.2, zm]];
+    // one per lane (3.2 m either side of the centre line), at the forward end of the dock (the landing craft she
+    // carries stow aft of them): each has its lane astern to the gate
+    const zm = wd.z1 - 7, slots = [[-3.2, zm], [3.2, zm]];
     types.slice(0, Math.min(types.length, slots.length)).forEach((type, k) => {
       const [lx, lz] = slots[k];
       map.vehicleSpawns.push({ type, team: def.team, x: def.team ? 2100 : -2100, z: 40 + k * 12, yaw: 0, ship: def.key, lx, lz, lyaw: Math.PI, embarked: true });

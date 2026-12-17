@@ -33,6 +33,12 @@ export function stepHelicopter(v, dt) {
   v.rotorSpeed = damp(v.rotorSpeed, spin ? 1 : 0, spin ? 1.2 : 0.5, dt);
   if (v.rotorSpeed < 0.02) return;
   if (body.isSleeping()) body.wakeUp();
+  // (a non-finite stick from the autopilot — one frame of it — once reached the rotor impulse, and a NaN impulse
+  // takes the body out of the simulation for good: the aircraft froze where it stood, rotors turning)
+  if (!Number.isFinite(c.collective)) c.collective = 0;
+  if (!Number.isFinite(c.yaw)) c.yaw = 0;
+  if (c.pitch !== null && !Number.isFinite(c.pitch)) c.pitch = 0;
+  if (c.roll !== null && !Number.isFinite(c.roll)) c.roll = 0;
 
   const t = body.translation(), q = body.rotation(), lv = body.linvel(), av = body.angvel();
   _qC.set(q.x, q.y, q.z, q.w);
