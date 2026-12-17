@@ -521,3 +521,13 @@ body.dronectl .tbtn-interact { right: calc(264px + var(--sr)); bottom: calc(232p
 .tbtn-beat { left: calc(50% - 60px); top: calc(36% + 70px); width: 120px; height: 64px; border-radius: 12px; font-size: 16px; border-color: #ff6b5a; color: #ffb0a6; }
 .tbtn-fight, .tbtn-quit { top: calc(30% + 88px); bottom: auto; width: 130px; }
 .tbtn-fight { left: calc(50% - 136px); border-color: #7dff9a; } .tbtn-quit { left: calc(50% + 6px); }
+
+/* A body in the seat (vehicle-bodies.js): MOVE BODY on each side, held together (fills), then OUTSIDE / ASIDE. */
+.tbtn-mbL, .tbtn-mbR { --fill: 0%; width: 104px; height: 74px; border-radius: 12px; font-size: 12px; bottom: calc(40% + var(--sb)); border-color: #e0b35a; color: #ffe2a8;
+  background: linear-gradient(to top, rgba(224, 179, 90, 0.55) var(--fill), rgba(20, 20, 20, 0.45) var(--fill)); }
+.tbtn-mbL { left: calc(18px + var(--sl, 0px)); }
+.tbtn-mbR { right: calc(18px + var(--sr, 0px)); }
+.tbtn-mbOut, .tbtn-mbAside { width: 120px; height: 56px; border-radius: 10px; font-size: 13px; bottom: calc(40% + var(--sb)); border-color: #e0b35a; color: #ffe2a8; }
+.tbtn-mbOut { left: calc(50% - 128px); }
+.tbtn-mbAside { left: calc(50% + 8px); }
+.tbtn-mbAside.off { opacity: 0.35; pointer-events: none; }

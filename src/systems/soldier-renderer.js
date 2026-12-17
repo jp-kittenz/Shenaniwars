@@ -24,6 +24,12 @@ const LOD_DIST = 32;
 const HI_MAX = 20;
 const JOINTS = 15;
 const MAT_FLOATS = BONE_COUNT * 16;
+/** Forward slump of a crewman dead in his seat (radians). */
+const SLUMP = 0.55, ARM_DROP = 1.0;
+const ARM_L = [BONE.UARM_L, BONE.FARM_L], ARM_R = [BONE.UARM_R, BONE.FARM_R, BONE.RIFLE_A, BONE.MAG_A];
+const UPPER = [BONE.TORSO, BONE.HEAD, BONE.UARM_L, BONE.FARM_L, BONE.UARM_R, BONE.FARM_R, BONE.RIFLE_A, BONE.MAG_A, BONE.RIFLE_B, BONE.MAG_B, BONE.LAUNCHER, BONE.ROCKET, BONE.PACK];
+const _ax = new THREE.Vector3(), _fw = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
+const _rot = new THREE.Matrix4(), _piv = new THREE.Matrix4(), _inv = new THREE.Matrix4();
 
 /**
  * Organic Anatomy dismemberment: the bones of the lost parts (anatomy.ts lostMask, by region) are hidden (zero
@@ -269,7 +275,7 @@ export class SoldierRenderer {
         render.scene.add(mesh);
         return { mesh, geo, slots, skins, weaps, count: 0, verts: base.attributes.position.count };
       });
-      const kept = Array.from({ length: KEPT }, () => ({ on: false, x: 0, y: 0, z: 0, skin: 0, weap: 0 }));
+      const kept = Array.from({ length: KEPT }, () => ({ on: false, x: 0, y: 0, z: 0, skin: 0, weap: 0, seat: false }));
       // rows rewritten this frame: only those go to the GPU (_upload)
       return { faction, members, capacity, data, tex, lods, kept, keptNext: 0, selfSlot, drows: new Int32Array(capacity), dflag: new Uint8Array(capacity), nd: 0 };
     });
@@ -288,6 +294,8 @@ export class SoldierRenderer {
     this.rowData = null; this.rowWeapon = -1;
     /** M2 pose buffers (game.pose), set by the game. */
     this.pose = null;
+    /** Bodies left sitting in vehicle seats (keepSeated). @type {any[]} */
+    this.seated = [];
     /** @type {import('../entities/soldier.js').Soldier[]} scratch list of visible soldiers */
     this._visible = [];
   }
@@ -296,13 +304,139 @@ export class SoldierRenderer {
    * Keeps a settled body: copies its final pose from row `src` into the team's next kept row (the oldest is reused).
    */
   _keep(team, src, x, y, z, skin, weap) {
-    const T = this.teams[team], i = T.keptNext;
+    const T = this.teams[team];
+    // (a body still sitting in a vehicle is never recycled)
+    for (let g = 0; g < KEPT && T.kept[T.keptNext].seat; g++) T.keptNext = (T.keptNext + 1) % KEPT;
+    const i = T.keptNext;
     T.keptNext = (i + 1) % KEPT;
     const row = T.members.length + RAGDOLLS + i;
     T.data.copyWithin(row * MAT_FLOATS, src * MAT_FLOATS, src * MAT_FLOATS + MAT_FLOATS);
     this._dirty(T, row);
     const k = T.kept[i];
-    k.on = true; k.x = x; k.y = y; k.z = z; k.skin = skin; k.weap = weap;
+    k.on = true; k.x = x; k.y = y; k.z = z; k.skin = skin; k.weap = weap; k.seat = false;
+  }
+
+  // ------------------------------------------------------------------ bodies left in vehicle seats
+
+  /**
+   * A crewman dies in his seat: his seated pose (slumped forward, the head down, a little to one side) is kept in
+   * the vehicle's frame and follows it. Call while he is still seated. Returns the record (or null).
+   * @param {import('../entities/soldier.js').Soldier} s @param {any} v
+   */
+  keepSeated(s, v) {
+    const T = this.teams[s.team];
+    if (!T || !v.visual || !v.visual.root) return null;
+    for (let g = 0; g < KEPT && T.kept[T.keptNext].seat; g++) T.keptNext = (T.keptNext + 1) % KEPT;
+    const i = T.keptNext;
+    T.keptNext = (i + 1) % KEPT;
+    const row = T.members.length + RAGDOLLS + i, off = row * MAT_FLOATS, d = T.data;
+    s.ragdollPose = true;
+    poseSoldier(s, T.faction, this._time, d, off, _tmpJoints);
+    s.ragdollPose = false;
+    // slump: the upper body forward about the hips, the head further, a lean to one side
+    _m.fromArray(d, off + BONE.PELVIS * 16);
+    const px = d[off + BONE.PELVIS * 16 + 12], py = d[off + BONE.PELVIS * 16 + 13], pz = d[off + BONE.PELVIS * 16 + 14];
+    _ax.set(d[off + BONE.PELVIS * 16], d[off + BONE.PELVIS * 16 + 1], d[off + BONE.PELVIS * 16 + 2]).normalize();
+    _fw.set(d[off + BONE.PELVIS * 16 + 8], d[off + BONE.PELVIS * 16 + 9], d[off + BONE.PELVIS * 16 + 10]).normalize();
+    _q.setFromAxisAngle(_ax, SLUMP).premultiply(_q2.setFromAxisAngle(_fw, (Math.random() - 0.5) * 0.5));
+    _rot.makeRotationFromQuaternion(_q);
+    _piv.makeTranslation(px, py, pz).multiply(_rot).multiply(_inv.makeTranslation(-px, -py, -pz));
+    for (const b of UPPER) {
+      const o = off + b * 16;
+      if (d[o + 15] === 0) continue;
+      _m.fromArray(d, o).premultiply(_piv).toArray(d, o);
+    }
+    // the head drops further onto the chest
+    { const o = off + BONE.HEAD * 16; if (d[o + 15] !== 0) { _m.fromArray(d, o); const hx = d[o + 12], hy = d[o + 13], hz = d[o + 14]; _q.setFromAxisAngle(_ax, SLUMP * 0.9); _rot.makeRotationFromQuaternion(_q); _piv.makeTranslation(hx, hy, hz).multiply(_rot).multiply(_inv.makeTranslation(-hx, -hy, -hz)); _m.premultiply(_piv).toArray(d, o); } }
+    // the arms fall off the wheel / the gun and hang (each chain swung down about its shoulder)
+    for (let a = 0; a < 2; a++) {
+      const sh = off + (a ? BONE.UARM_R : BONE.UARM_L) * 16;
+      if (d[sh + 15] === 0) continue;
+      const sx = d[sh + 12], sy = d[sh + 13], sz = d[sh + 14];
+      _q.setFromAxisAngle(_ax, ARM_DROP + (Math.random() - 0.5) * 0.3);
+      _rot.makeRotationFromQuaternion(_q);
+      _piv.makeTranslation(sx, sy, sz).multiply(_rot).multiply(_inv.makeTranslation(-sx, -sy, -sz));
+      for (const b of a ? ARM_R : ARM_L) { const o = off + b * 16; if (d[o + 15] !== 0) _m.fromArray(d, o).premultiply(_piv).toArray(d, o); }
+    }
+    // into the vehicle's frame
+    v.visual.root.updateMatrixWorld(true);
+    _inv.copy(v.visual.root.matrixWorld).invert();
+    const local = new Float32Array(MAT_FLOATS);
+    for (let b = 0; b < BONE_COUNT; b++) {
+      const o = off + b * 16;
+      if (d[o + 15] === 0) { local[b * 16 + 15] = 0; continue; }
+      _m.fromArray(d, o).premultiply(_inv).toArray(local, b * 16);
+    }
+    this._dirty(T, row);
+    const k = T.kept[i];
+    k.on = true; k.seat = true; k.x = v.pos.x; k.y = v.pos.y; k.z = v.pos.z; k.skin = (s.skin || 0) | s.gear; k.weap = weapCode(s, T.faction);
+    const rec = { team: s.team, i, row, local, v };
+    this.seated.push(rec);
+    return rec;
+  }
+
+  /** Moves a seated body to another seat of its vehicle (offset in the vehicle's frame). */
+  shiftSeated(rec, dx, dy, dz) {
+    _piv.makeTranslation(dx, dy, dz);
+    for (let b = 0; b < BONE_COUNT; b++) { const o = b * 16; if (rec.local[o + 15] === 0) continue; _m.fromArray(rec.local, o).premultiply(_piv).toArray(rec.local, o); }
+  }
+
+  /**
+   * Pulls a seated body out: laid on its back on the ground at (x, z) facing yaw, a settled corpse like any other.
+   * @param {any} rec
+   */
+  layOut(rec, x, z, yaw) {
+    const k = this._unseat(rec);
+    if (!k) return;
+    const T = this.teams[rec.team], d = T.data, off = rec.row * MAT_FLOATS;
+    const gy = this.terrain ? this.terrain.height(x, z) : 0;
+    // its seated pose, tipped onto its back, in a frame at the spot
+    _q.setFromAxisAngle(_up, yaw); _rot.makeRotationFromQuaternion(_q);
+    _q2.setFromAxisAngle(_ax.set(1, 0, 0), -Math.PI / 2 + SLUMP);
+    _inv.makeRotationFromQuaternion(_q2);
+    _piv.makeTranslation(x, gy + 0.28, z).multiply(_rot).multiply(_inv);
+    // (the local pose is about the vehicle's origin: re-centre on the pelvis first)
+    const lx = rec.local[BONE.PELVIS * 16 + 12], ly = rec.local[BONE.PELVIS * 16 + 13], lz = rec.local[BONE.PELVIS * 16 + 14];
+    _piv.multiply(_m2.makeTranslation(-lx, -ly, -lz));
+    for (let b = 0; b < BONE_COUNT; b++) {
+      const o = b * 16;
+      if (rec.local[o + 15] === 0) { for (let j = 0; j < 16; j++) d[off + o + j] = 0; continue; }
+      _m.fromArray(rec.local, o).premultiply(_piv).toArray(d, off + o);
+    }
+    k.x = x; k.y = gy; k.z = z;
+    this._dirty(T, rec.row);
+  }
+
+  /** Removes a seated body altogether (burnt with the vehicle). */
+  dropSeated(rec) { const k = this._unseat(rec); if (k) k.on = false; }
+
+  _unseat(rec) {
+    const j = this.seated.indexOf(rec);
+    if (j < 0) return null;
+    this.seated.splice(j, 1);
+    const k = this.teams[rec.team].kept[rec.i];
+    k.seat = false;
+    return k;
+  }
+
+  /** Seated bodies follow their vehicles. */
+  _placeSeated() {
+    for (const rec of this.seated) {
+      const T = this.teams[rec.team], v = rec.v, M = v.visual.root.matrixWorld, e = M.elements;
+      const k = T.kept[rec.i];
+      if (rec.sig === e[12] + e[13] * 3.1 + e[14] * 7.3 + e[0] + e[2] * 5.7) continue;
+      rec.sig = e[12] + e[13] * 3.1 + e[14] * 7.3 + e[0] + e[2] * 5.7;
+      const d = T.data, off = rec.row * MAT_FLOATS;
+      for (let b = 0; b < BONE_COUNT; b++) {
+        const o = b * 16;
+        if (rec.local[o + 15] === 0) continue;
+        _m.fromArray(rec.local, o).premultiply(M).toArray(d, off + o);
+      }
+      k.x = v.pos.x; k.y = v.pos.y; k.z = v.pos.z;
+      // (hidden with the vehicle's model: a wreck gone back to its pad)
+      k.on = v.visual.root.visible;
+      this._dirty(T, rec.row);
+    }
   }
 
   /** A blast within `r` throws the kept bodies there outward (they stay: corpses never despawn). */
@@ -312,7 +446,7 @@ export class SoldierRenderer {
       const T = this.teams[t];
       for (let i = 0; i < KEPT; i++) {
         const k = T.kept[i];
-        if (!k.on) continue;
+        if (!k.on || k.seat) continue;
         const dx = k.x - x, dz = k.z - z, d2 = dx * dx + dz * dz;
         if (d2 >= r2) continue;
         const d = Math.sqrt(d2) || 0.5, push = (r - d) * 0.6;
@@ -340,7 +474,7 @@ export class SoldierRenderer {
       const T = this.teams[t];
       for (let i = 0; i < KEPT; i++) {
         const k = T.kept[i];
-        if (!k.on) continue;
+        if (!k.on || k.seat) continue;
         const d2 = (k.x - x) ** 2 + (k.z - z) ** 2;
         if (d2 < bd) { bd = d2; out[0] = t; out[1] = i; ok = true; }
       }
@@ -671,6 +805,7 @@ export class SoldierRenderer {
       l.weaps.array[l.count] = r.weap;
       l.slots.array[l.count++] = row;
     }
+    if (this.seated.length) this._placeSeated();
     // kept bodies (frozen poses): only culling
     for (const team of this.teams) {
       const base = team.members.length + RAGDOLLS;

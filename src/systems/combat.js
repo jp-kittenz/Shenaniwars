@@ -977,9 +977,15 @@ export class CombatSystem {
   kill(victim, attacker, dx = 0, dy = 0, dz = 0, cause = '') {
     if (!victim.alive) return;
     const g = this.game;
-    if (victim.vehicle) victim.vehicle.exit(victim);
+    // Killed in his seat: the body stays there (vehicle-bodies.js), his last input runs on.
+    let seated = false;
+    if (victim.vehicle) {
+      const v = victim.vehicle;
+      seated = !!(g.vehicleBodies && g.vehicleBodies.onCrewDeath(victim, v, victim.seat));
+      v.exit(victim);
+    }
     // near tier: the body itself goes slack and falls as it was struck; otherwise the renderer's Verlet ragdoll
-    if (!(g.bipeds && g.bipeds.kill(victim, dx * 40, dy * 20, dz * 40))) g.soldierRenderer.spawnRagdoll(victim, dx * 3, dy * 2, dz * 3);
+    if (!seated && !(g.bipeds && g.bipeds.kill(victim, dx * 40, dy * 20, dz * 40))) g.soldierRenderer.spawnRagdoll(victim, dx * 3, dy * 2, dz * 3);
     if (g.pose) { g.pose.impulse(victim.id, dx * 3, dy * 2, dz * 3); if (victim.id < g.pose.semanticPoseFlags.length) g.pose.semanticPoseFlags[victim.id] = 128; }
     victim.alive = false;
     victim.health = 0; victim.vital = 0;

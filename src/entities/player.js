@@ -810,6 +810,12 @@ export class PlayerController {
       this.adsT = 0;
       return;
     }
+    // A body in his seat: nothing works until it is moved (vehicle-bodies.js: MOVE BODY, then OUTSIDE / ASIDE).
+    if (v.bodies && v.bodies[s.seat]) {
+      if (s.seat === 0) { c.throttle = def.kind === 'jet' ? c.throttle : 0; c.steer = 0; c.brake = true; }
+      input.take('reload'); input.take('seat');
+      return;
+    }
     if (input.take('doors')) v.toggleDoors();
     // Searchlight / headlights (L): on or off by hand (back to automatic when you get out).
     if (input.take('light') && v.visual.headlights) { v.lampManual = !v.visual.headlights.lit; g.bus.emit('notice', v.lampManual ? 'LIGHTS ON' : 'LIGHTS OFF'); }

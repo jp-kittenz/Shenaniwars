@@ -58,6 +58,7 @@ import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
 import { Soundscape, engineKind } from './soundscape.js';
 import { TurretToss } from './turret-toss.js';
+import { VehicleBodies } from './vehicle-bodies.js';
 import { AudioSystem } from './audio.js';
 import { InputSystem } from './input.js';
 import { Soldier } from '../entities/soldier.js';
@@ -304,6 +305,7 @@ export class Game {
     /** Milestone 5: module damage, crew seats, cook-offs, fires, flooding, smoke launchers, tows (vehicle-damage.ts). */
     this.vdmg = new VehicleDamageSystem(this);
     this.turretTosser = new TurretToss(this);
+    this.vehicleBodies = new VehicleBodies(this);
     /** Air operations ledger: whether air activity worked (air-ledger.js). */
     this.airLedger = new AirLedger(this);
     this.airspace = new Airspace(this);
@@ -884,10 +886,12 @@ export class Game {
         const f = this.utilities.piloting.f, k = f.thrust / (f.spec.tw * f.spec.kg * 9.81);
         this.audio.setEngine(0.25 + 0.3 * k, k, 'drone');
       } else this.audio.setEngine(0, 0);
+      this.vehicleBodies.update(dt, input);
       const seatMounts = v ? v.mountList(player.seat) : null;
       const aimable = v ? this.playerCtl.mount >= 0 && v.def.mounts[this.playerCtl.mount].turnRate > 0 : true;
       input.setContext({
         jetPilot: !!v && v.def.kind === 'jet' && player.seat === 0 && player.alive, jetThrottle: v ? v.controls.throttle : 0,
+        body: this.vehicleBodies.ctx(),
         freecam: this.freecam.on, inVehicle: !!v, canEnter: this.playerCtl.nearVehicle !== null, canSupply: this.playerCtl.nearCrate >= 0, canSwitchSeat: !!v && v.hasFreeSeat(),
         hasWeapon: player.alive && (!v || this.playerCtl.mount >= 0), onFoot: player.alive && !v,
         canAim: player.alive && ((!!v && v.def.kind === 'jet' && player.seat === 0) || (aimable && (!v || this.playerCtl.mount >= 0))),

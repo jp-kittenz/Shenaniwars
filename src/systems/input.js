@@ -21,6 +21,7 @@ const MOUSE_LOOK = 0.0023;
  */
 /** Organic Anatomy buttons (shown by setContext's `cond`). */
 const COND_BTNS = ['feign', 'grab', 'giveup', 'drag', 'pat', 'beat', 'fight', 'quit'];
+const BODY_BTNS = ['mbL', 'mbR', 'mbOut', 'mbAside'];
 
 export class InputSystem {
   /** @param {HTMLElement} layer  full-screen element that receives touches */
@@ -144,6 +145,23 @@ export class InputSystem {
       if (b.sensor) { show(b.sensor, dr.kind === 'recon'); if (dr.kind === 'recon' && b.sensor.textContent !== dr.vision) b.sensor.textContent = dr.vision; }
       return;
     }
+    // A body in the seat: MOVE BODY on both sides (held together), then OUTSIDE / ASIDE; only EXIT besides.
+    const bd = c.body;
+    if (b.mbL) {
+      show(b.mbL, !!bd && bd.stage === 1); show(b.mbR, !!bd && bd.stage === 1);
+      show(b.mbOut, !!bd && bd.stage === 2); show(b.mbAside, !!bd && bd.stage === 2);
+      if (bd && bd.stage === 1) { const pc = `${Math.round(Math.min(1, bd.hold) * 100)}%`; b.mbL.style.setProperty('--fill', pc); b.mbR.style.setProperty('--fill', pc); }
+      if (bd && bd.stage === 2) b.mbAside.classList.toggle('off', !bd.canAside);
+    }
+    if (bd) {
+      this.setJet(false);
+      for (const k in b) if (k !== 'interact' && k !== 'pause' && !BODY_BTNS.includes(k)) show(b[k], false);
+      show(b.interact, true);
+      if (b.interact.textContent !== 'EXIT') b.interact.textContent = 'EXIT';
+      if (!this.isTouch) for (const k of BODY_BTNS) b[k].style.visibility = 'visible';
+      return;
+    }
+    if (!this.isTouch && b.mbL && b.mbL.style.visibility !== 'hidden') for (const k of BODY_BTNS) b[k].style.visibility = 'hidden';
     if (b.fire.textContent !== 'FIRE') b.fire.textContent = 'FIRE';
     this.setJet(!!c.jetPilot, c.jetThrottle);
     if (b.jump.textContent !== 'JUMP') b.jump.textContent = 'JUMP';
@@ -287,6 +305,8 @@ export class InputSystem {
       // Organic Anatomy (condition-hud.js): downed, burning, the heartbeat, the arm choice, bodies
       ['feign', 'PLAY DEAD', 'edge'], ['grab', 'GRAB LINE', 'edge'], ['giveup', 'GIVE UP', 'edge'], ['drag', 'DRAG', 'edge'],
       ['pat', 'PAT OUT', 'edge'], ['beat', '♥ BEAT', 'edge'], ['fight', 'KEEP FIGHTING', 'edge'], ['quit', 'STOP', 'edge'],
+      // a body in the seat (vehicle-bodies.js): hold both, then choose
+      ['mbL', 'MOVE BODY', 'held'], ['mbR', 'MOVE BODY', 'held'], ['mbOut', 'OUTSIDE', 'edge'], ['mbAside', 'ASIDE', 'edge'],
     ];
     for (const [name, label, mode] of defs) {
       const el = document.createElement('button');
@@ -342,7 +362,7 @@ export class InputSystem {
       el.addEventListener('pointercancel', up);
     }
     if (!this.isTouch) for (const k in this.buttons) if (k !== 'pause' && k !== 'freecam') this.buttons[k].style.visibility = 'hidden';
-    for (const k of ['dUp', 'dDown', 'dMode', 'dCam', 'dRec', 'dZin', 'dZout', 'dLock', ...COND_BTNS]) this.buttons[k].style.display = 'none';
+    for (const k of ['dUp', 'dDown', 'dMode', 'dCam', 'dRec', 'dZin', 'dZout', 'dLock', ...COND_BTNS, ...BODY_BTNS]) this.buttons[k].style.display = 'none';
 
     layer.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' || !this.enabled) return;
@@ -419,14 +439,16 @@ export class InputSystem {
   // --- Keyboard / mouse ---------------------------------------------------------
 
   _bindKeyboardMouse() {
-    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', KeyX: 'flares', KeyN: 'sensor', KeyM: 'sensorLong', KeyJ: 'helmetcam', KeyC: 'stance', KeyZ: 'stanceDown', KeyT: 'grip', KeyY: 'gripLong', KeyK: 'angle', KeyI: 'gunLong', KeyO: 'gun', KeyU: 'gunSwipe', Tab: 'bag', Digit3: 'q0', Digit4: 'q1', Digit5: 'q2', Digit6: 'q3', Escape: 'pause', KeyP: 'pause', Space: 'jump', Digit7: 'feign', Digit8: 'grab', Digit9: 'giveup', Digit0: 'drag', Minus: 'pat', Enter: 'fight', Backspace: 'quit' };
+    const edgeKeys = { KeyR: 'reload', KeyQ: 'swap', Digit1: 'swap', Digit2: 'swap', KeyE: 'interact', KeyF: 'seat', KeyV: 'view', KeyG: 'doors', KeyH: 'hatch', KeyL: 'light', KeyB: 'freecam', KeyX: 'flares', KeyN: 'sensor', KeyM: 'sensorLong', KeyJ: 'helmetcam', KeyC: 'stance', KeyZ: 'stanceDown', KeyT: 'grip', KeyY: 'gripLong', KeyK: 'angle', KeyI: 'gunLong', KeyO: 'gun', KeyU: 'gunSwipe', Tab: 'bag', Digit3: 'q0', Digit4: 'q1', Digit5: 'q2', Digit6: 'q3', Escape: 'pause', KeyP: 'pause', Space: 'jump', Digit7: 'feign', Digit8: 'grab', Digit9: 'giveup', Digit0: 'drag', Minus: 'pat', Enter: 'fight', Backspace: 'quit', Comma: 'mbOut', Period: 'mbAside' };
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this._keys[e.code] = true;
       if (edgeKeys[e.code]) this._edges[edgeKeys[e.code]] = true;
+      // MOVE BODY: [ and ] held together
+      if (e.code === 'BracketLeft') this.held.mbL = true; else if (e.code === 'BracketRight') this.held.mbR = true;
       if ((this.enabled && (e.code === 'Space' || e.code.startsWith('Arrow'))) || e.code === 'Tab') e.preventDefault();
     });
-    window.addEventListener('keyup', (e) => { this._keys[e.code] = false; });
+    window.addEventListener('keyup', (e) => { this._keys[e.code] = false; if (e.code === 'BracketLeft') this.held.mbL = false; else if (e.code === 'BracketRight') this.held.mbR = false; });
     window.addEventListener('blur', () => { this._keys = {}; this.held = {}; this._mouseFire = this._mouseAds = false; });
     const canvasLayer = this.layer;
     canvasLayer.addEventListener('mousedown', (e) => {

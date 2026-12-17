@@ -561,6 +561,10 @@ export class Vehicle {
     this.seats[i] = s;
     s.vehicle = this; s.seat = i;
     this.team = s.team;
+    if (i === 0) this.deadman = null;
+    if (this.spin) for (let m = 0; m < this.spin.length; m++) if (this.operatorSeat(m) === i) this.spin[m] = 0;
+    // a body in the seat: a soldier of the AI drags it out first; the player is asked (vehicle-bodies.js)
+    if (this.bodies && this.bodies[i] && this.ctx.bus) this.ctx.bus.emit('vehicle:bodySeat', this, s, i);
     this._doorT = 2.5;
     this.aimYaw[i] = s.yaw; this.aimPitch[i] = 0;
     this.seatWeapon[i] = 0;
@@ -579,6 +583,8 @@ export class Vehicle {
     if (this.seats[0] || s.vehicle !== this || s.seat <= 0) return false;
     this.seats[s.seat] = null;
     this.seats[0] = s; s.seat = 0;
+    this.deadman = null;
+    if (this.bodies && this.bodies[0]) this.ctx.bus.emit('vehicle:bodySeat', this, s, 0);
     this.heading = this.yaw;
     this.ctx.bus.emit('vehicle:enter', this, s, 0);
     return true;
@@ -588,7 +594,7 @@ export class Vehicle {
     const n = this.seats.length;
     for (let k = 1; k < n; k++) {
       const j = (s.seat + k) % n;
-      if (this.seats[j]) continue;
+      if (this.seats[j] || (this.bodies && this.bodies[j])) continue;
       this.seats[s.seat] = null;
       this.seats[j] = s; s.seat = j;
       this.aimYaw[j] = s.yaw; this.aimPitch[j] = s.pitch;
@@ -808,6 +814,8 @@ export class Vehicle {
     this.alive = true;
     this.knockedOut = false;
     this.deathKind = undefined;
+    this.deadman = null; if (this.spin) this.spin.fill(0);
+    if (this.bodies) this.bodies.fill(null);
     if (this._turretGone) { this._turretGone.visible = true; this._turretGone = null; }
     this._tossMesh = null;
     this.team = s.team;
@@ -882,6 +890,19 @@ export class Vehicle {
       // A missile launcher with its erector up (or going up) is jacked and braked: it cannot drive.
       const driving = this.alive && this.driver !== null && !(this.tel && telLocked(this)), c = this.controls;
       if (driving && !this.def.static && k === 'ground') this.fuel = Math.max(0, this.fuel - fuelBurn(c.throttle !== 0 ? this.speed + 2 : 0, this.def.maxSpeed, dt));
+      const dm = this.deadman;
+      if (!driving && dm && this.alive && this.driver === null && !this.def.static) {
+        // A dead hand on the controls: the vehicle runs on until it crashes, runs dry or is destroyed.
+        this.fuel = Math.max(0, this.fuel - fuelBurn(this.speed + 2, this.def.maxSpeed, dt) * (dm.kind === 'circle' ? 3 : 1));
+        dm.t += dt;
+        if (dm.kind === 'crash') { dm.thr *= 1 - dt * 0.06; dm.steer = clamp(dm.steer + (Math.random() - 0.5) * dt * 3 + dm.drift * dt, -1, 1); }
+        const live = this.fuel > 0 && (this.mobility ?? 1) > 0;
+        if (!live || (dm.kind === 'crash' && dm.t > 3 && Math.abs(this.speed) < 0.4)) this.deadman = null;
+        if (this.body.isSleeping()) this.body.wakeUp();
+        this.stepWheels(dt, live ? dm.thr : 0, dm.steer, !live);
+        this._updateMounts(dt);
+        return;
+      }
       // Out of fuel: the engine stalls (steering and brakes still work).
       const thr = driving && this.fuel > 0 ? c.throttle : 0;
       // On a tow rope the hull rolls free (brakes off, gearbox in neutral unless its own driver helps pull).
@@ -1049,9 +1070,14 @@ export class Vehicle {
       if (m.turnRate === 0) continue;
       // Milestone 5: a jammed turret ring stops the traverse (hull-fixed mounts and elevation still work).
       if (this.turretJam && m.yawMin === undefined && this.def.kind === 'ground') { const op0 = this.operatorSeat(i); if (this.seats[op0]) { const cp0 = Math.cos(this.aimPitch[op0]); _v.set(Math.sin(this.aimYaw[op0]) * cp0, Math.sin(this.aimPitch[op0]), Math.cos(this.aimYaw[op0]) * cp0).applyQuaternion(_qi); this.mountPitch[i] += clamp(clamp(Math.asin(clamp(_v.y, -1, 1)), m.pitchMin, m.pitchMax) - this.mountPitch[i], -m.turnRate * dt, m.turnRate * dt); } continue; }
+      // Spinning turret: its gunner died traversing it and the drive still runs — it keeps going round
+      // (whoever else is aboard cannot override a dead man's hand on the traverse).
+      const sp = this.spin && this.spin[i];
+      if (sp && !this.seats[(m.coax !== undefined ? def.mounts[m.coax] : m).seat]) { if (this.alive) this.mountYaw[i] = (this.mountYaw[i] + sp * dt) % (Math.PI * 2); continue; }
       const op = this.operatorSeat(i);
       if (!this.seats[op]) continue;
       const yaw = this.aimYaw[op], pitch = this.aimPitch[op];
+      const y0 = this.mountYaw[i];
       const cp = Math.cos(pitch);
       _v.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp).applyQuaternion(_qi);
       let wantYaw = Math.atan2(_v.x, _v.z);
@@ -1061,6 +1087,8 @@ export class Vehicle {
         ? this.mountYaw[i] + clamp(wantYaw - this.mountYaw[i], -m.turnRate * dt, m.turnRate * dt)
         : turnToward(this.mountYaw[i], wantYaw, m.turnRate * dt);
       this.mountPitch[i] += clamp(wantPitch - this.mountPitch[i], -m.turnRate * dt, m.turnRate * dt);
+      // (how fast it is traversing right now: a gunner killed mid-traverse leaves it spinning)
+      if (m.yawMin === undefined) (this.slew || (this.slew = new Float32Array(def.mounts.length)))[i] = angleDelta(y0, this.mountYaw[i]) / dt;
     }
   }
 
