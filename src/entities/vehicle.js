@@ -195,7 +195,7 @@ const _v = new THREE.Vector3();
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _m4 = new THREE.Matrix4();
-const _sc = new THREE.Vector3(1, 1, 1);
+const _sc = new THREE.Vector3(1, 1, 1), _sc0 = new THREE.Vector3(1e-4, 1e-4, 1e-4);
 const _wq = new THREE.Quaternion();
 const _we = new THREE.Euler(0, 0, 0, 'YXZ');
 const _imp = { x: 0, y: 0, z: 0 };
@@ -818,6 +818,7 @@ export class Vehicle {
     if (this.bodies) this.bodies.fill(null);
     if (this._turretGone) { this._turretGone.visible = true; this._turretGone = null; }
     this._tossMesh = null;
+    if (this._scarSys) this._scarSys.clear(this);
     this.team = s.team;
     this.rotorSpeed = 0;
     this.hatchOpen.fill(0); this._combatT = 0; this._doorT = 0; this.seatView = false; this.doorManual = null; this.hatchPref = null; this.hatchHold = -1;
@@ -1246,7 +1247,7 @@ export class Vehicle {
           const w = def.wheels[i];
           _v.set(w.pos[0], w.pos[1] - (this.wheelDist[i] - def.wheelRadius), w.pos[2]);
           _wq.setFromEuler(_we.set(this.wheelSpin, w.steer ? this.steerAngle : 0, 0, 'YXZ'));
-          _m4.compose(_v, _wq, _sc);
+          _m4.compose(_v, _wq, i === this._wheelGone ? _sc0 : _sc);
           vis.wheels.setMatrixAt(i, _m4);
         }
         vis.wheels.instanceMatrix.needsUpdate = true;

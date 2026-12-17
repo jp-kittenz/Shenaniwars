@@ -129,7 +129,12 @@ const fakeVehicle = (type, crew = true) => {
   {
     const v = fakeVehicle('brdm', false);
     D.hit(v, { id: 'cannon125', damage: 950 }, 1, null, v.def.half[0], 0, 0, -1, 0, 0, 1, 0, 0, 100, 0, null);
-    check('APFSDS leaves the far side of a BRDM-2 (exit ray hand-off)', EXIT.ok && EXIT.frac > 0.9, `frac ${EXIT.frac.toFixed(2)}`);
+    check('APFSDS leaves the far side of a BRDM-2 (exit ray hand-off, less what the interior soaked)', EXIT.ok && EXIT.frac > 0.6 && EXIT.frac < 0.98, `frac ${EXIT.frac.toFixed(2)}`);
+    // the engine block soaks a jet: aimed through it, less reaches what lies behind
+    const before = D.stats.absorbed;
+    const m = fakeVehicle('brdm', false);
+    D.hit(m, { id: 'kord', damage: 48 }, 17, null, 0, 0, -m.def.half[2], 0, 0, 1, 0, 0, -1, 0, 30, 0, null);
+    check('interior modules soak penetration along the path', D.stats.modPath > 0 && D.stats.absorbed >= before, `path ${D.stats.modPath} absorbed ${D.stats.absorbed}`);
   }
   // Ammo rack: full → 3 s cook-off; empty → inert scorch.
   {

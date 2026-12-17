@@ -28,6 +28,14 @@ export const MOD_NAMES = ['ENGINE', 'TRANSMISSION', 'TRACKS_OR_WHEELS', 'TURRET_
   'OPTICS_RADAR', 'MAIN_ROTOR', 'TAIL_ROTOR', 'JET_TURBINE', 'CONTROL_SURFACES'];
 /** Damage points that take a module from 100 % to 0 %. */
 const MOD_HP = new Float32Array([400, 300, 300, 350, 280, 240, 260, 120, 420, 200, 360, 260]);
+/**
+ * What each module soaks off a penetrator passing through it (mm RHA equivalent): the engine block and the gun breech
+ * stop a lot, the fuel stops a shaped-charge jet far better than a dart (FUEL_JET), a crewman very little (CREW_MM).
+ * The interior is a real layout of these volumes (moduleTable): what sits behind what decides what a round reaches.
+ */
+export const MOD_MM = new Float32Array([130, 90, 25, 45, 160, 30, 55, 10, 12, 6, 85, 6]);
+export const FUEL_JET = 4, CREW_MM = 14;
+const HT = new Float32Array(40), HI = new Int16Array(40);
 
 export const ModState = { GREEN: 0, YELLOW: 1, ORANGE: 2, RED: 3 } as const;
 export const MOD_STATE_NAMES = ['GREEN', 'YELLOW', 'ORANGE', 'RED'];
@@ -281,6 +289,8 @@ export class VehicleDamageState {
    * can only bring a module back to cap() (1 − wear·0.35); past IRREPARABLE the vehicle is beyond repair.
    */
   wear = 0;
+  /** Side of the last running-gear hit (+1 left / −1 right, body frame): the track that is thrown. */
+  side = 1;
   flood = 0;
   /** Tow: a vehicle id towing this one (-1 none; the latest of `towN` ropes on it) and the one this tows. */
   towedBy = -1; towing = -1; towN = 0;
@@ -302,7 +312,7 @@ export class VehicleDamageState {
     const p = armourOfDef(def);
     this.era.fill(0); this.era[0] = p.era[0]; this.era[1] = p.era[1]; this.era[4] = p.era[2]; this.era[5] = p.era[3];
     this.cookAt = 0; this.cookTnt = 0; this.fireUntil = 0; this.fireCharges = 2; this.fireNext = 0; this.flood = 0;
-    this.fireSince = 0; this.blowUntil = 0; this.blown = false; this.wear = 0;
+    this.fireSince = 0; this.blowUntil = 0; this.blown = false; this.wear = 0; this.side = Math.random() < 0.5 ? -1 : 1;
     this.towedBy = -1; this.towing = -1; this.towN = 0; this.smokeAt = -1e9; this.cage = 0;
     this.cond = 1; this.condDirty = false; this.hadCrew = false;
   }
@@ -425,7 +435,7 @@ export class VehicleDamageSystem {
   readonly stats = {
     hits: 0, pens: 0, overpens: 0, nonPens: 0, ricochets: 0, eraUsed: 0, cageSaves: 0, spallRays: 0, crewHits: 0, crewKills: 0,
     moduleRed: 0, mKills: 0, knockedOut: 0, wrecked: 0, burntOut: 0, cookoffs: 0, cookoffInert: 0, fires: 0, fireOut: 0, exits: 0, cargoHits: 0, smoke: 0, floods: 0,
-    tows: 0, towDone: 0, ropeSnaps: 0, ropePeak: 0, maydays: 0, fuzeDud: 0, bursts: 0, modRepairs: 0,
+    tows: 0, towDone: 0, ropeSnaps: 0, ropePeak: 0, maydays: 0, fuzeDud: 0, bursts: 0, modRepairs: 0, modPath: 0, absorbed: 0,
   };
   readonly byModuleRed = new Uint16Array(12);
   private tick = 0;
@@ -486,6 +496,8 @@ export class VehicleDamageSystem {
     const p = this.penAt(a, dist, water);
     const R = resolveImpact(a, p, t, mat, cosT, eraN > 0 ? 110 : 0, eraN > 0 ? 380 : 0, cage, Math.random());
     const g = this.game;
+    // Hit marks on the hull (VehicleScars): a pock, a gouge, a hole or a scorch, by the round and how it struck.
+    if (g.scars) g.scars.impact(v, hx, hy, hz, dx, dy, dz, a.kind, R.outcome, a.p0, cosT, R.era);
     if (R.era) { S.era[zone] = eraN - 1; this.stats.eraUsed++; g.particles && g.particles.sparks(hx, hy, hz, 8); }
     if (R.cage) {
       if (R.outcome === Outcome.NON_PEN) this.stats.cageSaves++;
@@ -520,7 +532,7 @@ export class VehicleDamageSystem {
     const kin = isKinetic(a.kind);
     const pathLen = kin ? Math.min(inside, Math.max(R.coreLen, R.pRem > 2 ? inside : R.coreLen)) : Math.min(inside, R.coreLen);
     const crewCore = Math.max(wdef ? wdef.damage : 30, R.pRem * 0.8) * R.coreMul;
-    this.sweep(v, S, lx, ly, lz, ldx, ldy, ldz, pathLen, base * R.coreMul, crewCore, attacker, prof, 1);
+    const pLeft = this.sweep(v, S, lx, ly, lz, ldx, ldy, ldz, pathLen, base * R.coreMul, crewCore, attacker, prof, 1, R.pRem, !kin);
     // Spall cone.
     if (R.nSpall > 0) {
       const n = spallCone(ldx, ldy, ldz, R.nSpall, a.cone, Math.random);
@@ -545,7 +557,7 @@ export class VehicleDamageSystem {
       const cosE = Math.max(0.2, f2 === 3 ? Math.abs(ldy) : f2 === 1 ? Math.abs(ldx) : Math.abs(ldz));
       const exitMat = f2 === 0 ? prof.matFront : prof.mat;
       const mk = exitMat === Mat.AIRFRAME ? 0.12 : exitMat === Mat.TITANIUM ? 0.6 : exitMat === Mat.ALUMINUM ? 0.42 : 1;
-      const pExit = R.pRem - (tExit * mk) / cosE;
+      const pExit = pLeft - (tExit * mk) / cosE;
       if (pExit > 1 && pathLen >= inside - 0.05) {
         toWorld(v.quat, ex, ey, ez, 0);
         const d = deflect(dx, dy, dz, 1 + 3 * Math.min(1, R.r), Math.random);
@@ -573,16 +585,20 @@ export class VehicleDamageSystem {
     return a;
   }
 
-  /** Walks one ray through the interior: modules and crew on the path take damage (first hit only for spall). */
+  /**
+   * Walks one ray through the interior. Spall (core 0): only the first module or crewman on the path is hit. The core
+   * path (core 1) meets everything along it in order: each module takes damage scaled by the penetration still left,
+   * then soaks its MOD_MM off it; once nothing is left the path stops there. Returns the penetration left (core only).
+   */
   private sweep(v: any, S: VehicleDamageState, px: number, py: number, pz: number, dx: number, dy: number, dz: number, len: number,
-    modDmg: number, crewDmg: number, attacker: any, prof: ArmourProfile, core: number): void {
+    modDmg: number, crewDmg: number, attacker: any, prof: ArmourProfile, core: number, pen = 0, jet = false): number {
     const T = S.table;
-    let firstT = 1e9, firstM = -1;
+    let firstT = 1e9, firstM = -1, n = 0;
     for (let i = 0; i < T.n; i++) {
       if (T.r[i] <= 0) continue;
       const t = segSphere(px, py, pz, dx, dy, dz, len, T.x[i], T.y[i], T.z[i], T.r[i]);
       if (t < 0) continue;
-      if (core) this.damageModule(v, S, i, modDmg, attacker);
+      if (core) { if (n < 40) { HT[n] = t; HI[n++] = i; } }
       else if (t < firstT) { firstT = t; firstM = i; }
     }
     // Crew seats.
@@ -595,13 +611,33 @@ export class VehicleDamageSystem {
       let t = segSphere(px, py, pz, dx, dy, dz, len, _seat.x, _seat.y, _seat.z, 0.42);
       if (t < 0) t = segSphere(px, py, pz, dx, dy, dz, len, _seat.x, _seat.y - 0.75, _seat.z + 0.15, 0.45);
       if (t < 0) continue;
-      if (core) this.crewHit(v, s, crewDmg, attacker);
+      if (core) { if (n < 40) { HT[n] = t; HI[n++] = 100 + k; } }
       else if (t < firstT) { firstT = t; firstM = 100 + k; }
     }
-    if (!core && firstM >= 0) {
+    if (!core) {
       if (firstM >= 100) { const s = v.seats[firstM - 100]; if (s && s.alive) this.crewHit(v, s, crewDmg, attacker); }
-      else this.damageModule(v, S, firstM, modDmg, attacker);
+      else if (firstM >= 0) this.damageModule(v, S, firstM, modDmg, attacker);
+      return 0;
     }
+    // in order along the path (insertion sort: a handful of entries)
+    for (let a = 1; a < n; a++) { const t = HT[a], i = HI[a]; let b = a - 1; while (b >= 0 && HT[b] > t) { HT[b + 1] = HT[b]; HI[b + 1] = HI[b]; b--; } HT[b + 1] = t; HI[b + 1] = i; }
+    const p0 = Math.max(pen, 40);
+    let left = p0;
+    for (let a = 0; a < n && left > 0; a++) {
+      const f = 0.35 + 0.65 * Math.min(1, left / p0), i = HI[a];
+      if (i >= 100) {
+        const s = v.seats[i - 100];
+        if (s && s.alive) this.crewHit(v, s, crewDmg * f, attacker);
+        left -= CREW_MM;
+      } else {
+        const m = T.type[i];
+        this.damageModule(v, S, i, modDmg * f, attacker);
+        left -= MOD_MM[m] * (jet && m === Mod.FUEL_TANK ? FUEL_JET : 1);
+      }
+      this.stats.modPath++;
+    }
+    if (left <= 0) this.stats.absorbed++;
+    return Math.max(0, left - (p0 - pen));
   }
 
   /** Seat centre in body-local space (into _seat); false if the seat has no position. */
@@ -752,6 +788,7 @@ export class VehicleDamageSystem {
     const big = a.kind === AmmoKind.APFSDS || a.kind === AmmoKind.HEAT || a.kind === AmmoKind.HE || a.kind === AmmoKind.APHE || a.kind === AmmoKind.AP;
     // Running gear: the lower 40 % of the sides.
     if (prof.layout !== 'heli' && prof.layout !== 'jet' && prof.layout !== 'static' && Math.abs(lx) > h[0] * 0.72 && ly < -h[1] * 0.15 && (big || outcome >= Outcome.PEN)) {
+      S.side = lx >= 0 ? 1 : -1;
       for (let i = 0; i < T.n; i++) if (T.type[i] === Mod.TRACKS_OR_WHEELS) this.damageModule(v, S, i, base * (outcome >= Outcome.PEN ? 0.9 : 0.5), null);
     }
     for (let i = 0; i < T.n; i++) {
@@ -784,6 +821,8 @@ export class VehicleDamageSystem {
     if (S.integ[i] > 0) return;
     this.stats.moduleRed++; this.byModuleRed[m]++;
     const g = this.game, time = g.time;
+    // The running gear gives: a track is thrown (or a wheel torn off) on the side that was hit.
+    if (m === Mod.TRACKS_OR_WHEELS && g.scars) g.scars.gearBroken(v, S.side);
     if (m === Mod.AMMO_RACK && S.cookAt === 0 && !S.blown) {
       const frac = this.ammoFraction(v);
       if (frac >= 0.02 && armourOfDef(v.def).blowout) { this.blowout(v, S); return; }
@@ -855,8 +894,9 @@ export class VehicleDamageSystem {
       const m = T.type[i];
       if (m !== Mod.TRACKS_OR_WHEELS && m !== Mod.OPTICS_RADAR && m !== Mod.MAIN_ROTOR && m !== Mod.TAIL_ROTOR) continue;
       const d = Math.hypot(L[0] - T.x[i], L[1] - T.y[i], L[2] - T.z[i]);
-      if (d < radius) this.damageModule(v, S, i, dmg * (1 - d / radius) * 0.6, null);
+      if (d < radius) { if (m === Mod.TRACKS_OR_WHEELS) S.side = L[0] >= 0 ? 1 : -1; this.damageModule(v, S, i, dmg * (1 - d / radius) * 0.6, null); }
     }
+    if (this.game.scars) this.game.scars.scorch(v, x, y, z, radius, dmg);
     this.refresh(v);
   }
 

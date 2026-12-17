@@ -58,6 +58,7 @@ import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
 import { Soundscape, engineKind } from './soundscape.js';
 import { TurretToss } from './turret-toss.js';
+import { VehicleScars } from './vehicle-scars.js';
 import { VehicleBodies } from './vehicle-bodies.js';
 import { AudioSystem } from './audio.js';
 import { InputSystem } from './input.js';
@@ -305,6 +306,7 @@ export class Game {
     /** Milestone 5: module damage, crew seats, cook-offs, fires, flooding, smoke launchers, tows (vehicle-damage.ts). */
     this.vdmg = new VehicleDamageSystem(this);
     this.turretTosser = new TurretToss(this);
+    this.vehicleScars = new VehicleScars(this);
     this.vehicleBodies = new VehicleBodies(this);
     /** Air operations ledger: whether air activity worked (air-ledger.js). */
     this.airLedger = new AirLedger(this);
@@ -822,6 +824,7 @@ export class Game {
     }
     this.vdmg.update(dt);
     this.turretTosser.update(dt);
+    this.vehicleScars.update();
     this.airspace.update(dt);
     this.airLedger.update(dt);
     this.voxels.update(dt);
