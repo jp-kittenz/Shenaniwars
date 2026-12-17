@@ -59,7 +59,8 @@ export class NavalTasking {
     for (const s of this.sys.list) this._ship(s);
     for (let t = 0; t < 2; t++) {
       if (this.ops[t]) { if (this._opStep(this.ops[t])) this._opEnd(this.ops[t]); }
-      else if (this.game.time > OP_FIRST && this.time - this.lastOp[t] > OP_GAP) this._considerOp(t);
+      // (the theatre commander's naval planner decides amphibious operations when there is one: ai/naval-planner.ts)
+      else if (!this._planned(t) && this.game.time > OP_FIRST && this.time - this.lastOp[t] > OP_GAP) this._considerOp(t);
     }
   }
 
@@ -67,7 +68,8 @@ export class NavalTasking {
 
   _ship(s) {
     const sys = this.sys;
-    if (!s.alive || s.abandon || s.op) return;
+    // (the respawnable craft are tasked by the theatre commander through craft-ops.js)
+    if (s.def.small || !s.alive || s.abandon || s.op) return;
     const flooded = s.flood.reduce((a, b) => a + b, 0) / s.flood.length;
     // badly hurt: back to her station and stay there
     if (sys.condition(s) < 0.4 || flooded > 0.2 || s.modules.engine < 0.35) {
@@ -204,6 +206,35 @@ export class NavalTasking {
     if (g.player && g.player.team !== team && tgt.base) g.bus.emit('notice', 'ENEMY AMPHIBIOUS GROUP AT SEA');
   }
 
+  _planned(team) { const c = this.game.ai && this.game.ai.commanders && this.game.ai.commanders[team]; return !!(c && c.naval); }
+  _milestone(team, step, text) { const c = this.game.ai && this.game.ai.commanders && this.game.ai.commanders[team]; if (c && c.naval) c.naval.milestone(step, text); }
+
+  /**
+   * An amphibious assault decided by the theatre commander (ai/naval-planner.ts): the target, squads to land by the
+   * old ship-borne LCMs (if any), and the landing craft lifting the landing force from the slips into her well deck.
+   * She waits at a rendezvous off her harbour until they are all aboard (or given up), then sails for the objective.
+   */
+  startOp(team, tgt, squads, lcs, why) {
+    const g = this.game, sys = this.sys;
+    if (this.ops[team]) return false;
+    const amph = sys.list.find((s) => s.team === team && s.def.cls === 'amphib' && s.alive && !s.abandon);
+    if (!amph || amph.op) return false;
+    const op = { team, ship: amph, escort: null, tgt, phase: 'rendezvous', t0: this.time, squads, launched: false, why: '', lcs, planned: true };
+    amph.op = op; amph.task = 'op';
+    for (const q of squads) q.navalLanding = op;
+    const C = g.craftOps;
+    const p = C ? C._offHarbour(amph, 520) : { x: tgt.sx, z: tgt.sz };
+    op.rx = p.x; op.rz = p.z;
+    sys.goTo(amph, p.x, p.z, 0.7);
+    for (const c of lcs) if (C) C.toBay(c, amph, why);
+    const escort = sys.list.filter((s) => s.team === team && s.alive && !s.abandon && !s.op && (s.def.cls === 'frigate' || s.def.cls === 'corvette' || s.def.cls === 'destroyer') && s.task !== 'retire')
+      .sort((a, b) => (a.def.cls === 'frigate' ? 0 : 1) - (b.def.cls === 'frigate' ? 0 : 1))[0] || null;
+    if (escort) { op.escort = escort; escort.op = op; escort.task = 'op'; sys.goTo(escort, p.x + 200, p.z, 0.8); }
+    this.ops[team] = op; this.lastOp[team] = this.time; this.stats.ops++;
+    if (g.radioLog && g.radioLog.push) g.radioLog.push(3, team, amph.def.name, `Proceeding to the rendezvous. Landing craft to come alongside and into the well deck.`, false);
+    return true;
+  }
+
   /** Stand-off point for the amphibious ship: deep water ~600 m off an objective (the shortest way out to sea). */
   _standoff(x, z, ship) {
     const T = this.game.map.terrain, need = -(ship.def.T + 6);
@@ -242,6 +273,21 @@ export class NavalTasking {
   _opStep(op) {
     const g = this.game, s = op.ship, sys = this.sys;
     if (!s.alive || s.abandon) { op.why = 'ship lost'; return true; }
+    if (op.phase === 'rendezvous') {
+      // Movement by way of the rendezvous: she holds off her harbour (out of the berth: room in her dock) until the
+      // landing craft are in her well deck, the rest given up after a while
+      const C = g.craftOps;
+      const coming = (op.lcs || []).filter((c) => c.alive && c.task && (c.task.amph === s) && c.task.phase !== 'stowed');
+      const stowed = C ? C.stowed(s).length : 0;
+      if (!coming.length || this.time - op.t0 > 1100) {
+        if (!stowed && !op.squads.length) { op.why = 'no landing craft reached her'; return true; }
+        this._milestone(op.team, 'Rehearsal', `${stowed} landing craft in ${s.def.name}'s well deck, roll calls in, comms checked`);
+        this._milestone(op.team, 'Movement', `${s.def.name} leaves the rendezvous for the objective area off ${op.tgt.name}`);
+        op.phase = 'transit'; op.t0 = this.time; sys.goTo(s, op.tgt.sx, op.tgt.sz, 0.9);
+        if (op.escort) { const dx = op.tgt.sx - s.pos.x, dz = op.tgt.sz - s.pos.z, d = Math.hypot(dx, dz) || 1; sys.goTo(op.escort, op.tgt.sx + dz / d * 260, op.tgt.sz - dx / d * 260, 0.95); }
+      }
+      return false;
+    }
     if (op.phase === 'embark') {
       if (!op.air && op.tryAir) { if (this.time - op.t0 < 150) this._airEmbark(op); if (!op.air && this.time - op.t0 < 150) return false; }
       const air = op.air && this._airAboard(op);
@@ -265,6 +311,13 @@ export class NavalTasking {
       if (!op.launched) {
         op.launched = true;
         op.squads.forEach((q, k) => this._launchCraft(op, q, k));
+        // the real landing craft in her well deck: away all boats, each on its run to the beach
+        const C = g.craftOps;
+        if (C && C.stowed(s).length) {
+          const B = op.tgt.beach || C.beach(op.tgt.ax, op.tgt.az);
+          const obj = op.tgt.obj || { x: op.tgt.ax, z: op.tgt.az, flag: op.tgt.flag, name: op.tgt.name };
+          if (B) { const n = C.launchBay(s, B, obj); this._milestone(op.team, 'Action', `${n} landing craft away from ${s.def.name} for ${op.tgt.name}`); }
+        }
         // and a helicopter-borne wave: the squad flown out to her deck goes in by her own transport helicopter (it
         // walks over to it on the deck), or in a third landing craft if she has none crewed; without one embarked,
         // a free transport from ashore flies a squad in
@@ -282,7 +335,8 @@ export class NavalTasking {
         g.bus.emit('ship:landing', s, op.tgt);
         if (g.player && g.player.team === op.team) g.bus.emit('notice', `${s.def.name.toUpperCase()}: LANDING CRAFT AWAY — ${op.tgt.name}`);
       }
-      if (!this.craft.some((c) => c.op === op) || this.time - op.tl > 300) { op.phase = 'support'; op.ts = this.time; }
+      const C = g.craftOps, real = C ? C.busy(op.team, 'lift').some((c) => c.task.phase === 'run' || c.task.phase === 'unload') : false;
+      if ((!this.craft.some((c) => c.op === op) && !real) || this.time - op.tl > 360) { op.phase = 'support'; op.ts = this.time; }
       return false;
     }
     if (op.phase === 'support') return this.time - op.ts > 120;

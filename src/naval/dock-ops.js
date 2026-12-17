@@ -48,7 +48,7 @@ export class DockOps {
     this.stats = { out: 0, in: 0 };
     this.docks = [];
     for (const s of game.ships.list) {
-      if (!s.L.gate || !s.L.well) continue;
+      if (!s.L.gate || !s.L.well || s.def.small) continue;
       const list = game.vehicles.list.filter((v) => v.spawn.embarked && v.spawn.ship === s.def.key);
       for (const v of list) { v.navShip = s; v.dockShip = s; this._stow(v, s); }
       this.docks.push({ s, list, phase: 'aboard', state: 'idle', called: false, t: 10 + s.id % 7 * 4, v: null, drv: null, path: null, i: 0 });

@@ -53,6 +53,7 @@ import { DockOps, dockSpawns } from '../naval/dock-ops.js';
 import { ShipRaids } from '../naval/ship-raid.js';
 import { CoastalBatteries } from '../naval/coastal.js';
 import { NavalTasking } from '../naval/naval-ai.js';
+import { CraftOps } from '../naval/craft-ops.js';
 import { ShipLights } from '../naval/ship-lights.js';
 import { CombatSystem } from './combat.js';
 import { CaptureSystem } from './capture.js';
@@ -289,7 +290,7 @@ export class Game {
     this.environment = new EnvironmentState(this);
     this.bus.on('atmosphere', () => this.environment.syncFromAtmosphere());
     this.combat = new CombatSystem(this);
-    /** Naval vessels: six per side, module damage, flooding, sinking; never respawned (naval/ships.js). */
+    /** Naval vessels: six warships per side (never respawned) and the respawnable craft (RHIBs, landing craft, missile and patrol boats); module damage, flooding, sinking (naval/ships.js). */
     this.ships = new ShipSystem(this);
     // (vehicles and ships skipped whole by the renderer while out of the view and every shadow cascade drawn)
     this.render.cullLists = [this.vehicles.list, this.ships.list];
@@ -304,6 +305,8 @@ export class Game {
     this.coastal = new CoastalBatteries(this);
     /** Naval tasking: patrols, surface actions, retiring, amphibious assaults (naval/naval-ai.js). */
     this.navalAI = new NavalTasking(this);
+    /** Respawnable craft at work: landings, lifts, helicopter transfers, rescue, missile strikes (naval/craft-ops.js). */
+    this.craftOps = new CraftOps(this);
     /** Milestone 5: module damage, crew seats, cook-offs, fires, flooding, smoke launchers, tows (vehicle-damage.ts). */
     this.vdmg = new VehicleDamageSystem(this);
     this.turretTosser = new TurretToss(this);
@@ -769,6 +772,7 @@ export class Game {
     this.shipRaids.update(dt);
     this.coastal.update(dt);
     this.navalAI.update(dt);
+    this.craftOps.update(dt);
     while (this._acc >= h) {
       this.ships.fixedUpdate(h);
       this.navalAir.fixedUpdate(h);
@@ -780,7 +784,7 @@ export class Game {
     this.vehicles.interpolate(this._acc / h);
     this.ships.carry();
     this.shipCrew.place();
-    this.shipRaids.place(); this.navalAI.place();
+    this.shipRaids.place(); this.navalAI.place(); this.craftOps.place();
 
     // 3) Kinematic soldiers (seated ones follow their interpolated vehicle).
     const terrain = this.map.terrain;

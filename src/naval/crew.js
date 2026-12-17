@@ -10,6 +10,7 @@ import { BASES, BASE, baseToWorld } from '../world/layout.js';
 import { shipsOfTeam, ncuList, aviatorCount, NCU_ROLES } from './ship-defs.js';
 import { PIER, PIERS } from './harbour.js';
 import { davitBoatGeo } from './ship-model.js';
+import { tenderBoatGeo } from './craft-model.js';
 
 /**
  * Ship's companies.
@@ -253,6 +254,17 @@ export class ShipCrew {
     this.lost = [0, 0];
     this.stats = { ashore: 0 };
     this._visuals();
+    game.bus.on('ship:respawn', (sh) => this._renewed(sh));
+  }
+
+  /** A respawnable craft's new hull: her davit boats back, her crewmen aboard, her NCUs respawn at their posts. */
+  _renewed(sh) {
+    sh._crewGone = false; sh._mustered = false; sh._abandonAt = 0; sh.boatLoad = null; sh._mSlot = {};
+    sh.boatsLeft = sh.L.boats.map(() => true);
+    if (sh.visual.boats) for (const m of sh.visual.boats) m.visible = true;
+    this._crewmen(sh); sh._crewDirty = true;
+    let k = 0;
+    for (const s of sh.crew) if (!s.alive) s.respawnTimer = 1 + 0.3 * k++;
   }
 
   // ------------------------------------------------------------------------------------------------ stations
@@ -320,7 +332,7 @@ export class ShipCrew {
   // ------------------------------------------------------------------------------------------------ crewmen
 
   _crewmen(sh) {
-    const n = sh.def.crewmen || 100, L = sh.L;
+    const n = sh.def.crewmen ?? 100, L = sh.L;
     // posts round the ship: rooms below decks (most), the superstructure, the hangar, the upper deck
     const posts = [];
     for (const r of L.rooms) {
@@ -410,6 +422,7 @@ export class ShipCrew {
   /** game.spawnSoldier for a naval NCU / gunner: at his post aboard, unless his ship is lost (then never again). */
   spawn(s) {
     const sh = s.navalShip;
+    // (a lost warship's people never come back; a respawnable craft's come back with her new hull: _renewed)
     if (!sh || !sh.alive || sh.sunk) { s.alive = false; s.respawnTimer = Infinity; return; }
     const j = s.crewJob, p = s.post;
     j.state = 'post'; j.path = null; j.lx = p.x; j.ly = p.y; j.lz = p.z; j.lyaw = p.yaw || 0; j.fire = null; j.boat = -1;
@@ -727,7 +740,7 @@ export class ShipCrew {
     route.push({ x: B.ax, z: B.az });
     boat.route = route; boat.ri = 0;
     boat.home = { x: B.x, z: B.z };
-    boat.mesh = new THREE.Mesh(this.boatGeo, this.sys.material);
+    boat.mesh = new THREE.Mesh(b.geo === 'rhib' ? this.tenderGeo[sh.team] : this.boatGeo, this.sys.material);
     boat.mesh.castShadow = true;
     this.game.render.scene.add(boat.mesh);
     this.boats.push(boat);
@@ -932,9 +945,11 @@ export class ShipCrew {
     const R = this.game.render;
     const mat = this.sys.material;
     this.boatGeo = merge(davitBoatGeo().map((x) => { x.computeVertexNormals(); return x; }), 0, false);
+    // (a patrol boat's davits hold RHIB tenders)
+    this.tenderGeo = [0, 1].map((t) => merge(tenderBoatGeo(t).map((x) => { if (!x.attributes.normal) x.computeVertexNormals(); return x; }), 0, false));
     // davit boats: one small mesh each, hidden when the boat is lowered
     for (const sh of this.sys.list) {
-      sh.visual.boats = sh.L.boats.map((b) => { const m = new THREE.Mesh(this.boatGeo, mat); m.position.set(b.boat.x, b.boat.y, b.boat.z); m.castShadow = true; sh.visual.root.add(m); return m; });
+      sh.visual.boats = sh.L.boats.map((b) => { const m = new THREE.Mesh(b.geo === 'rhib' ? this.tenderGeo[sh.team] : this.boatGeo, mat); m.position.set(b.boat.x, b.boat.y, b.boat.z); m.castShadow = true; sh.visual.root.add(m); return m; });
     }
     // crewmen: an instanced crewman (the soldier model in naval dress) per side and pose (standing, two stride frames, working)
     this.crewMesh = [0, 1].map((team) => [0, 1, 2, 3].map((pose) => {

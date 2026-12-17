@@ -64,9 +64,11 @@ export const VMode = {
   ROPE: 19, PARA: 20, SERVICE: 21,
   /** Milestone 4: autorotation / emergency landing after a MAYDAY; hover resupply over a drop point. */
   MAYDAY: 22, HOVER_SUPPLY: 23,
+  /** Naval craft: hover over a boat under way and winch her squad up the rope (craft-ops.js). */
+  HOIST: 24,
 } as const;
 export const VMODE_NAMES = ['parked', 'boarding', 'transit', 'dismount', 'overwatch', 'return', 'hold', 'fire', 'scoot',
-  'loiter', 'attack', 'egress', 'land', 'unload', 'hide', 'popup', 'resupply', 'support', 'flank', 'fast-rope', 'paradrop', 'repair', 'mayday', 'hover supply'] as const;
+  'loiter', 'attack', 'egress', 'land', 'unload', 'hide', 'popup', 'resupply', 'support', 'flank', 'fast-rope', 'paradrop', 'repair', 'mayday', 'hover supply', 'hoist'] as const;
 
 /** Strategic tasking of a vehicle (implemented by the theater commander). */
 export interface VehicleTasking {
@@ -189,6 +191,8 @@ export class VehicleManifest {
   loadSince = 0;
   /** Level hover-supply: the supply truck this helicopter restocks from a 4–6 m hover beside it (-1 none). */
   hoverTruck = -1;
+  /** Hoist over a boat (VMode.HOIST): the craft, steady over her hoist point, told the lift is done. */
+  hoistCraft: any = null; hoistSteady = false; hoistDone = false;
   /** Milestone 4: MAYDAY declared (emergency landing site), helicopter convoy leader / escorted transport, hover-supply ticket, pre-flight prep done until. */
   noeT = -1; mayday = false; maydayX = 0; maydayZ = 0; convoyLead = -1; escortHeli = -1; hoverMsg: any = null; hoverMsgId = 0; prepUntil = 0; prepAsked = 0; refitAt = -1;
   /** Helicopter insertion: squad, method (Insert.*), drop zone, next jumper timer. */
@@ -293,7 +297,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayFixedWing: 0, ejections: 0, csarBeacons: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, truckHoverSupply: 0, truckHoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
     reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
-    trips: 0, delivered: 0, blockedDrops: 0, interrupted: 0, retasked: 0, partialHops: 0, boardFailed: 0, splitAvoided: 0, notches: 0, flybys: 0, flybyShock: 0, waveOffs: 0, fieldPickups: 0, declinedJobs: 0, forwardLandings: 0, shadowMoves: 0, planeAborts: 0, planeTaxiHome: 0, driveAboard: 0, winched: 0, urgentDismounts: 0, calmDismounts: 0, smokeOnLock: 0, fireRepositions: 0, lzMarks: 0, craters: 0, assaultVectors: 0, reboards: 0, planeLifts: 0, planeSupplyRuns: 0, planeAirdrops: 0, planeVehicleDrops: 0, planeCargoLoads: 0, planeLandings: 0, atAwareDrops: 0, holdStable: 0, hullDown: 0, angleFront: 0, smokeExtract: 0,
+    trips: 0, delivered: 0, blockedDrops: 0, interrupted: 0, retasked: 0, partialHops: 0, boardFailed: 0, splitAvoided: 0, notches: 0, flybys: 0, flybyShock: 0, waveOffs: 0, fieldPickups: 0, hoists: 0, declinedJobs: 0, forwardLandings: 0, shadowMoves: 0, planeAborts: 0, planeTaxiHome: 0, driveAboard: 0, winched: 0, urgentDismounts: 0, calmDismounts: 0, smokeOnLock: 0, fireRepositions: 0, lzMarks: 0, craters: 0, assaultVectors: 0, reboards: 0, planeLifts: 0, planeSupplyRuns: 0, planeAirdrops: 0, planeVehicleDrops: 0, planeCargoLoads: 0, planeLandings: 0, atAwareDrops: 0, holdStable: 0, hullDown: 0, angleFront: 0, smokeExtract: 0,
     /** Milestone 3 logistics: resupply runs taken / declined, OST runs, deliveries, escorts, CST crate drops. */
     rearmRuns: 0, rearmDeclined: 0, ostRuns: 0, ostDeclined: 0, ostDeliveries: 0, escortsAssigned: 0, armourEscorts: 0, noDestination: 0, tookWheel: 0, loadAbandoned: 0, standbyLifted: 0, taxiAborts: 0, escortSquads: 0, crateDrops: 0, lures: 0, lureDeclined: 0,
     /** Tank riders: trips, and why they got off. */
@@ -663,6 +667,69 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     man.waitUntil = time + 25 + far / 3.5;
     man.setMode(VMode.BOARDING, time);
     return true;
+  }
+
+  /**
+   * Craft-ops (naval craft): a transport helicopter flies out to a boat and hovers 12 m over her hoist point, matching
+   * her way, while her squad climbs the rope into it one at a time (craft-ops.js calls hoistBoard for each). Then it
+   * carries them on: inserted at (x, z) by `method` when given, else back to land them beside its pad.
+   */
+  requestHoist(heli: number, q: SquadBlackboard, craft: any, x: number, z: number, method: number, time: number): boolean {
+    const v = this.game.vehicles.list[heli], man = this.manifests[heli];
+    if (!v || man.mode !== VMode.PARKED || this.locked[heli]) return false;
+    man.squadId = q.id; man.reserved = q.alive;
+    man.hoistCraft = craft; man.hoistSteady = false; man.hoistDone = false;
+    if (Number.isFinite(x)) { man.insertSquad = q.id; man.insertMethod = method; man.dropX = x; man.dropZ = z; }
+    else { man.insertSquad = -1; man.dropX = (v as any).spawn.x + 30; man.dropZ = (v as any).spawn.z + 30; }
+    q.vehicle = heli; q.posture = Posture.MOUNTED; q.order = Order.AIRLIFT;
+    { const atc = (this.game as any).atc; if (atc) atc.assigned(v, `hoist from ${craft.def.name}, squad ${q.id}`); }
+    man.setMode(VMode.HOIST, time);
+    this.stats.hoists++;
+    return true;
+  }
+
+  /** Hoisting helicopter steady over its boat (the next man may climb). */
+  hoistReady(heli: number): boolean { const man = this.manifests[heli]; return !!man && man.mode === VMode.HOIST && man.hoistSteady; }
+
+  /** A soldier at the top of the rope: into a free passenger seat. */
+  hoistBoard(heli: number, o: any): boolean {
+    const v = this.game.vehicles.list[heli], man = this.manifests[heli];
+    for (let i = 1; i < v.seats.length; i++) {
+      if (v.seats[i] || man.seatRole[i] !== SeatRole.PASSENGER) continue;
+      o.pinned = false; o.rappel = false;
+      return v.enter(o, i) === i;
+    }
+    return false;
+  }
+
+  /** The lift is over (everyone up, or the boat gone): fly them on. */
+  hoistFinish(heli: number): void { const man = this.manifests[heli]; if (man && man.mode === VMode.HOIST) man.hoistDone = true; }
+
+  private ctlHoist(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
+    const c = man.hoistCraft, aboard = this.passengersAboard(v, man);
+    const lost = !c || !c.alive || c.sunk || time - man.modeTime > 240;
+    if (man.hoistDone || lost) {
+      v.ropes = false; man.hoistCraft = null; man.hoistSteady = false;
+      const q = man.squadId >= 0 ? this.squads.squads[man.squadId] : null;
+      if (aboard > 0) {
+        man.dismountX = man.dropX; man.dismountZ = man.dropZ;
+        if (man.insertSquad < 0 && q) { q.destX = man.dropX; q.destZ = man.dropZ; q.destR = 15; }
+        man.setMode(VMode.TRANSIT, time);
+      } else {
+        if (q && q.vehicle === v.id) { q.vehicle = -1; q.posture = Posture.ASSAULT; }
+        man.squadId = -1; man.insertSquad = -1; man.setMode(VMode.RETURN, time);
+      }
+      return;
+    }
+    const hp = c.L.craft && c.L.craft.hoist ? c.L.craft.hoist : { x: 0, y: c.def.D, z: 0 };
+    const w = c.toWorld(hp.x, hp.y, hp.z, new (c.pos.constructor as any)());
+    // (lead her a second: the helicopter matches her way)
+    const sx = w.x + c.vel.x * 1.0, sz = w.z + c.vel.z * 1.0, d = Math.hypot(sx - v.pos.x, sz - v.pos.z);
+    if (d > 60) { a.heliAlt = this.aaAlong(v, sx, sz, time) ? 16 : 28; a.heliTransit = true; a.heliHover = false; this.drive(a, sx, sz); man.hoistSteady = false; v.ropes = false; return; }
+    a.heliHover = true; a.heliAlt = 12; a.heliTransit = false; this.drive(a, sx, sz);
+    man.hoistSteady = d < 6 && v.altitude > 7 && v.altitude < 19 && Math.abs(v.airspeed - Math.abs(c.speed)) < 4;
+    v.ropes = man.hoistSteady || (v.ropes && d < 10);
+    if (time < man.evadeUntil) this.flares(v, time);
   }
 
   insertionPending(heli: number, squadId: number): boolean { return heli >= 0 && this.manifests[heli].insertSquad === squadId; }
@@ -3814,7 +3881,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   private ctlTransportHeli(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
     const aboard = this.passengersAboard(v, man) + this.carriedGunners(v, man);
     a.heliLand = false; a.heliHover = false;
-    if (man.mode !== VMode.ROPE) v.ropes = false;
+    if (man.mode !== VMode.ROPE && man.mode !== VMode.HOIST) v.ropes = false;
     // (rotors back on for any job: the stand-by flag was only ever cleared in the parked branch, so one tasked straight
     // from the pad to a pick-up sat there at full collective with its rotors stopped)
     if (man.mode !== VMode.PARKED && (v as any).idleStandby) (v as any).idleStandby = false;
@@ -3970,6 +4037,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       }
       case VMode.MAYDAY: this.ctlMayday(v, man, a, time); return;
       case VMode.HOVER_SUPPLY: this.ctlHoverSupply(v, man, a, time); return;
+      case VMode.HOIST: this.ctlHoist(v, man, a, time); return;
       case VMode.RETURN: {
         a.heliAlt = 30; a.heliTransit = true;
         // Forward airfield refit: a damaged or empty helicopter lands at the nearest owned helipad / airstrip

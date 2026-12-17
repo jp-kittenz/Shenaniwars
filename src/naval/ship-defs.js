@@ -370,6 +370,186 @@ export const SHIP_DEFS = {
   },
 };
 
+// =====================================================================================================================
+// Respawnable naval vessels (small craft): RHIB, landing craft, missile boat, patrol boat for each faction.
+//
+// They are ships like the others (walkable decks, crewed mounts, module damage, flooding), with `small: true`: no
+// interior below deck, no classified folders, no brows; their fittings are built by craft-model.js (`fit`). Unlike
+// the warships they come back: a lost craft is replaced at her home mooring after `respawn` seconds (craft.js).
+// `count` hulls of each are expanded below into one def per hull (key + number, the model shared by `model`).
+//
+//   seats     passengers carried (jockey seats on a RHIB, the well of a landing craft, the deck of the boats)
+//   cargo     landing craft: the vehicle deck (ship-local rectangle) vehicles drive onto over the bow ramp
+//   ramp      landing craft: the bow ramp (length, width) lowered onto a beach or a slip
+//   davits    patrol boat: RHIBs carried in davits / on the stern ramp, launched like lifeboats
+//   foils     missile boat (Pampalona): hydrofoil; foilborne above `foilV` m/s, the hull lifted clear of the water
+//   lacm      land-attack cruise missiles in the `lacm` launchers; ashm the anti-ship rounds per canister mount
+//   moor      where she lies at home: 'slip' (a harbour slip, bow to the ramp), 'quay' (along the basin's quay),
+//             'pier' (outboard along a pier, after the warship there)
+// =====================================================================================================================
+
+const NCU_RHIB = [['CAPTAIN', 1]];
+const NCU_LC = [['CAPTAIN', 1], ['DECKOP', 1], ['MECH_NAV', 1]];
+const NCU_MB = [['CAPTAIN', 1], ['MECH_NAV', 1], ['FIRE', 1], ['SPOTTER', 1]];
+const NCU_PB = [['CAPTAIN', 1], ['MECH_NAV', 1], ['MED_NAV', 1], ['FIRE', 1], ['SPOTTER', 1], ['DECKOP', 1]];
+
+/** The small-craft classes, in roster order. */
+export const CRAFT_CLASSES = ['rhib', 'lcraft', 'missileboat', 'patrolboat'];
+export const CRAFT_LABEL = { rhib: 'RHIB', lcraft: 'LANDING CRAFT', missileboat: 'MISSILE BOAT', patrolboat: 'PATROL BOAT' };
+
+const CRAFT_SPECS = {
+  // ------------------------------------------------------------------------------------------------ Torsa
+  t_rhib: {
+    // "Hunkdakriz" (reference sheet 1): deep-V hull inside a grey inflatable collar, two rows of six suspension jockey
+    // seats either side of the centreline, the steering console amidships under a T-top with its radar post, a
+    // hydraulic platform over the twin waterjets aft, a 12.7 mm on the platform and another on the bow
+    faction: 'torsa', team: 1, cls: 'rhib', name: 'Hunkdakriz', hullNo: 'H', count: 4,
+    L: 11.6, B: 3.0, T: 0.6, D: 1.05, bowRise: 0.55, fine: 1.7, transom: 0.86, flare: 1.08, rake: 1.6,
+    fit: 'rhib', seats: 12, seatRows: 2, collar: 0x4c5154, console: { z: 0.2, tTop: true }, platform: true, jets: 2,
+    mounts: [{ type: 'hmg', z: 4.3, x: 0, deck: 0, face: 0, arc: 1.9 }, { type: 'hmg', z: -5.0, x: 0, deck: 0.2, face: Math.PI, arc: 1.9 }],
+    ncu: NCU_RHIB, crewmen: 0, boats: 0,
+    vmax: 19, acc: 2.4, turnR: 26, hp: 160, sections: 2, respawn: 120, moor: 'quay',
+    paint: { hull: 0x4f5558, deck: 0x34383a, anti: 0x2c2f31, boot: 0x2c2f31 },
+  },
+  t_lcraft: {
+    // "TNN Yakashta" (reference sheet 2): a ramped landing craft, the long open vehicle well forward, a two-level
+    // bridge house aft with the lattice mast, the 30 mm gun mount on the forecastle beside the ramp
+    faction: 'torsa', team: 1, cls: 'lcraft', name: 'TNN Yakashta', hullNo: '7', count: 3,
+    L: 34, B: 8.8, T: 1.2, D: 1.5, bowRise: 0, fine: 7, transom: 0.94, flare: 1.02, rake: 1.4, squareBow: true,
+    fit: 'lcraft', seats: 24, cargo: { z0: -5.5, z1: 13.4, w: 6.4 }, ramp: { len: 5.2, w: 5.6 },
+    blocks: [{ kind: 'bridge', z0: -15.6, z1: -7.6, w: 7.2, x: 0, base: 0, levels: 2, inset: 0, bridgeLevel: 1 }],
+    masts: [{ z: -10.5, x: 0, base: 8.7, h: 5, type: 'lattice' }],
+    radars: [{ z: -10.5, x: 0, y: 13, type: 'rot', size: 1.0 }],
+    funnels: [{ z: -14.2, x: 0, w: 1.6, d: 1.6, base: 8.7, h: 1.6 }],
+    mounts: [{ type: 'ciws', z: 14.8, x: 3.0, deck: 0.6, face: 0.3, arc: 2.2 }, { type: 'hmg', z: -6.8, x: 3.3, deck: 0, face: 1.3, arc: 1.6 }],
+    ncu: NCU_LC, crewmen: 2, boats: 0,
+    vmax: 6.5, acc: 0.45, turnR: 55, hp: 700, sections: 3, respawn: 240, moor: 'slip',
+    paint: { hull: 0x7c868e, deck: 0x6a4b3d, anti: 0x2b2d2e, boot: 0x262829 },
+  },
+  t_missileboat: {
+    // "TNN Kashamir" (reference sheet 3): fast missile corvette; red hull and decks, the 76 mm forward, the bridge and
+    // lattice mast amidships, two pairs of big canisters angled out over the beam, two 30 mm mounts aft
+    faction: 'torsa', team: 1, cls: 'missileboat', name: 'TNN Kashamir', hullNo: '95', count: 2,
+    L: 56, B: 10.2, T: 2.6, D: 3.6, bowRise: 1.4, fine: 2.6, transom: 0.8, flare: 1.08, rake: 3,
+    fit: 'missileboat',
+    blocks: [
+      { kind: 'bridge', z0: 4, z1: 15, w: 7.4, x: 0, base: 0, levels: 2, inset: 0, bridgeLevel: 1 },
+      { kind: 'house', z0: -14, z1: 2.8, w: 6.8, x: 0, base: 0, levels: 1, inset: 0 },
+    ],
+    masts: [{ z: 9, x: 0, base: 9.6, h: 8, type: 'lattice' }],
+    radars: [{ z: 9, x: 0, y: 17.6, type: 'rot', size: 1.4 }, { z: 13, x: 0, y: 10.6, type: 'dome', size: 0.8 }],
+    funnels: [{ z: -6, x: 0, w: 2, d: 3, base: 6.6, h: 1.4 }],
+    mounts: [
+      { type: 'gun76', z: 20, x: 0, deck: 0, face: 0, arc: 2.6 },
+      { type: 'ashm', z: -3, x: 2.6, deck: 0, face: 0.35, n: 2, rounds: 4 },
+      { type: 'lacm', z: -3, x: -2.6, deck: 0, face: -0.35, n: 2, rounds: 6 },
+      { type: 'ciws', z: -18, x: 2.2, deck: 0.8, face: Math.PI - 0.6, arc: 2.0 },
+      { type: 'ciws', z: -18, x: -2.2, deck: 0.8, face: Math.PI + 0.6, arc: 2.0, skip: true },
+    ],
+    ncu: NCU_MB, crewmen: 6, boats: 0, seats: 8,
+    vmax: 18, acc: 0.9, turnR: 110, hp: 1100, ecm: true, sections: 4, respawn: 420, moor: 'pier',
+    // (naval grey like the frigates: the faction hull paint, standard antifouling and boot-top)
+  },
+  t_patrolboat: {
+    // "TNN Victor" (reference sheet 4: Project 22460): long forecastle, the superstructure forward with the 30 mm
+    // ahead of it, two RHIBs in their davits amidships, the long helicopter deck aft
+    faction: 'torsa', team: 1, cls: 'patrolboat', name: 'TNN Victor', hullNo: '051', count: 2,
+    L: 62, B: 10.6, T: 3.0, D: 4.4, bowRise: 1.6, fine: 2.5, transom: 0.82, flare: 1.08, rake: 3,
+    fit: 'patrolboat',
+    blocks: [
+      { kind: 'bridge', z0: 8, z1: 20, w: 9, x: 0, base: 0, levels: 3, inset: 0, bridgeLevel: 2 },
+      { kind: 'house', z0: -6, z1: 6.8, w: 8.4, x: 0, base: 0, levels: 2, inset: 0 },
+    ],
+    masts: [{ z: 13, x: 0, base: 13.4, h: 7, type: 'pyramid' }],
+    radars: [{ z: 13, x: 0, y: 20.6, type: 'rot', size: 1.4 }, { z: 2, x: 0, y: 10.8, type: 'dome', size: 1.0 }],
+    funnels: [{ z: -2, x: 0, w: 2.2, d: 3, base: 10.4, h: 1.6 }],
+    mounts: [{ type: 'ciws', z: 24, x: 0, deck: 0, face: 0, arc: 2.5 }, { type: 'hmg', z: 5, x: 4.4, deck: 0, face: 1.4, arc: 1.5 }, { type: 'hmg', z: 5, x: -4.4, deck: 0, face: -1.4, arc: 1.5 }],
+    pads: [{ z: -20, x: 0 }], wing: [],
+    davits: 2, boats: 0, seats: 16, supply: 6,
+    ncu: NCU_PB, crewmen: 8,
+    vmax: 15, acc: 0.6, turnR: 140, hp: 1500, sections: 4, respawn: 360, moor: 'pier',
+  },
+  // ------------------------------------------------------------------------------------------------ Pampalona
+  p_rhib: {
+    // "Mark VI" (reference sheet 5): long RHIB, the collar round a deep-V hull, two rows of jockey seats, the
+    // console with its radar arch, a 12.7 mm on the bow and another aft, twin outboards
+    faction: 'pampalona', team: 0, cls: 'rhib', name: 'Mark VI', hullNo: 'M', count: 4,
+    L: 11.0, B: 2.9, T: 0.6, D: 1.0, bowRise: 0.5, fine: 1.8, transom: 0.88, flare: 1.08, rake: 1.5,
+    fit: 'rhib', seats: 10, seatRows: 2, collar: 0x3e4441, console: { z: 0.6, arch: true }, outboards: 2,
+    mounts: [{ type: 'hmg', z: 4.0, x: 0, deck: 0, face: 0, arc: 1.9 }, { type: 'hmg', z: -4.2, x: 0, deck: 0, face: Math.PI, arc: 1.9 }],
+    ncu: NCU_RHIB, crewmen: 0, boats: 0,
+    vmax: 18, acc: 2.2, turnR: 26, hp: 150, sections: 2, respawn: 120, moor: 'quay',
+    paint: { hull: 0x4a4f4c, deck: 0x2f3331, anti: 0x2a2c2b, boot: 0x2a2c2b },
+  },
+  p_lcraft: {
+    // "Mc. Custar" (reference sheet 6): an LCM: the open well with high sides and the bow ramp, the wheelhouse and
+    // exhausts aft, gussets along the well coaming
+    faction: 'pampalona', team: 0, cls: 'lcraft', name: 'Mc. Custar', hullNo: '8', count: 3,
+    L: 26, B: 7.4, T: 1.0, D: 1.3, bowRise: 0, fine: 8, transom: 0.95, flare: 1.02, rake: 1.2, squareBow: true,
+    fit: 'lcraft', seats: 20, cargo: { z0: -5.2, z1: 9.6, w: 5.6 }, ramp: { len: 4.8, w: 5.2 },
+    blocks: [{ kind: 'bridge', z0: -12, z1: -6.6, w: 4.4, x: 0, base: 0, levels: 1, inset: 0, bridgeLevel: 0 }],
+    masts: [{ z: -9, x: 0, base: 5.5, h: 3, type: 'pole' }],
+    radars: [], funnels: [{ z: -11.2, x: 1.6, w: 0.6, d: 0.6, base: 2.5, h: 3.4 }, { z: -11.2, x: -1.6, w: 0.6, d: 0.6, base: 2.5, h: 3.4 }],
+    mounts: [{ type: 'hmg', z: -6.0, x: 2.6, deck: 0, face: 0.8, arc: 1.7 }, { type: 'hmg', z: -6.0, x: -2.6, deck: 0, face: -0.8, arc: 1.7 }],
+    ncu: NCU_LC, crewmen: 2, boats: 0,
+    vmax: 6, acc: 0.45, turnR: 45, hp: 560, sections: 3, respawn: 240, moor: 'slip',
+    paint: { hull: 0x5d6660, deck: 0x4a4f4b, anti: 0x2b2f30, boot: 0x262829 },
+  },
+  p_missileboat: {
+    // "PNV Sequite" (reference sheet 7: Pegasus-class hydrofoil): a short deep hull on three foils (one forward,
+    // two aft), the 76 mm on the foredeck, the deckhouse with the radome on its lattice mast, the two banks of four
+    // canisters on the after deck angled out to either quarter
+    faction: 'pampalona', team: 0, cls: 'missileboat', name: 'PNV Sequite', hullNo: '1', count: 2,
+    L: 40, B: 8.6, T: 2.0, D: 3.4, bowRise: 1.2, fine: 2.4, transom: 0.86, flare: 1.08, rake: 2.6,
+    fit: 'missileboat', foils: { fz: 10, az: -11, span: 7.2, depth: 3.2 }, foilV: 11,
+    blocks: [{ kind: 'bridge', z0: -6, z1: 7, w: 7.0, x: 0, base: 0, levels: 2, inset: 0, bridgeLevel: 1 }],
+    masts: [{ z: -1, x: 0, base: 9.4, h: 6, type: 'lattice' }],
+    radars: [{ z: -1, x: 0, y: 16, type: 'dome', size: 1.6 }, { z: 4, x: 0, y: 10.4, type: 'rot', size: 0.9 }],
+    funnels: [],
+    mounts: [
+      { type: 'gun76', z: 13, x: 0, deck: 0, face: 0, arc: 2.6 },
+      { type: 'ashm', z: -14, x: 2.4, deck: 0, face: Math.PI - 0.5, n: 4, rounds: 4 },
+      { type: 'lacm', z: -14, x: -2.4, deck: 0, face: Math.PI + 0.5, n: 4, rounds: 6 },
+      { type: 'hmg', z: -7.5, x: 3.4, deck: 0, face: 1.4, arc: 1.5 },
+    ],
+    ncu: NCU_MB, crewmen: 5, boats: 0, seats: 8,
+    vmax: 24, acc: 1.2, turnR: 120, hp: 950, ecm: true, sections: 4, respawn: 420, moor: 'pier',
+  },
+  p_patrolboat: {
+    // "PNV Camine" (reference sheet 8): a fast patrol boat: the gun forward, the bridge house amidships with its
+    // pole mast, an open after deck with the stern ramp and the RHIB on it, a 12.7 mm each side aft
+    faction: 'pampalona', team: 0, cls: 'patrolboat', name: 'PNV Camine', hullNo: '21', count: 2,
+    L: 36, B: 6.8, T: 1.7, D: 3.0, bowRise: 1.2, fine: 2.4, transom: 0.86, flare: 1.08, rake: 2.4,
+    fit: 'patrolboat', sternRamp: true,
+    blocks: [{ kind: 'bridge', z0: -2, z1: 8, w: 5.6, x: 0, base: 0, levels: 2, inset: 0, bridgeLevel: 1 }],
+    masts: [{ z: 3, x: 0, base: 9, h: 6, type: 'pole' }],
+    radars: [{ z: 3, x: 0, y: 14.4, type: 'rot', size: 1.0 }, { z: 6, x: 0, y: 9.9, type: 'dome', size: 0.7 }],
+    funnels: [],
+    mounts: [{ type: 'gun57', z: 12.5, x: 0, deck: 0, face: 0, arc: 2.6 }, { type: 'hmg', z: -5, x: 2.6, deck: 0, face: 1.6, arc: 1.5 }, { type: 'hmg', z: -5, x: -2.6, deck: 0, face: -1.6, arc: 1.5 }],
+    davits: 1, boats: 0, seats: 12, supply: 4,
+    ncu: NCU_PB, crewmen: 6,
+    vmax: 17, acc: 0.8, turnR: 100, hp: 1100, sections: 4, respawn: 360, moor: 'pier',
+  },
+};
+
+// one def per hull: `t_rhib1` … (the model is shared: `model`)
+for (const [key, spec] of Object.entries(CRAFT_SPECS)) {
+  for (let i = 0; i < spec.count; i++) {
+    const k = `${key}${i + 1}`;
+    SHIP_DEFS[k] = {
+      ...spec, key: k, model: key, inst: i, small: true,
+      name: spec.cls === 'rhib' ? `${spec.name} ${i + 1}` : spec.count > 1 ? `${spec.name} ${['I', 'II', 'III', 'IV'][i]}` : spec.name,
+      hullNo: spec.cls === 'rhib' ? `${spec.hullNo}${i + 1}` : `${spec.hullNo}${i + 1}`,
+      label: CRAFT_LABEL[spec.cls], mounts: spec.mounts.map((m) => ({ ...m })),
+      blocks: spec.blocks ? spec.blocks.map((b) => ({ ...b })) : [], masts: spec.masts || [], radars: spec.radars || [], funnels: spec.funnels || [],
+      pads: spec.pads || [], wing: spec.wing || [],
+    };
+  }
+}
+
+/** Is this def a respawnable small craft? */
+export const isCraft = (def) => !!(def && def.small);
+
 /** Lifeboat / landing-craft defs: small craft driven by the same dynamics. */
 export const CRAFT_DEFS = {
   lifeboat: { key: 'lifeboat', cls: 'lifeboat', L: 8.5, B: 3, T: 0.7, D: 1.6, vmax: 6, acc: 0.6, turnR: 18, hp: 120, seats: 25 },
@@ -377,8 +557,8 @@ export const CRAFT_DEFS = {
 };
 
 /** Class display order and the per-team roster. */
-export const SHIP_ORDER = ['carrier', 'amphib', 'cruiser', 'destroyer', 'frigate', 'corvette'];
-export const shipsOfTeam = (team) => Object.values(SHIP_DEFS).filter((d) => d.team === team).sort((a, b) => SHIP_ORDER.indexOf(a.cls) - SHIP_ORDER.indexOf(b.cls));
+export const SHIP_ORDER = ['carrier', 'amphib', 'cruiser', 'destroyer', 'frigate', 'corvette', 'missileboat', 'patrolboat', 'lcraft', 'rhib'];
+export const shipsOfTeam = (team) => Object.values(SHIP_DEFS).filter((d) => d.team === team).sort((a, b) => SHIP_ORDER.indexOf(a.cls) - SHIP_ORDER.indexOf(b.cls) || (a.inst || 0) - (b.inst || 0));
 
 /** NCU list (role keys, expanded) for a def. */
 /**

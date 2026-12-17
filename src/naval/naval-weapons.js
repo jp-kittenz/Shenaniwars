@@ -19,10 +19,10 @@ import { WeaponState, ballisticPitch } from '../entities/weapons.js';
  * Turret visuals train and elevate at the mount's slew rate; a gun fires only once laid on the solution.
  */
 
-const WPN = { gun127: 'navgun127', gun130: 'navgun127', gun130x2: 'navgun130x2', gun100: 'navgun100', gun76: 'navgun76', gun57: 'navgun57', ciws: 'navciws', ram: 'navpdm', sam: 'navsam', vls: 'navsam', ashm: 'navashm', hmg: 'navhmg' };
-const KIND = { gun127: 'gun', gun130: 'gun', gun130x2: 'gun', gun100: 'gun', gun76: 'gun', gun57: 'gun', ciws: 'ciws', ram: 'ram', sam: 'sam', vls: 'vls', ashm: 'ashm', hmg: 'hmg' };
+const WPN = { gun127: 'navgun127', gun130: 'navgun127', gun130x2: 'navgun130x2', gun100: 'navgun100', gun76: 'navgun76', gun57: 'navgun57', ciws: 'navciws', ram: 'navpdm', sam: 'navsam', vls: 'navsam', ashm: 'navashm', lacm: 'navlacm', hmg: 'navhmg' };
+const KIND = { gun127: 'gun', gun130: 'gun', gun130x2: 'gun', gun100: 'gun', gun76: 'gun', gun57: 'gun', ciws: 'ciws', ram: 'ram', sam: 'sam', vls: 'vls', ashm: 'ashm', lacm: 'lacm', hmg: 'hmg' };
 /** Train / elevation rates (rad/s). */
-const SLEW = { gun: 0.55, ciws: 2.4, ram: 1.5, sam: 1.1, hmg: 2.6, vls: 0, ashm: 0 };
+const SLEW = { gun: 0.55, ciws: 2.4, ram: 1.5, sam: 1.1, hmg: 2.6, vls: 0, ashm: 0, lacm: 0 };
 const ASHM_RANGE = 3200, SAM_RANGE = 1500, PD_SAM = [450, 1500], PD_RAM = [180, 1000], CIWS_R = 650, HMG_R = 380, CIWS_AIR = 1300;
 const SAM_LOCK = 2, SAM_GAP = 4;
 
@@ -40,7 +40,14 @@ export class NavalWeapons {
     this.threats = [];
     this.stats = { shells: 0, ashm: 0, sams: 0, pdm: 0, ciwsKills: 0, decoyed: 0, chaff: 0, threats: 0 };
     const sys = game.ships;
-    for (const s of sys.list) {
+    for (const s of sys.list) this._arm(s);
+    // a respawnable craft's new hull comes armed
+    game.bus.on('ship:respawn', (s) => this._arm(s));
+  }
+
+  /** Builds a ship's mounts (weapon states, ammunition, turret links). */
+  _arm(s) {
+    {
       // stand-in launcher: rounds never strike their own ship (its kinematic body is excluded from their rays)
       s.fireVeh = { id: 900 + s.id, team: s.team, body: s.body, alive: true, isAircraft: false, pos: s.pos, vel: s.vel, occupied: true, ship: s, def: { type: 'ship', kind: 'ship', role: 'ship', label: s.def.name, health: s.tough, mounts: [] } };
       s.mounts.length = 0;
@@ -65,11 +72,54 @@ export class NavalWeapons {
           const n = mt.cells || 32;
           m.ashm = hasAshm ? 0 : Math.round(n * 0.2); m.ammo = Math.round((n - m.ashm) * 0.6); m.pdAmmo = n - m.ashm - m.ammo;
           m.wpd = new WeaponState('navpdm'); m.wship = new WeaponState('navashm');
-        } else if (kind === 'ashm') { m.ashm = (mt.n || 4); m.wship = m.w; }
+        } else if (kind === 'ashm') { m.ashm = mt.rounds || mt.n || 4; m.wship = m.w; }
+        else if (kind === 'lacm') { m.lacm = mt.rounds || mt.n || 4; m.wland = m.w; }
         s.mounts.push(m);
       });
-      s.chaffUntil = 0; s.wpnNext = Math.random() * 0.5; s.ashmNext = 0; s.track = null;
+      s.chaffUntil = 0; s.wpnNext = Math.random() * 0.5; s.ashmNext = 0; s.track = null; s.fireMission = null;
     }
+  }
+
+  /** Land-attack cruise missiles left aboard a ship (crewed, intact launchers). */
+  lacmLeft(s) { let n = 0; for (const m of s.mounts) if (m.kind === 'lacm' && m.hp > 0) n += m.lacm; return n; }
+
+  /**
+   * A LACM barrage at a ground point (the theatre commander's strike, craft-ops.js): up to n missiles out of her
+   * canisters a second apart; they climb out, cruise low and dive onto the point (combat.js 'lacm' homing).
+   * @returns {number} missiles fired
+   */
+  fireLacm(s, x, z, n = 2) {
+    const g = this.game;
+    if (!s.alive || s.modules.radar < 0.2) return 0;
+    const y = g.map.terrain.height(x, z);
+    let fired = 0;
+    for (const m of s.mounts) {
+      if (m.kind !== 'lacm' || !this._ok(s, m)) continue;
+      while (fired < n && m.lacm > 0) {
+        const k = fired;
+        // (a salvo leaves the canisters a second apart, each on its own spot round the aim point)
+        const ox = (Math.random() - 0.5) * 14, oz = (Math.random() - 0.5) * 14;
+        m.lacm--; fired++;
+        const go = () => {
+          if (!s.alive) return;
+          s.toWorld(m.lx, m.ly + 2.4, m.lz, _o);
+          _d.set(Math.sin(m.face) * 0.6, 0.8, Math.cos(m.face) * 0.6).transformDirection(s.mat).normalize();
+          const w = m.wland;
+          w.ammo = Math.max(1, w.ammo); w.cooldown = 0; w.reloadTimer = 0;
+          m.shooter.pos.copy(_o);
+          if (g.combat.fire(m.shooter, w, _o, _d, 1, { point: { x: x + ox, y, z: z + oz } })) this.stats.lacm = (this.stats.lacm || 0) + 1;
+        };
+        if (k === 0) go(); else (this._later || (this._later = [])).push({ t: this.time + k * 1.1, f: go });
+      }
+    }
+    if (fired) g.bus.emit('ship:lacm', s, x, z, fired);
+    return fired;
+  }
+
+  /** Naval gunfire support: her guns on a ground point until `until` (when no enemy ship needs them). */
+  fireMission(s, x, z, until) {
+    const y = this.game.map.terrain.height(x, z);
+    s.fireMission = { until, tgt: { alive: true, kind: 'point', pos: new THREE.Vector3(x, y, z), vel: null } };
   }
 
   /** Is the mount able to fight (crewed, intact, its ship afloat and fighting)? */
@@ -81,6 +131,7 @@ export class NavalWeapons {
     const g = this.game, sys = g.ships;
     if (!sys) return;
     this.time += dt;
+    if (this._later && this._later.length) for (let i = this._later.length - 1; i >= 0; i--) if (this.time >= this._later[i].t) { const f = this._later[i].f; this._later.splice(i, 1); f(); }
     for (const s of sys.list) {
       if (!s.alive) continue;
       for (const m of s.mounts) this._slew(m, dt);
@@ -183,6 +234,9 @@ export class NavalWeapons {
         bd = d; tg = v;
       }
     }
+    // naval gunfire support: the ordered ground point (fire mission) when nothing else needs the gun
+    const FM = s.fireMission;
+    if (!tg && FM && this.time < FM.until && Math.hypot(FM.tgt.pos.x - s.pos.x, FM.tgt.pos.z - s.pos.z) < range) tg = FM.tgt;
     if (!tg) { m.target = null; return; }
     // a new target: the first rounds fall wide and the spotters walk them on (bracketing), salvo by salvo
     const dist = Math.hypot(tg.pos.x - s.pos.x, tg.pos.z - s.pos.z);

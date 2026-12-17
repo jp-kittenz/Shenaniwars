@@ -1,3 +1,4 @@
+import { NavalPlanner } from './naval-planner.ts';
 import {
   OpStatus, OP_STATUS_NAMES, TIME_SLOT_NAMES, WEATHER_NAMES, MEDIUM_NAMES as DIST_NAMES, STYLE_NAMES, BEHAVIOR_NAMES, TRANSPORT_NAMES, FALLBACK_NAMES, Fallback,
   STD_TYPE_NAMES, STD_PRIO_ROLES, STD_PRIO_VEH, Sup, codename, darkSlot, mediumOf, prioFit, roleNames, stdBehavior, stdFallback, stdStyle,
@@ -220,6 +221,8 @@ export class TheaterCommander implements VehicleTasking {
   private readonly game: GameLike;
   /** Q1–Q6 deliberation for operations, air assaults, reinforcement and garrison decisions. */
   private readonly delib = new Deliberation(Domain.COMMANDER);
+  /** Naval planner: the respawnable craft and the amphibious ship, decided by Q1–Q5 like the land operations. */
+  readonly naval: NavalPlanner;
   /** Candidate operations of the current decision: type, flag, troops required, target, reason, five answers. */
   private readonly cand = { n: 0, type: new Int32Array(48), f: new Int32Array(48), req: new Float32Array(48), target: new Int32Array(48), why: new Array<string>(48), ans: new Float32Array(48 * 5) };
   /** Trace of the last launched operation's deliberation. */
@@ -315,6 +318,7 @@ export class TheaterCommander implements VehicleTasking {
     this.approach = new Uint8Array(F); this.noLift = new Float32Array(F); this.assemblyFails = new Uint8Array(F);
     for (let f = 0; f < F; f++) this.ownerSnap[f] = game.capture.flags[f].owner;
     for (let i = 0; i < MAX_OPS; i++) this.ops.push(new Operation());
+    this.naval = new NavalPlanner(game, this, this.delib, (t) => this.note(t), (t) => this.log(t));
   }
 
   reset(): void {
@@ -324,6 +328,7 @@ export class TheaterCommander implements VehicleTasking {
     this.journal.length = 0; this.opLog.length = 0; this.ticketHist.length = 0; this.priorities = [];
     this.sit.lastFlip = 0; this.prioT = -1e3; this.lastAirSeen = -1e3; this.reinfT.fill(-1e3); this.noForceUntil.fill(0); this.pressuredAt.fill(-1e3); this.approach.fill(0); this.noLift.fill(0); this.assemblyFails.fill(0);
     for (let f = 0; f < this.F; f++) this.ownerSnap[f] = this.game.capture.flags[f].owner;
+    this.naval.reset();
   }
 
   /** Operation log entry (kept longer than the journal). */
@@ -365,6 +370,7 @@ export class TheaterCommander implements VehicleTasking {
     this.sealBreach(time);
     this.decide(time);
     this.planAir(time);
+    this.naval.think(time);
     this.standingFires(time);
     this.issueOrders(time);
   }

@@ -4,6 +4,7 @@ import { box, cyl, paint, merge, smoothNormals, top as top_, fuselage, sphere, D
 import { fitRoom, fitPassage, wtDoorFrame, roomPlan, shipPalette } from './ship-fit.js';
 import { SHIP_PAINT, ANTIFOUL, BOOT } from './ship-defs.js';
 import { dressBlocks, dressDeck, dressCarrier } from './ship-dress.js';
+import { fitCraft } from './craft-model.js';
 
 /**
  * Procedural ship models with walkable layouts.
@@ -68,12 +69,15 @@ export function hullShape(def) {
     if (t < mid0) { const v = (mid0 - t) / mid0; return B * (tw + (1 - tw) * (1 - v ** 2.2)); }
     if (t <= mid1) return B;
     const u = (t - mid1) / (1 - mid1);
+    // (a landing craft's bow is square: the ramp spans it)
+    if (def.squareBow) return B * (1 - 0.1 * u * u);
     return B * Math.max(0, 1 - u ** fine) ** 0.9;
   };
   const deckW = (t) => {
     if (t < mid0) { const v = (mid0 - t) / mid0; return B * flare * (tw + (1 - tw) * (1 - v ** 2.6)); }
     if (t <= mid1) return B * flare;
     const u = (t - mid1) / (1 - mid1);
+    if (def.squareBow) return B * flare * (1 - 0.06 * u * u);
     return B * flare * Math.max(0, 1 - u ** fine) ** 0.78;
   };
   const keel = (t) => {
@@ -140,7 +144,8 @@ function buildHull(def, S, P, col) {
   const m = Math.min(...rows.map((r) => r.length));
   const R = rows.map((r) => r.slice(r.length - m)); // same count per row (the keel end trims)
   const pos = [], cols = [];
-  const colorFor = (y) => (y < -0.2 ? ANTIFOUL : y < 0.42 ? BOOT : col.hull);
+  const anti = col.anti ?? ANTIFOUL, boot = col.boot ?? BOOT;
+  const colorFor = (y) => (y < -0.2 ? anti : y < Math.min(0.42, def.D * 0.3) ? boot : col.hull);
   const tri = (a, b, c) => {
     pos.push(...a, ...c, ...b);
     const cy = (a[1] + b[1] + c[1]) / 3;
@@ -178,6 +183,16 @@ function buildHull(def, S, P, col) {
     tri([0, a[1], a[2]], [a[0], a[1], a[2]], [b[0], b[1], b[2]]);
     tri([0, a[1], a[2]], [-b[0], b[1], b[2]], [-a[0], a[1], a[2]]);
     if (b[0] > 0) { tri([0, a[1], a[2]], [b[0], b[1], b[2]], [0, b[1], b[2]]); tri([0, a[1], a[2]], [0, b[1], b[2]], [-b[0], b[1], b[2]]); }
+  }
+  // a square bow (landing craft): closed by a flat face under the ramp
+  if (def.squareBow) {
+    const bw = R[R.length - 1];
+    for (let j = 0; j < m - 1; j++) {
+      const a = bw[j], b = bw[j + 1];
+      tri([0, a[1], a[2]], [b[0], b[1], b[2]], [a[0], a[1], a[2]]);
+      tri([0, a[1], a[2]], [-a[0], a[1], a[2]], [-b[0], b[1], b[2]]);
+      if (b[0] > 0) { tri([0, a[1], a[2]], [0, b[1], b[2]], [b[0], b[1], b[2]]); tri([0, a[1], a[2]], [-b[0], b[1], b[2]], [0, b[1], b[2]]); }
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -387,7 +402,7 @@ function stair(Bd, x, w, z0, z1, y0, y1, P = Bd.int, color = 0x6f7579) {
  * @param {any} def
  */
 export function buildShipModel(def) {
-  const Bd = new Builder(def), L = Bd.L, col = SHIP_PAINT[def.faction], S = hullShape(def), rng = Bd.rng;
+  const Bd = new Builder(def), L = Bd.L, col = def.paint ? { ...SHIP_PAINT[def.faction], ...def.paint } : SHIP_PAINT[def.faction], S = hullShape(def), rng = Bd.rng;
   const fd = def.flightDeck;
   const fullFD = fd && !fd.aftOnly;
   const D = def.D;
@@ -403,13 +418,15 @@ export function buildShipModel(def) {
     if (y < -def.T + 2.0) break;
     levels.push(y);
   }
-  if (!levels.length) levels.push(mainY - FH);
+  if (!levels.length && !def.small) levels.push(mainY - FH);
   // interior extent along the hull: a window of the hull where it is wide enough
   const span = Math.min(def.L * 0.62, fullFD ? 150 : 999);
   const zc = fullFD ? -10 : (zStern + zBow) / 2 - def.L * 0.04;
   // (forward of the well deck where there is one: the dock runs the full height of the hull)
   const zI0 = Math.max(zStern + 6, zc - span / 2, def.wellDeck ? def.wellDeck.z1 + 1.2 : -1e9), zI1 = Math.min(zBow - def.L * 0.16, zc + span / 2);
-  const intRooms = buildInterior(Bd, levels, zI0, zI1, mainY, col);
+  // (small craft: no spaces below deck)
+  const intRooms = def.small ? [] : buildInterior(Bd, levels, zI0, zI1, mainY, col);
+  if (def.small) levels.length = 0;
 
   // ------------------------------------------------------------------ superstructure blocks (rooms, doors, bridge)
   const access = []; // deck nodes at block doors
@@ -424,7 +441,7 @@ export function buildShipModel(def) {
   Bd.blocks = blocks;
 
   // ------------------------------------------------------------------ brow (gangway) landings, one each side
-  Bd.brows = browSpots(Bd, def);
+  Bd.brows = def.small ? [] : browSpots(Bd, def);
 
   // ------------------------------------------------------------------ main deck or carrier decks
   const holes = L.holes;
@@ -432,7 +449,7 @@ export function buildShipModel(def) {
     buildDeck(def, E, Bd.ext, L, col, holes, false);
     const gaps = Bd.brows.map((b) => ({ side: b.side, z0: b.z - 1.3, z1: b.z + 1.3 }));
     // the aft flight deck of the LPD sits above the main deck: no rails under it
-    buildRails(E, Bd.ext, L, gaps, 0, 0.25, 0x9aa1a6, 0.0, 1);
+    if (def.fit !== 'rhib' && def.fit !== 'lcraft') buildRails(E, Bd.ext, L, gaps, 0, 0.25, 0x9aa1a6, 0.0, 1);
   } else {
     // the hull top under the flight deck is the hangar's ceiling: closed by the slab; the hangar deck is inside
     buildDeck(def, E, Bd.ext, L, { deck: col.deck }, [], true);
@@ -474,13 +491,15 @@ export function buildShipModel(def) {
 
   // ------------------------------------------------------------------ boats, ladders, hull number
   buildBoats(Bd, def, col, S);
-  buildBrows(Bd, def);
+  if (!def.small) buildBrows(Bd, def);
   hullNumber(Bd, def, S);
   // ------------------------------------------------------------------ dressing (fittings, antennas, galleries)
   const H = { beam, deckYAt, edgeAt, edgeY, meshX, skinRing };
   dressBlocks(Bd, col, H);
-  dressDeck(Bd, col, H);
+  if (def.fit !== 'rhib' && def.fit !== 'lcraft') dressDeck(Bd, col, H);
   dressCarrier(Bd, col, H);
+  // small craft: collar, seats, console, ramp and well, foils, davits (craft-model.js)
+  if (def.fit) fitCraft(Bd, def, col, { beam, deckYAt, edgeAt, edgeY, walk, seg, node, link, padMarks, E });
 
   // ------------------------------------------------------------------ open-deck waypoints and links to doors
   deckGraph(Bd, def, fullFD ? fd.y : D);
@@ -489,7 +508,7 @@ export function buildShipModel(def) {
   hullColliders(Bd, def, S, levels, mainY);
 
   // ------------------------------------------------------------------ documents (8) and job stations
-  placeDocs(Bd);
+  if (!def.small) placeDocs(Bd);
   if (Bd.skin) Bd.ext.push(Bd.skin.geometry());
   liftDeckheads(Bd.int);
   return { ext: Bd.ext, int: Bd.int, glass: Bd.glass, layout: L, shape: S, zStern, zBow, mainY, levels, rooms: intRooms, blocks };
@@ -1422,11 +1441,12 @@ function pedestal(Bd, m, col) {
     m.static = true;
     return;
   }
-  if (t === 'ashm') {
-    // canister launchers on a stand, angled up 30°, facing abeam
-    const n = m.n || 4, s = Math.sign(m.face) || 1;
+  if (t === 'ashm' || t === 'lacm') {
+    // canister launchers on a stand, angled up 30°, facing abeam (land-attack cruise missiles: the bigger, paler
+    // square boxes)
+    const n = m.n || 4, s = Math.sign(m.face) || 1, lc = t === 'lacm';
     for (let i = 0; i < n; i++) {
-      const g = box(0.75, 0.75, 6.2, 0, 0, 0, 0x7d8a6b);
+      const g = box(lc ? 0.9 : 0.75, lc ? 0.9 : 0.75, lc ? 6.8 : 6.2, 0, 0, 0, lc ? 0x9a9c8e : 0x7d8a6b);
       g.rotateX(-0.42); g.rotateY(m.face); g.translate(x + (i % 2 - 0.5) * 0.85, y + 1.4 + Math.floor(i / 2) * 0.82, z + (i < 2 ? 0 : 0));
       P.push(g);
     }

@@ -368,6 +368,19 @@ the counterpart has the same class. Where it does not, the notes give the class 
 | **PAN-1K Sky Incursor II Light Attack** | 1 | Yak-130 | 12.7 mm GAU-19 pods, APKWS rockets, Mk 82 bombs | Turboprop taildragger (the tail wheel steers) |
 | **PAN-27J Light Transport** | 1 | Il-212 | None | Twin turboprops, rear ramp, 16 troops or a light vehicle |
 
+#### Respawnable Naval Vessels (Pampalona)
+
+Unlike the warships (6.4), these craft come back: a craft that sinks is replaced by a new hull at her berth once her
+respawn interval has run, armed and crewed. RHIBs and landing craft lie bow-in in the harbour slips; the missile and
+patrol boats lie alongside the piers.
+
+| Vessel | Count | Class | Respawn | Armament | Carries |
+|---|---|---|---|---|---|
+| **Mark VI** | 4 | RHIB | 2 min | 2 × 12.7 mm HMG (bow and stern) | 10 troops on jockey seats |
+| **Mc. Custar** | 3 | Landing craft (LCM) | 4 min | 2 × 12.7 mm HMG | 20 troops, or armour and supply vehicles in the well with troops; bow ramp |
+| **PNV Sequite** | 2 | Missile boat (hydrofoil) | 7 min | 76 mm gun, 4 anti-ship missiles, 6 land-attack cruise missiles, HMG | 8 troops |
+| **PNV Camine** | 2 | Patrol boat | 6 min | 57 mm gun, 2 × HMG | 12 troops, 4 supply pallets, 1 RHIB in davits |
+
 ### 5.3 Torsa vehicles
 
 | Category | Vehicles (count) |
@@ -383,6 +396,18 @@ the counterpart has the same class. Where it does not, the notes give the class 
 
 The Sprut-SD light tank is still in the code but no longer fielded: it has no row in the parity table, and its two
 slots went to a third T-80U and a second Kurganets-25. The Mi-8 recon / SOF is the Mi-8 airframe on the recon class.
+
+#### Respawnable Naval Vessels (Torsa)
+
+The same rules as Pampalona's craft (see 5.2): respawned at their berths after their interval, RHIBs and landing
+craft in the slips, missile and patrol boats at the piers.
+
+| Vessel | Count | Class | Respawn | Armament | Carries |
+|---|---|---|---|---|---|
+| **Hunkdakriz** | 4 | RHIB | 2 min | 2 × 12.7 mm HMG (bow and stern) | 12 troops on jockey seats |
+| **TNN Yakashta** | 3 | Landing craft | 4 min | 30 mm gun, 12.7 mm HMG | 24 troops, or armour and supply vehicles in the well with troops; bow ramp |
+| **TNN Kashamir** | 2 | Missile boat | 7 min | 76 mm gun, 4 anti-ship missiles, 6 land-attack cruise missiles, 30 mm CIWS | 8 troops |
+| **TNN Victor** (Project 22460) | 2 | Patrol boat | 6 min | 30 mm gun, 2 × HMG | 16 troops, 6 supply pallets, 2 RHIBs (davits / stern ramp), helicopter deck |
 
 ### 5.4 Weapons
 
@@ -495,7 +520,8 @@ supply truck or service station on their own.
 ### 6.4 Warships
 
 Each side has six warships, anchored off its base at the start. **They never respawn**: a ship that sinks is gone for
-the rest of the match.
+the rest of the match. (The small craft — RHIBs, landing craft, missile and patrol boats — do respawn: see 5.2, 5.3
+and "Respawnable craft at work" below.)
 
 | Class | Pampalona | Torsa | NCUs | Aircraft |
 |---|---|---|---|---|
@@ -531,9 +557,38 @@ the rest of the match.
 - **Naval tasking**: escorts patrol off their own coast. An enemy warship within 3.3 km draws them in to about
   1.4 km. A badly damaged ship retires to her station.
 - **Amphibious assaults**: the amphibious ship sails with an escort to a stand-off point about 600 m off her target.
-  Two infantry squads go ashore in her landing craft and a helicopter flies in a third. The target is a coastal
+  When the theatre commander's naval planner orders the assault, the landing craft are first combat-loaded at the
+  slips. They join her at a rendezvous off the harbour, in her well deck, and she launches them at the stand-off
+  point. Without the planner, two infantry squads go ashore in her own landing craft and a helicopter flies in a
+  third. The target is a coastal
   objective the side does not hold, with **PAPA** first. A side that holds PAPA can land at the enemy base itself,
   in its harbour beside the harbour HQ.
+- **Respawnable craft at work** (all decided by the theatre commander, 8.7):
+  - *Embarkation*: the squad walks down to the craft (the slip's water edge, or the pier beside her) and each man
+    climbs in to a seat in turn. The craft calls a roll call on the radio before casting off.
+  - *Landing*: the craft runs in to a beach the commander chose. Where the shore shelves gently she lies off in about
+    1.5 m of water and the squad goes over the side and wades in, bounding. Otherwise she beaches and the squad goes
+    over the bow (down the ramp on a landing craft) straight into the assault. She then lies off in support with her
+    guns and goes home.
+  - *Landing craft*: armour and supply vehicles are driven aboard, never placed: out of the vehicle park to the
+    slip, a turn, then backed down the slip and up the ramp into the well. This is combat loading: what lands first
+    loads last. The troops walk up the ramp after them, then a roll call. **Way 1**: out to the amphibious ship's
+    rendezvous and into her well deck (up to 6 craft). While she is still alongside there is no room, so the craft
+    wait off her stern. They are launched with her assault. **Way 2**: the craft form a flotilla once every one of
+    them has called its roll, then run in line abreast and beach together. At the beach the troops go down the ramp
+    first, then the vehicles drive off and their crews fight on.
+  - *Helicopters*: a transport helicopter hovers over a RHIB or boat holding a steady course. Her squad climbs the
+    rope up into it and is flown on, or a squad fast-ropes down onto her deck.
+  - *Boarding a ship*: alongside a friendly ship, a hand drops a line and the squad climbs it (used to reinforce
+    the amphibious ship's landing force).
+  - *Search and rescue*: RHIBs and patrol boats go to where a friendly ship went down. They pick up whoever is in
+    the water and take the survivors off the liferafts.
+  - *Missile boats*: land-attack cruise missile barrages fly low and dive on a ground target in reach. The reach is
+    her own (about 2.6 km), or, when one of her side's mobile radar trucks is inside that range, the truck's radar
+    circle too. Anti-ship missiles go at enemy ships, and the 76 mm gun covers squads she has landed.
+  - *Patrol boats*: naval gunfire support for squads fighting by the shore. Their RHIBs go away from the davits (or
+    down the stern ramp) to take a squad or supply crates to a beach. They also carry troops for landings of their
+    own, search and rescue, and rope boarding.
 - **Coastal guns**: 152 mm guns with a 2.8 km reach, at both bases, JULIET, KILO and PAPA. Their crews fire at enemy
   warships first, then at landing craft and amphibious vehicles afloat. A base's guns belong to that base's side. An
   objective's guns belong to whoever holds the objective. A player can take the layer's seat.
@@ -1050,6 +1105,32 @@ BSIA, Inkspot, Countermeasure, Guerrilla) that leans its operation choices. The 
 classic tactics its behaviour amounts to: bounding overwatch, marching fire, centre peel, recon by fire, tank desant,
 shoot and scoot, trench raiding, SOSRA breaching, creeping barrage, envelopment / pincer / swarming, oblique order,
 inverted wedge, defeat in detail, skirmishing, defence in depth, air interdiction and others. None of them is scripted.
+
+**Naval planning** (src/ai/naval-planner.ts): every 6 s the commander weighs what the respawnable craft and the
+amphibious ship could do. Each option goes through the same Q1–Q5 gate as a land operation, best first, and Q6 moves
+on when one fails. The chosen option and its trace go into the journal. The options follow USMC amphibious doctrine
+(TBS B2V1000, Amphibious Operations I & II):
+
+- **Amphibious assault** (Way 1, with the amphibious ship) or **shore-to-shore landing** (Way 2, the landing craft on
+  their own). The target is a coastal objective at the enemy's weakest point: value over the strength holding it,
+  less the enemy coastal guns covering the beach and the hazard of a beach so flat that the craft ground far out.
+- **Raid**: a swift incursion by RHIB with a planned withdrawal. The party is taken off by sea after about 6 minutes,
+  or stays if it took the objective and the objective is quiet.
+- **Demonstration**: while the amphibious group is at sea, a boat shells another stretch of the enemy's coast to
+  draw his reserves.
+- **Withdrawal by sea**: a worn-down squad cut off by the shore is taken off.
+- Supporting tasks: **land-attack** and **anti-ship strikes**, **naval gunfire support**, **search and rescue**,
+  **resupply by sea**, **helicopter transfers** from a boat, **boat landings**, and **ship boarding** by rope.
+
+An assault runs through the PERMA phases, each reported in the journal and on the naval radio net:
+
+- **Planning**: the initiating directive names the objective, the commander of the amphibious task force (CATF, the
+  ship) and the landing force (CLF).
+- **Embarkation**: combat loading at the slips.
+- **Rehearsal**: roll calls and a comms check.
+- **Movement**: by way of the rendezvous.
+- **Action**: the craft are launched.
+- **Termination**: the objective is taken or the operation ends, and the forces are released.
 
 ### 8.8 Radio
 

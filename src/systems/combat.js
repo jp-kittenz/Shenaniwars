@@ -480,6 +480,8 @@ export class CombatSystem {
     p.age = 0;
     p.def = def; p.shooter = shooter; p.excludeBody = exclude || null;
     p.target = (def.homing === 'air' || def.homing === 'arm' || def.homing === 'ship' || def.homing === 'pd') && opts ? opts.lock : null;
+    // land-attack cruise missile: a ground point (climb out, cruise low over the ground, dive onto it)
+    p.point = def.homing === 'lacm' && opts && opts.point ? opts.point : null;
     if (def.homing === 'arm' && p.target) {
       // Last emission point (an ARM flies there when the radar goes dark); the target crew may hear it coming.
       const t = p.target; p.armDark = false; p.ax = t.pos.x; p.ay = t.pos.y + 1; p.az = t.pos.z;
@@ -554,6 +556,13 @@ export class CombatSystem {
       if (ship) goal.y = t.pos.y + (dist > 220 ? 5 : t.def.D * 0.55);
       if (dist < 7) { p.life = 0; p.proxHit = t; }
       }
+    } else if (p.point) {
+      const P = p.point, T = this.game.map.terrain, dh = Math.hypot(P.x - p.pos.x, P.z - p.pos.z);
+      if (dh > 420) {
+        // cruise: 40 m over whatever is ahead (terrain-following), toward the point
+        const ax = p.pos.x + p.vel.x * 2, az = p.pos.z + p.vel.z * 2;
+        goal = _t.set(P.x, Math.max(T.height(ax, az), T.height(p.pos.x, p.pos.z), 0) + 40, P.z);
+      } else goal = _t.set(P.x, P.y + 0.5, P.z);
     } else if (p.guide) {
       const v = p.guide;
       if (!v.alive || !v.operator(p.mount)) { p.guide = null; return; }
@@ -886,7 +895,7 @@ export class CombatSystem {
     p.pos.set(x, y, z);
     p.vel.set(dx, dy, dz).multiplyScalar(/** @type {number} */ (def.speed) * Math.sqrt(energy));
     p.life = 1.5; p.age = 0; p.def = def; p.shooter = shooter; p.excludeBody = exclude || null;
-    p.target = null; p.guide = null; p.flareChecked = false; p.mount = 0; p.fxAcc = 0; p.vls = null;
+    p.target = null; p.guide = null; p.point = null; p.flareChecked = false; p.mount = 0; p.fxAcc = 0; p.vls = null;
     p.energy = energy; p.flown = flown;
   }
 

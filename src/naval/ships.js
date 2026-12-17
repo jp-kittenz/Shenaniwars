@@ -7,7 +7,7 @@ import { SHIP_DEFS, SHIP_PAINT, shipsOfTeam } from './ship-defs.js';
 import { buildShipModel, shipMountGeo, beam } from './ship-model.js';
 import { seaHeight } from '../systems/water.js';
 import { SHIPS } from './ship-hook.js';
-import { berthFor, PIER, PIERS } from './harbour.js';
+import { berthFor, slipBerth, PIER, PIERS } from './harbour.js';
 
 /**
  * Naval vessels in the running game (non-respawnable).
@@ -78,7 +78,7 @@ function pushSeg(w, x, z, r, out) {
   return true;
 }
 
-const _o = { x: 0, z: 0 };
+const _o = { x: 0, z: 0 }, _sv = new THREE.Vector3();
 
 // =====================================================================================================================
 
@@ -86,7 +86,7 @@ export class Ship {
   constructor(sys, def, x, z, yaw, id) {
     this.sys = sys; this.def = def; this.id = id; this.team = def.team; this.kind = 'ship';
     this.name = def.name; this.label = def.label;
-    this.model = sys.models.get(def.key);
+    this.model = sys.models.get(def.model || def.key);
     this.L = this.model.layout; this.I = this.model.index;
     this.pos = new THREE.Vector3(x, 0, z);
     this.yaw = yaw; this.pitch = 0; this.roll = 0; this.heave = 0;
@@ -144,12 +144,14 @@ export class ShipSystem {
     /** built models (one per def) */
     this.models = new Map();
     for (const def of Object.values(SHIP_DEFS)) {
+      // (the respawnable craft of a class share one model)
+      if (this.models.has(def.model || def.key)) continue;
       const m = buildShipModel(def);
       m.index = indexLayout(m.layout);
       // hull walls: the waterline outline, so swimmers and boats meet the hull side
       this._hullWalls(def, m);
       m.index = indexLayout(m.layout);
-      this.models.set(def.key, m);
+      this.models.set(def.model || def.key, m);
     }
     this._navGrid();
     /** @type {Ship[]} */
@@ -159,7 +161,8 @@ export class ShipSystem {
       const placed = [], defs = shipsOfTeam(team);
       for (const def of defs) {
         // her berth alongside a pier of the side's harbour (else an anchorage off the base)
-        const berth = berthFor(def, defs);
+        const berth = def.small && (def.moor === 'slip' || def.moor === 'quay')
+          ? slipBerth(def, T, (x, z) => this.clearAt(def.T, x, z) >= this._need(def)) : berthFor(def, defs);
         const at = berth || this._anchorage(def, team, placed);
         const s = new Ship(this, def, at.x, at.z, at.yaw, id++);
         s.berth = berth; s.atBerth = !!berth;
@@ -272,7 +275,7 @@ export class ShipSystem {
   /** A* over the sea grid from (ax, az) to (bx, bz) for a ship; returns world points or null. */
   route(ship, bx, bz) {
     const N = this.nav, n = N.n, half = N.half, def = ship.def;
-    const C = this._clearFor(def.T), need = Math.max(Math.max(def.B, def.flightDeck ? 50 : 0) * 0.5 + 25, def.L * 0.3 + 20);
+    const C = this._clearFor(def.T), need = def.small ? this._need(def) : Math.max(Math.max(def.B, def.flightDeck ? 50 : 0) * 0.5 + 25, def.L * 0.3 + 20);
     const cell = (x, z) => { const i = Math.max(0, Math.min(n - 1, Math.floor((x + half) / NAV))), j = Math.max(0, Math.min(n - 1, Math.floor((z + half) / NAV))); return j * n + i; };
     let s = cell(ship.pos.x, ship.pos.z), g = cell(bx, bz);
     // goal on a navigable cell nearby
@@ -395,17 +398,18 @@ export class ShipSystem {
     this.docGeo = merge([box(0.31, 0.018, 0.24, 0, 0.009, 0, 0xc9a85c), box(0.312, 0.02, 0.05, 0, 0.0095, -0.06, 0xb0302a), box(0.12, 0.02, 0.05, 0.06, 0.0095, 0.06, 0xece8dc)], 0, false);
     const geoCache = new Map();
     const geos = (def) => {
-      let c = geoCache.get(def.key);
+      const mk = def.model || def.key;
+      let c = geoCache.get(mk);
       if (c) return c;
-      const m = this.models.get(def.key);
+      const m = this.models.get(mk);
       const prep = (list) => list.map((x) => { if (!x.attributes.normal) x.computeVertexNormals(); return x; });
       // (the generator's parts are cloned so a second build stays possible; merge() disposes what it eats)
       c = {
         ext: merge(prep(m.ext.map((x) => x.clone())), 0, true),
-        int: merge(prep(m.int.map((x) => x.clone())), 0, true),
+        int: m.int.length ? merge(prep(m.int.map((x) => x.clone())), 0, true) : new THREE.BufferGeometry(),
         glass: m.glass.length ? merge(prep(m.glass.map((x) => x.clone())), 0, false) : null,
       };
-      geoCache.set(def.key, c);
+      geoCache.set(mk, c);
       return c;
     };
     for (const s of this.list) {
@@ -558,7 +562,7 @@ export class ShipSystem {
       s.tug = false;
       this._steer(s, o, dt);
       const d = Math.hypot(o.x - s.pos.x, o.z - s.pos.z);
-      if (d < Math.max(70, def.L * 0.55) && Math.abs(s.speed) < 1.6) o.phase = 'turn';
+      if (d < Math.max(def.small ? 25 : 70, def.L * 0.55) && Math.abs(s.speed) < (def.small ? 2.5 : 1.6)) o.phase = 'turn';
       return;
     }
     s.tug = true; s.rudder = 0;
@@ -573,9 +577,10 @@ export class ShipSystem {
       if (Math.abs(err) < 0.012 && Math.abs(s.yawRate) < 0.003 && Math.abs(across) < 4) o.phase = 'astern';
       return;
     }
-    // astern up the line: slowing as she closes her berth, held on the line by the tugs
-    const want = -Math.min(2.4, 0.3 + Math.max(0, along) * 0.015);
-    s.throttle = Math.max(-0.3, want / Math.max(1, def.vmax));
+    // astern up the line: slowing as she closes her berth, held on the line by the tugs (a slip craft goes in ahead,
+    // her bow to the ramp)
+    const want = (B.bowIn ? 1 : -1) * Math.min(2.4, 0.3 + Math.max(0, along) * 0.015);
+    s.throttle = B.bowIn ? Math.min(0.3, want / Math.max(1, def.vmax)) : Math.max(-0.3, want / Math.max(1, def.vmax));
     s.tugYaw = Math.max(-0.01, Math.min(0.01, err * 0.08));
     const k = Math.max(-0.4, Math.min(0.4, -across * 0.06));
     s.tugVx = B.lx * k; s.tugVz = B.lz * k;
@@ -626,21 +631,31 @@ export class ShipSystem {
       const body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(s.pos.x, s.heave, s.pos.z)
         .setRotation({ x: 0, y: Math.sin(s.yaw / 2), z: 0, w: Math.cos(s.yaw / 2) }));
       s.body = body;
-      s.colliders = [];
-      for (const c of s.L.colliders) {
-        const col = world.createCollider(R.ColliderDesc.cuboid(Math.max(0.05, c.hx), Math.max(0.05, c.hy), Math.max(0.05, c.hz)).setTranslation(c.x, c.y, c.z)
-          .setCollisionGroups(groups(GROUP.WORLD, 0xffff)).setFriction(0.9), body);
-        ph.userData.set(col.handle, { kind: 'ship', ref: s, part: c });
-        s.colliders.push(col);
-      }
-      if (s.L.gate) {
-        const Gt = s.L.gate;
-        s.gateCol = world.createCollider(R.ColliderDesc.cuboid(Gt.w / 2, Gt.len / 2, 0.25).setTranslation(0, Gt.y + Gt.len / 2, Gt.z - 0.2)
-          .setCollisionGroups(groups(GROUP.WORLD, 0xffff)).setFriction(0.9), body);
-        ph.userData.set(s.gateCol.handle, { kind: 'ship', ref: s, part: null });
-      }
+      this._colliders(s);
     }
   }
+
+  /** The hull's collision boxes (and the gate / bow ramp leaf) on her kinematic body. */
+  _colliders(s) {
+    const ph = this.game.physics, world = ph.world, R = ph.R, body = s.body;
+    s.colliders = [];
+    for (const c of s.L.colliders) {
+      const col = world.createCollider(R.ColliderDesc.cuboid(Math.max(0.05, c.hx), Math.max(0.05, c.hy), Math.max(0.05, c.hz)).setTranslation(c.x, c.y, c.z)
+        .setCollisionGroups(groups(GROUP.WORLD, 0xffff)).setFriction(0.9), body);
+      ph.userData.set(col.handle, { kind: 'ship', ref: s, part: c });
+      s.colliders.push(col);
+    }
+    if (s.L.gate) {
+      const Gt = s.L.gate;
+      s.gateCol = world.createCollider(R.ColliderDesc.cuboid(Gt.w / 2, Gt.len / 2, 0.25).setTranslation(0, Gt.y + Gt.len / 2, Gt.z + 0.2 * (Gt.dir || -1))
+        .setCollisionGroups(groups(GROUP.WORLD, 0xffff)).setFriction(0.9), body);
+      ph.userData.set(s.gateCol.handle, { kind: 'ship', ref: s, part: null });
+      s.colliders.push(s.gateCol);
+    }
+  }
+
+  /** Sea room a ship needs for routing (m). */
+  _need(def) { return def.small ? Math.max(def.B * 0.5 + 14, def.L * 0.3 + 10) : Math.max(def.B * 0.5 + 25, def.L * 0.3 + 20); }
 
   // ------------------------------------------------------------------------------------------------ dynamic decks
 
@@ -656,7 +671,8 @@ export class ShipSystem {
       if (W && Gt) {
         // the dock floor (vehicles), and the lowered gate as a ramp to the quay (its slope set by _gateStep)
         for (const kind of ['dock', 'ramp']) {
-          const deck = { alive: kind === 'dock', group: 'ship' + s.id, ship: s, kind, lx: 0, lz: kind === 'dock' ? (W.z0 + W.z1) / 2 - 0.2 : Gt.z - 5, hw: Gt.w / 2 - 0.4,
+          const dir = Gt.dir || -1;
+          const deck = { alive: kind === 'dock', group: 'ship' + s.id, ship: s, kind, lx: 0, lz: kind === 'dock' ? (W.z0 + W.z1) / 2 + 0.2 * dir : Gt.z + 5 * dir, hw: kind === 'dock' && s.def.small ? (W.x1 - W.x0) / 2 - 0.2 : Gt.w / 2 - 0.4,
             hl: kind === 'dock' ? (W.z1 - W.z0) / 2 + 0.2 : 5, ly0: W.y, ly1: W.y, x: 0, z: 0, c: 1, s: 0, y0: 0, y1: 0, minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
           s.decks.push(deck); T.decks.push(deck);
           if (kind === 'ramp') s.rampDeck = deck;
@@ -956,6 +972,7 @@ export class ShipSystem {
   update(dt) {
     this.time += dt;
     for (const s of this.list) {
+      if (s.sunk && s.respawnAt !== undefined && this.time >= s.respawnAt) this.respawn(s);
       if (s.sunk) continue;
       s.frame0.copy(s.mat);
       this._damageStep(s, dt);
@@ -970,30 +987,33 @@ export class ShipSystem {
    * as a ramp; before she sails the gate goes up and she ballasts down again. (Vehicles drive in and out over it.)
    */
   _gateStep(s, dt) {
-    const Gt = s.L.gate, want = (s.atBerth && s.moored || s.dockBusy) && s.alive && !s.abandon ? 1 : 0;
+    const Gt = s.L.gate, dir = Gt.dir || -1, craft = !!s.def.small;
+    // (a landing craft's bow ramp comes down at her slip and wherever her coxswain beaches her: s.rampWant)
+    const want = (craft ? s.rampWant || (s.atBerth && s.moored) : (s.atBerth && s.moored || s.dockBusy)) && s.alive && !s.abandon ? 1 : 0;
     s.ballast = s.ballast || 0; s.gateT = s.gateT || 0;
     if (want) {
-      if (s.ballast < 1) s.ballast = Math.min(1, s.ballast + dt / 45);
-      else if (s.gateT < 1) s.gateT = Math.min(1, s.gateT + dt / 16);
-    } else if (s.gateT > 0) s.gateT = Math.max(0, s.gateT - dt / 14);
+      if (s.ballast < 1 && !craft) s.ballast = Math.min(1, s.ballast + dt / 45);
+      else if (s.gateT < 1) s.gateT = Math.min(1, s.gateT + dt / (craft ? 6 : 16));
+    } else if (s.gateT > 0) s.gateT = Math.max(0, s.gateT - dt / (craft ? 6 : 14));
     else if (s.ballast > 0) s.ballast = Math.max(0, s.ballast - dt / 40);
     if (s.gateT === s._gateShown && s.ballast === s._ballastShown) return;
     s._gateShown = s.gateT; s._ballastShown = s.ballast;
     // the quay under the ramp's toe (sampled once she is in), the opening angle that rests the toe on it
     if (s.quayY === undefined || s.gateT === 0) {
-      s.toWorld(0, 0, Gt.z - Gt.len - 0.5, _v);
+      s.toWorld(0, 0, Gt.z + dir * (Gt.len + 0.5), _v);
       s.quayY = this.terrain.baseHeight(_v.x, _v.z);
     }
     const hingeY = s.heave + Gt.y; // (the heave carries the rise)
     const c = Math.max(-0.9, Math.min(0.9, (s.quayY + 0.08 - hingeY) / Gt.len));
-    const aOpen = -Math.acos(c), e = s.gateT * s.gateT * (3 - 2 * s.gateT);
+    const aOpen = dir * Math.acos(c), e = s.gateT * s.gateT * (3 - 2 * s.gateT);
     if (s.visual && s.visual.gate) s.visual.gate.rotation.x = aOpen * e;
     if (s.gateCol) s.gateCol.setEnabled(s.gateT < 0.5);
     // the ramp deck along the lowered leaf
     const R = s.rampDeck;
     if (R) {
-      const reach = Gt.len * Math.sin(-aOpen);
-      R.lz = Gt.z - reach / 2; R.hl = reach / 2 + 0.3; R.ly0 = Gt.y + Gt.len * c + 0.15; R.ly1 = Gt.y + 0.15;
+      const reach = Gt.len * Math.abs(Math.sin(aOpen));
+      R.lz = Gt.z + dir * reach / 2; R.hl = reach / 2 + 0.3;
+      if (dir < 0) { R.ly0 = Gt.y + Gt.len * c + 0.15; R.ly1 = Gt.y + 0.15; } else { R.ly0 = Gt.y + 0.15; R.ly1 = Gt.y + Gt.len * c + 0.15; }
     }
   }
 
@@ -1002,8 +1022,15 @@ export class ShipSystem {
     for (const s of this.list) {
       if (s.sunk) continue;
       s.prev.copy(s.mat);
-      this._control(s, h);
-      this._dynamics(s, h);
+      if (s.stowedIn) {
+        // a craft stowed in an amphibious ship's well deck rides in her, keel on the dock floor (craft-ops.js)
+        const H = s.stowedIn, o = s.stowSlot;
+        H.toWorld(o.x, o.y + s.def.T, o.z, _sv);
+        s.pos.x = _sv.x; s.pos.z = _sv.z; s.heave = _sv.y; s.yaw = H.yaw; s.pitch = H.pitch; s.roll = H.roll; s.speed = H.speed;
+      } else {
+        this._control(s, h);
+        this._dynamics(s, h);
+      }
       s._updateMatrix();
       this._placeDecks(s);
       if (s.body) {
@@ -1100,6 +1127,7 @@ export class ShipSystem {
     // orders → throttle / rudder (the naval AI and moorings set s.order; a dead bridge or engine room limits them)
     const o = s.order;
     if (!s.alive) { s.throttle = Math.max(0, s.throttle - dt * 0.05); s.rudder *= 0.99; return; }
+    if (s.backOff && this.time < s.backOff) { s.throttle = -0.4; s.rudder = 0; s.tug = false; return; }
     if (o.kind === 'moor' || o.kind === 'hold') { s.throttle = 0; s.rudder = 0; s.tug = false; return; }
     if (o.kind === 'berth') { this._berthing(s, o, dt); return; }
     s.tug = false;
@@ -1108,8 +1136,29 @@ export class ShipSystem {
       const B = s.berth, D = s.depart;
       if (this.time < D.at || (s.gateT || 0) > 0 || (s.ballast || 0) > 0.05) { s.throttle = 0; s.rudder = 0; return; }
       const along = (s.pos.x - B.x) * B.sx + (s.pos.z - B.z) * B.sz, across = (s.pos.x - B.x) * B.lx + (s.pos.z - B.z) * B.lz;
-      if (along > B.reach - s.def.L * 0.2) { s.depart = null; }
-      else {
+      // (a small craft only needs to be clear of the slip mouth before she turns and goes on under her own power)
+      const clear = s.def.small && B.bowIn ? Math.min(B.reach - s.def.L * 0.2, s.def.L * 1.5 + 30) : B.reach - s.def.L * 0.2;
+      if (along > clear) {
+        // out of the slip stern first: a small craft swings round to seaward on the spot before going ahead (her bow
+        // still pointing at the ramp would read as shoal water ahead and kill her way)
+        let e2 = B.yaw + Math.PI - s.yaw; e2 = Math.atan2(Math.sin(e2), Math.cos(e2));
+        if (s.def.small && B.bowIn && Math.abs(e2) > 0.2) {
+          s.tug = true; s.throttle = 0; s.rudder = 0;
+          s.tugYaw = Math.sign(e2) * Math.min(0.35, 0.1 + Math.abs(e2) * 0.3);
+          s.tugVx = B.sx * 0.8; s.tugVz = B.sz * 0.8;
+          return;
+        }
+        s.depart = null; s.tug = false;
+      }
+      else if (B.bowIn) {
+        // out of the slip astern, the tugs (her own engines astern, in effect) holding her on its line
+        let err = B.yaw - s.yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
+        s.tug = true; s.throttle = 0; s.rudder = 0;
+        s.tugYaw = Math.max(-0.02, Math.min(0.02, err * 0.08));
+        const k = Math.max(-0.5, Math.min(0.5, -across * 0.06)), sp = s.def.small ? Math.min(4, 1.6 + Math.max(0, along) * 0.05) : Math.min(2.6, 0.8 + along * 0.02);
+        s.tugVx = B.sx * sp + B.lx * k; s.tugVz = B.sz * sp + B.lz * k;
+        return;
+      } else {
         // hold the line (a little rudder against any drift), easy ahead
         const want = B.yaw + Math.max(-0.08, Math.min(0.08, -across * 0.01 * (B.lx * Math.cos(B.yaw) - B.lz * Math.sin(B.yaw) > 0 ? 1 : -1)));
         let err = want - s.yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
@@ -1148,11 +1197,14 @@ export class ShipSystem {
     thr *= 1 - Math.min(0.35, Math.abs(err) * 0.3);
     const stopD = s.speed * s.speed / (2 * s.def.acc * 0.7) + s.def.L * 0.4;
     if (last && goalD < stopD) thr = Math.min(thr, Math.max(0, (goalD - s.def.L * 0.3) / stopD));
-    if (last && goalD < s.def.L * 0.6) { thr = 0; if (o.kind === 'goto') o.kind = 'hold'; }
+    if (o.beach && last) thr = Math.max(thr, s.beached ? 0 : 0.25);
+    else if (last && goalD < s.def.L * 0.6) { thr = 0; if (o.kind === 'goto') o.kind = 'hold'; }
     // keel clearance ahead: shallow water — hard over and slow
-    const look = s.def.L * 0.5 + Math.max(0, s.speed) * 15;
+    const look = s.def.L * 0.5 + Math.max(0, s.speed) * (s.def.small ? 6 : 15);
     const ax = s.pos.x + Math.sin(s.yaw) * look, az = s.pos.z + Math.cos(s.yaw) * look;
-    if (this.depthAt(ax, az) < s.def.T + 1) {
+    // (a craft running in to beach herself means to take the ground: no shoal avoidance on the final run)
+    if (o.beach && last) { /* the run in: _dynamics grounds her */ }
+    else if (this.depthAt(ax, az) < s.def.T + 1) {
       // shoaling ahead: hard over and slow; with no way on to turn, go astern (the stern swings the other way)
       const turn = s._shoalTurn || (s._shoalTurn = err >= 0 ? 1 : -1);
       if (s.speed > 1.2) { thr = Math.min(thr, 0.15); s.rudder = turn; } else { thr = -0.25; s.rudder = -turn; s._replan = Math.min(s._replan, 4); }
@@ -1161,7 +1213,7 @@ export class ShipSystem {
     for (const o2 of this.list) {
       if (o2 === s || o2.sunk) continue;
       const rx = o2.pos.x - s.pos.x, rz = o2.pos.z - s.pos.z, d = Math.hypot(rx, rz);
-      const lim = (s.def.L + o2.def.L) * 0.5 + 60;
+      const lim = (s.def.L + o2.def.L) * 0.5 + (s.def.small ? 12 : 60);
       if (d > lim + s.speed * 30) continue;
       const ahead = (rx * Math.sin(s.yaw) + rz * Math.cos(s.yaw)) / (d || 1);
       // (close aboard: keep a little way on so the rudder bites and she swings clear; never a dead stop bow to bow)
@@ -1199,7 +1251,13 @@ export class ShipSystem {
     if (Math.abs(s.pos.x) > lim) { s.pos.x = Math.sign(s.pos.x) * lim; s.vel.x = 0; s.speed *= Math.max(0, 1 - dt * 0.5); }
     if (Math.abs(s.pos.z) > lim) { s.pos.z = Math.sign(s.pos.z) * lim; s.vel.z = 0; s.speed *= Math.max(0, 1 - dt * 0.5); }
     // grounding: a ship driven onto a shoal stops dead
-    if (this.depthAt(s.pos.x + fx * def.L * 0.45, s.pos.z + fz * def.L * 0.45) < def.T * 0.8) { s.speed *= Math.max(0, 1 - dt * 2); }
+    const bowDepth = this.depthAt(s.pos.x + fx * def.L * 0.45, s.pos.z + fz * def.L * 0.45);
+    if (bowDepth < def.T * 0.8) {
+      s.speed *= Math.max(0, 1 - dt * 2);
+      // a craft driven in on purpose: beached (her forefoot on the sand, held there with a touch of power)
+      if (def.small && s.order.beach) { s.beached = true; if (s.speed < 0.3) s.speed = 0; }
+    } else if (s.beached && (s.speed < -0.2 || bowDepth > def.T * 1.3)) s.beached = false;
+    if (s.beached && s.speed > 0) s.speed = 0;
     // sea-keeping: heave, pitch and roll from the swell under the hull, heavy and slow (low-passed by size)
     const t = this.game.time;
     const hL = def.L * 0.4, k = Math.min(1, dt / (1.2 + def.L / 90));
@@ -1213,8 +1271,10 @@ export class ShipSystem {
     const wantRoll = Math.atan2(port - stbd, def.B) * 0.4 + Math.sin(t * (0.5 + 30 / def.L) + s.id) * rollAmp * 0.5 - s.yawRate * s.speed * 0.3
       + (s.listDir || 0) * (s.sinking * 0.3 + flooded * 0.05);
     // (alongside in the basin: the swell barely reaches her)
-    const calm = s.atBerth ? 0.25 : 1;
-    s.heave += (wantHeave * calm + (s.ballast || 0) * BALLAST_RISE - s.heave) * k;
+    const calm = s.atBerth || s.beached ? 0.25 : 1;
+    // hydrofoil: at speed she rises on her foils, the hull clear of the water and the swell
+    if (def.foils) s.foilLift = (s.foilLift || 0) + ((s.alive && s.speed > (def.foilV || 11) ? def.foils.depth - def.T - 0.4 : 0) - (s.foilLift || 0)) * Math.min(1, dt / 4);
+    s.heave += (wantHeave * calm * (s.foilLift > 0.3 ? 0.3 : 1) + (s.ballast || 0) * BALLAST_RISE + (s.foilLift || 0) - s.heave) * k;
     s.pitch += (wantPitch * calm - s.pitch) * k;
     s.roll += (wantRoll * calm - s.roll) * k;
   }
@@ -1256,7 +1316,7 @@ export class ShipSystem {
     if (s.alive && (total / nS > 0.42 || full >= Math.ceil(nS / 3))) this._founder(s, 'FLOODING');
     // sinking: down over minutes (fast after a magazine)
     if (!s.alive) {
-      const rate = s.deathCause === 'MAGAZINE' ? 1 / 70 : 1 / (150 + s.def.L * 0.8);
+      const rate = (s.deathCause === 'MAGAZINE' ? 1 / 70 : 1 / (150 + s.def.L * 0.8)) * (s.def.small ? 2.5 : 1);
       s.sinking = Math.min(1, s.sinking + dt * rate * (0.4 + s.sinking));
       if (s.sinking >= 1 && !s.sunk) this._sink(s);
     }
@@ -1270,6 +1330,8 @@ export class ShipSystem {
     s.colliders.length = 0;
     for (const d of s.decks) d.alive = false;
     this.stats.sunk[s.team]++;
+    // a respawnable craft comes back at her berth (a new hull off the slip / out of the yard) after her interval
+    if (s.def.small && s.def.respawn) s.respawnAt = this.time + s.def.respawn;
     this.game.bus.emit('ship:sunk', s);
     this.game.bus.emit('notice', `${s.name.toUpperCase()} HAS SUNK`);
   }
@@ -1331,6 +1393,48 @@ export class ShipSystem {
   }
 
   hold(s) { s.order = { kind: 'hold', x: s.pos.x, z: s.pos.z, t: this.time }; }
+
+  /** Runs a craft in to beach herself at (x, z) (a landing beach, a river bank): she takes the ground and stays. */
+  beachAt(s, x, z, speed = 0.6) {
+    this.goTo(s, x, z, speed);
+    s.order.beach = true; s.beached = false;
+  }
+
+  /** Backs a beached craft off (astern a few lengths) before her next order. */
+  unbeach(s) { s.beached = false; s.rampWant = false; s.order = { kind: 'hold', x: s.pos.x, z: s.pos.z, t: this.time }; s.backOff = this.time + 6; }
+
+  /**
+   * A respawnable craft lost and her interval up: a new hull of her class at her berth — afloat, undamaged, armed
+   * (NavalWeapons re-arms her) and manned (her crew respawn aboard, crew.js) — on 'ship:respawn'.
+   */
+  respawn(s) {
+    const B = s.berth;
+    if (!B) { s.respawnAt = undefined; return; }
+    // (nothing of hers left lying on her berth: wait while another hull or a vehicle blocks it)
+    for (const o of this.list) if (o !== s && !o.sunk && Math.hypot(o.pos.x - B.x, o.pos.z - B.z) < (o.def.L + s.def.L) * 0.35) { s.respawnAt = this.time + 10; return; }
+    s.respawnAt = undefined;
+    s.pos.set(B.x, 0, B.z); s.yaw = B.yaw; s.pitch = 0; s.roll = 0; s.heave = 0;
+    s.speed = 0; s.yawRate = 0; s.throttle = 0; s.rudder = 0; s.vel.set(0, 0, 0); s.tug = false; s.tvx = s.tvz = 0;
+    s.alive = true; s.sinking = 0; s.sunk = false; s.abandon = false; s.abandonT = 0; s.deathCause = ''; s.lastHitBy = null;
+    s.flood.fill(0); s.leak.fill(0); s.fires.length = 0; s.listDir = undefined; s._magGone = false; s.foilLift = 0;
+    for (const k of Object.keys(s.modules)) s.modules[k] = 1;
+    s.order = { kind: 'moor', x: B.x, z: B.z, t: this.time }; s.route = null; s.depart = null; s.atBerth = true; s.moored = true;
+    s.gateT = 0; s._gateShown = -1; s.quayY = undefined; s.rampWant = false; s.beached = false; s.op = null; s.task = null;
+    s._updateMatrix(); s.prev.copy(s.mat); s.frame0.copy(s.mat); s.delta.identity(); s.dYaw = 0;
+    if (s.body) {
+      _q.setFromEuler(_e.set(0, s.yaw, 0, 'YXZ'));
+      s.body.setTranslation({ x: s.pos.x, y: 0, z: s.pos.z }, true);
+      s.body.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }, true);
+      s.body.setNextKinematicTranslation({ x: s.pos.x, y: 0, z: s.pos.z });
+      s.body.setNextKinematicRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
+      this._colliders(s);
+    }
+    this._placeDecks(s);
+    if (s.visual) { s.visual.root.visible = true; if (s.visual.gate) s.visual.gate.rotation.x = 0; this._syncVisual(s); }
+    s.respawns = (s.respawns || 0) + 1;
+    this.game.bus.emit('ship:respawn', s);
+    this.game.bus.emit('notice', `${s.name.toUpperCase()} — NEW HULL AT HER BERTH`);
+  }
 
   serialize() {
     return this.list.map((s) => [s.pos.x, s.pos.z, s.yaw, s.speed, s.modules.engine, s.sinking, s.sunk ? 1 : 0, Array.from(s.flood), s.docs.map((d) => d.taken), s.atBerth ? 1 : 0]);
