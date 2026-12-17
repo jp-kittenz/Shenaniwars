@@ -41,6 +41,8 @@ export class VehicleBodies {
 
   _deadHand(v, seat) {
     const sd = v.def.seats[seat], c = v.controls;
+    // the pilot killed in the air: it goes down (an aircraft never circles on a dead hand)
+    if (seat === 0 && v.isAircraft && this.game.airCrash && this.game.airCrash.pilotDead(v)) { this.stats.aircraft = (this.stats.aircraft || 0) + 1; return; }
     if (seat === 0 && v.def.kind === 'ground' && !v.def.static) {
       const moving = Math.abs(v.speed) > 2 && (v.mobility ?? 1) > 0 && Math.abs(c.throttle) > 0.05;
       if (!moving) { this.stats.frozen++; return; }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp } from '../core/math.js';
+import { tailSpinRate } from './air-crash.js';
 
 const _qT = new THREE.Quaternion();
 const _qC = new THREE.Quaternion();
@@ -43,6 +44,10 @@ export function stepHelicopter(v, dt) {
   // --- Attitude servo -----------------------------------------------------
   if (piloted) {
     v.heading += c.yaw * def.turnRate * dt;
+    // tail rotor shot away: the main rotor's torque turns the airframe round and round (the pedals do nothing;
+    // the servo holds whatever heading it has, the torque does the turning)
+    const tailSpin = v.tailLost && airborne;
+    if (tailSpin) v.heading = v.yaw;
     const authority = airborne ? 1 : 0;
     _e.set(c.pitch * MAX_TILT * authority, v.heading, c.roll * MAX_TILT * authority);
     _qT.setFromEuler(_e);
@@ -58,6 +63,7 @@ export function stepHelicopter(v, dt) {
     }
     const blend = 1 - Math.exp(-12 * dt);
     _imp.x = av.x + (wx - av.x) * blend; _imp.y = av.y + (wy - av.y) * blend; _imp.z = av.z + (wz - av.z) * blend;
+    if (tailSpin) _imp.y = av.y + (tailSpinRate(v) - av.y) * (1 - Math.exp(-1.2 * dt));
     body.setAngvel(_imp, true);
   }
 

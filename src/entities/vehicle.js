@@ -5,6 +5,8 @@ import { groups } from '../systems/physics.js';
 import { buildVehicleVisual } from './vehicle-visual.js';
 import { WeaponState } from './weapons.js';
 import { stepHelicopter } from './helicopter.js';
+import { startCrash, stepCrash } from './air-crash.js';
+import { setupTrackAnim, stepTrackAnim } from './track-anim.js';
 import { stepJet } from './aircraft.js';
 import { telLocked, telPitch } from './tel-launch.js';
 import { stockFor, fuelBurn, kitsFor } from '../ai/logistics.ts';
@@ -387,6 +389,7 @@ export class Vehicle {
 
     if (this.trailer) this._trailerReset();
     this.visual = buildVehicleVisual(def, spawn.team, ctx.setupMaterial);
+    setupTrackAnim(this);
     // (everything built so far under one node: the far proxy stands in for it; later additions — pennant, chute —
     // stay outside and show either way)
     { const vr = this.visual.root, full = new THREE.Group(); while (vr.children.length) full.add(vr.children[0]); vr.add(full); if (this.visual.glass) vr.add(this.visual.glass); this.visual.full = full; this.visual.proxy = null; this._proxyOn = false; }
@@ -561,7 +564,7 @@ export class Vehicle {
     this.seats[i] = s;
     s.vehicle = this; s.seat = i;
     this.team = s.team;
-    if (i === 0) this.deadman = null;
+    if (i === 0) { this.deadman = null; if (this.crashing && this.crashing.kind === 'pilot') this.crashing = null; }
     if (this.spin) for (let m = 0; m < this.spin.length; m++) if (this.operatorSeat(m) === i) this.spin[m] = 0;
     // a body in the seat: a soldier of the AI drags it out first; the player is asked (vehicle-bodies.js)
     if (this.bodies && this.bodies[i] && this.ctx.bus) this.ctx.bus.emit('vehicle:bodySeat', this, s, i);
@@ -796,6 +799,8 @@ export class Vehicle {
     if (!this.alive) return;
     this.alive = false;
     this.wreckTimer = 14;
+    // killed in the air: the wreck falls (and stays until it has come down: AirCrash)
+    if (this.isAircraft && (this.def.kind === 'heli' || this.def.kind === 'jet') && this.altitude > 5 && startCrash(this, 'dead')) this.wreckTimer = 90;
     // (burnt black by a cook-off, a fuel fire or a blast; only battered when it is merely beyond repair)
     this.visual.material.color.setScalar(this.deathKind === 'wreck' ? 0.5 : 0.22);
     this.ctx.bus.emit('vehicle:destroyed', this, this.lastAttacker);
@@ -819,6 +824,7 @@ export class Vehicle {
     if (this._turretGone) { this._turretGone.visible = true; this._turretGone = null; }
     this._tossMesh = null;
     if (this._scarSys) this._scarSys.clear(this);
+    this.crashing = null; this._tailSpin = 0; this.tailLost = false;
     this.team = s.team;
     this.rotorSpeed = 0;
     this.hatchOpen.fill(0); this._combatT = 0; this._doorT = 0; this.seatView = false; this.doorManual = null; this.hatchPref = null; this.hatchHold = -1;
@@ -885,6 +891,8 @@ export class Vehicle {
     this.prevQuat.copy(this.curQuat);
     if (!this.body.isEnabled()) return;
     const k = this.def.kind;
+    // going down (pilot dead, or destroyed in the air): no longer flown
+    if (this.crashing && (k === 'heli' || k === 'jet')) { stepCrash(this, dt); return; }
     if (k === 'heli') stepHelicopter(this, dt);
     else if (k === 'jet') stepJet(this, dt);
     else {
@@ -1340,6 +1348,8 @@ export class Vehicle {
 
   /** Per-frame cosmetic update (rotors, radars, LOD). @param {number} camDistSq */
   updateVisual(dt, camDistSq) {
+    // running treads: near the camera, while it moves
+    if (this.visual.track && camDistSq < 8100 && this.body.isEnabled() && !this.body.isSleeping()) stepTrackAnim(this, dt);
     const vis = this.visual;
     // Convoy pennant: a small team-coloured flag on a whip aerial marks vehicles travelling as a planned convoy
     // (flown half-mast-low while it forms up), so a column reads differently from traffic that happens to bunch.

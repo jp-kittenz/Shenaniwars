@@ -916,7 +916,8 @@ export class VehicleDamageSystem {
     } else if (prof.layout === 'heli') {
       const rotor = S.worst(Mod.MAIN_ROTOR);
       v.thrustMul = rotor <= 0 ? 0.25 : eng <= 0 ? 0.35 : 1;
-      v.flightCritical = rotor <= 0 || eng <= 0 || (!prof.coaxial && S.worst(Mod.TAIL_ROTOR) <= 0) || S.worst(Mod.CONTROL_SURFACES) <= 0;
+      v.tailLost = !prof.coaxial && S.worst(Mod.TAIL_ROTOR) <= 0;
+      v.flightCritical = rotor <= 0 || eng <= 0 || v.tailLost || S.worst(Mod.CONTROL_SURFACES) <= 0;
     } else { v.thrustMul = 1; v.flightCritical = false; }
     v.turretJam = S.worst(Mod.TURRET_RING) <= 0;
     v.gunDisabled = S.worst(Mod.GUN_BREECH_BARREL) <= 0;

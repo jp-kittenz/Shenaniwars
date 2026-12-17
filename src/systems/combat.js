@@ -1001,6 +1001,15 @@ export class CombatSystem {
   /** @param {import('../entities/vehicle.js').Vehicle} v */
   _onVehicleDestroyed(v, attacker) {
     const g = this.game, kind = v.deathKind;
+    // Killed in the air: it breaks up where it was hit and falls burning (AirCrashes takes it from here); the crew
+    // go with it.
+    if (v.crashing && v.crashing.kind === 'dead') {
+      if (g.explosions) g.explosions.blast(v.pos.x, v.pos.y, v.pos.z, 5, 'vehicle', null); else g.particles.explosionCtx(v.pos.x, v.pos.y, v.pos.z, 5, 'vehicle');
+      g.bus.emit('sound', 'explosion', v.pos.x, v.pos.y, v.pos.z);
+      g.bus.emit('shake', v.pos.x, v.pos.y, v.pos.z, 6);
+      for (let i = 0; i < v.seats.length; i++) { const s = v.seats[i]; if (s) this.kill(s, attacker && attacker.team !== s.team ? attacker : null, 0, 2, 0, v.def.label); }
+      return;
+    }
     // Death by irreparability: it simply stops — battered, smoking, no fire; the crew climb out alive.
     if (kind === 'wreck') {
       g.particles.smoke(v.pos.x, v.pos.y + 1, v.pos.z, 2.2);

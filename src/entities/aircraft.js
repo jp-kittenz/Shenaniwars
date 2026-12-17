@@ -138,7 +138,8 @@ export function stepJet(v, dt) {
   // the wing up to 1.6 g for turns and climbs. (A flat 1.6 g at every cruise speed made every aircraft that was
   // not actively pushing climb without end.) Below the stall speed lift falls away with the square of the speed.
   const pull = piloted ? clamp(-c.pitch, 0, 1) : 0;
-  const lift = fl.assisted && onGround && throttle < 0.5 ? 0 : 9.81 * Math.min(ratio * ratio, 1 + 0.6 * pull);
+  // (a wreck makes no lift: a jet destroyed at speed on the ground does not glide off again)
+  const lift = !v.alive || (fl.assisted && onGround && throttle < 0.5) ? 0 : 9.81 * Math.min(ratio * ratio, 1 + 0.6 * pull);
   ix += _u.x * lift; iy += _u.y * lift; iz += _u.z * lift;
   _imp.x = ix * m * dt; _imp.y = iy * m * dt; _imp.z = iz * m * dt;
   body.applyImpulse(_imp, true);

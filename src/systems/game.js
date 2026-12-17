@@ -59,6 +59,7 @@ import { CaptureSystem } from './capture.js';
 import { Soundscape, engineKind } from './soundscape.js';
 import { TurretToss } from './turret-toss.js';
 import { VehicleScars } from './vehicle-scars.js';
+import { AirCrashes } from './air-crashes.js';
 import { VehicleBodies } from './vehicle-bodies.js';
 import { AudioSystem } from './audio.js';
 import { InputSystem } from './input.js';
@@ -307,6 +308,7 @@ export class Game {
     this.vdmg = new VehicleDamageSystem(this);
     this.turretTosser = new TurretToss(this);
     this.vehicleScars = new VehicleScars(this);
+    this.airCrashes = new AirCrashes(this);
     this.vehicleBodies = new VehicleBodies(this);
     /** Air operations ledger: whether air activity worked (air-ledger.js). */
     this.airLedger = new AirLedger(this);
@@ -825,6 +827,7 @@ export class Game {
     this.vdmg.update(dt);
     this.turretTosser.update(dt);
     this.vehicleScars.update();
+    this.airCrashes.update(dt);
     this.airspace.update(dt);
     this.airLedger.update(dt);
     this.voxels.update(dt);
