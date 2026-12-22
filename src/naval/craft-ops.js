@@ -727,6 +727,7 @@ export class CraftOps {
   _stow(c, a) {
     const k = this.stowed(a).length, W = a.L.well, f = this._bayFit(a, c);
     if (!f) return;
+    c.launchHost = null;
     c.stowedIn = a; c.stowSlot = { x: f.x, z: f.z, y: W ? W.y : 0 };
     c.speed = 0; c.order = { kind: 'hold', x: c.pos.x, z: c.pos.z, t: this.sys.time }; c.route = null;
     c.visual.root.visible = true;
@@ -740,6 +741,8 @@ export class CraftOps {
   /** Afloat again where she lies in the flooded dock: she backs out through the open stern gate under her own power. */
   _unstow(c) {
     const a = c.stowedIn, o = c.stowSlot, W = a && a.L.well;
+    // (no hull contact with her mother until she is out of the dock: ships.js)
+    c.launchHost = a;
     c.stowedIn = null; c.stowSlot = null;
     c.pitch = c.roll = 0; c.speed = 0; c.heave = 0;
     c.order = { kind: 'hold', x: c.pos.x, z: c.pos.z, t: this.sys.time }; c.route = null;

@@ -5,6 +5,7 @@ import { merge, box } from '../entities/models/kit.js';
 import { BASES, baseToWorld, BASE } from '../world/layout.js';
 import { SHIP_DEFS, SHIP_PAINT, shipsOfTeam } from './ship-defs.js';
 import { buildShipModel, shipMountGeo, beam } from './ship-model.js';
+import { resolveShipContacts } from './hull-contact.js';
 import { seaHeight } from '../systems/water.js';
 import { SHIPS } from './ship-hook.js';
 import { berthFor, slipBerth, PIER, PIERS } from './harbour.js';
@@ -116,6 +117,8 @@ export class Ship {
     this.mounts = [];            // filled by the weapons system
     this.decks = [];             // dynamic terrain decks (flight deck, pads)
     this.moored = true;
+    /** The ship whose well deck she has just backed out of, until she is clear of her (no hull contact with her). */
+    this.launchHost = null;
     this._updateMatrix();
     this.prev.copy(this.mat); this.frame0.copy(this.mat);
   }
@@ -1062,19 +1065,24 @@ export class ShipSystem {
 
   /** Fixed physics step: helm, engines, sea-keeping; the kinematic hull and its decks; vehicles parked aboard ride. */
   fixedUpdate(h) {
+    // every hull steers and moves first, then those in contact are pushed apart, then they are placed
     for (const s of this.list) {
       if (s.sunk) continue;
       s.prev.copy(s.mat);
+      if (!s.stowedIn) { this._control(s, h); this._dynamics(s, h); }
+    }
+    resolveShipContacts(this.list, h);
+    for (const s of this.list) if (!s.sunk && !s.stowedIn) s._updateMatrix();
+    for (const s of this.list) {
+      if (s.sunk) continue;
       if (s.stowedIn) {
         // a craft stowed in an amphibious ship's well deck rides in her, keel on the dock floor (craft-ops.js)
+        // (after her mother has moved this step)
         const H = s.stowedIn, o = s.stowSlot;
         H.toWorld(o.x, o.y + s.def.T, o.z, _sv);
         s.pos.x = _sv.x; s.pos.z = _sv.z; s.heave = _sv.y; s.yaw = H.yaw; s.pitch = H.pitch; s.roll = H.roll; s.speed = H.speed;
-      } else {
-        this._control(s, h);
-        this._dynamics(s, h);
+        s._updateMatrix();
       }
-      s._updateMatrix();
       this._placeDecks(s);
       if (s.body) {
         s.body.setNextKinematicTranslation({ x: s.pos.x, y: s.heave, z: s.pos.z });
@@ -1461,7 +1469,7 @@ export class ShipSystem {
     s.alive = true; s.sinking = 0; s.sunk = false; s.abandon = false; s.abandonT = 0; s.deathCause = ''; s.lastHitBy = null;
     s.flood.fill(0); s.leak.fill(0); s.fires.length = 0; s.listDir = undefined; s._magGone = false; s.foilLift = 0;
     for (const k of Object.keys(s.modules)) s.modules[k] = 1;
-    s.order = { kind: 'moor', x: B.x, z: B.z, t: this.time }; s.route = null; s.depart = null; s.atBerth = true; s.moored = true;
+    s.order = { kind: 'moor', x: B.x, z: B.z, t: this.time }; s.route = null; s.depart = null; s.atBerth = true; s.moored = true; s.launchHost = null;
     s.gateT = 0; s._gateShown = -1; s.quayY = undefined; s.rampWant = false; s.beached = false; s.op = null; s.task = null;
     s._updateMatrix(); s.prev.copy(s.mat); s.frame0.copy(s.mat); s.delta.identity(); s.dYaw = 0;
     if (s.body) {

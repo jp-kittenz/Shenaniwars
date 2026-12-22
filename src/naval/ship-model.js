@@ -1139,7 +1139,8 @@ function bridgeFit(Bd, x0, x1, z0, z1, y, cf = 0) {
 
 // ---------------------------------------------------------------------------------------------------- flight deck, hangar, well deck
 
-function fdOutline(fd, S) {
+/** The flight deck's plan: its z span and the half-width to port and to starboard at each z. */
+export function fdOutline(fd, S) {
   // half-width per side along z: the slab overhangs to port (angled deck) and starboard (island sponson)
   const pts = [];
   const z0 = fd.z0, z1 = fd.ski ? fd.ski.z0 : fd.z1;
