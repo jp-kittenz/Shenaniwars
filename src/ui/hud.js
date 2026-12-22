@@ -1,3 +1,4 @@
+import { ScopeView } from './scope.js';
 import { OpsPanel } from './ops-panel.js';
 import { elSize } from '../core/el-size.js';
 import { RadioUI } from './radio-ui.ts';
@@ -39,6 +40,8 @@ export class Hud {
       crosshair: $('crosshair'), guncross: $('guncross'), sore: $('sore'), soreBar: $('sore-bar'), grip: $('grip'), aimcur: $('aimcur'), debug: $('debug'), fps: $('fps'), flight: $('flight'), warn: $('warn'), mlw: $('mlw'),
       phase: $('phase'), hq: [$('hq0'), $('hq1')],
     };
+    /** Through the sight: eyepiece and reticle. */
+    this.scope = new ScopeView(this.root);
     /** HQ pips per side. */
     this._hqPips = this.el.hq.map((el) => [0, 1, 2, 3].map(() => el.appendChild(document.createElement('u'))));
     /** @type {Record<string, any>} last written values */
@@ -306,6 +309,7 @@ export class Hud {
     this._set('chf', e.crosshair, 'foot', !v);
     const gc = !v && ctl.gunCrossOn && ctl.adsT < 0.6;
     this._set('gch', e.guncross, 'hidden', !gc);
+    { const z = elSize(this.root); this.scope.update(ctl.sightView, z.w, z.h); }
     if (gc) this._set('gcp', e.guncross, 'transform', `${Math.round(ctl.gunCross.x * elSize(this.root).w * 0.5)},${Math.round(-ctl.gunCross.y * elSize(this.root).h * 0.5)}`);
     // the grip / angle name, briefly, when the hands change their hold
     this._set('grh', e.grip, 'hidden', !s.alive || !!v || ctl.gripShown <= 0);

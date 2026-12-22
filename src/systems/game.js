@@ -407,6 +407,7 @@ export class Game {
           // the player's own loadout (menu), on every spawn
           const L = this.kitUI.loadoutFor(s.team), ids = [L.primary, L.secondary, L.heavy].filter(Boolean);
           if (ids.join() !== s.weapons.map((w) => w.id).join()) { s.setLoadout(ids); for (const w of s.weapons) w.refill(); }
+          s.attach = L.att;
           this.inventory.equip(s, L.kit);
         } else this.inventory.equip(s, kitOf(s));
       });

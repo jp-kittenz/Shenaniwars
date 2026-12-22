@@ -116,7 +116,7 @@ export function holdWeapon(model, p, outW, outMag, rightHand, leftHand) {
   const hold = p.fp ? model.holdFP : model.hold;
   let px = hold[0], py = hold[1], pz = hold[2], yaw = 0, pitch = 0, roll = p.cant || 0;
   if (p.fp && p.ads > 0) {
-    px += (-model.sight[0] - px) * p.ads; py += (-model.sight[1] - py) * p.ads; pz += (0.22 - pz) * p.ads;
+    px += (-model.sight[0] - px) * p.ads; py += (-model.sight[1] - py) * p.ads; pz += (-model.sight[2] - pz) * p.ads;
   }
   // Carries.
   if (p.low > 0) { pitch -= 0.5 * p.low; yaw += 0.3 * p.low; px += 0.04 * p.low; py -= 0.06 * p.low; pz -= 0.06 * p.low; }

@@ -1,13 +1,14 @@
 /**
  * Loadout, bag and loot panels (G2 / G3).
  *
- *  - LOADOUT (main menu): primary, secondary, heavy utility, the utility kit (6.5 kg) and the bag (600 g); saved per
+ *  - LOADOUT (main menu): primary, secondary, heavy utility (each with the attachments in its sockets), the utility kit (6.5 kg) and the bag (600 g); saved per
  *    side in localStorage and applied every time the player spawns.
  *  - BAG (in play: BAG button / Tab): the bag's items; tap one to use it (on the friendly you look at within 2.5 m,
  *    or yourself), drag it onto one of the four quick slots. The quick bar (HUD, keys 3–6) uses them in one tap.
  *  - LOOT (in play: look at a body, LOOT / E): what the body carried; tap to take, or TAKE ALL.
  */
 import { ITEMS, ARSENAL } from '../weapons/arsenal-data.js';
+import { ATTACHMENTS, SOCKETS, DEFAULT_ATTACHMENTS, fits, validSwaps } from '../weapons/attachments-data.js';
 import { FACTIONS } from '../entities/factions.js';
 import { CONFIG } from '../core/config.js';
 import { kitWeights, kitError, canAdd, packUses, defaultKit, UTILITY_CAP, BAG_CAP } from '../systems/inventory.js';
@@ -17,7 +18,9 @@ const UTIL_GROUPS = [['drones', 'DRONES'], ['mines', 'MINES'], ['throwables', 'T
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 
-/** Saved player loadouts by team: {primary, secondary, heavy, kit}. */
+const SOCKET_NAMES = { optic: 'SIGHT', muzzle: 'MUZZLE', under: 'UNDER', side: 'SIDE', mag: 'MAG' };
+
+/** Saved player loadouts by team: {primary, secondary, heavy, kit, att: {weapon id: {socket: attachment}}}. */
 export function loadSaved() {
   try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { return {}; }
 }
@@ -86,6 +89,8 @@ export class KitUI {
       heavy: L && (L.heavy === '' || ok('heavy', L.heavy)) ? L.heavy : '',
       kit: L && L.kit && !kitError(L.kit) ? issueNvg(L) : defaultKit(1, 0),
       nvIssued: 1,
+      // what he has swapped on his guns, by weapon and socket
+      att: validSwaps(L && L.att, ARSENAL),
     };
   }
 
@@ -103,7 +108,8 @@ export class KitUI {
       // 1-3: weapons
       const weap = el('div', 'kit-col');
       for (const [slot, label] of [['primary', 'PRIMARY'], ['secondary', 'SECONDARY'], ['heavy', 'HEAVY UTILITY']]) {
-        weap.appendChild(el('h4', '', label));
+        const own = weap.appendChild(el('div', 'kit-slot'));
+        own.appendChild(el('h4', '', label));
         const sel = el('select', 'kit-sel');
         if (slot === 'heavy') sel.appendChild(Object.assign(el('option', '', '— NONE —'), { value: '' }));
         for (const id of f.arsenal[slot]) {
@@ -111,8 +117,9 @@ export class KitUI {
           sel.appendChild(Object.assign(el('option', '', `${a.name} · ${a.cat.toUpperCase()} · ${a.kg || '?'} KG`), { value: id }));
         }
         sel.value = L[slot];
-        sel.addEventListener('change', () => { L[slot] = sel.value; });
-        weap.appendChild(sel);
+        sel.addEventListener('change', () => { L[slot] = sel.value; render(); });
+        own.appendChild(sel);
+        this._sockets(own, L, L[slot]);
       }
       body.appendChild(weap);
       // 4: utility, 5: bag
@@ -150,6 +157,25 @@ export class KitUI {
       box.scrollTop = st;
     };
     render();
+  }
+
+  /** What is mounted on weapon `id`: one choice for each socket that takes more than its issue. */
+  _sockets(col, L, id) {
+    if (!id || !DEFAULT_ATTACHMENTS[id]) return;
+    const a = ARSENAL[id], box = el('div', 'kit-att');
+    for (const slot of SOCKETS) {
+      const list = fits(id, a.cat, slot, a.att);
+      if (list.length < 2) continue;
+      const row = el('label', ''), sel = el('select', 'kit-sel'), own = L.att[id];
+      row.appendChild(el('span', '', SOCKET_NAMES[slot]));
+      for (const k of list) sel.appendChild(Object.assign(el('option', '', ATTACHMENTS[slot][k].name), { value: k }));
+      sel.value = own && own[slot] || list[0];
+      sel.dataset.socket = slot;
+      sel.addEventListener('change', () => { L.att = validSwaps({ ...L.att, [id]: { ...L.att[id], [slot]: sel.value } }, ARSENAL); });
+      row.appendChild(sel);
+      box.appendChild(row);
+    }
+    if (box.childNodes.length) col.appendChild(box);
   }
 
   _meter(f) {

@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { LOCK_CONE, LOCK_TIME } from '../weapons/lock-on.ts';
 import { CONFIG } from '../core/config.js';
-import { clamp, damp, angleDelta } from '../core/math.js';
+import { clamp, damp, angleDelta, smoothstep } from '../core/math.js';
 import { MASK_LOS, MASK_SHOT } from '../systems/physics.js';
 import { FACTIONS } from './factions.js';
-import { WEAPON_MODELS } from './models/weapon-models.js';
+import { gunWith, swapKey } from './models/weapon-models.js';
+import { foregrip } from '../weapons/attachments-data.js';
 import { buildSoldierParts, mergeSkinned, partShown, isClothPart } from './models/soldier-model.js';
 import { SKIN_TINT, PALETTE } from '../systems/soldier-renderer.js';
 import { factionById } from '../core/manifests.ts';
@@ -64,30 +65,11 @@ const REACH = 0.58;
 const BUTT_CLEAR = 0.15;
 
 /**
- * The gun in hand, a foot from the eye: most models are two or three near-black finishes (0.02 linear), which read
- * as one flat black cut-out there. Each part gets its own slight tone (receiver, barrel, rails, furniture, sights
- * apart), and the blacks are lifted to a dark gunmetal / polymer so the light shapes them. In place, before merging.
- * @param {THREE.BufferGeometry[]} parts @param {number} seed
- */
-function vmTone(parts, seed) {
-  parts.forEach((p, i) => {
-    const c = /** @type {Float32Array} */ (p.attributes.color.array);
-    const h = (((i + seed) * 2654435761) >>> 0) / 4294967296, k = 0.8 + 0.45 * h, steel = h > 0.5;
-    for (let j = 0; j < c.length; j += 3) {
-      const l = (c[j] + c[j + 1] + c[j + 2]) / 3, lift = l < 0.08 ? 1 - l / 0.08 : 0;
-      c[j] = (c[j] + (steel ? 0.026 : 0.03) * lift) * k;
-      c[j + 1] = (c[j + 1] + (steel ? 0.028 : 0.029) * lift) * k;
-      c[j + 2] = (c[j + 2] + (steel ? 0.034 : 0.027) * lift) * k;
-    }
-  });
-  return parts;
-}
-
-/**
  * Flush parts of the gun in hand (a rail on the receiver, a mag in its well, a sight on its base) share face planes,
  * and at a foot from the eye with a precise depth buffer those planes fight. Each part is grown about its own centre
- * by a hair, the smallest the most, so a detail always sits just proud of what it rests on: 0.08 mm a rank, never
- * more than 1.2 mm or a fifth of the part's thinnest half. In place, before merging; body and mag ranked together.
+ * by a hair, the smallest the most, so a detail always sits just proud of what it rests on: 0.03 mm a rank, never
+ * more than 0.4 mm or a fifth of the part's thinnest half. In place, before merging; body and mag ranked together.
+ * The sights stay as they are: their openings and posts are in line to a fraction of that.
  * @param {THREE.BufferGeometry[]} parts
  */
 function vmProud(parts) {
@@ -98,7 +80,7 @@ function vmProud(parts) {
   }).sort((a, b) => b.v - a.v);
   info.forEach(({ p, h, c }, rank) => {
     const m = Math.max(1e-5, Math.min(h.x, h.y, h.z));
-    const d = Math.min(0.00008 * rank, 0.0012, 0.2 * m);
+    const d = Math.min(0.00003 * rank, 0.0004, 0.2 * m);
     if (d <= 0) return;
     const sx = (h.x + d) / Math.max(h.x, 1e-5), sy = (h.y + d) / Math.max(h.y, 1e-5), sz = (h.z + d) / Math.max(h.z, 1e-5);
     const a = /** @type {Float32Array} */ (p.attributes.position.array);
@@ -219,6 +201,8 @@ export class PlayerController {
     this.sore = 0; this.soreFull = 0; this.soreShown = 0; this.lastShotT = -10;
     /** Gun crosshair: where the barrel points, on screen (NDC x, y; `gunCrossOn` false when off-screen). */
     this.gunCross = { x: 0, y: 0 }; this.gunCrossOn = false;
+    /** The view through the sight, for the HUD (ui/scope.js): eyepiece and mark opacity, the mark's place (NDC). */
+    this.sightView = { on: false, ret: '', scoped: false, fov: 50, k: 0, tube: 0, mark: 0, x: 0, y: 0 };
     /**
      * Grip and gun angle (grips.ts): the support hand's hold and the gun's cant. The automatic evaluator picks them
      * for the moment unless the player took them by hand (long press GRIP, or Y, hands them back).
@@ -340,7 +324,8 @@ export class PlayerController {
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
     // The gun in hand, a foot from the eye, reads as a flat black cut-out under the world's light: its own material
     // lifts the dark finishes so the shapes and the steel / polymer / wood read (shading kept).
-    const gunMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: new THREE.Color(1.9, 1.9, 1.9), emissive: new THREE.Color(0.016, 0.017, 0.019) });
+    // (one material for every gun and everything mounted on it)
+    const gunMat = this._gunMat || (this._gunMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: new THREE.Color(1.9, 1.9, 1.9), emissive: new THREE.Color(0.016, 0.017, 0.019) }));
     const bones = buildSoldierParts(factionId, team, 0);
     const mk = (geo, m0 = mat) => {
       const m = new THREE.Mesh(geo, m0);
@@ -358,14 +343,15 @@ export class PlayerController {
     // (the rest of the body parts are not used here)
     bones.forEach((list, b) => { if (!arms[b]) for (const g of list) g.dispose(); });
     const pal = PALETTE[(factionById(factionId).uniformPaletteBits & 15) % PALETTE.length];
-    // View-model weapons are built on first use (the loadout can hold any gun of the arsenal).
+    // View-model weapons are built on first use (the loadout can hold any gun of the arsenal, with any attachments).
     const weapons = {};
-    const weapon = (id) => {
-      let e = weapons[id];
+    const weapon = (id, own) => {
+      const key = `${id} ${swapKey(id, own)}`, model = gunWith(id, own);
+      let e = weapons[key];
       if (!e) {
-        const g = WEAPON_MODELS[id].build(0);
-        vmProud(g.body.concat(g.mag));
-        e = weapons[id] = { body: mk(merge(vmTone(g.body, 0), 0, false), gunMat), mag: mk(merge(vmTone(g.mag, 7), 0, false), gunMat), buttZ: -0.3, len: 0.8, buttTop: 0.05 };
+        const g = model.build(-1);
+        vmProud(g.body.concat(g.mag).filter((p) => p.userData.slot !== 'optic'));
+        e = weapons[key] = { body: mk(merge(g.body, 0, false), gunMat), mag: mk(g.mag.length ? merge(g.mag, 0, false) : new THREE.BufferGeometry(), gunMat), buttZ: -0.3, len: 0.8, buttTop: 0.05 };
         // the gun's extent along the bore (its butt and length, for the gun body)
         e.body.geometry.computeBoundingBox();
         const bb = e.body.geometry.boundingBox;
@@ -420,7 +406,9 @@ export class PlayerController {
     if (s.alive) this.overhead = null;
     if (!s.alive) { s.moveX = s.moveZ = 0; this.nearVehicle = null; this.lock = null; if (this.seatViewOn) this._setSeatView(false); return; }
     if (this.seatViewOn && !s.vehicle) { this._setSeatView(false); this._viewSeat = -1; }
-    const adsScale = 1 - 0.55 * this.adsT;
+    // Aiming slows the look; through a telescopic sight it goes by how much the view is narrowed, so the picture moves
+    // under the reticle as fast at any power.
+    const adsScale = 1 + (Math.min(0.45, 0.8 * Math.tan(this.sightView.fov * Math.PI / 360) / Math.tan(g.render.baseFov * Math.PI / 360)) - 1) * this.adsT;
     // Flying an FPV drone (utilities.js): the soldier crouches where he is; the look input steers the drone.
     const U = g.utilities;
     if (U && g.droneCtl && g.droneCtl.active && !s.vehicle) {
@@ -571,7 +559,7 @@ export class PlayerController {
         // Recoil is the gun's: the momentum of the bullet and the powder gas, straight back along the bore, into the
         // gun body (gun-body.ts) — it kicks back into the chest and the muzzle climbs, the arms haul it back. The view
         // only gives a little (the head rides the shoulders).
-        const st = RecoilStats[w.id], wm = WEAPON_MODELS[w.id];
+        const st = RecoilStats[w.id], wm = gunWith(w.id, s.attach && s.attach[w.id]);
         // (muzzle flip by build: high bore over the hand on pistols, shotguns' drop stocks; straight-line rifles less)
         const cat = w.def.cat || '', flip = cat === 'pistol' ? 0.18 : cat === 'shotgun' ? 0.16 : cat === 'sniper' ? 0.1 : 0.12;
         if (heavy) this.gun.shot(60, 100, wm.muzzle[1], wm.magWell[2], wm.muzzle[2], Math.random() - 0.5, Math.random() - 0.5, 1, 0.05);
@@ -617,7 +605,7 @@ export class PlayerController {
       this._range = this.assist >= 0 ? Math.min(Math.hypot(_pick[0] - _eye.x, _pick[1] - _eye.y, _pick[2] - _eye.z), r.hit ? r.toi : 400) : r.hit ? r.toi : 400;
     }
     _sit.stance = s.stance | 0; _sit.ads = this.adsT; _sit.firing = g.time - this.lastShotT < 0.6; _sit.auto = !!w.def.auto;
-    _sit.sore = this.sore; _sit.moving = s.speed; _sit.reloading = w.reloading; _sit.range = this._range; _sit.att = w.def.att || _sit.att;
+    _sit.sore = this.sore; _sit.moving = s.speed; _sit.reloading = w.reloading; _sit.range = this._range; _sit.att = foregrip(w.id, s.attach && s.attach[w.id]);
     if (input.take('gripLong') || input.take('angleLong')) { this.gripAuto = this.angleAuto = true; this._gripEvalT = 0; this._showGrip('AUTO GRIP'); }
     let changed = false;
     if (input.take('grip') && list.length > 1) {
@@ -986,7 +974,7 @@ export class PlayerController {
    */
   _poseViewModel(dt) {
     const g = this.game, s = this.s, w = s.weapon, kit = this.kit, H = this.handling, cam = g.render.camera, B = this.gun;
-    const model = WEAPON_MODELS[w.id];
+    const own = s.attach && s.attach[w.id], model = gunWith(w.id, own);
     this._fitArms((s.skin || 0) | s.gear);
     // Body motion (the soldier's actual travel this frame).
     let vx = 0, vy = 0, vz = 0;
@@ -1019,7 +1007,7 @@ export class PlayerController {
     const tuckIn = vp < 0 ? Math.min(0.16, -vp * 0.14) : 0;
     _bf.set(Math.sin(by), 0, Math.cos(by)); _bl.set(Math.cos(by), 0, -Math.sin(by));
     _hf.set(Math.sin(hy) * ch, Math.sin(hp), Math.cos(hy) * ch); _hl.set(Math.cos(hy), 0, -Math.sin(hy)); _hu.crossVectors(_hf, _hl);
-    const hfp = model.holdFP, launcher = model.kind === 'launcher', ent = kit.weapon(w.id);
+    const hfp = model.holdFP, launcher = model.kind === 'launcher', ent = kit.weapon(w.id, own);
     const range = clamp(this._range || 60, 6, 250);
     if (!launcher) {
       // centre-chest hold: from a pivot between the shoulders, a little right of centre, the bore under the eye
@@ -1037,8 +1025,8 @@ export class PlayerController {
     }
     const ads = this.adsT;
     if (ads > 0.001) {
-      // aiming down the sights: the sight comes up to the eye, the bore along the view
-      _ao.copy(E).addScaledVector(_vl, -model.sight[0]).addScaledVector(_vu, -model.sight[1]).addScaledVector(_vf, 0.22);
+      // aiming down the sights: the eye point behind the mounted optic comes to the eye, the bore along the view
+      _ao.copy(E).addScaledVector(_vl, -model.sight[0]).addScaledVector(_vu, -model.sight[1]).addScaledVector(_vf, -model.sight[2]);
       const k = ads * ads * (3 - 2 * ads);
       _go.lerp(_ao, k); _gx.lerp(_vl, k); _gy.lerp(_vu, k); _gz.lerp(_vf, k);
       _gz.normalize(); _gy.addScaledVector(_gz, -_gy.dot(_gz)).normalize(); _gx.crossVectors(_gy, _gz);
@@ -1068,7 +1056,10 @@ export class PlayerController {
         _tgt.copy(_hl2).applyMatrix4(_Bw);
         const d = _tgt.distanceTo(_shW[a]);
         if (d > REACH) {
-          _tgt.sub(_shW[a]).multiplyScalar((d - REACH) / d);
+          _tgt.sub(_shW[a]);
+          // (aiming, he draws the gun straight back along the line of sight, or the sights would leave the eye)
+          const f = _tgt.dot(_vf), back = f - Math.sqrt(Math.max(0, f * f - d * d + REACH * REACH));
+          _tgt.multiplyScalar((d - REACH) / d * (1 - ads)).addScaledVector(_vf, back * ads);
           _Bw.elements[12] -= _tgt.x; _Bw.elements[13] -= _tgt.y; _Bw.elements[14] -= _tgt.z;
         }
       }
@@ -1083,8 +1074,8 @@ export class PlayerController {
       if (lift > 0) { _Bw.elements[12] += _bf.x * lift * 0.5; _Bw.elements[13] -= lift; _Bw.elements[14] += _bf.z * lift * 0.5; }
     }
     // ---- the gun body
-    if (this._gunId !== w.id) {
-      this._gunId = w.id;
+    if (this._gunId !== ent) {
+      this._gunId = ent;
       _com3[0] = 0; _com3[1] = model.muzzle[1] * 0.5 - 0.03; _com3[2] = model.magWell[2];
       _butt3[0] = 0; _butt3[1] = model.grip[1] * 0.3; _butt3[2] = ent.buttZ;
       B.setGun(H.kg, ent.len, model.grip, model.support, _butt3, _com3);
@@ -1146,7 +1137,7 @@ export class PlayerController {
       ? (model.kind === 'launcher' ? (_hold.reloadT < 0.24 ? 'hidden' : 'shown') : (_hold.reloadT >= 0.36 && _hold.reloadT < 0.42 ? 'hidden' : 'shown'))
       : (model.kind === 'launcher' && w.ammo <= 0 ? 'hidden' : 'shown');
     for (const id in kit.weapons) {
-      const we = kit.weapons[id], on = id === w.id;
+      const we = kit.weapons[id], on = we === ent;
       we.body.visible = on; we.mag.visible = on && magState === 'shown';
       if (on) { we.body.matrix.copy(_W); we.mag.matrix.copy(_MAG); }
     }
@@ -1182,6 +1173,7 @@ export class PlayerController {
     const U = g.utilities, drone = s.alive && !s.vehicle && g.droneCtl && g.droneCtl.active;
     if (U && U.binocular && (!s.alive || s.vehicle || s.speed > 2.5 || g.input.fire)) U.binocular = false;
     const showVM = s.alive && !s.vehicle && !drone && !(U && U.binocular);
+    if (!showVM) this.sightView.on = false;
     this.viewRoot.visible = showVM;
     g.render.vmVisible = showVM;
     if (!drone && g.droneCtl) g.droneCtl.idle();
@@ -1214,8 +1206,8 @@ export class PlayerController {
       this._eyeOff.x += (_pos.x - this._eyeOff.x) * ek; this._eyeOff.y += (_pos.y - this._eyeOff.y) * ek; this._eyeOff.z += (_pos.z - this._eyeOff.z) * ek;
       cam.position.set(s.pos.x + this._eyeOff.x, s.pos.y + this._eyeOff.y + bobY, s.pos.z + this._eyeOff.z);
       cam.rotation.set(s.pitch + this.recoil - this.viewDip, s.yaw + Math.PI, 0, 'YXZ');
-      const zoom = s.weapon.def.zoom || 50;
-      fov += (zoom - fov) * this.adsT;
+      this._sight(showVM);
+      fov += (this.sightView.fov - fov) * this.sightView.k;
       if (U && U.binocular) fov = 9;
       if (drone) {
         // the drone's camera (drone-control.js): FPV nose camera or the recon's gimbal, its lens, its video link
@@ -1309,6 +1301,19 @@ export class PlayerController {
     if (showVM) this._poseViewModel(dt);
     else { this.handling.resetArms(); this.gun.reset(); this._hasLast = false; }
     this._gunCross(cam, showVM);
+    // (behind the eyepiece there is no gun to see)
+    if (this.sightView.tube >= 0.985) this.viewRoot.visible = g.render.vmVisible = false;
+  }
+
+  /** Through the sight: how far the view has narrowed, and how much of its eyepiece and mark shows. */
+  _sight(on) {
+    const s = this.s, V = this.sightView, m = gunWith(s.weapon.id, s.attach && s.attach[s.weapon.id]), t = this.adsT, o = m.optic;
+    V.fov = m.fov; V.scoped = !!(o && o.mag); V.ret = o && o.ret || '';
+    // (a telescopic sight comes to the eye first, then the view narrows into it)
+    V.k = V.scoped ? smoothstep(0.25, 0.97, t) : t;
+    V.on = on && !!V.ret && t > 0.4 && this.armAct === 0 && !s.weapon.reloading;
+    V.tube = V.on && V.scoped ? smoothstep(0.5, 0.84, t) : 0;
+    V.mark = V.on ? V.scoped ? V.tube : smoothstep(0.78, 0.96, t) : 0;
   }
 
   /** Gun crosshair: projects where the barrel points (60 m out) onto the screen. */
@@ -1320,6 +1325,6 @@ export class PlayerController {
     s.eye(_eye);
     _proj.set(_eye.x + Math.sin(yaw) * cp * 60, _eye.y + Math.sin(pitch) * 60, _eye.z + Math.cos(yaw) * cp * 60).project(cam);
     if (_proj.z >= 1 || Math.abs(_proj.x) > 1 || Math.abs(_proj.y) > 1) return;
-    this.gunCross.x = _proj.x; this.gunCross.y = _proj.y; this.gunCrossOn = true;
+    this.gunCross.x = this.sightView.x = _proj.x; this.gunCross.y = this.sightView.y = _proj.y; this.gunCrossOn = true;
   }
 }

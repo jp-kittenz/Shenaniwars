@@ -80,6 +80,11 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 #crosshair.foot i:nth-child(4) { width: 9px; left: 8px; }
 #guncross { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: rgba(255, 210, 120, 0.95); box-shadow: 0 0 2px rgba(0, 0, 0, 0.9); pointer-events: none; will-change: transform; }
 #guncross.hidden, #sore.hidden { display: none; }
+/* Through the sight (ui/scope.js): the eyepiece round the magnified picture, and the lit mark or reticle. */
+#scope, #scope i { position: absolute; inset: 0; pointer-events: none; }
+#scope.hidden { display: none; }
+#scope i { opacity: 0; background: radial-gradient(circle closest-side, transparent 0 86%, rgba(4, 5, 6, 0.5) 90.5%, #040506 93.5%, #17191c 95%, #040506 97.5% 100%), radial-gradient(circle closest-side, transparent 99%, #040506 100%); }
+#scope svg { position: absolute; left: 50%; top: 50%; width: 1px; height: 1px; overflow: visible; opacity: 0; will-change: transform; }
 #sore { position: absolute; left: 50%; top: 50%; width: 46px; height: 4px; border: 1px solid rgba(255, 255, 255, 0.35); margin: 30px 0 0 -23px; background: rgba(0, 0, 0, 0.45); pointer-events: none; transition: opacity 0.4s; }
 #sore i { display: block; height: 100%; width: 100%; transform-origin: left; background: linear-gradient(90deg, #e8d27a, #e2603c); }
 #hitmarker {
@@ -400,6 +405,7 @@ body.replay #touch > :not(.tbtn-jump):not(.stick) { visibility: hidden; }
 .kit-body { display: grid; grid-template-columns: 1fr 1.25fr 1.25fr; gap: 12px; }
 .kit-col h4 { margin: 4px 0; font-size: 11px; letter-spacing: 0.08em; color: #ffd35a; }
 .kit-col h5 { margin: 6px 0 2px; font-size: 10px; letter-spacing: 0.08em; opacity: 0.6; }
+.kit-att { margin: -2px 0 8px; } .kit-att label { display: flex; align-items: center; gap: 6px; } .kit-att .kit-sel { flex: 1 1 0; min-width: 0; } .kit-att span { flex: 0 0 44px; font-size: 9px; opacity: 0.65; } .kit-att .kit-sel { margin-bottom: 3px; }
 .kit-sel { width: 100%; margin-bottom: 6px; background: #1e2226; color: #e8e6df; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; padding: 4px; font-size: 11px; }
 .kit-row { display: grid; grid-template-columns: 20px 1fr 52px 26px 26px; gap: 4px; align-items: center; padding: 1px 0; }
 .kit-row button { padding: 1px 0; }
@@ -413,7 +419,7 @@ body.replay #touch > :not(.tbtn-jump):not(.stick) { visibility: hidden; }
 @media (max-height: 520px), (max-width: 760px) {
   .kit-box { width: 98vw; max-height: 96vh; padding: 6px 8px; font-size: 11px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
   .kit-body { grid-template-columns: 1fr 1fr; gap: 8px; }
-  .kit-body > .kit-col:first-child { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-template-rows: auto auto; grid-auto-columns: 1fr; column-gap: 8px; }
+  .kit-body > .kit-col:first-child { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 8px; align-items: start; }
   .kit-foot button, .kit-head button { padding: 7px 12px; }
   .kit-row button { padding: 4px 0; }
 }

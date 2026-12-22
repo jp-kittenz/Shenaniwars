@@ -8,9 +8,11 @@
  * kg (weapon mass), bg / mv (bullet g, muzzle m/s), quiet (sound radius multiplier), att (attachment rails: vfg / afg),
  * bipod (rest-capable), ammo [kind, p0 mm, kdrag] (kind: 0 ball, 1 AP, 4 HEAT), m (model parameters).
  *
- * Model parameters (weapon-models.js gunModel): t type, rec receiver length, hg handguard length, bar exposed barrel,
+ * What is mounted on them (sights, muzzles, foregrips, bipods, lights) is in attachments-data.js.
+ *
+ * Model parameters (gun-models.js gunModel): t type, rec receiver length, hg handguard length, bar exposed barrel,
  * st stock (col, fix, fold, skel, wood, none, bull, thumb), mg magazine (stanag, ak, ak545, box20, box10, box5, pistol,
- * smg, smgc, p90, helical, tube, drum), sg sight (iron, rds, acog, scope, big), sup suppressor / integral, c body colour,
+ * smg, smgc, p90, helical, tube, drum), sup suppressor / integral, c body colour,
  * f furniture colour.
  */
 
@@ -28,46 +30,46 @@ export const CATS = {
   misc: { slot: 'heavy', label: 'MISC', hold: 'tool' },
 };
 
-const BLK = 0x1e2023, TANP = 0x9a8662, POLY = 0x26282a, PLUM = 0x3a3c3f, OD = 0x4a5232, WOOD = 0x7a4a26, PLUMB = 0x6e3418, FDE = 0x8c7a56;
+const BLK = 0x1e2023, TANP = 0x9a8662, POLY = 0x26282a, PLUM = 0x3a3c3f, OD = 0x4a5232, WOOD = 0x68421f, PLUMB = 0x4a2c26, FDE = 0x8c7a56;
 
 /** @type {Record<string, any>} */
 export const ARSENAL = {
   // ===================================================================== PAMPALONA
   // --- rifles
   sm4e1: { name: 'SM4E1', fac: 'P', cat: 'rifle', dmg: 27, rpm: 800, mag: 30, mags: 6, rl: 2.2, rle: 2.7, sp: 0.0105, rng: 320, auto: true, zoom: 46, kg: 3.0, bg: 4.0, mv: 880, att: { vfg: 1, afg: 1 }, ammo: [0, 6, 0.0013],
-    m: { t: 'ar', rec: 0.24, hg: 0.2, bar: 0.1, st: 'col', mg: 'stanag', sg: 'rds', c: BLK, f: BLK } },
-  sm16e4: { name: 'SM16E4', fac: 'P', cat: 'rifle', dmg: 28, rpm: 800, mag: 30, mags: 6, rl: 2.3, rle: 2.8, sp: 0.0085, rng: 420, auto: false, burst: 3, zoom: 40, kg: 3.6, bg: 4.0, mv: 948, att: { afg: 1 }, ammo: [0, 7, 0.0012],
-    m: { t: 'ar', rec: 0.24, hg: 0.3, bar: 0.17, st: 'fix', mg: 'stanag', sg: 'acog', c: BLK, f: BLK } },
+    m: { t: 'ar', rec: 0.24, hg: 0.2, bar: 0.1, st: 'col', mg: 'stanag', c: BLK, f: BLK } },
+  sm16e4: { name: 'SM16E4', fac: 'P', cat: 'rifle', dmg: 28, rpm: 800, mag: 30, mags: 6, rl: 2.3, rle: 2.8, sp: 0.0085, rng: 420, auto: false, burst: 3, zoom: 30, kg: 3.6, bg: 4.0, mv: 948, att: { afg: 1 }, ammo: [0, 7, 0.0012],
+    m: { t: 'ar', rec: 0.24, hg: 0.3, bar: 0.17, st: 'fix', mg: 'stanag', c: BLK, f: BLK } },
   mk416: { name: 'MK416', fac: 'P', cat: 'rifle', dmg: 28, rpm: 850, mag: 30, mags: 6, rl: 2.2, rle: 2.7, sp: 0.009, rng: 340, auto: true, zoom: 44, kg: 3.5, bg: 4.0, mv: 880, att: { vfg: 1, afg: 1 }, ammo: [0, 6, 0.0013],
-    m: { t: 'ar', rec: 0.25, hg: 0.24, bar: 0.08, st: 'col', mg: 'stanag', sg: 'rds', c: 0x2a2b2c, f: FDE } },
-  carbanh: { name: 'CARBAN-H', fac: 'P', cat: 'rifle', dmg: 38, rpm: 600, mag: 20, mags: 6, rl: 2.5, rle: 3.0, sp: 0.0095, rng: 450, auto: true, zoom: 40, kg: 3.6, bg: 9.5, mv: 790, att: { vfg: 1, afg: 1 }, ammo: [0, 10, 0.0011],
-    m: { t: 'scar', rec: 0.3, hg: 0.18, bar: 0.12, st: 'fold', mg: 'box20', sg: 'acog', c: TANP, f: BLK } },
+    m: { t: 'ar', rec: 0.25, hg: 0.24, bar: 0.08, st: 'col', mg: 'stanag', c: 0x2a2b2c, f: FDE } },
+  carbanh: { name: 'CARBAN-H', fac: 'P', cat: 'rifle', dmg: 38, rpm: 600, mag: 20, mags: 6, rl: 2.5, rle: 3.0, sp: 0.0095, rng: 450, auto: true, zoom: 30, kg: 3.6, bg: 9.5, mv: 790, att: { vfg: 1, afg: 1 }, ammo: [0, 10, 0.0011],
+    m: { t: 'scar', rec: 0.3, hg: 0.18, bar: 0.12, st: 'fold', mg: 'box20', c: TANP, f: BLK } },
   // --- snipers
   sm107: { name: 'SM107', fac: 'P', cat: 'sniper', dmg: 165, rpm: 60, mag: 10, mags: 3, rl: 3.4, rle: 3.9, sp: 0.0005, rng: 1200, auto: false, zoom: 8, kg: 12.9, bg: 42, mv: 853, bipod: 1, ammo: [1, 30, 0.0007], vs: [1.6, 0.3, 0.02, 1, 0.8],
-    m: { t: '50cal', rec: 0.42, hg: 0.3, bar: 0.38, st: 'fix', mg: 'box10', sg: 'big', c: 0x3a3d33, f: BLK } },
+    m: { t: '50cal', rec: 0.42, hg: 0.3, bar: 0.38, st: 'fix', mg: 'box10', c: 0x3a3d33, f: BLK } },
   sm110a1: { name: 'SM110A1', fac: 'P', cat: 'sniper', dmg: 84, rpm: 90, mag: 20, mags: 4, rl: 2.7, rle: 3.2, sp: 0.0006, rng: 900, auto: false, zoom: 11, kg: 4.0, bg: 11.3, mv: 780, bipod: 1, ammo: [0, 11, 0.001],
-    m: { t: 'ar', rec: 0.27, hg: 0.3, bar: 0.18, st: 'col', mg: 'box20', sg: 'scope', sup: 1, c: FDE, f: FDE } },
+    m: { t: 'ar', rec: 0.27, hg: 0.3, bar: 0.18, st: 'col', mg: 'box20', sup: 1, c: FDE, f: FDE } },
   // --- marksman rifles
   sm110dmr: { name: 'SM110A1 DMR', fac: 'P', cat: 'dmr', dmg: 74, rpm: 130, mag: 20, mags: 5, rl: 2.6, rle: 3.1, sp: 0.0009, rng: 700, auto: false, zoom: 18, kg: 4.1, bg: 11.3, mv: 780, att: { afg: 1 }, bipod: 1, ammo: [0, 10, 0.0011],
-    m: { t: 'ar', rec: 0.27, hg: 0.3, bar: 0.14, st: 'col', mg: 'box20', sg: 'scope', c: FDE, f: BLK } },
+    m: { t: 'ar', rec: 0.27, hg: 0.3, bar: 0.14, st: 'col', mg: 'box20', c: FDE, f: BLK } },
   sm38sdmr: { name: 'SM38 SDMR', fac: 'P', cat: 'dmr', dmg: 34, rpm: 180, mag: 30, mags: 6, rl: 2.3, rle: 2.8, sp: 0.0012, rng: 560, auto: false, zoom: 22, kg: 3.6, bg: 4.0, mv: 900, att: { vfg: 1, afg: 1 }, ammo: [0, 7, 0.0012],
-    m: { t: 'ar', rec: 0.25, hg: 0.3, bar: 0.12, st: 'col', mg: 'stanag', sg: 'scope', c: 0x2a2b2c, f: FDE } },
+    m: { t: 'ar', rec: 0.25, hg: 0.3, bar: 0.12, st: 'col', mg: 'stanag', c: 0x2a2b2c, f: FDE } },
   carbansmk20: { name: 'CARBAN SMK20', fac: 'P', cat: 'dmr', dmg: 70, rpm: 140, mag: 20, mags: 5, rl: 2.6, rle: 3.1, sp: 0.001, rng: 650, auto: false, zoom: 18, kg: 4.6, bg: 9.5, mv: 830, att: { afg: 1 }, bipod: 1, ammo: [0, 10, 0.0011],
-    m: { t: 'scar', rec: 0.3, hg: 0.26, bar: 0.18, st: 'skel', mg: 'box20', sg: 'scope', c: TANP, f: BLK } },
+    m: { t: 'scar', rec: 0.3, hg: 0.26, bar: 0.18, st: 'skel', mg: 'box20', c: TANP, f: BLK } },
   smk12spr: { name: 'SMK12 SPR', fac: 'P', cat: 'dmr', dmg: 40, rpm: 160, mag: 30, mags: 6, rl: 2.3, rle: 2.8, sp: 0.001, rng: 600, auto: false, zoom: 20, kg: 4.5, bg: 5.0, mv: 870, att: { afg: 1 }, bipod: 1, ammo: [0, 8, 0.0011],
-    m: { t: 'ar', rec: 0.25, hg: 0.3, bar: 0.16, st: 'fix', mg: 'stanag', sg: 'scope', sup: 1, c: BLK, f: BLK } },
+    m: { t: 'ar', rec: 0.25, hg: 0.3, bar: 0.16, st: 'fix', mg: 'stanag', sup: 1, c: BLK, f: BLK } },
   // --- heavy SMGs
   pamsmk45: { name: 'PAM SMK45', fac: 'P', cat: 'smgH', dmg: 30, rpm: 600, mag: 25, mags: 6, rl: 2.1, rle: 2.6, sp: 0.013, rng: 150, auto: true, zoom: 52, kg: 2.3, bg: 15, mv: 285, att: { vfg: 1 }, ammo: [0, 3, 0.0024],
-    m: { t: 'smg', rec: 0.26, hg: 0.12, bar: 0.04, st: 'fold', mg: 'smg', sg: 'rds', c: POLY, f: POLY } },
+    m: { t: 'smg', rec: 0.26, hg: 0.12, bar: 0.04, st: 'fold', mg: 'smg', c: POLY, f: POLY } },
   pamsm7a1: { name: 'PAM SM7A1', fac: 'P', cat: 'smgH', dmg: 33, rpm: 750, mag: 25, mags: 6, rl: 2.2, rle: 2.7, sp: 0.012, rng: 200, auto: true, zoom: 50, kg: 3.4, bg: 7.1, mv: 720, att: { vfg: 1, afg: 1 }, ammo: [0, 6, 0.0016],
-    m: { t: 'ar', rec: 0.24, hg: 0.14, bar: 0.06, st: 'fold', mg: 'box20', sg: 'rds', c: FDE, f: BLK } },
+    m: { t: 'ar', rec: 0.24, hg: 0.14, bar: 0.06, st: 'fold', mg: 'box20', c: FDE, f: BLK } },
   pamst90: { name: 'PAM ST90', fac: 'P', cat: 'smgH', dmg: 22, rpm: 900, mag: 50, mags: 4, rl: 2.6, rle: 3.1, sp: 0.012, rng: 170, auto: true, zoom: 52, kg: 2.6, bg: 2.0, mv: 715, ammo: [1, 8, 0.002],
-    m: { t: 'p90', rec: 0.5, hg: 0, bar: 0.03, st: 'bull', mg: 'p90', sg: 'rds', c: 0x2d2e30, f: OD } },
+    m: { t: 'p90', rec: 0.5, hg: 0, bar: 0.03, st: 'bull', mg: 'p90', c: 0x2d2e30, f: OD } },
   // --- shotguns
   grass590: { name: 'GRASSEMBEN 590A1', fac: 'P', cat: 'shotgun', dmg: 72, rpm: 75, mag: 8, mags: 4, rl: 3.8, rle: 4.3, sp: 0.034, rng: 45, auto: false, pump: 1, zoom: 60, kg: 3.3, bg: 32, mv: 400, ammo: [0, 2, 0.006],
-    m: { t: 'pump', rec: 0.24, hg: 0.22, bar: 0.18, st: 'fix', mg: 'tube', sg: 'iron', c: BLK, f: BLK } },
+    m: { t: 'pump', rec: 0.24, hg: 0.22, bar: 0.18, st: 'fix', mg: 'tube', c: BLK, f: BLK } },
   carb1014: { name: 'CARBRANA M1014', fac: 'P', cat: 'shotgun', dmg: 62, rpm: 240, mag: 7, mags: 4, rl: 3.5, rle: 4.0, sp: 0.032, rng: 50, auto: false, zoom: 60, kg: 3.8, bg: 32, mv: 400, ammo: [0, 2, 0.006],
-    m: { t: 'pump', rec: 0.26, hg: 0.2, bar: 0.2, st: 'col', mg: 'tube', sg: 'rds', c: BLK, f: BLK } },
+    m: { t: 'pump', rec: 0.26, hg: 0.2, bar: 0.2, st: 'col', mg: 'tube', c: BLK, f: BLK } },
   // --- pistols
   sm17: { name: 'SM17', fac: 'P', cat: 'pistol', dmg: 24, rpm: 420, mag: 17, mags: 3, rl: 1.6, rle: 1.9, sp: 0.016, rng: 60, auto: false, zoom: 60, kg: 0.83, bg: 8.0, mv: 375, ammo: [0, 3, 0.0024],
     m: { t: 'pistol', rec: 0.19, c: 0x3b3a33, f: FDE } },
@@ -77,13 +79,13 @@ export const ARSENAL = {
     m: { t: 'pistol', rec: 0.215, c: 0x2c2d2f, f: 0x2c2d2f } },
   // --- light SMGs
   pamsp9: { name: 'PAM SP9', fac: 'P', cat: 'smgL', dmg: 20, rpm: 950, mag: 30, mags: 4, rl: 1.9, rle: 2.3, sp: 0.016, rng: 100, auto: true, zoom: 56, kg: 1.4, bg: 8.0, mv: 400, att: { vfg: 1 }, ammo: [0, 3, 0.0024],
-    m: { t: 'smgc', rec: 0.2, hg: 0.05, bar: 0.03, st: 'fold', mg: 'smgc', sg: 'rds', c: POLY, f: POLY } },
+    m: { t: 'smgc', rec: 0.2, hg: 0.05, bar: 0.03, st: 'fold', mg: 'smgc', c: POLY, f: POLY } },
   pamsm5k: { name: 'PAM SM5K', fac: 'P', cat: 'smgL', dmg: 21, rpm: 900, mag: 30, mags: 4, rl: 2.0, rle: 2.4, sp: 0.015, rng: 110, auto: true, zoom: 56, kg: 2.0, bg: 8.0, mv: 375, att: { vfg: 1 }, ammo: [0, 3, 0.0024],
-    m: { t: 'smgc', rec: 0.22, hg: 0.06, bar: 0.03, st: 'none', mg: 'smg', sg: 'iron', c: BLK, f: BLK } },
+    m: { t: 'smgc', rec: 0.22, hg: 0.06, bar: 0.03, st: 'none', mg: 'smg', c: BLK, f: BLK } },
   pamacm9k: { name: 'PAM ACM9K', fac: 'P', cat: 'smgL', dmg: 21, rpm: 1000, mag: 30, mags: 4, rl: 1.9, rle: 2.3, sp: 0.015, rng: 110, auto: true, zoom: 56, kg: 2.5, bg: 8.0, mv: 380, att: { vfg: 1, afg: 1 }, ammo: [0, 3, 0.0024],
-    m: { t: 'smgc', rec: 0.22, hg: 0.08, bar: 0.03, st: 'fold', mg: 'smgc', sg: 'rds', c: POLY, f: POLY } },
+    m: { t: 'smgc', rec: 0.22, hg: 0.08, bar: 0.03, st: 'fold', mg: 'smgc', c: POLY, f: POLY } },
   strmkxp: { name: 'STRAN MKX-P', fac: 'P', cat: 'smgL', dmg: 22, rpm: 850, mag: 30, mags: 4, rl: 2.0, rle: 2.4, sp: 0.014, rng: 120, auto: true, zoom: 54, kg: 2.2, bg: 8.0, mv: 390, att: { vfg: 1, afg: 1 }, ammo: [0, 3, 0.0024],
-    m: { t: 'smgc', rec: 0.22, hg: 0.1, bar: 0.03, st: 'col', mg: 'smgc', sg: 'rds', c: 0x2a2b2c, f: 0x2a2b2c } },
+    m: { t: 'smgc', rec: 0.22, hg: 0.1, bar: 0.03, st: 'col', mg: 'smgc', c: 0x2a2b2c, f: 0x2a2b2c } },
   // --- launchers
   stm136: { name: 'STM136A1', fac: 'P', cat: 'launcher', dmg: 620, rpm: 30, mag: 1, mags: 0, rl: 2.6, sp: 0.005, rng: 300, speed: 120, grav: 3.5, radius: 6, kg: 6.7, disposable: 1, zoom: 50, ammo: [4, 420, 0], m: { t: 'at4', c: OD } },
   pamm3a1: { name: 'PAM M3A1', fac: 'P', cat: 'launcher', dmg: 660, rpm: 20, mag: 1, mags: 3, rl: 3.8, sp: 0.004, rng: 450, speed: 140, grav: 3.0, radius: 7, kg: 6.6, zoom: 46, ammo: [4, 500, 0], m: { t: 'gustaf', c: OD } },
@@ -92,43 +94,43 @@ export const ARSENAL = {
   // ===================================================================== TORSA
   // --- rifles (the old ids ak12 / ak47 keep their place: the AI tests and tools know them)
   ak12: { name: 'TK-12', fac: 'T', cat: 'rifle', dmg: 28, rpm: 700, mag: 30, mags: 6, rl: 2.3, rle: 2.9, sp: 0.009, rng: 340, auto: true, zoom: 40, kg: 3.5, bg: 3.4, mv: 880, att: { vfg: 1, afg: 1 }, ammo: [0, 6, 0.0013],
-    m: { t: 'ak', rec: 0.3, hg: 0.2, bar: 0.1, st: 'col', mg: 'ak545', sg: 'rds', c: POLY, f: POLY } },
+    m: { t: 'ak', rec: 0.3, hg: 0.2, bar: 0.18, st: 'col', mg: 'ak545', c: POLY, f: POLY } },
   ak47: { name: 'TK-47', fac: 'T', cat: 'rifle', dmg: 34, rpm: 600, mag: 30, mags: 5, rl: 2.5, rle: 3.1, sp: 0.014, rng: 320, auto: true, zoom: 52, kg: 3.9, bg: 7.9, mv: 715, ammo: [0, 7, 0.0015],
-    m: { t: 'ak', rec: 0.3, hg: 0.19, bar: 0.12, st: 'wood', mg: 'ak', sg: 'iron', c: BLK, f: WOOD } },
+    m: { t: 'ak', rec: 0.3, hg: 0.19, bar: 0.1, st: 'wood', mg: 'ak', c: BLK, f: WOOD } },
   tk15: { name: 'TK-15', fac: 'T', cat: 'rifle', dmg: 34, rpm: 700, mag: 30, mags: 5, rl: 2.4, rle: 3.0, sp: 0.0105, rng: 330, auto: true, zoom: 42, kg: 3.6, bg: 7.9, mv: 715, att: { vfg: 1, afg: 1 }, ammo: [0, 7, 0.0015],
-    m: { t: 'ak', rec: 0.3, hg: 0.2, bar: 0.1, st: 'col', mg: 'ak', sg: 'rds', c: POLY, f: POLY } },
+    m: { t: 'ak', rec: 0.3, hg: 0.2, bar: 0.1, st: 'col', mg: 'ak', c: POLY, f: POLY } },
   tk103: { name: 'TK-103', fac: 'T', cat: 'rifle', dmg: 34, rpm: 600, mag: 30, mags: 5, rl: 2.5, rle: 3.1, sp: 0.012, rng: 320, auto: true, zoom: 48, kg: 3.4, bg: 7.9, mv: 715, ammo: [0, 7, 0.0015],
-    m: { t: 'ak', rec: 0.3, hg: 0.19, bar: 0.12, st: 'fold', mg: 'ak', sg: 'iron', c: BLK, f: PLUM } },
+    m: { t: 'ak', rec: 0.3, hg: 0.19, bar: 0.12, st: 'fold', mg: 'ak', c: BLK, f: PLUM } },
   tk74m: { name: 'TK-74M', fac: 'T', cat: 'rifle', dmg: 27, rpm: 650, mag: 30, mags: 6, rl: 2.3, rle: 2.9, sp: 0.01, rng: 330, auto: true, zoom: 48, kg: 3.4, bg: 3.4, mv: 900, ammo: [0, 6, 0.0013],
-    m: { t: 'ak', rec: 0.3, hg: 0.19, bar: 0.12, st: 'fold', mg: 'ak545', sg: 'iron', c: BLK, f: PLUMB } },
+    m: { t: 'ak', rec: 0.3, hg: 0.19, bar: 0.12, st: 'fold', mg: 'ak545', c: BLK, f: PLUMB } },
   // --- snipers
   tchv: { name: 'TCHV', fac: 'T', cat: 'sniper', dmg: 84, rpm: 100, mag: 10, mags: 5, rl: 2.7, rle: 3.2, sp: 0.0007, rng: 850, auto: false, zoom: 11, kg: 4.4, bg: 9.6, mv: 830, bipod: 1, ammo: [0, 11, 0.001],
-    m: { t: 'ak', rec: 0.32, hg: 0.32, bar: 0.18, st: 'col', mg: 'box10', sg: 'scope', c: POLY, f: POLY } },
+    m: { t: 'ak', rec: 0.32, hg: 0.32, bar: 0.18, st: 'col', mg: 'box10', c: POLY, f: POLY } },
   tfm5000: { name: 'TFM-5000', fac: 'T', cat: 'sniper', dmg: 128, rpm: 34, mag: 5, mags: 6, rl: 3.0, rle: 3.6, sp: 0.0004, rng: 1000, auto: false, bolt: 1, zoom: 9, kg: 6.5, bg: 16.2, mv: 900, bipod: 1, ammo: [0, 14, 0.0009],
-    m: { t: 'bolt', rec: 0.3, hg: 0.3, bar: 0.3, st: 'skel', mg: 'box5', sg: 'big', c: 0x2f3133, f: OD } },
+    m: { t: 'bolt', rec: 0.3, hg: 0.3, bar: 0.3, st: 'skel', mg: 'box5', c: 0x2f3133, f: OD } },
   stvm: { name: 'STVM', fac: 'T', cat: 'sniper', dmg: 80, rpm: 90, mag: 10, mags: 5, rl: 2.7, rle: 3.2, sp: 0.0008, rng: 800, auto: false, zoom: 12, kg: 5.0, bg: 9.6, mv: 830, bipod: 1, ammo: [0, 10, 0.0011],
-    m: { t: 'ak', rec: 0.32, hg: 0.3, bar: 0.3, st: 'skel', mg: 'box10', sg: 'scope', c: BLK, f: POLY } },
+    m: { t: 'ak', rec: 0.32, hg: 0.3, bar: 0.3, st: 'skel', mg: 'box10', c: BLK, f: POLY } },
   // --- marksman rifles (the old svd / vss ids keep their place)
   svd: { name: 'STVS', fac: 'T', cat: 'dmr', dmg: 78, rpm: 110, mag: 10, mags: 6, rl: 2.6, rle: 3.1, sp: 0.0009, rng: 650, auto: false, zoom: 18, kg: 4.7, bg: 9.6, mv: 810, ammo: [0, 10, 0.0011],
-    m: { t: 'ak', rec: 0.32, hg: 0.26, bar: 0.26, st: 'fold', mg: 'box10', sg: 'scope', c: BLK, f: POLY } },
+    m: { t: 'ak', rec: 0.32, hg: 0.26, bar: 0.26, st: 'fold', mg: 'box10', c: BLK, f: POLY } },
   stavu: { name: 'STAVU', fac: 'T', cat: 'dmr', dmg: 74, rpm: 600, mag: 10, mags: 6, rl: 2.6, rle: 3.1, sp: 0.0013, rng: 600, auto: true, zoom: 20, kg: 4.4, bg: 9.6, mv: 800, ammo: [0, 10, 0.0011],
-    m: { t: 'bullpup', rec: 0.5, hg: 0.16, bar: 0.18, st: 'bull', mg: 'box10', sg: 'scope', sup: 1, c: BLK, f: POLY } },
+    m: { t: 'bullpup', rec: 0.5, hg: 0.16, bar: 0.18, st: 'bull', mg: 'box10', sup: 1, c: BLK, f: POLY } },
   vss: { name: 'VAS VENTIS', fac: 'T', cat: 'dmr', dmg: 33, rpm: 800, mag: 20, mags: 6, rl: 2.0, rle: 2.5, sp: 0.0045, rng: 360, auto: true, zoom: 30, kg: 2.6, bg: 16, mv: 290, quiet: 0.28, ammo: [0, 5, 0.0022],
-    m: { t: 'ak', rec: 0.26, hg: 0, bar: 0, st: 'skel', mg: 'box20', sg: 'scope', sup: 2, c: BLK, f: WOOD } },
+    m: { t: 'ak', rec: 0.26, hg: 0, bar: 0, st: 'skel', mg: 'box20', sup: 2, c: BLK, f: WOOD } },
   vasjks94: { name: 'VAS JKS-94', fac: 'T', cat: 'dmr', dmg: 33, rpm: 700, mag: 20, mags: 6, rl: 2.0, rle: 2.5, sp: 0.005, rng: 340, auto: true, zoom: 32, kg: 2.8, bg: 16, mv: 290, quiet: 0.3, ammo: [0, 5, 0.0022],
-    m: { t: 'ak', rec: 0.26, hg: 0.08, bar: 0, st: 'col', mg: 'box20', sg: 'acog', sup: 1, c: POLY, f: POLY } },
+    m: { t: 'ak', rec: 0.26, hg: 0.08, bar: 0, st: 'col', mg: 'box20', sup: 1, c: POLY, f: POLY } },
   // --- heavy SMGs
   sra2m: { name: 'SRA-2M', fac: 'T', cat: 'smgH', dmg: 26, rpm: 900, mag: 30, mags: 5, rl: 2.0, rle: 2.5, sp: 0.014, rng: 160, auto: true, zoom: 52, kg: 1.7, bg: 7.9, mv: 410, att: { vfg: 1 }, ammo: [1, 7, 0.002],
-    m: { t: 'smgc', rec: 0.24, hg: 0.06, bar: 0.04, st: 'thumb', mg: 'smg', sg: 'rds', c: BLK, f: BLK } },
+    m: { t: 'smgc', rec: 0.24, hg: 0.06, bar: 0.04, st: 'thumb', mg: 'smg', c: BLK, f: BLK } },
   kapas22m: { name: 'KAPAS-22M', fac: 'T', cat: 'smgH', dmg: 23, rpm: 750, mag: 30, mags: 5, rl: 2.1, rle: 2.6, sp: 0.013, rng: 150, auto: true, zoom: 52, kg: 2.4, bg: 8.0, mv: 400, att: { vfg: 1 }, ammo: [0, 3, 0.0024],
-    m: { t: 'ak', rec: 0.26, hg: 0.08, bar: 0.04, st: 'fold', mg: 'smg', sg: 'rds', c: POLY, f: POLY } },
+    m: { t: 'ak', rec: 0.26, hg: 0.08, bar: 0.04, st: 'fold', mg: 'smg', c: POLY, f: POLY } },
   kapasp2020: { name: 'KAPAS-P20-20', fac: 'T', cat: 'smgH', dmg: 23, rpm: 750, mag: 30, mags: 5, rl: 2.1, rle: 2.6, sp: 0.012, rng: 170, auto: true, zoom: 52, kg: 2.9, bg: 8.0, mv: 400, att: { vfg: 1, afg: 1 }, ammo: [0, 3, 0.0024],
-    m: { t: 'ak', rec: 0.28, hg: 0.12, bar: 0.04, st: 'fold', mg: 'smg', sg: 'rds', c: BLK, f: POLY } },
+    m: { t: 'ak', rec: 0.28, hg: 0.12, bar: 0.04, st: 'fold', mg: 'smg', c: BLK, f: POLY } },
   // --- shotguns (the old saiga12 id keeps its place)
   saiga12: { name: 'ASKAI 18.5', fac: 'T', cat: 'shotgun', dmg: 62, rpm: 240, mag: 5, mags: 6, rl: 2.8, rle: 3.3, sp: 0.032, rng: 55, auto: false, zoom: 60, kg: 4.3, bg: 32, mv: 400, ammo: [0, 2, 0.006],
-    m: { t: 'ak', rec: 0.3, hg: 0.16, bar: 0.18, st: 'fold', mg: 'box5', sg: 'iron', c: BLK, f: POLY } },
+    m: { t: 'ak', rec: 0.3, hg: 0.16, bar: 0.18, st: 'fold', mg: 'box5', c: BLK, f: POLY } },
   vasver12: { name: 'VAS VER-12', fac: 'T', cat: 'shotgun', dmg: 64, rpm: 260, mag: 8, mags: 5, rl: 3.0, rle: 3.5, sp: 0.031, rng: 55, auto: false, zoom: 60, kg: 4.5, bg: 32, mv: 400, ammo: [0, 2, 0.006],
-    m: { t: 'ak', rec: 0.3, hg: 0.18, bar: 0.2, st: 'fold', mg: 'box10', sg: 'rds', c: BLK, f: BLK } },
+    m: { t: 'ak', rec: 0.3, hg: 0.18, bar: 0.2, st: 'fold', mg: 'box10', c: BLK, f: BLK } },
   // --- pistols
   tsm44: { name: 'TSM-44', fac: 'T', cat: 'pistol', dmg: 24, rpm: 400, mag: 18, mags: 3, rl: 1.6, rle: 1.9, sp: 0.017, rng: 55, auto: false, zoom: 60, kg: 0.95, bg: 8.0, mv: 400, ammo: [0, 3, 0.0024],
     m: { t: 'pistol', rec: 0.2, c: 0x2b2c2e, f: 0x2b2c2e } },
@@ -138,13 +140,13 @@ export const ARSENAL = {
     m: { t: 'pistol', rec: 0.205, c: 0x2e3032, f: 0x2e3032 } },
   // --- light SMGs
   lestravtp2000: { name: 'LESTRAV TP-2000', fac: 'T', cat: 'smgL', dmg: 20, rpm: 700, mag: 44, mags: 3, rl: 2.0, rle: 2.4, sp: 0.016, rng: 100, auto: true, zoom: 56, kg: 1.4, bg: 8.0, mv: 400, ammo: [0, 3, 0.0024],
-    m: { t: 'smgc', rec: 0.2, hg: 0.04, bar: 0.03, st: 'fold', mg: 'smgc', sg: 'iron', c: POLY, f: POLY } },
+    m: { t: 'smgc', rec: 0.2, hg: 0.04, bar: 0.03, st: 'fold', mg: 'smgc', c: POLY, f: POLY } },
   kapasp91: { name: 'KAPAS-P91', fac: 'T', cat: 'smgL', dmg: 18, rpm: 1000, mag: 30, mags: 4, rl: 1.8, rle: 2.2, sp: 0.018, rng: 90, auto: true, zoom: 58, kg: 1.4, bg: 6.1, mv: 310, ammo: [0, 2, 0.0026],
-    m: { t: 'smgc', rec: 0.22, hg: 0.03, bar: 0.04, st: 'fold', mg: 'smgc', sg: 'iron', c: BLK, f: BLK } },
+    m: { t: 'smgc', rec: 0.22, hg: 0.03, bar: 0.04, st: 'fold', mg: 'smgc', c: BLK, f: BLK } },
   kapas919k: { name: 'KAPAS-919K', fac: 'T', cat: 'smgL', dmg: 18, rpm: 900, mag: 30, mags: 4, rl: 1.9, rle: 2.3, sp: 0.017, rng: 95, auto: true, zoom: 58, kg: 1.7, bg: 6.1, mv: 320, ammo: [0, 2, 0.0026],
-    m: { t: 'smgc', rec: 0.22, hg: 0.04, bar: 0.04, st: 'fold', mg: 'smgc', sg: 'iron', c: 0x2f3133, f: 0x2f3133 } },
+    m: { t: 'smgc', rec: 0.22, hg: 0.04, bar: 0.04, st: 'fold', mg: 'smgc', c: 0x2f3133, f: 0x2f3133 } },
   kapasp19: { name: 'KAPAS-P19', fac: 'T', cat: 'smgL', dmg: 19, rpm: 680, mag: 64, mags: 2, rl: 2.6, rle: 3.0, sp: 0.016, rng: 110, auto: true, zoom: 56, kg: 2.1, bg: 6.1, mv: 330, ammo: [0, 2, 0.0026],
-    m: { t: 'ak', rec: 0.28, hg: 0.1, bar: 0.06, st: 'fold', mg: 'helical', sg: 'iron', c: BLK, f: POLY } },
+    m: { t: 'ak', rec: 0.28, hg: 0.1, bar: 0.06, st: 'fold', mg: 'helical', c: BLK, f: POLY } },
   // --- launchers (the old rpg7 id keeps its place)
   ratl30: { name: 'RATL-30', fac: 'T', cat: 'launcher', dmg: 720, rpm: 30, mag: 1, mags: 0, rl: 2.6, sp: 0.005, rng: 250, speed: 120, grav: 3.5, radius: 6, kg: 10.3, disposable: 1, decoy: 1, zoom: 50, ammo: [4, 600, 0], m: { t: 'rpg30', c: OD } },
   rpg7: { name: 'RATL-7V2', fac: 'T', cat: 'launcher', dmg: 620, rpm: 30, mag: 1, mags: 3, rl: 3.4, sp: 0.006, rng: 420, speed: 115, grav: 3.5, radius: 6.5, kg: 7.0, zoom: 50, ammo: [4, 500, 0], m: { t: 'rpg', c: 0x30332f } },
