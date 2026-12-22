@@ -134,6 +134,18 @@ async function boot() {
     });
     btns.forEach((x, j) => x.classList.toggle('sel', j === game.traumaFx.level));
   }
+  // Grass around the player (world/grass.js): OFF / LOW / FULL, remembered (?grass=0..2 overrides); by default LOW on the low tier, else FULL.
+  {
+    const GRASS_KEY = 'shenaniwars.grass', grass = game.chunks.grass;
+    try { const v = localStorage.getItem(GRASS_KEY); if (v !== null) grass.setLevel(+v); } catch { /* storage unavailable */ }
+    if (params.get('grass')) grass.setLevel(+(/** @type {string} */ (params.get('grass'))));
+    const row = $('grass-row'), btns = ['OFF', 'LOW', 'FULL'].map((nm, k) => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = nm;
+      b.addEventListener('click', () => { grass.setLevel(k); try { localStorage.setItem(GRASS_KEY, String(k)); } catch { /* ignore */ } btns.forEach((x, j) => x.classList.toggle('sel', j === k)); });
+      row.appendChild(b); return b;
+    });
+    btns.forEach((x, j) => x.classList.toggle('sel', j === grass.level));
+  }
   envRow('time-row', TIME_KEYS, TIMES, 'time');
   envRow('weather-row', WEATHER_KEYS, WEATHERS, 'weather');
   game.atmosphere.set(env.time === 'auto' ? 'morning' : env.time, env.weather === 'auto' ? 'clear' : env.weather);

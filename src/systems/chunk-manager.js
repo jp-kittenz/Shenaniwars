@@ -2,9 +2,11 @@ import { flagBaseY } from '../world/flag-volume.js';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { noise2, smoothstep, clamp } from '../core/math.js';
-import { buildPropGeometry, destructibleGeometry, placement } from '../world/prop-geometry.js';
+import { buildPropGeometry, destructibleGeometry, placement, treeSpecies } from '../world/prop-geometry.js';
 import { buildingParts, emitParts } from '../world/buildings.js';
 import { SURF } from '../world/terrain.js';
+import { Grass } from '../world/grass.js';
+import { groundMaterial } from '../world/ground-material.js';
 import { cyl, box, merge } from '../world/geo.js';
 
 /** Destructible prop types drawn as instanced meshes (hidden one by one when destroyed). */
@@ -53,11 +55,12 @@ export class ChunkManager {
     this.map = map;
     this.terrain = map.terrain;
     this.size = CONFIG.world.chunkSize;
-    this.n = Math.round(CONFIG.world.size / this.size);
+    this.n = Math.ceil(this.terrain.size / this.size);
     this.group = new THREE.Group();
     render.scene.add(this.group);
 
     this.terrainMat = render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }));
+    this.nearTerrainMat = render.quality?.post ? groundMaterial(render) : this.terrainMat;
     this.propMat = render.stylize ? render.stylize(render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })), 0.14) : render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
     // Light fixtures (building LAMP parts) carry colour + 1: decode that into an emissive glow.
     {
@@ -91,10 +94,14 @@ export class ChunkManager {
     for (const b of map.buildings || []) this._chunkOf(b.x, b.z).buildings.push(b);
     /** @type {Set<Chunk>} chunks whose building batches must be rebuilt (damage, glass) */
     this._dirty = new Set();
+    /** @type {Set<Chunk>} the dirty chunks whose ground changed too (craters) */
+    this._terrainDirty = new Set();
     /** @type {Chunk[]} */
     this._queue = [];
     this._timer = 0;
     this.stats = { built: 0, visible: 0 };
+    this.grass = new Grass(render, map, this.size / SEGS[0]);
+    this.group.add(this.grass.mesh);
 
     this._buildDestructibles();
     this._buildFar();
@@ -110,7 +117,12 @@ export class ChunkManager {
   /** Rebuilds the chunk batches holding `b` after a damage-state or glass change (amortised). */
   markBuildingDirty(b) { this._dirty.add(this._chunkOf(b.x, b.z)); }
   /** Terrain changed at (x, z) (a crater): rebuild that chunk's mesh. */
-  markDirtyAt(x, z) { this._dirty.add(this._chunkOf(x, z)); }
+  markDirtyAt(x, z) {
+    this.grass.invalidate(x, z);
+    const c = this._chunkOf(x, z);
+    this._terrainDirty.add(c);
+    this._dirty.add(c);
+  }
 
   /** Building geometry of a chunk at a LOD (interiors, furniture and glass only at high detail). */
   _buildingGeometry(c, lod) {
@@ -136,6 +148,7 @@ export class ChunkManager {
     // (a natural, slightly olive grass: real turf is far less saturated than a pure green; dry tufts in the mix)
     const tuft = smoothstep(0.62, 0.9, v2) * 0.35;
     let r = 0.112 + 0.05 * v + 0.05 * tuft, g = 0.148 + 0.06 * v + 0.022 * v2 + 0.015 * tuft, b = 0.056 + 0.016 * v + 0.01 * tuft;
+    if (t.surfAt(x, z) === SURF.FOREST) { r *= 0.78; g *= 0.74; b *= 0.73; }
     const dry = smoothstep(26, 44, h + v * 6);
     r += (0.21 - r) * dry * 0.6; g += (0.2 - g) * dry * 0.6; b += (0.1 - b) * dry * 0.6;
     const rock = smoothstep(0.55, 0.85, 1 - _n.y + (1 - _n.y) * 1.4);
@@ -191,7 +204,7 @@ export class ChunkManager {
     // (one byte a texel, rows not a multiple of 4: with the default 4-byte row alignment every upload was refused and
     // the far landscape never learnt which chunks were drawn in detail)
     this.shownTex.unpackAlignment = 1;
-    const uniforms = { uShown: { value: this.shownTex }, uHalf: { value: half }, uN: { value: n } };
+    const uniforms = { uShown: { value: this.shownTex }, uHalf: { value: half }, uN: { value: n }, uChunkSize: { value: this.size } };
     const mat = (perVertexChunk) => {
       const m = this.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }));
       const base = m.onBeforeCompile;
@@ -199,16 +212,16 @@ export class ChunkManager {
         if (base) base.call(m, sh, gl);
         Object.assign(sh.uniforms, uniforms);
         sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
-          uniform sampler2D uShown; uniform float uHalf; uniform float uN;
+          uniform sampler2D uShown; uniform float uHalf; uniform float uN; uniform float uChunkSize;
           ${perVertexChunk ? 'attribute vec2 aChunk;' : ''} varying vec2 vFarXZ; varying float vHide;`)
           .replace('#include <project_vertex>', `#include <project_vertex>
           vec4 farW = modelMatrix * vec4(transformed, 1.0);
           vFarXZ = farW.xz;
-          ${perVertexChunk ? 'vHide = texture2D(uShown, (aChunk + 0.5) / uN).r;' : 'vHide = 0.0;'}`);
+          ${perVertexChunk ? 'vHide = texture2D(uShown, (aChunk + 0.5) / uN).r; if (vHide > .25) gl_Position = vec4(2.,2.,2.,1.);' : 'vHide = 0.0;'}`);
         sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-          uniform sampler2D uShown; uniform float uHalf; uniform float uN; varying vec2 vFarXZ; varying float vHide;`)
+          uniform sampler2D uShown; uniform float uHalf; uniform float uN; uniform float uChunkSize; varying vec2 vFarXZ; varying float vHide;`)
           .replace('void main() {', `void main() {
-          ${perVertexChunk ? 'if (vHide > 0.25) discard;' : 'vec2 fc = floor((vFarXZ + uHalf) / (2.0 * uHalf) * uN); if (texture2D(uShown, (fc + 0.5) / uN).r > 0.75) discard;'}`);
+          ${perVertexChunk ? '' : 'vec2 fc = floor((vFarXZ + uHalf) / uChunkSize); if (texture2D(uShown, (fc + 0.5) / uN).r > 0.25) discard;'}`);
       };
       m.customProgramCacheKey = () => 'far' + (perVertexChunk ? 1 : 0);
       return m;
@@ -239,7 +252,7 @@ export class ChunkManager {
     tg.computeBoundingSphere();
     this.farTerrain = new THREE.Mesh(tg, mat(false));
     this.farTerrain.matrixAutoUpdate = false;
-    this.farTerrain.renderOrder = -1;
+    this.farTerrain.renderOrder = 1;
     this.render.scene.add(this.farTerrain);
     // building blocks and tree crowns, tagged with the chunk that draws them up close
     const P = [], C = [], K = [], col3 = new THREE.Color();
@@ -254,17 +267,19 @@ export class ChunkManager {
       col3.setHex(bd.pal ? bd.pal.roof : 0x6a5040); const rc = [col3.r, col3.g, col3.b];
       for (let e = 0; e < 4; e++) {
         const A = P4[e], B = P4[(e + 1) % 4], sh = e % 2 ? 0.85 : 1;
-        quad([A[0], y0, A[1]], [B[0], y0, B[1]], [B[0], y1, B[1]], [A[0], y1, A[1]], wc.map((v) => v * sh), ck);
+        quad([A[0], y0, A[1]], [A[0], y1, A[1]], [B[0], y1, B[1]], [B[0], y0, B[1]], wc.map((v) => v * sh), ck);
       }
       quad([P4[0][0], y1, P4[0][1]], [P4[3][0], y1, P4[3][1]], [P4[2][0], y1, P4[2][1]], [P4[1][0], y1, P4[1][1]], rc, ck);
     }
     for (const p of this.map.props) {
       if (p.type !== 'tree') continue;
-      const ck = chunkOf(p.x, p.z), sc = p.scale || 1, h = 7.5 * sc, r = 2.4 * sc, y = p.y ?? t.height(p.x, p.z);
+      const species = treeSpecies(p.id), oak = species === 'oak', birch = species === 'birch';
+      const ck = chunkOf(p.x, p.z), sc = placement(p, _pl), y = p.y;
+      const h = (birch ? 7.38 : oak ? 6.4 : 6.8) * sc.sy, r = (birch ? 1.66 : oak ? 2.97 : 2.13) * sc.sx;
       const g = 0.6 + 0.4 * ((p.id * 0.618) % 1);
-      const top = [p.x, y + h, p.z], cc = [0.05 * g, 0.13 * g, 0.045 * g];
-      const ring = [0, 1, 2].map((m) => { const a = (m / 3) * Math.PI * 2 + p.id; return [p.x + Math.cos(a) * r, y + h * 0.28, p.z + Math.sin(a) * r]; });
-      for (let m = 0; m < 3; m++) { const a = ring[m], b = ring[(m + 1) % 3]; for (const v of [a, b, top]) { P.push(v[0], v[1], v[2]); C.push(cc[0], cc[1], cc[2]); K.push(ck[0], ck[1]); } }
+      const top = [p.x, y + h, p.z], cc = birch ? [0.17 * g, 0.28 * g, 0.066 * g] : oak ? [0.081 * g, 0.16 * g, 0.041 * g] : [0.038 * g, 0.11 * g, 0.051 * g];
+      const ring = [0, 1, 2].map((m) => { const a = (m / 3) * Math.PI * 2 + p.id; return [p.x + Math.cos(a) * r, y + h * (oak ? 0.47 : birch ? 0.38 : 0.25), p.z + Math.sin(a) * r]; });
+      for (let m = 0; m < 3; m++) { const a = ring[m], b = ring[(m + 1) % 3]; for (const v of [b, a, top]) { P.push(v[0], v[1], v[2]); C.push(cc[0], cc[1], cc[2]); K.push(ck[0], ck[1]); } }
     }
     const og = new THREE.BufferGeometry();
     og.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
@@ -308,6 +323,22 @@ export class ChunkManager {
         col[o] = r; col[o + 1] = g; col[o + 2] = b;
       }
     }
+    // darker ground under the trees (those of the neighbouring chunks reach in too)
+    for (let cj = -1; cj <= 1 && !lod; cj++) for (let ci = -1; ci <= 1; ci++) {
+      const nx = c.x + size * ci, nz = c.z + size * cj;
+      if (Math.max(Math.abs(nx), Math.abs(nz)) >= t.half) continue;
+      for (const p of this._chunkOf(nx, nz).props) {
+        if (p.type !== 'tree' || p.felled) continue;
+        // (in grid steps from the chunk's corner)
+        const r = p.scale * (treeSpecies(p.id) === 'oak' ? 3.9 : 2.9) / step, u = (p.x - x0) / step, v = (p.z - z0) / step;
+        for (let j = Math.max(0, Math.ceil(v - r)); j <= Math.min(segs, v + r); j++) {
+          for (let i = Math.max(0, Math.ceil(u - r)); i <= Math.min(segs, u + r); i++) {
+            const shade = Math.max(0, 1 - ((u - i) ** 2 + (v - j) ** 2) / (r * r)), o = ((j + 1) * side + i + 1) * 3;
+            col[o] *= 1 - 0.38 * shade; col[o + 1] *= 1 - 0.32 * shade; col[o + 2] *= 1 - 0.25 * shade;
+          }
+        }
+      }
+    }
     const idx = new Uint16Array((side - 1) * (side - 1) * 6);
     let k = 0;
     for (let j = 0; j < side - 1; j++) {
@@ -322,7 +353,7 @@ export class ChunkManager {
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geo, this.terrainMat);
+    const mesh = new THREE.Mesh(geo, lod ? this.terrainMat : this.nearTerrainMat);
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     return mesh;
@@ -330,8 +361,10 @@ export class ChunkManager {
 
   /** @param {Chunk} c @param {0|1} lod */
   _build(c, lod) {
-    c.terrain[lod] = this._buildTerrain(c, lod);
-    this.group.add(c.terrain[lod]);
+    if (!c.terrain[lod]) {
+      c.terrain[lod] = this._buildTerrain(c, lod);
+      this.group.add(c.terrain[lod]);
+    }
     let geo = buildPropGeometry(c.props, lod);
     const bgeo = this._buildingGeometry(c, lod);
     if (lod === 1) {
@@ -395,13 +428,14 @@ export class ChunkManager {
   }
 
   /** @param {Chunk} c @param {0|1} lod */
-  _dispose(c, lod) {
-    for (const mesh of [c.terrain[lod], c.propMesh[lod], c.bldMesh[lod]]) {
+  _dispose(c, lod, keepTerrain = false) {
+    for (const mesh of [keepTerrain ? null : c.terrain[lod], c.propMesh[lod], c.bldMesh[lod]]) {
       if (!mesh) continue;
       this.group.remove(mesh);
       mesh.geometry.dispose();
     }
-    c.terrain[lod] = null; c.propMesh[lod] = null; c.bldMesh[lod] = null; c.built[lod] = false;
+    if (!keepTerrain) c.terrain[lod] = null;
+    c.propMesh[lod] = null; c.bldMesh[lod] = null; c.built[lod] = false;
     this.stats.built--;
     this._markShown(c);
   }
@@ -423,6 +457,7 @@ export class ChunkManager {
    */
   update(dt, cam, sync = false) {
     if (this.hosted && this.hosted.length) this.syncHostedFlags();
+    this.grass.update(dt, cam);
     this._timer -= dt;
     if (this._timer <= 0 || sync) {
       this._timer = 0.25;
@@ -455,10 +490,13 @@ export class ChunkManager {
     if (this._dirty.size) {
       const c = /** @type {Chunk} */ (this._dirty.values().next().value);
       this._dirty.delete(c);
+      const ground = this._terrainDirty.delete(c);
       for (let lod = 0; lod < 2; lod++) {
         if (!c.built[lod]) continue;
-        this._dispose(c, lod);
-        this._build(c, /** @type {0|1} */ (lod));
+        // (the drawn level is rebuilt at once, keeping its ground mesh if that did not change; the other one in its turn)
+        this._dispose(c, lod, !ground && lod === 0 && c.lod === 0);
+        if (lod === c.lod) this._build(c, /** @type {0|1} */ (lod));
+        else if (lod === c.want) this._queue.push(c);
       }
       this._apply(c);
     }

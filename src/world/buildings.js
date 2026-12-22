@@ -168,11 +168,13 @@ export function createBuilding(type, x, y, z, rot, rng, o = {}) {
       const n = Math.floor((L - 1.6) / 3.2);
       for (let f = 0; f < b.floors; f++) {
         for (let i = 0; i < n; i++) {
-          const u = -L / 2 + 0.8 + 3.2 * (i + 0.5) + ((L - 1.6) - n * 3.2) / 2;
+          // (a small shop front: its two windows move out to clear the door between them)
+          const pair = type === 'shop' && !f && !side && n === 2 && !o.doors;
+          const u = pair ? (i ? 1 : -1) * (L / 4 + 0.32) : -L / 2 + 0.8 + 3.2 * (i + 0.5) + (L - 1.6 - n * 3.2) / 2;
           if (b.openings.some((op) => op.side === side && op.floor === f && Math.abs(op.u - u) < op.w / 2 + 0.9)) continue;
           const big = type === 'shop' && f === 0 && side === 0;
           const high = type === 'warehouse' || type === 'barn' || type === 'bays';
-          const ww = big ? 2.4 : high ? 1.6 : 1.2;
+          const ww = big ? (pair ? Math.min(2.4, L / 2 - 1.75) : 2.4) : high ? 1.6 : 1.2;
           const y0 = big ? 0.45 : high ? b.fh - 2 : 0.95;
           const y1 = big ? 2.5 : high ? b.fh - 0.9 : Math.min(b.fh - 0.5, 2.3);
           b.openings.push({ side, u, w: ww, y0, y1, floor: f, kind: 'window' });
@@ -273,7 +275,7 @@ function intactParts(b) {
     box(P, -half / 2, H + rise / 2, 0, len / 2, 0.09, d / 2 + 0.4, pal.roof, K.TRIM, 1, { rz: ang });
     box(P, half / 2, H + rise / 2, 0, len / 2, 0.09, d / 2 + 0.4, pal.roof, K.TRIM, 1, { rz: -ang });
     box(P, 0, H + 0.1, 0, w / 2 - T, 0.1, d / 2 - T, pal.floor, K.ROOF, 0);
-    for (const s of [1, -1]) box(P, 0, H + rise * 0.4, s * (d / 2 - T / 2), w * 0.3, rise * 0.4, T / 2, pal.wall, K.WALL, 1);
+    for (const s of [1, -1]) box(P, 0, H + rise / 2, s * (d / 2 - T / 2), half, rise / 2, T / 2, pal.wall, K.TRIM, 1, { gable: true });
   }
   // Interior partition with a doorway on each storey of larger buildings.
   if (w * d > 70 && !NO_PARTITION.includes(b.type)) {
@@ -284,8 +286,8 @@ function intactParts(b) {
       box(P, (xg + w / 2 - T) / 2, y, zc, (w / 2 - T - xg) / 2, fh / 2, 0.06, pal.trim, K.WALL, 0);
     }
   }
-  furnish(b, P, rng);
-  trims(b, P, rng);
+  partFittings(b, P, rng);
+  partFacade(b, P, rng);
   return P;
 }
 
@@ -299,6 +301,16 @@ function towerParts(b, P) {
   }
   box(P, 0, h + 2.4, 0, 2.3, 0.08, 2.3, b.pal.roof, K.TRIM, 1);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(P, sx * 1.95, h + 1.5, sz * 1.95, 0.06, 0.9, 0.06, c, K.TRIM, 0);
+  // Diagonal braces on the four sides in two bays, and the platform's side rails.
+  const slope = Math.atan2(h / 2, 2 * s), brace = Math.hypot(s, h / 4);
+  for (const e of [-1, 1]) {
+    for (const bay of [0, 1]) {
+      const y = h * (0.25 + 0.5 * bay), a = bay ? slope : -slope;
+      box(P, e * s, y, 0, 0.063, 0.069, brace, c, K.TRIM, 0, { rx: a });
+      box(P, 0, y, e * s, brace, 0.069, 0.063, c, K.TRIM, 0, { rz: a });
+    }
+    box(P, e * 2.05, h + 1.08, 0, 0.08, 0.043, 2.1, c, K.TRIM, 0);
+  }
   // Ladder ramp up the back.
   const len = Math.hypot(h, 3.2), ang = Math.atan2(h, 3.2);
   box(P, 0.9, h / 2, -3.6, 0.45, 0.06, len / 2, c, K.RAMP, 1, { rx: -ang });
@@ -335,10 +347,9 @@ function furnishMil(b, P) {
     if (partitioned && z1 > zc - 0.45 && z0 < zc + 0.45) return false;
     for (const op of b.openings) {
       if (op.kind !== 'door' || op.floor !== f) continue;
-      const m = 1.6;
       if (op.side === 0 && z1 > d / 2 - 2.2 && x1 > op.u - op.w / 2 - 0.4 && x0 < op.u + op.w / 2 + 0.4) return false;
       if (op.side === 1 && z0 < -d / 2 + 2.2 && x1 > op.u - op.w / 2 - 0.4 && x0 < op.u + op.w / 2 + 0.4) return false;
-      void m;
+      if (op.side >= 2 && (op.side === 2 ? x1 > w / 2 - 2.2 : x0 < -w / 2 + 2.2) && z1 > op.u - op.w / 2 - 0.4 && z0 < op.u + op.w / 2 + 0.4) return false;
     }
     if (partitioned) { const x0g = -w / 2 + T + 1.6, xg = x0g + 2.2; if (z1 > zc - 1.6 && z0 < zc + 1.6 && x1 > xg - 1.4 && x0 < xg + 0.1) return false; }
     return true;
@@ -348,6 +359,8 @@ function furnishMil(b, P) {
     if (!free(f, x - 0.8, x + 0.8, z - 0.75, z + 0.75)) return false;
     F(x, y + 0.74, z, 0.75, 0.03, 0.38, 0x5d5348); for (const sx of [-1, 1]) F(x + sx * 0.7, y + 0.36, z, 0.03, 0.36, 0.34, DARKM);
     F(x, y + 0.45, z + face * 0.6, 0.24, 0.04, 0.24, 0x2b2e33); F(x, y + 0.72, z + face * 0.82, 0.22, 0.25, 0.03, 0x2b2e33); // chair
+    F(x, y + 0.21, z + face * 0.6, 0.055, 0.21, 0.055, DARKM); F(x, y + 0.13, z + face * 0.6, 0.24, 0.025, 0.2, DARKM); // chair's leg and foot
+    F(x, y + 0.786, z + face * 0.15, 0.23, 0.016, 0.082, DARKM);
     if (mon) { F(x, y + 0.8, z - face * 0.18, 0.05, 0.05, 0.05, DARKM); F(x, y + 1.02, z - face * 0.2, 0.28, 0.18, 0.025, 0x1c1f22); screen(x, y + 1.02, z - face * 0.17, 0.25, 0.15, 0.006); }
     F(x + 0.45, y + 0.78, z + face * 0.1, 0.16, 0.01, 0.12, 0xd8d2c0); // papers
     return true;
@@ -356,7 +369,9 @@ function furnishMil(b, P) {
     const y = (f + 1) * fh - 0.29;
     for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
       const x = -w / 2 + (w / nx) * (i + 0.5), z = -d / 2 + (d / nz) * (k + 0.5);
-      lamp(x, y, z, 0.16, len);
+      // (none hanging in the stairwell)
+      const st = stairwell(b, f);
+      if (!(x + 0.16 > st.x0 && x - 0.16 < st.x1 && z + len > st.z0 && z - len < st.z1)) lamp(x, y, z, 0.16, len);
     }
   };
   switch (type) {
@@ -368,11 +383,15 @@ function furnishMil(b, P) {
         for (const sx of [-1, 1]) F(cx + sx * (bw / 2 - 0.55), 0.015, 0, 0.06, 0.015, d / 2 - 0.6, YEL);
         F(cx, 0.012, d / 2 - 1.2, 0.5, 0.012, 0.06, 0xd8d2c0);
         F(cx + 0.3, 0.008, -0.5, 0.7, 0.008, 0.9, 0x24221f);
-        // Back wall: workbench, pegboard with tools, shelf of jerrycans / parts bins; tyre stack and drums in the corners.
-        F(cx, 0.9, zb + 0.4, 1.1, 0.04, 0.35, 0x7a6448); F(cx, 0.45, zb + 0.4, 1.05, 0.43, 0.3, METAL);
-        F(cx, 1.75, zb + 0.04, 1.0, 0.55, 0.02, 0x8a7f6a);
-        for (let t = 0; t < 6; t++) F(cx - 0.8 + t * 0.32, 1.65 + (t % 2) * 0.3, zb + 0.08, 0.04, 0.16, 0.03, t % 3 === 0 ? RED : DARKM);
-        F(cx - 0.5, 0.98, zb + 0.4, 0.22, 0.06, 0.18, RED); F(cx + 0.55, 1.0, zb + 0.35, 0.12, 0.08, 0.1, 0x3a6b8a); // toolbox, vice
+        // Back wall: workbench, pegboard with tools, toolbox, vice; a shelf of jerrycans; tyre stack and drums in the corners.
+        if (free(0, cx - 1.1, cx + 1.1, zb + 0.06, zb + 0.75)) {
+          F(cx, 0.9, zb + 0.4, 1.1, 0.04, 0.35, 0x7a6448);
+          F(cx, 0.45, zb + 0.4, 1.05, 0.43, 0.3, METAL);
+          F(cx, 1.75, zb + 0.04, 1, 0.55, 0.02, 0x8a7f6a);
+          for (let t = 0; t < 6; t++) F(cx - 0.8 + t * 0.32, 1.65 + t % 2 * 0.3, zb + 0.08, 0.04, 0.16, 0.03, t % 3 === 0 ? RED : DARKM);
+          F(cx - 0.5, 0.98, zb + 0.4, 0.22, 0.06, 0.18, RED);
+          F(cx + 0.55, 1, zb + 0.35, 0.12, 0.08, 0.1, 0x3a6b8a);
+        }
         F(x0 + 0.5, 2.6, zb + 0.35, 0.45, 0.03, 0.3, STEEL); for (let t = 0; t < 3; t++) F(x0 + 0.2 + t * 0.3, 2.85, zb + 0.35, 0.11, 0.22, 0.08, t === 1 ? OLIVE : 0x3d4a2e);
         for (let t = 0; t < 4; t++) F(x1 - 0.5, 0.2 + t * 0.32, zb + 0.6, 0.42, 0.14, 0.42, 0x1f1f1f);
         for (let t = 0; t < 3; t++) F(x0 + 0.45 + (t % 2) * 0.62, 0.45, zb + 1.5 + (t > 1 ? 0.6 : 0), 0.28, 0.45, 0.28, t === 1 ? 0x2f4a6b : 0x7a2a2a);
@@ -401,8 +420,19 @@ function furnishMil(b, P) {
       const zb = -d / 2 + T;
       for (let i = 0; i < Math.floor((w - 12) / 4); i++) {
         const x = -w / 2 + 7 + i * 4;
-        if (i % 3 === 2) { for (let k = 0; k < 3; k++) F(x, 0.6 + k * 1.1, zb + 0.6, 1.6, 0.04, 0.5, STEEL); for (const sx of [-1, 1]) F(x + sx * 1.55, 1.7, zb + 0.6, 0.04, 1.7, 0.5, 0x2e5d8a); F(x - 0.6, 1.9, zb + 0.6, 0.4, 0.25, 0.35, OLIVE); F(x + 0.5, 0.9, zb + 0.6, 0.5, 0.25, 0.4, 0x8a6a3c); }
-        else { F(x, 0.9, zb + 0.45, 1.5, 0.04, 0.4, 0x7a6448); F(x, 0.45, zb + 0.45, 1.45, 0.43, 0.35, METAL); F(x, 1.7, zb + 0.05, 1.4, 0.6, 0.02, 0x8a7f6a); F(x - 0.7, 1.0, zb + 0.4, 0.25, 0.08, 0.18, RED); }
+        if (x + 1.6 <= w / 2 - 7.1 && free(0, x - 1.6, x + 1.6, zb + 0.06, zb + 1.1)) {
+          if (i % 3 === 2) {
+            for (let k = 0; k < 3; k++) F(x, 0.6 + k * 1.1, zb + 0.6, 1.6, 0.04, 0.5, STEEL);
+            for (const sx of [-1, 1]) F(x + sx * 1.55, 1.7, zb + 0.6, 0.04, 1.7, 0.5, 0x2e5d8a);
+            F(x - 0.6, 1.9, zb + 0.6, 0.4, 0.25, 0.35, OLIVE);
+            F(x + 0.5, 0.9, zb + 0.6, 0.5, 0.25, 0.4, 0x8a6a3c);
+          } else {
+            F(x, 0.9, zb + 0.45, 1.5, 0.04, 0.4, 0x7a6448);
+            F(x, 0.45, zb + 0.45, 1.45, 0.43, 0.35, METAL);
+            F(x, 1.7, zb + 0.05, 1.4, 0.6, 0.02, 0x8a7f6a);
+            F(x - 0.7, 1, zb + 0.4, 0.25, 0.08, 0.18, RED);
+          }
+        }
       }
       const ox = w / 2 - 4, oz = zb + 3;
       for (const [x, z, hx, hz] of [[ox - 3, oz, 0.05, 3], [ox, oz + 3, 3, 0.05]]) F(x, 1.3, z, hx, 1.3, hz, 0x9a9488);
@@ -411,9 +441,22 @@ function furnishMil(b, P) {
       // Ground equipment by the side walls (clear of the aircraft): work stands with steps, tow tractor, fuel / start carts, extinguishers.
       for (const sx of [-1, 1]) {
         const x = sx * (w / 2 - 2.2);
-        F(x, 1.25, 2, 0.9, 0.05, 0.7, YEL); for (const k of [-1, 1]) F(x + k * 0.85, 0.62, 2, 0.04, 0.62, 0.65, YEL); for (let t = 0; t < 4; t++) F(x, 0.18 + t * 0.28, 3.1 + t * 0.15, 0.6, 0.03, 0.12, YEL);
-        F(x, 0.55, -4, 0.75, 0.5, 1.2, sx > 0 ? 0xc0a030 : 0x5a6a3a); F(x, 1.15, -4.6, 0.6, 0.12, 0.35, DARKM);
-        F(x, 0.6, 7, 0.7, 0.6, 1.0, 0xb5b0a0); F(x, 1.3, 7, 0.5, 0.12, 0.6, RED);
+        if (free(0, x - 0.9, x + 0.9, 1.3, 3.9)) {
+          F(x, 1.25, 2, 0.9, 0.05, 0.7, YEL);
+          for (const k of [-1, 1]) F(x + k * 0.85, 0.62, 2, 0.04, 0.62, 0.65, YEL);
+          for (let t = 0; t < 4; t++) {
+            const hy = 0.13 * (t + 1);
+            F(x, hy, 3.68 - t * 0.28, 0.6, hy, 0.14, YEL);
+          }
+        }
+        if (sx < 0 && free(0, x - 0.75, x + 0.75, -5.2, -2.8)) {
+          F(x, 0.55, -4, 0.75, 0.5, 1.2, 0x5a6a3a);
+          F(x, 1.15, -4.6, 0.6, 0.12, 0.35, DARKM);
+        }
+        if (free(0, x - 0.7, x + 0.7, 6, 8)) {
+          F(x, 0.6, 7, 0.7, 0.6, 1, 0xb5b0a0);
+          F(x, 1.3, 7, 0.5, 0.12, 0.6, RED);
+        }
         F(sx * (w / 2 - 0.35), 1.0, d / 2 - 2.5, 0.1, 0.3, 0.1, RED);
       }
       // Open hangar doors stowed at both sides of the opening; a lamp over the door outside.
@@ -435,6 +478,7 @@ function furnishMil(b, P) {
               const x = along === 'x' ? t : ax, z = along === 'x' ? az : t, hx = along === 'x' ? 0.38 : 0.3, hz = along === 'x' ? 0.3 : 0.38;
               if (!free(f, x - hx, x + hx, z - hz, z + hz)) continue;
               F(x, y + 0.5, z, hx, 0.5, hz, 0x3a3f45); F(x, y + 1.02, z, hx, 0.02, hz, 0x2b2e33);
+              F(x, y + 1.08, z, 0.07, 0.05, 0.07, DARKM);
               screen(x, y + 1.25, z, along === 'x' ? 0.26 : 0.02, 0.17, along === 'x' ? 0.02 : 0.26, k++ % 3 ? SCREEN : GREEN);
             }
           }
@@ -466,7 +510,18 @@ function furnishMil(b, P) {
           }
           if (free(f, -w / 2 + 0.6, -w / 2 + 1.2, d / 2 - 1.2, d / 2 - 0.6)) { F(-w / 2 + 0.9, y + 0.55, d / 2 - 0.9, 0.2, 0.55, 0.2, 0xe8e4da); F(-w / 2 + 0.9, y + 1.25, d / 2 - 0.9, 0.14, 0.18, 0.14, 0x7fb8d8); }
         }
-        if (type === 'hq' && f === floors - 1 && free(f, -1.6, 1.6, zc + 1.4, zc + 3.4)) { F(0, y + 0.74, zc + 2.4, 1.5, 0.04, 0.7, 0x4a3a2a); for (let i = 0; i < 6; i++) F(-1.2 + (i % 3) * 1.2, y + 0.45, zc + 2.4 + (i < 3 ? -1 : 1), 0.22, 0.04, 0.22, 0x2b2e33); }
+        // Briefing table with three chairs a side.
+        if (type === 'hq' && f === floors - 1 && free(f, -1.6, 1.6, zc + 1.4, zc + 3.4)) {
+          F(0, y + 0.74, zc + 2.4, 1.5, 0.04, 0.7, 0x4a3a2a);
+          for (const e of [-1, 1]) {
+            F(e * 1.26, y + 0.35, zc + 2.4, 0.055, 0.35, 0.58, METAL);
+            for (const x of [-1.2, 0, 1.2]) {
+              F(x, y + 0.45, zc + 2.4 + e, 0.22, 0.04, 0.22, DARKM);
+              F(x, y + 0.21, zc + 2.4 + e, 0.08, 0.21, 0.08, METAL);
+              F(x, y + 0.69, zc + 2.4 + e * 1.2, 0.22, 0.23, 0.026, DARKM);
+            }
+          }
+        }
       }
       break;
     }
@@ -486,7 +541,10 @@ function furnishMil(b, P) {
           const z = d / 2 - 2.0;
           if (!free(f, x - 1.3, x + 1.3, z - 0.9, z + 0.9)) continue;
           F(x, y + 0.74, z, 1.1, 0.04, 0.4, WOOD); for (const sx of [-1, 1]) F(x + sx * 0.95, y + 0.37, z, 0.04, 0.37, 0.35, DARKM);
-          for (const sz of [-1, 1]) F(x, y + 0.42, z + sz * 0.7, 1.0, 0.04, 0.14, WOOD);
+          for (const sz of [-1, 1]) {
+            F(x, y + 0.42, z + sz * 0.7, 1.0, 0.04, 0.14, WOOD);
+            for (const s of [-1, 1]) F(x + s * 0.8, y + 0.19, z + sz * 0.7, 0.045, 0.19, 0.11, DARKM);
+          }
           F(x - 0.4, y + 0.8, z, 0.08, 0.06, 0.08, 0x3a6b8a); F(x + 0.3, y + 0.79, z + 0.1, 0.15, 0.01, 0.1, 0xd8d2c0);
           if (f === 0) spawns.push([x, z - 1.4], [x + 1.6, z - 1.5]);
         }
@@ -499,117 +557,288 @@ function furnishMil(b, P) {
     }
     case 'warehouse': {
       ceiling(0, Math.max(2, Math.round(w / 7)), 2, 1.6);
-      // Racking rows down the length, pallets and a forklift in the aisle, an office desk by the door.
+      // Racking rows down the length, strapped crates (solid cover) by the front wall, an office desk by the door.
       for (let x = -w / 2 + 3; x < w / 2 - 2; x += 5) {
-        if (!free(0, x - 0.7, x + 0.7, -d / 2 + 1.5, d / 2 - 3)) continue;
+        // (the middle stays open for vehicles)
+        if (Math.abs(x) < 2.5 || !free(0, x - 0.7, x + 0.7, -d / 2 + 1.5, d / 2 - 3)) continue;
         for (let k = 0; k < 3; k++) F(x, 0.8 + k * 1.5, -1, 0.6, 0.04, d / 2 - 3.2, 0xc0732e);
         for (const sz of [-1, 1]) F(x, 2.4, -1 + sz * (d / 2 - 3.2), 0.6, 2.4, 0.05, 0x2e5d8a);
         for (let k = 0; k < 6; k++) F(x, 1.15 + (k % 3) * 1.5, -d / 2 + 2.6 + Math.floor(k / 3) * 3.4, 0.5, 0.32, 0.5, k % 2 ? 0x8a6a3c : OLIVE);
       }
-      if (free(0, -1.5, 1.5, d / 2 - 4.5, d / 2 - 2.6)) { F(0, 0.6, d / 2 - 3.6, 0.6, 0.6, 1.0, YEL); F(0, 1.7, d / 2 - 4.2, 0.55, 0.5, 0.05, DARKM); for (const sx of [-1, 1]) F(sx * 0.25, 0.6, d / 2 - 4.8, 0.05, 0.6, 0.4, DARKM); }
+      for (const s of [-1, 1]) {
+        for (let j = 0; j < 3; j++) {
+          const x = s * (3.9 + j * 1.55), z = d / 2 - 1.45;
+          if (x < -w / 2 + 4 || !free(0, x - 0.68, x + 0.68, z - 0.62, z + 0.62)) continue;
+          const hy = j % 2 ? 0.72 : 0.5;
+          box(P, x, hy, z, 0.64, hy, 0.59, WOOD, K.PILLAR, 0);
+          for (const e of [-0.45, 0.45]) F(x + e, hy, z, 0.036, hy + 0.009, 0.6, STEEL);
+        }
+      }
       desk(0, -w / 2 + 2.2, d / 2 - 1.8, -1);
       break;
     }
   }
 }
 
-/** Furniture by interior type (high detail only; no colliders except large items). */
-function furnish(b, P, rng) {
-  if (b.military && MIL.has(b.type)) { furnishMil(b, P); return; }
-  const { w, d, fh, floors } = b;
-  const W = 0x6b4e33, FABRIC = [0x6b2f2f, 0x2f4a6b, 0x55603a, 0x7a6a50], METAL = 0x5a5f63, STEEL = 0x8a9095;
-  const inner = (f, fn) => {
-    for (let i = 0; i < 40; i++) {
-      const s = stairwell(b, f), s2 = f > 0 ? stairwell(b, f - 1) : null;
-      const x = (rng() - 0.5) * (w - 2.4), z = (rng() - 0.5) * (d - 2.4);
-      const inStair = (st) => st && x > st.x0 - 0.6 && x < st.x1 + 0.6 && z > st.z0 - 0.6 && z < st.z1 + 0.8;
-      if (inStair(s) || inStair(s2)) continue;
-      if (Math.abs(x) < 1.4 && z > d / 2 - 2.4) continue; // keep the front door clear
-      if (Math.abs(z - d * 0.12) < 0.8) continue;        // and the partition
-      fn(x, f * fh, z);
-      return;
-    }
-  };
-  const n = (a) => a[Math.floor(rng() * a.length)];
-  switch (b.interior) {
-    case 'house': case 'apartment':
-      for (let f = 0; f < floors; f++) {
-        inner(f, (x, y, z) => { box(P, x, y + 0.4, z, 0.9, 0.04, 0.55, W, K.FURN, 0); for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(P, x + sx * 0.8, y + 0.2, z + sz * 0.45, 0.04, 0.2, 0.04, W, K.FURN, 0); });
-        inner(f, (x, y, z) => { const c = n(FABRIC); box(P, x, y + 0.25, z, 1.0, 0.25, 0.45, c, K.FURN, 0); box(P, x, y + 0.6, z - 0.4, 1.0, 0.35, 0.08, c, K.FURN, 0); });
-        inner(f, (x, y, z) => { box(P, x, y + 0.25, z, 1.0, 0.22, 0.7, n(FABRIC), K.FURN, 0); box(P, x, y + 0.5, z - 0.6, 1.0, 0.3, 0.05, W, K.FURN, 0); });
-        inner(f, (x, y, z) => box(P, x, y + 0.9, z, 0.5, 0.9, 0.2, W, K.FURN, 0));
+/**
+ * Civil interiors: each storey's furniture, set as near as it fits to where it belongs (beds and shelves to the back
+ * wall, sofas to the front), clear of stairs, doorways, the partition and what already stands there.
+ */
+function partFittings(b, out, rng) {
+  const { w: width, d, fh, floors, type, interior } = b;
+  if (MIL.has(type)) {
+    furnishMil(b, out);
+    return;
+  }
+  const oak = 0x8f603e, darkOak = 0x513b30, cream = 0xeee1cb, iron = 0x39474c, fabric = [0x416a6b, 0x8b483b, 0x556580, 0x807140][b.seed % 4],
+    goods = [0xb5643c, 0x627a6a, 0xc19b51, 0x537484, 0xd5c7a4], hx = width / 2 - T, hz = d / 2 - T;
+  for (let f = 0; f < floors; f++) {
+    const floorY = f * fh + (f ? 0.01 : b.drive ? 0 : 0.12), taken = [];
+    const take = (x, z, ex, ez) => taken.push({ x: x, z, hx: ex, hz: ez });
+    for (const g of [f - 1, f]) {
+      if (g >= 0 && g < floors - (b.roof === 'flat' ? 0 : 1)) {
+        const stair = stairwell(b, g);
+        take((stair.x0 + stair.x1) / 2, (stair.z0 + stair.z1) / 2, 0.77, stair.run / 2 + 0.92);
       }
-      break;
-    case 'shop':
-      inner(0, (x, y, z) => box(P, x, y + 0.5, z, 1.6, 0.5, 0.4, W, K.FURN, 0));
-      for (let i = 0; i < 3; i++) inner(0, (x, y, z) => { box(P, x, y + 0.85, z, 1.4, 0.85, 0.25, METAL, K.FURN, 0); for (let k = 0; k < 4; k++) box(P, x, y + 0.3 + k * 0.42, z, 1.35, 0.03, 0.26, 0xbfb6a0, K.FURN, 0); });
-      break;
-    case 'office': case 'hq':
-      for (let f = 0; f < floors; f++) {
-        for (let i = 0; i < (b.interior === 'hq' ? 4 : 3); i++) inner(f, (x, y, z) => { box(P, x, y + 0.38, z, 0.8, 0.03, 0.45, 0x5d5348, K.FURN, 0); box(P, x, y + 0.19, z + 0.35, 0.75, 0.19, 0.05, 0x5d5348, K.FURN, 0); box(P, x, y + 0.55, z - 0.2, 0.22, 0.15, 0.03, 0x22262a, K.FURN, 0); });
-        if (b.interior === 'hq') {
-          inner(f, (x, y, z) => box(P, x, y + 0.45, z, 1.4, 0.04, 0.9, 0x3d5a3a, K.FURN, 0));
-          inner(f, (x, y, z) => { box(P, x, y + 1.0, z, 0.35, 1.0, 0.3, 0x30353a, K.FURN, 0); box(P, x, y + 1.2, z + 0.31, 0.25, 0.4, 0.01, 0x55ff88, K.FURN, 0); });
+    }
+    for (const opening of b.openings) {
+      if (opening.floor === f && opening.kind === 'door') {
+        const end = opening.side % 2 ? -1 : 1;
+        if (opening.side < 2) take(opening.u, end * (hz - 1), opening.w / 2 + 0.2, 1);
+        else take(end * (hx - 1), opening.u, 1, opening.w / 2 + 0.2);
+      }
+    }
+    if (width * d > 70 && !NO_PARTITION.includes(type)) {
+      take(0, d * 0.12, hx, 0.31);
+      take(-hx + 3.15, d * 0.12, 0.84, 1.45);
+    }
+    if (['warehouse', 'barn', 'garage'].includes(type)) take(0, 0, 1.8, hz);
+    const put = (x, y, z, ex, hy, ez, c, kind = K.FURN) => box(out, x, floorY + y, z, ex, hy, ez, c, kind, 0);
+    /** Builds a piece of the given half extents at the free spot nearest (wantX, wantZ), if there is one. */
+    function place(wantX, wantZ, halfX, halfZ, build) {
+      const mx = hx - halfX - 0.08, mz = hz - halfZ - 0.08;
+      let best = Infinity, bx, bz;
+      for (let j = 0; j <= Math.ceil(mx * 4); j++) {
+        for (let k = 0; k <= Math.ceil(mz * 4); k++) {
+          const x = Math.min(mx, j * 0.5 - mx), z = Math.min(mz, k * 0.5 - mz), dist = (x - wantX) ** 2 + (z - wantZ) ** 2;
+          if (!(dist >= best || taken.some((t) => Math.abs(x - t.x) < t.hx + halfX + 0.13 && Math.abs(z - t.z) < t.hz + halfZ + 0.13))) {
+            best = dist;
+            bx = x;
+            bz = z;
+          }
         }
       }
-      break;
-    case 'warehouse':
-      for (let i = 0; i < 5; i++) inner(0, (x, y, z) => { for (let k = 0; k < 3; k++) box(P, x, y + 0.9 + k * 1.4, z, 2.2, 0.05, 0.55, 0xc0732e, K.FURN, 0); for (const sx of [-1, 1]) box(P, x + sx * 2.15, y + 2, z, 0.05, 2, 0.5, 0x2e5d8a, K.FURN, 0); box(P, x, y + 1.3, z, 0.9, 0.35, 0.45, 0x8a6a3c, K.FURN, 0); });
-      for (let i = 0; i < 6; i++) inner(0, (x, y, z) => box(P, x, y + 0.45, z, 0.6, 0.45, 0.6, 0x8a6a3c, K.PILLAR, 0));
-      break;
-    case 'barn':
-      for (let i = 0; i < 8; i++) inner(0, (x, y, z) => box(P, x, y + 0.5, z, 0.7, 0.5, 0.5, 0xc9a94a, K.PILLAR, 0));
-      for (let i = 0; i < 3; i++) inner(0, (x, y, z) => box(P, x, y + 0.6, z, 0.05, 0.6, 1.4, W, K.FURN, 0));
-      break;
-    case 'barracks':
-      for (let f = 0; f < floors; f++) for (let i = 0; i < 6; i++) inner(f, (x, y, z) => { box(P, x, y + 0.45, z, 0.45, 0.05, 1.0, METAL, K.FURN, 0); box(P, x, y + 1.35, z, 0.45, 0.05, 1.0, METAL, K.FURN, 0); box(P, x, y + 0.5, z, 0.4, 0.06, 0.95, 0x55603a, K.FURN, 0); box(P, x, y + 1.4, z, 0.4, 0.06, 0.95, 0x55603a, K.FURN, 0); });
-      for (let f = 0; f < floors; f++) inner(f, (x, y, z) => box(P, x, y + 1, z, 0.9, 1, 0.25, STEEL, K.FURN, 0));
-      break;
-    case 'garage':
-      inner(0, (x, y, z) => { box(P, x, y + 0.9, z, 1.8, 0.9, 0.4, METAL, K.FURN, 0); box(P, x, y + 1.85, z, 1.8, 0.05, 0.45, 0x8a4a2a, K.FURN, 0); });
-      inner(0, (x, y, z) => { for (const sx of [-1, 1]) box(P, x + sx * 1.3, y + 0.8, z, 0.12, 0.8, 0.12, 0xc9a23a, K.FURN, 0); box(P, x, y + 1.5, z, 1.4, 0.06, 2.2, 0xc9a23a, K.FURN, 0); });
-      inner(0, (x, y, z) => box(P, x, y + 0.45, z, 0.3, 0.45, 0.3, 0x8a2a2a, K.FURN, 0));
-      break;
-    case 'hangar':
-      for (let i = 0; i < 4; i++) inner(0, (x, y, z) => { box(P, x, y + 0.5, z, 1.2, 0.5, 0.5, METAL, K.FURN, 0); box(P, x, y + 1.05, z, 1.2, 0.05, 0.5, 0x8a4a2a, K.FURN, 0); });
-      inner(0, (x, y, z) => { box(P, x, y + 0.7, z, 0.8, 0.7, 1.5, 0xb0a25a, K.FURN, 0); });
-      break;
-    case 'vhangar':
-      for (let i = 0; i < 3; i++) inner(0, (x, y, z) => box(P, x, y + 0.8, z - d / 2 + 1.2 + 0, 1.5, 0.8, 0.35, METAL, K.FURN, 0));
-      break;
-    case 'shed':
-      inner(0, (x, y, z) => box(P, x, y + 0.4, z, 0.4, 0.4, 0.4, 0x8a6a3c, K.FURN, 0));
-      break;
+      if (Number.isFinite(best)) {
+        take(bx, bz, halfX, halfZ);
+        build(bx, bz);
+      }
+    }
+    // a shelf of goods
+    const shelf = (x, z) => {
+      for (const s of [-1, 1]) put(x + s * 0.84, 0.95, z, 0.04, 0.95, 0.26, iron);
+      for (let j = 0; j < 4; j++) {
+        put(x, 0.24 + j * 0.52, z, 0.81, 0.035, 0.26, oak);
+        for (let k = 0; k < 4 && j < 3; k++) {
+          const h = 0.08 + rng() * 0.115;
+          put(x - 0.59 + k * 0.39, 0.275 + h + j * 0.52, z, 0.155, h, 0.18, goods[Math.floor(rng() * 5)]);
+        }
+      }
+    };
+    // a desk with a till or monitor
+    const desk = (x, z) => {
+      put(x, 0.46, z, 1, 0.46, 0.34, oak);
+      put(x, 0.96, z, 1.05, 0.04, 0.39, cream);
+      for (const s of [-1, 1]) {
+        put(x + s * 0.49, 0.47, z + 0.35, 0.45, 0.37, 0.016, darkOak);
+        put(x + s * 0.49, 0.69, z + 0.38, 0.13, 0.018, 0.02, cream);
+      }
+      put(x + 0.62, 1.065, z, 0.24, 0.065, 0.2, iron);
+      put(x + 0.62, 1.22, z - 0.12, 0.2, 0.115, 0.04, iron);
+      put(x + 0.62, 1.22, z - 0.077, 0.175, 0.09, 0.006, 0x77a6ac);
+    };
+    if (width * d > 70 && !NO_PARTITION.includes(type)) {
+      const wallZ = d * 0.12 + 0.08, x = 1.9;
+      put(x, 1.55, wallZ, 0.92, 0.52, 0.024, darkOak);
+      if (interior === 'shop' && !f) {
+        put(x, 1.55, wallZ + 0.026, 0.85, 0.45, 0.012, 0x264341);
+        for (let j = 0; j < 4; j++) {
+          put(1.58, 1.83 - j * 0.18, wallZ + 0.041, 0.32 + j * 0.035, 0.019, 0.005, cream);
+          put(2.47, 1.83 - j * 0.18, wallZ + 0.041, 0.13, 0.022, 0.005, 0xe5b65a);
+        }
+      } else {
+        put(x, 1.55, wallZ + 0.026, 0.85, 0.45, 0.012, 0x8eb9bb);
+        put(2.41, 1.74, wallZ + 0.041, 0.13, 0.13, 0.005, 0xf3c577);
+        put(1.56, 1.42, wallZ + 0.041, 0.51, 0.17, 0.005, 0x517574);
+        put(x, 1.24, wallZ + 0.052, 0.85, 0.14, 0.007, 0x315055);
+      }
+    }
+    if (interior === 'house' || interior === 'apartment' || interior === 'shop' && f > 0) {
+      place(-hx, -hz, 1, 0.74,
+        (x, z) => {
+          put(x, 0.19, z, 1, 0.19, 0.74, darkOak);
+          put(x, 0.48, z, 0.97, 0.1, 0.7, cream);
+          put(x + 0.33, 0.61, z, 0.63, 0.04, 0.71, fabric);
+          put(x - 0.65, 0.64, z, 0.2, 0.06, 0.48, 0xfff0da);
+          put(x - 0.96, 0.64, z, 0.04, 0.28, 0.74, oak);
+        });
+      place(hx, hz, 1.04, 0.49,
+        (x, z) => {
+          put(x, 0.21, z, 1.04, 0.2, 0.49, darkOak);
+          put(x, 0.67, z + 0.38, 1.04, 0.31, 0.11, fabric);
+          for (const s of [-1, 1]) {
+            put(x + s * 0.466, 0.48, z - 0.1, 0.45, 0.08, 0.36, fabric);
+            put(x + s * 0.98, 0.5, z - 0.1, 0.06, 0.18, 0.39, fabric);
+            put(x + s * 0.59, 0.69, z + 0.17, 0.17, 0.14, 0.09, s > 0 ? cream : 0xc0894d);
+          }
+        });
+      place(hx - 1, hz - 2, 0.93, 0.61,
+        (x, z) => {
+          put(x, 0.005, z, 0.93, 0.005, 0.61, fabric);
+          put(x, 0.012, z, 0.85, 0.003, 0.54, 0xc2a986);
+          put(x, 0.47, z, 0.74, 0.04, 0.43, oak);
+          for (const s of [-1, 1]) put(x + s * 0.59, 0.22, z, 0.045, 0.22, 0.35, darkOak);
+          put(x - 0.23, 0.54, z, 0.18, 0.03, 0.14, 0x365264);
+          put(x + 0.32, 0.59, z + 0.12, 0.07, 0.08, 0.07, cream);
+        });
+      place(hx, -hz, 0.88, 0.26, shelf);
+    } else if (interior === 'shop') {
+      place(hx, hz - 1, 1.06, 0.4, desk);
+      for (const wallX of [-hx, 0, hx]) place(wallX, -hz, 0.88, 0.26, shelf);
+      place(hx - 2, -hz / 2, 0.86, 0.48,
+        (x, z) => {
+          put(x, 0.31, z, 0.73, 0.31, 0.39, darkOak);
+          put(x, 0.665, z, 0.86, 0.045, 0.48, oak);
+          for (let k = 0; k < 4; k++) {
+            for (const s of [-1, 1]) {
+              const h = 0.11 + 0.055 * ((k + s + 2) % 3);
+              put(x - 0.57 + k * 0.38, 0.71 + h, z + s * 0.21, 0.16, h, 0.16, goods[k + 1]);
+            }
+          }
+        });
+    } else if (interior === 'office') {
+      for (const s of [-1, 1]) {
+        place(s * hx, -hz, 1.06, 0.4, desk);
+        place(s * hx, hz, 0.88, 0.26, shelf);
+      }
+    } else if (interior === 'barn') for (const s of [-1, 1]) for (let k = 0; k < 4; k++) {
+      place(s * hx, -hz + k * 3, 0.82, 0.58,
+        (x, z) => {
+          for (let n = 0; n < 1 + k % 2; n++) {
+            put(x, 0.43 + n * 0.86, z, 0.8, 0.43, 0.55, 0xc6a255, K.PILLAR);
+            for (const s2 of [-1, 1]) put(x + s2 * 0.48, 0.43 + n * 0.86, z, 0.025, 0.432, 0.558, 0x8c693a);
+          }
+        });
+    }
+    else if (interior === 'garage') {
+      for (const s of [-1, 1]) {
+        place(s * hx, -hz, 1.06, 0.4, desk);
+        place(s * hx, 0, 0.88, 0.26, shelf);
+        place(s * hx, hz, 0.52, 0.41,
+          (x, z) => {
+            put(x, 0.56, z, 0.52, 0.56, 0.39, 0x933c34);
+            for (let m = 0; m < 5; m++) put(x, 0.18 + m * 0.2, z + 0.4, 0.41, 0.025, 0.01, 0xb5b3a7);
+            put(x, 1.15, z, 0.52, 0.03, 0.4, iron);
+          });
+      }
+    } else if (interior === 'shed') place(0, -hz, 0.88, 0.26, shelf);
+    const ceiling = fh * (f + 1) - (b.roof === 'gable' && f === floors - 1 ? 0 : 0.21), lampZ = -Math.min(hz * 0.48, 2);
+    box(out, 0, ceiling - 0.043, lampZ, 0.45, 0.045, 0.18, iron, K.FURN, 0);
+    box(out, 0, ceiling - 0.104, lampZ, 0.4, 0.019, 0.15, 0xe3c89a, K.LAMP, 0);
   }
 }
 
-/** Exterior trim: window frames, roof edges, awnings, antennas (high detail). */
-function trims(b, P, rng) {
-  const { w, d, fh, floors, pal } = b;
-  for (const op of b.openings) {
-    if (op.kind !== 'window') continue;
-    const base = op.floor * fh;
-    // Pane (breakable; drawn at high detail only).
-    const gy = base + (op.y0 + op.y1) / 2, ghy = (op.y1 - op.y0) / 2, g = { g: op.side * 4 + Math.min(3, op.floor) };
-    if (op.side === 0) box(P, op.u, gy, d / 2 - T / 2, op.w / 2, ghy, 0.02, GLASS, K.GLASS, 0, g);
-    else if (op.side === 1) box(P, op.u, gy, -d / 2 + T / 2, op.w / 2, ghy, 0.02, GLASS, K.GLASS, 0, g);
-    else if (op.side === 2) box(P, w / 2 - T / 2, gy, op.u, 0.02, ghy, op.w / 2, GLASS, K.GLASS, 0, g);
-    else box(P, -w / 2 + T / 2, gy, op.u, 0.02, ghy, op.w / 2, GLASS, K.GLASS, 0, g);
-    const out = 0.05;
-    const L = op.side < 2 ? w : d - 2 * T;
-    void L;
-    if (op.side === 0) box(P, op.u, base + op.y0 - 0.05, d / 2 + out, op.w / 2 + 0.1, 0.05, 0.08, pal.trim, K.TRIM, 0);
-    else if (op.side === 1) box(P, op.u, base + op.y0 - 0.05, -d / 2 - out, op.w / 2 + 0.1, 0.05, 0.08, pal.trim, K.TRIM, 0);
-    else if (op.side === 2) box(P, w / 2 + out, base + op.y0 - 0.05, op.u, 0.08, 0.05, op.w / 2 + 0.1, pal.trim, K.TRIM, 0);
-    else box(P, -w / 2 - out, base + op.y0 - 0.05, op.u, 0.08, 0.05, op.w / 2 + 0.1, pal.trim, K.TRIM, 0);
+/**
+ * The outside: window glass, sills, frames and shutters, door frames and canopies, storey bands, corner boards, the
+ * gable's ridge and barge boards, chimneys, shop awnings, the steel frames of sheds and the masts of headquarters.
+ */
+function partFacade(b, P, rng) {
+  const { w: width, d, fh, floors, pal, type } = b, eaves = fh * floors, home = b.interior === 'house' || type === 'apartment',
+    trim = home ? [0x355e60, 0x566a48, 0x934936, 0x425771][b.seed % 4] : pal.trim, pale = home || type === 'townhall' ? 0xe4d9bc : 0xb7b4a8;
+  const piece = (x, y, z, hx, hy, hz, c, more = null) => box(P, x, y, z, hx, hy, hz, c, K.TRIM, 0, more);
+  /** A part on the facade of side 0..3 (+z, -z, +x, -x): u along the wall, `out` from its face; hn is its half depth. */
+  function onSide(side, u, y, out, hu, hy, hn, c, kind = K.TRIM, more = null) {
+    const dir = side % 2 ? -1 : 1;
+    if (side < 2) box(P, u, y, dir * (d / 2 + out), hu, hy, hn, c, kind, 0, more);
+    else box(P, dir * (width / 2 + out), y, u, hn, hy, hu, c, kind, 0, more);
   }
-  const H = floors * fh;
-  if (b.type === 'shop') box(P, 0, fh - 0.3, d / 2 + 0.8, w / 2 - 0.4, 0.06, 0.8, rng() < 0.5 ? 0x8a2f2f : 0x2f5a8a, K.TRIM, 0);
-  if (b.type === 'hq' || b.type === 'control') {
-    box(P, w / 4, H + 2.5, -d / 4, 0.05, 2.5, 0.05, 0x9a9a9a, K.TRIM, 0);
-    box(P, w / 4, H + 0.4, -d / 4, 0.6, 0.4, 0.6, 0x55595e, K.TRIM, 0);
+  for (const opening of b.openings) {
+    const { side, u, floor } = opening, hw = opening.w / 2, y = floor * fh + (opening.y1 + opening.y0) / 2, hh = (opening.y1 - opening.y0) / 2;
+    if (opening.kind === 'window') {
+      onSide(side, u, y, -T / 2, hw, hh, 0.02, GLASS, K.GLASS, { g: side * 4 + Math.min(3, floor) });
+      onSide(side, u, y - hh - 0.057, -0.085, hw + 0.13, 0.056, 0.27, pale);
+      onSide(side, u, y + hh + 0.047, 0.037, hw + 0.09, 0.048, 0.074, pale);
+      for (const s of [-1, 1]) {
+        onSide(side, u + s * (hw + 0.04), y, 0.015, 0.043, hh, 0.052, pale);
+        if (home && side < 2) onSide(side, u + s * (hw + 0.267), y, 0.032, 0.171, hh, 0.049, trim);
+      }
+      if (side < 2 || type === 'control') onSide(side, u, y, -T / 2, 0.026, hh, 0.062, 0x39444b, K.GLASS, { g: side * 4 + Math.min(3, floor) });
+    } else {
+      const gate = opening.w >= 4;
+      for (const s of [-1, 1]) {
+        const jamb = u + s * (hw + 0.088);
+        onSide(side, jamb, y, 0.048, 0.086, hh, 0.081, trim);
+        onSide(side, jamb, 0.22, 0.063, 0.092, 0.22, 0.092, gate ? 0xe0ae43 : pale);
+      }
+      onSide(side, u, y + hh + 0.092, 0.066, hw + 0.18, 0.09, 0.106, trim);
+      if (!gate && type !== 'shop' && fh > 2.7) {
+        onSide(side, u, y + hh + 0.25, 0.34, hw + 0.32, 0.067, 0.38, pale);
+        for (const s of [-1, 1]) onSide(side, u + s * (hw + 0.09), y + hh + 0.13, 0.22, 0.048, 0.056, 0.21, trim);
+      }
+    }
   }
-  if (b.type === 'control') box(P, 0, H - fh / 2, 0, w / 2 + 0.02, fh * 0.32, d / 2 + 0.02, 0x2b4a5c, K.TRIM, 0);
+  for (let i = 0; i < 4; i++) {
+    const half = (i < 2 ? width : d) / 2;
+    for (let j = 1; j <= floors; j++) onSide(i, 0, fh * j - 0.108, 0.044, half + 0.06, 0.087, 0.064, pal.trim);
+    if (b.roof === 'flat' && type !== 'bays') onSide(i, 0, eaves + 0.92, -0.1, half + 0.04, 0.037, 0.15, pale);
+    if (home || type === 'shop' || type === 'townhall') for (const s of [-1, 1]) onSide(i, s * (half - 0.106), eaves / 2, 0.018, 0.096, eaves / 2, 0.043, pale);
+  }
+  if (b.roof === 'gable') {
+    const rise = Math.min(3, width * 0.32), run = width / 2 + 0.4;
+    piece(0, eaves + rise + 0.054, 0, 0.155, 0.084, d / 2 + 0.44, pal.trim);
+    for (const s of [-1, 1]) {
+      piece(s * run, eaves, 0, 0.063, 0.131, d / 2 + 0.42, pal.trim);
+      for (const s2 of [-1, 1]) {
+        piece(s * run / 2, eaves + rise / 2, s2 * (d / 2 + 0.41), Math.hypot(run, rise) / 2, 0.125, 0.05, pale, { rz: -s * Math.atan2(rise, run) });
+      }
+      if (home) for (let j = 1; j <= 3; j++) piece(0, eaves + rise * 0.23 + j * 0.134, s * (d / 2 + 0.042), 0.48 - j * 0.046, 0.048, 0.058, trim);
+    }
+    if (home) {
+      piece(width * 0.29, eaves + rise * 0.51, -d * 0.23, 0.28, rise * 0.51, 0.31, 0x975844);
+      piece(width * 0.29, eaves + rise * 1.02, -d * 0.23, 0.34, 0.084, 0.37, pale);
+    }
+  }
+  if (type === 'shop') {
+    const stripe = rng() < 0.5 ? 0x9d4034 : 0x285b65, n = 2 * Math.floor(width / 1.16) + 1, step = (width - 0.38) / n;
+    for (let i = 0; i < n; i++) {
+      const x = step * (i - (n - 1) / 2), c = i % 2 ? 0xf3e6c8 : stripe;
+      piece(x, fh - 0.337, 0.63 + d / 2, step * 0.5, 0.043, 0.683, c, { rx: 0.246 });
+      piece(x, fh - 0.6, 1.28 + d / 2, step * 0.5, 0.116, 0.035, c);
+    }
+  }
+  if (type === 'warehouse' || type === 'hangar' || type === 'vhangar' || type === 'bays' || type === 'garage') {
+    const stair = b.roof === 'flat' && type !== 'bays' ? stairwell(b, floors - 1) : null;
+    for (const s of [-1, 1]) {
+      for (let z = -d / 2 + 0.4; z < d / 2; z += 3.2) if (!b.openings.some((opening) => opening.side === (s > 0 ? 2 : 3) &&
+        Math.abs(z - opening.u) < opening.w / 2 + 0.19)) piece(s * (width / 2 + 0.065), eaves * 0.5, z, 0.096, eaves * 0.5, 0.092, pal.trim);
+      if (!(stair && s * stair.x0 > 0)) piece(s * (width / 2 - 0.38), eaves - 0.49, 0, 0.13, 0.18, d / 2 - T, 0x414a51);
+    }
+    const frames = Math.max(2, Math.floor(d / 5));
+    for (let i = 0; i < frames; i++) {
+      const z = d * ((i + 0.5) / frames - 0.5);
+      if (!(stair && z > stair.z0 - 0.2 && z < stair.z1 + 0.2)) {
+        piece(0, eaves - 0.32, z, width / 2 - T, 0.12, 0.087, 0x454e57);
+        for (const s of [-1, 1]) piece(s * (width / 2 - 0.93), eaves - 0.81, z, 0.8, 0.064, 0.055, pal.trim, { rz: -s * 0.61 });
+      }
+    }
+  }
+  if (type === 'hq' || type === 'control') {
+    piece(width / 4, eaves + 2.5, -d / 4, 0.05, 2.5, 0.05, 0x9a9a9a);
+    piece(width / 4, eaves + 0.4, -d / 4, 0.6, 0.4, 0.6, 0x55595e);
+    for (const y of [1.4, 2.6, 3.8]) piece(width / 4, eaves + y, -d / 4, 0.62, 0.025, 0.03, 0xa6adb1);
+    if (type === 'control') for (let i = 0; i < 4; i++) for (const y of [eaves - fh + 0.75, eaves - 0.37]) {
+      onSide(i, 0, y, 0.12, (i < 2 ? width : d) / 2 + 0.21, 0.12, 0.16, 0x334951);
+    }
+  }
 }
 
 /**
@@ -627,8 +856,9 @@ function damagedParts(b, state, intact) {
     const r = ((Math.imul(b.seed + i * 2654435761, 0x9e3779b1) >>> 0) % 1000) / 1000;
     if (state === 1) {
       const upper = p.y - p.hy > b.fh * 0.6;
-      if ((p.k === K.WALL || p.k === K.ROOF || p.k === K.TRIM) && upper && r < 0.35) return;
-      if ((p.k === K.FURN || p.k === K.LAMP) && r < 0.3) return;
+      if ((p.k === K.WALL || p.k === K.ROOF) && upper && r < 0.35) return;
+      // (facade trim and lamps hang on walls that may be gone; so does furniture up at the ceiling)
+      if (p.k === K.TRIM || p.k === K.LAMP || p.k === K.FURN && p.y > H - 0.35) return;
       P.push(p);
       return;
     }
@@ -670,6 +900,16 @@ export function emitParts(b, parts, lod, out) {
     // Milestone 5: voxelised parts are drawn by their own chunk meshes.
     if (b.voxParts && b.voxParts.has(p)) continue;
     emitBox(out, p, b.x, b.y, b.z, c, s);
+    // Up close, stair ramps get steps on top (the smooth ramp stays the collider).
+    if (lod || p.k !== K.RAMP || !p.rx || b.type === 'custom' || b.type === 'bridge') continue;
+    const run = 2 * p.hz * Math.cos(p.rx), rise = -2 * p.hz * Math.sin(p.rx), steps = Math.min(24, Math.ceil(Math.abs(rise) / 0.205));
+    const step = { ...p, rx: 0, hy: Math.abs(rise) / steps / 2, hz: run / steps * 0.501, tread: true, c: b.pal.floor };
+    for (let j = 0; j < steps; j++) {
+      const t = (j + 0.5) / steps - 0.5;
+      step.y = p.y + rise * t + p.hy;
+      step.z = p.z + run * t;
+      emitBox(out, step, b.x, b.y, b.z, c, s);
+    }
   }
 }
 
@@ -698,11 +938,13 @@ export function emitBox(out, p, bx, by, bz, c, s) {
   // Light fixtures: colour + 1 marks the vertex emissive (decoded by the building material).
   if (p.k === K.LAMP) { cr += 1; cg += 1; cb += 1; }
   for (const [n, corners] of FACES) {
+    if (p.tread && (n[1] < 0 || n[2] > 0)) continue; // (a step's underside and back are never seen)
     const nn = tilt(p, n);
     const wnx = nn[0] * c + nn[2] * s, wnz = -nn[0] * s + nn[2] * c;
     for (const t of TRI) {
       const k = corners[t];
-      const v = tilt(p, [k[0] * p.hx, k[1] * p.hy, k[2] * p.hz]);
+      // (a gable's top edge closes to a point)
+      const v = tilt(p, [p.gable && k[1] > 0 ? 0 : k[0] * p.hx, k[1] * p.hy, k[2] * p.hz]);
       const lx = p.x + v[0], ly = p.y + v[1], lz = p.z + v[2];
       out.pos.push(bx + lx * c + lz * s, by + ly, bz - lx * s + lz * c);
       out.nrm.push(wnx, nn[1], wnz);
