@@ -30,6 +30,7 @@ import { EnvironmentState } from './environment-state.js';
 import { BaseDefenceSystem } from './base-defence.js';
 import { RenderSystem } from './renderer.js';
 import { ChunkManager } from './chunk-manager.js';
+import { TreeMotion } from './tree-motion.js';
 import { RocketFX } from './rocket-fx.js';
 import { ParticleSystem } from './particles.js';
 import { SoldierRenderer } from './soldier-renderer.js';
@@ -339,6 +340,8 @@ export class Game {
     /** Milestone 5: 4 m dynamic cover (craters, rubble, felled trees, wrecks) and voxel destruction. */
     this.coverGrid = new DynamicCoverGrid(this);
     this.voxels = new VoxelDestruction(this);
+    /** Wash, blasts, bumpers and falling: what moves the trees (tree-motion.js). */
+    this.chunks.treeMotion = new TreeMotion(this, this.chunks.trees);
     /** Milestone 5: procedural trench networks dug from engineers' trench sites. */
     this.trenches = new ProceduralTrenchBuilder(this);
     this.vehicles.ctx.vdmg = this.vdmg;

@@ -19,6 +19,8 @@ import { buildingParts, K, SOLID } from './buildings.js';
 // @ts-ignore (plain JS module)
 import { bakeHulk, hulkMaterial } from '../entities/wreck-bake.js';
 import { tierOf } from '../core/quality.js';
+import { breaksAt, trunkGap } from '../systems/tree-motion.js';
+import { treeSpecies } from './prop-geometry.js';
 
 export const VOXEL = 0.4;
 export const CHUNK = 16;
@@ -770,6 +772,17 @@ export class DebrisSystem {
  * thermobaric blasts, tank hulls driving through and IMR-2 blades knock trees down: the trunk's collider goes, the
  * crown no longer conceals (foliage field), and a fallen log (prone cover 0.55) lies in the DynamicCoverGrid.
  */
+const LOG_COLORS = [0x4f3d2c, 0x5a4634, 0xb4ab99].map((h) => new THREE.Color(h));
+const KIND_OF: Record<string, number> = { tree: 0, oak: 1, birch: 2 };
+type Fall = { kind: string; momentum: number; power: number };
+const _how: Fall = { kind: 'edge', momentum: 0, power: 1 }, _over: Fall = { kind: 'edge', momentum: 0, power: 1 };
+/** Less momentum (kg m/s) than this snaps no tree at all. */
+const SNAP_MIN = 6000;
+/** The way vehicle `v` pushes tree `p` over: on along its own way, a little off to the side it was struck on. */
+function away(v: any, p: any): number {
+  const dx = p.x - v.pos.x, dz = p.z - v.pos.z, d = Math.hypot(dx, dz) || 1, s = dx * Math.sin(v.yaw) + dz * Math.cos(v.yaw) < 0 ? -1 : 1;
+  return Math.atan2(Math.sin(v.yaw) * s + dx / d * 0.45, Math.cos(v.yaw) * s + dz / d * 0.45);
+}
 export const TreeState = { HEALTHY: 0, SCORCHED: 1, FELLED: 2 } as const;
 export class TreeDestruction {
   game: any;
@@ -786,8 +799,9 @@ export class TreeDestruction {
     this.game = game;
     const scene = game.render && game.render.scene;
     if (scene) {
-      const geo = new THREE.CylinderGeometry(0.28, 0.34, 1, 6).rotateZ(Math.PI / 2);
-      this.logs = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0x4a3622 }), this.cap);
+      const geo = new THREE.CylinderGeometry(0.62, 1, 1, 6);
+      this.logs = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial(), this.cap);
+      this.logs.setColorAt(0, LOG_COLORS[0] as THREE.Color);
       this.logs.count = 0; this.logs.visible = false; this.logs.frustumCulled = false;
       for (let i = 0; i < this.cap; i++) this.logs.setMatrixAt(i, this.m.makeScale(0, 0, 0));
       scene.add(this.logs);
@@ -799,44 +813,62 @@ export class TreeDestruction {
     if (radius < 6) return;
     const P = this.game.physics;
     if (!P || !P.propsNear) return;
-    const list = P.propsNear(x, z);
+    // (the hash is asked a little way off too: a trunk just over a cell's edge stands as close as any)
+    const list = this._near || (this._near = new Set());
+    list.clear();
+    for (let i = 0; i < 9; i++) for (const p of P.propsNear(x + (i % 3 - 1) * radius * 0.5, z + ((i / 3 | 0) - 1) * radius * 0.5)) list.add(p);
     for (const p of list) {
       if (p.type !== 'tree' || p.felled) continue;
       const d = Math.hypot(p.x - x, p.z - z);
-      if (d < radius * 0.5) this.fell(p, Math.atan2(p.x - x, p.z - z));
+      if (d < radius * 0.5) {
+        // (close: shorn off and thrown; further out it only cracks at the foot and goes over)
+        _how.kind = d < Math.max(radius * 0.3, 2.2) ? 'blast' : 'edge'; _how.power = radius / 9; _how.momentum = 0;
+        this.fell(p, Math.atan2(p.x - x, p.z - z), _how);
+      }
       else if (d < radius && !p.scorched && incendiary > 0.3) { p.scorched = true; this.stats.scorched++; this.dirty(p); }
     }
   }
 
-  /** Something heavy drove through tree `p`. */
-  fell(p: any, yaw: number): void {
+  /** Tree `p` falls towards `yaw`; `how` it was brought down shapes the fall (systems/tree-motion.js). */
+  fell(p: any, yaw: number, how: Fall | null = null): void {
     if (p.felled) return;
     p.felled = true;
     this.stats.felled++;
     const G = this.game;
     if (G.physics && G.physics.removeProp) G.physics.removeProp(p);
     const sc = p.scale || 1, len = 7 * sc;
-    if (this.logs) {
-      const i = this.logNext; this.logNext = (i + 1) % this.cap;
-      const y = G.map.terrain.height(p.x, p.z);
-      const cx = p.x + Math.sin(yaw) * len * 0.5, cz = p.z + Math.cos(yaw) * len * 0.5;
-      this.e.set(0, yaw + Math.PI / 2, 0);
-      this.m.compose(this.p.set(cx, y + 0.3 * sc, cz), this.q.setFromEuler(this.e), this.s.set(len, sc, sc));
-      show(this.logs, i, this.m);
+    const M = G.chunks && G.chunks.treeMotion;
+    if (!M || !M.fall(p, yaw, how || _over)) {
+      // nobody near enough to see it go: the log lies there at once, along the slope
+      const T = G.map.terrain, y = T.height(p.x, p.z), y1 = T.height(p.x + Math.sin(yaw) * len, p.z + Math.cos(yaw) * len);
+      this.log(p.x, y + 0.28 * sc, p.z, yaw, Math.PI / 2 - Math.atan2(y1 - y, len), len, 0.3 * sc, KIND_OF[treeSpecies(p.id)] || 0);
     }
     this.felledList.push(p);
     // No crown overhead any more; a log to lie behind.
     const ai = G.ai;
     if (ai && ai.foliage && ai.foliage.clearAt) ai.foliage.clearAt(p.x, p.z, 3 * sc);
     if (G.coverGrid) G.coverGrid.felled(p.x + Math.sin(yaw) * len * 0.5, p.z + Math.cos(yaw) * len * 0.5);
-    this.dirty(p);
   }
 
-  private dirty(p: any): void { const C = this.game.chunks; if (C && C.markDirtyAt) C.markDirtyAt(p.x, p.z); }
+  /** A bare log from (x, y, z), `th` from the upright towards `yaw`. */
+  log(x: number, y: number, z: number, yaw: number, th: number, len: number, r: number, kind: number): void {
+    if (!this.logs) return;
+    const i = this.logNext; this.logNext = (i + 1) % this.cap;
+    const s = Math.sin(th) * len * 0.5, c = Math.cos(th) * len * 0.5;
+    this.q.setFromAxisAngle(this.p.set(Math.cos(yaw), 0, -Math.sin(yaw)), th);
+    this.m.compose(this.p.set(x + Math.sin(yaw) * s, y + c, z + Math.cos(yaw) * s), this.q, this.s.set(r, len, r));
+    this.logs.setColorAt(i, LOG_COLORS[kind] as THREE.Color);
+    const col = this.logs.instanceColor as THREE.InstancedBufferAttribute;
+    col.addUpdateRange(i * 3, 3); col.needsUpdate = true;
+    show(this.logs, i, this.m);
+  }
+
+  /** A burnt tree's leaves turn black where it stands. */
+  private dirty(p: any): void { const C = this.game.chunks; if (C && C.trees) C.trees.touch(p); }
 
   onPropGone(p: any): void { if (p && p.type === 'tree' && !p.felled) this.fell(p, Math.random() * 6.28); }
 
-  /** Tank hulls and IMR-2 blades push trees over (4 Hz). */
+  /** Tank hulls and IMR-2 blades push trees over, lighter vehicles only what their speed can snap (4 Hz). */
   update(dt: number): void {
     this.acc += dt;
     if (this.acc < 0.25) return;
@@ -857,17 +889,27 @@ export class TreeDestruction {
         for (const p of seen) {
           if (p.type !== 'tree' || p.felled) continue;
           const dx = p.x - v.pos.x, dz = p.z - v.pos.z, lx = dx * cy - dz * sy, lz = dx * sy + dz * cy;
-          if (Math.abs(lx) < h[0] + 1.5 && Math.abs(lz) < h[2] + 1.0) { this.fell(p, v.yaw + Math.PI / 2); this.stats.byVehicle++; }
+          if (Math.abs(lx) < h[0] + 1.5 && Math.abs(lz) < h[2] + 1.0) { _how.kind = v.rotorSpeed > 0.3 ? 'rotor' : 'edge'; _how.momentum = 0; this.fell(p, Math.atan2(dx, dz), _how); this.stats.byVehicle++; }
         }
         continue;
       }
-      if (v.isAircraft || Math.abs(v.speed) < 2) continue;
+      // (the speed it came with: a trunk has stopped it by the time it is looked at)
+      const was = Math.max(Math.abs(v.speed), (v._treeSpeed || 0) * 0.55); v._treeSpeed = was;
+      if (was < 2) continue;
       const heavy = v.def.armor === 'heavy' || v.def.type === 'cev';
-      if (!heavy) continue;
+      if (!heavy) {
+        const push = was * v.def.mass;
+        if (push < SNAP_MIN) continue;
+        for (const p of P.propsNear(v.pos.x, v.pos.z)) {
+          if (p.type !== 'tree' || p.felled || push < breaksAt(p) || trunkGap(v, p) > 0.4) continue;
+          _how.kind = 'vehicle'; _how.momentum = push; this.fell(p, away(v, p), _how); this.stats.byVehicle++;
+        }
+        continue;
+      }
       const list = P.propsNear(v.pos.x, v.pos.z);
       for (const p of list) {
         if (p.type !== 'tree' || p.felled) continue;
-        if ((p.x - v.pos.x) ** 2 + (p.z - v.pos.z) ** 2 < (v.def.half[2] + 0.6) ** 2) { this.fell(p, v.yaw); this.stats.byVehicle++; }
+        if ((p.x - v.pos.x) ** 2 + (p.z - v.pos.z) ** 2 < (v.def.half[2] + 0.6) ** 2) { _how.kind = 'vehicle'; _how.momentum = was * v.def.mass; this.fell(p, away(v, p), _how); this.stats.byVehicle++; }
       }
     }
   }

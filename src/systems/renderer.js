@@ -567,6 +567,8 @@ gl_FragColor.a = HEAT_A;`);
       go(this.scene, this.camera, p ? p.sceneRT : null);
       if (this.vmScene) go(this.vmScene, this.vmCamera, p ? p.sceneRT : null);
       if (p && this.fxScene) go(this.fxScene, this.camera, p.fxRT);
+      // (sun shafts are drawn only with the sun in sight, which may first be mid-match)
+      if (p) { p.quad.material = p.raysMat; r.setRenderTarget(p.rays); r.render(p.quad, p.camera); }
       // (what casts its shadow with a material of its own: soldiers, instanced and batched models)
       const sun = r.shadowMap.enabled ? (this.csm ? this.csm.lights[0] : this.sun) : null, map = sun && sun.shadow && sun.shadow.map;
       if (map) this.scene.traverse((o) => {
@@ -659,6 +661,7 @@ gl_FragColor.a = HEAT_A;`);
       const f = this._shadowFrame = (this._shadowFrame || 0) + 1;
       this.csm.lights.forEach((l, i) => { l.shadow.autoUpdate = false; l.shadow.needsUpdate = i === 0 || f % (i + 1) === 0; });
     }
+    if (this.trees) this.trees.prepare(cam);
     // FPV video below 60 frames a second: hold the picture between its frames
     const L = this.link;
     let hold = false;

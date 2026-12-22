@@ -2,10 +2,11 @@ import { flagBaseY } from '../world/flag-volume.js';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { noise2, smoothstep, clamp } from '../core/math.js';
-import { buildPropGeometry, destructibleGeometry, placement, propTint, treeSpecies, TREE_FAR } from '../world/prop-geometry.js';
+import { buildPropGeometry, destructibleGeometry, placement, treeSpecies } from '../world/prop-geometry.js';
 import { buildingParts, emitParts } from '../world/buildings.js';
 import { SURF } from '../world/terrain.js';
 import { Grass } from '../world/grass.js';
+import { TreeField } from './trees.js';
 import { groundMaterial } from '../world/ground-material.js';
 import { cyl, box, merge } from '../world/geo.js';
 import { canBatch } from './batch-space.js';
@@ -108,6 +109,9 @@ export class ChunkManager {
     this.grass = new Grass(render, map, this.size / SEGS[0]);
     this.group.add(this.grass.mesh);
 
+    /** Every tree of the map, near and far. */
+    this.trees = new TreeField(render, map, this);
+    render.trees = this.trees;
     this._buildDestructibles();
     this._buildFar();
     this._buildFlags();
@@ -196,8 +200,8 @@ export class ChunkManager {
   // --- Far landscape -------------------------------------------------------------
 
   /**
-   * The whole island at low resolution (terrain, building blocks, tree crowns) in two meshes. A per-chunk texture
-   * says which chunks are drawn in detail: far buildings / trees give way to every detailed chunk, the far terrain
+   * The whole island at low resolution (terrain, building blocks) in two meshes. A per-chunk texture
+   * says which chunks are drawn in detail: far buildings give way to every detailed chunk, the far terrain
    * (2 m low) only to the high-detail ones near the camera and lies under the coarse ring, so the seam never opens
    * while chunks stream in. Full-map view distance for two draw calls.
    */
@@ -259,7 +263,7 @@ export class ChunkManager {
     this.farTerrain.matrixAutoUpdate = false;
     this.farTerrain.renderOrder = 1;
     this.render.scene.add(this.farTerrain);
-    // building blocks and tree crowns, tagged with the chunk that draws them up close
+    // building blocks, tagged with the chunk that draws them up close (the trees out there: trees.js)
     const P = [], C = [], K = [], col3 = new THREE.Color();
     const chunkOf = (x, z) => [clamp(Math.floor((x + half) / this.size), 0, n - 1), clamp(Math.floor((z + half) / this.size), 0, n - 1)];
     const quad = (a, b, c2, d, rgb, ck) => { for (const v of [a, b, c2, a, c2, d]) { P.push(v[0], v[1], v[2]); C.push(rgb[0], rgb[1], rgb[2]); K.push(ck[0], ck[1]); } };
@@ -286,16 +290,6 @@ export class ChunkManager {
       }
       quad([P4[0][0], y1, P4[0][1]], [P4[3][0], y1, P4[3][1]], [P4[2][0], y1, P4[2][1]], [P4[1][0], y1, P4[1][1]], rc, ck);
     }
-    for (const p of this.map.props) {
-      if (p.type !== 'tree') continue;
-      const species = treeSpecies(p.id), oak = species === 'oak', birch = species === 'birch';
-      const ck = chunkOf(p.x, p.z), sc = placement(p, _pl), y = p.y;
-      const h = (birch ? 7.38 : oak ? 6.4 : 6.8) * sc.sy, r = (birch ? 1.66 : oak ? 2.97 : 2.13) * sc.sx;
-      const g = propTint(p);
-      const top = [p.x, y + h, p.z], cc = col3.setHex(TREE_FAR[species]).multiplyScalar(g).toArray();
-      const ring = [0, 1, 2].map((m) => { const a = (m / 3) * Math.PI * 2 + p.id; return [p.x + Math.cos(a) * r, y + h * (oak ? 0.47 : birch ? 0.38 : 0.25), p.z + Math.sin(a) * r]; });
-      for (let m = 0; m < 3; m++) { const a = ring[m], b = ring[(m + 1) % 3]; for (const v of [b, a, top]) { P.push(v[0], v[1], v[2]); C.push(cc[0], cc[1], cc[2]); K.push(ck[0], ck[1]); } }
-    }
     const og = new THREE.BufferGeometry();
     og.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
     og.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
@@ -304,13 +298,14 @@ export class ChunkManager {
     this.farObjects = new THREE.Mesh(og, mat(true));
     this.farObjects.matrixAutoUpdate = false;
     this.render.scene.add(this.farObjects);
-    for (const c of this.chunks) c._far = chunkOf(c.x, c.z);
+    this.chunks.forEach((c, k) => { c._far = chunkOf(c.x, c.z); c.i = k; });
   }
 
   /** Marks a chunk as shown / hidden for the far landscape. @param {Chunk} c */
   _markShown(c) {
     if (!this._shown) return;
     const [i, j] = c._far, v = c.lod >= 0 && c.built[c.lod] ? (c.lod === 0 ? 255 : 128) : 0;
+    this.trees.show(c.i, v > 0);
     if (this._shown[j * this.n + i] !== v) { this._shown[j * this.n + i] = v; this.shownTex.needsUpdate = true; }
   }
 
@@ -478,6 +473,7 @@ export class ChunkManager {
    */
   update(dt, cam, sync = false) {
     if (this.hosted && this.hosted.length) this.syncHostedFlags();
+    if (this.treeMotion) this.treeMotion.update(dt, cam);
     this.grass.update(dt, cam);
     this._timer -= dt;
     if (this._timer <= 0 || sync) {

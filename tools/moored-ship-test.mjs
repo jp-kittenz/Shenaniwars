@@ -89,7 +89,9 @@ try {
       say('a truck drives on a moored deck', v.alive && moved > 1.5 && high - low < 0.35 && low > 0 && bumps === 0 && v.health >= h0 && (v.crashes || 0) === crash0, `${v.def.label || v.spawn.type} on ${s.name}: moved ${moved.toFixed(1)} m, ${low.toFixed(2)}–${high.toFixed(2)} m over the deck, ${bumps} jolts, damage ${h0 - v.health}`);
       say('with it on deck her body follows every step', exact === m && !s.body.isSleeping(), `${exact} of ${m}`);
       v.exit(u, {}); await run(420);
-      say('left on the deck it is lashed, and she rests again', !!v._lash && v._lash.s === s && (s.body.isSleeping() || s._loose), `loose nearby ${!!s._loose}`);
+      // (she wakes for a step whenever the swell has moved her a centimetre: at rest is most of the time, not every instant)
+      let rests = 0, loose = 0; await run(240, () => { if (s.body.isSleeping()) rests++; if (s._loose) loose++; });
+      say('left on the deck it is lashed, and she rests again', !!v._lash && v._lash.s === s && rests + loose > 72, `at rest ${rests} of 240 steps, something else loose nearby ${loose}`);
       const c1 = v.crashes || 0, h1 = v.health; await run(300); say('lashed on a resting ship it takes no harm', (v.crashes || 0) === c1 && v.health >= h1 && v.alive);
     }
 

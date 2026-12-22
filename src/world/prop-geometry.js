@@ -100,64 +100,8 @@ function tractorParts(harvester) {
   return parts;
 }
 
-/** A cylinder without its end caps (their ends are always hidden). */
-function openTube(rTop, rBot, h, seg, color) {
-  const g = cyl(rTop, rBot, h, seg, 0, 0, 0, color);
-  g.setIndex(new THREE.BufferAttribute(g.getIndex().array.slice(0, seg * 6), 1));
-  return g;
-}
-
-/** A lumpy ball of leaves, darker below. */
-function leafClump(color, seed) {
-  const g = blob(1, 0, 0, 0, 0, color), { position, color: col } = g.attributes;
-  for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i), y = position.getY(i), z = position.getZ(i), swell = 1 + 0.136 * Math.sin(x * 17 + y * 13 + z * 5 + seed),
-      shade = 0.89 + 0.34 * y + 0.12 * Math.sin(7 * x + 11 * z + seed);
-    position.setXYZ(i, x * swell, y * swell, z * swell);
-    col.setXYZ(i, col.getX(i) * shade, col.getY(i) * shade, col.getZ(i) * shade);
-  }
-  return g;
-}
-
-/** A conifer: five skirts of branches with drooping, jagged rims. */
-function pineParts() {
-  const parts = [cyl(0.08, 0.31, 5.3, 6, 0, 2.54, 0, C.BARK)];
-  for (let i = 0; i < 5; i++) {
-    const cone = cyl(0, 1.74 - i * 0.253, 2.42 - i * 0.09, 12, 0, 2.8 + i * 0.74, 0, [0x203e34, 0x285139, 0x376242, 0x467448, 0x60874e][i], 0, i * 0.43);
-    const position = cone.attributes.position;
-    for (let j = 0; j < position.count; j++) {
-      const x = position.getX(j), z = position.getZ(j);
-      if (Math.hypot(x, z) < 0.1) continue;
-      const frond = 0.91 + 0.18 * Math.cos(6 * (Math.atan2(x, z) - i * 0.43)) + 0.06 * Math.sin(x * 3 + z);
-      position.setXYZ(j, x * frond, position.getY(j) - (frond - 0.92) * 1.56, z * frond);
-    }
-    parts.push(cone);
-  }
-  return parts;
-}
-
-/** An oak or a birch: four boughs with their clumps of leaves and a crown. */
-function broadleafParts(birch) {
-  const color = birch ? 0xd8cfb8 : 0x604630, parts = [openTube(0.09, birch ? 0.19 : 0.34, 5.1, 6, color).translate(0, 2.43, 0)],
-    leaves = birch ? [0x55753a, 0x769443, 0x658e42, 0x89a94d] : [0x345631, 0x436731, 0x4f7936, 0x597933];
-  for (let i = 0; i < 4; i++) {
-    const ang = i * 2.4, cs = Math.cos(ang), sn = Math.sin(ang), reach = birch ? 0.68 : 1.33, y = birch ? 3.26 + i * 0.59 : 3.62 + i * 0.29,
-      branch = openTube(0.065, birch ? 0.105 : 0.17, Math.hypot(reach, 1.38), 3, color);
-    branch.rotateZ(-Math.atan2(reach, 1.38)).rotateY(-ang);
-    parts.push(branch.translate(cs * reach / 2, y - 0.69, sn * reach / 2));
-    parts.push(leafClump(leaves[i], i * 1.67).scale(birch ? 0.94 : 1.47, birch ? 1.29 : 1.17, birch ? 0.89 : 1.43).rotateY(ang).translate(cs * reach, y,
-      sn * reach));
-    const gem = new THREE.OctahedronGeometry(1);
-    gem.deleteAttribute('uv');
-    const c = new THREE.Color(leaves[i]).multiplyScalar(1.12), cols = new THREE.Float32BufferAttribute(new Float32Array(72), 3);
-    for (let j = 0; j < cols.count; j++) cols.setXYZ(j, c.r, c.g, c.b);
-    gem.setAttribute('color', cols);
-    const r = birch ? 0.58 : 0.83;
-    parts.push(gem.scale(r, r * 0.95, r).rotateY(ang + 0.5).translate(cs * (reach + r * 0.79) - sn * r * 0.55, y + 0.32, sn * (reach + r * 0.79) + cs * r * 0.55));
-  }
-  parts.push(leafClump(birch ? 0x94af54 : 0x688a42, 2.83).scale(birch ? 1.08 : 1.77, 1.48, birch ? 1 : 1.66).translate(0.06, birch ? 5.87 : 4.94, 0.03));
-  return parts;
-}
+// (The trees are built in tree-models.js. The game's first ones, a ball of leaves on a stick, are in the history as
+// broadleafParts() here, commit d214eb0: should one ever stand in a village planter again, it goes in as a prop of its own.)
 
 /** The species of tree `id`: a third oaks, a quarter birches, the rest pines. */
 export function treeSpecies(id) {
@@ -222,9 +166,6 @@ function tankParts(silo) {
   return parts;
 }
 
-/** Crown colours of the distant trees, by species (chunk-manager.js draws the farthest in them too). */
-export const TREE_FAR = { tree: 0x365e40, oak: 0x4b7035, birch: 0x789644 };
-
 /** Lazily built templates per prop type: [high detail, low detail | null]. */
 export function propTemplates() {
   if (_templates) return _templates;
@@ -232,9 +173,6 @@ export function propTemplates() {
   const lods = (near, far = null) => [baked(near), far ? baked(far) : null];
   const cube = (color) => [box(2, 2, 2, 0, 0, 0, color)];
   _templates = {
-    tree: lods(pineParts(), [cyl(0.18, 0.29, 2, 3, 0, 1, 0, C.BARK), cyl(0, 1.84, 5.46, 6, 0, 4.1, 0, TREE_FAR.tree)]),
-    oak: lods(broadleafParts(false), [cyl(0.14, 0.31, 3.4, 3, 0, 1.7, 0, C.BARK), blob(1, 0, 0, 0, 0, TREE_FAR.oak).scale(2.67, 2.04, 2.39).translate(0, 4.22, 0)]),
-    birch: lods(broadleafParts(true), [cyl(0.08, 0.18, 3.4, 3, 0, 1.7, 0, 0xd8cfb8), blob(1, 0, 0, 0, 0, TREE_FAR.birch).scale(1.53, 2.81, 1.47).translate(0, 4.68, 0)]),
     rock: lods([blob(0.94, 0, -0.12, 0.18, 0, C.ROCK).scale(1, 0.88, 1), blob(0.55, 0, 0.52, 0.1, 0.27, 0x918e84), blob(0.36, 0, 0.36, 0, -0.55, 0x625f5a)]),
     bush: lods([blob(0.8, 0, 0, 0.54, 0, 0x365636), blob(0.63, 0, 0.55, 0.43, 0.31, C.LEAF_C), blob(0.56, 0, -0.54, 0.37, -0.24, C.LEAF_A),
       blob(0.46, 0, -0.18, 0.94, 0.24, 0x6b8343)]),
@@ -323,11 +261,9 @@ export function placement(p, out) {
 }
 
 /** Static (non-destructible) props drawn in the batched chunk meshes. */
-const lodSkip = (p, lod) => lod === 1 && p.type === 'wall' && p.hx < 2.5;
+// (trees are drawn by systems/trees.js)
+const lodSkip = (p, lod) => p.type === 'tree' || (lod === 1 && p.type === 'wall' && p.hx < 2.5);
 const _pl = { sx: 1, sy: 1, sz: 1, oy: 0 };
-
-/** The template a prop is drawn from (trees by species). */
-const templateKey = (p) => p.type === 'tree' ? treeSpecies(p.id) : p.type;
 
 /**
  * Bakes every static prop of a chunk into one vertex-coloured mesh geometry
@@ -341,16 +277,15 @@ export function buildPropGeometry(props, lod) {
   const T = propTemplates();
   let total = 0;
   for (const p of props) {
-    const t = T[templateKey(p)]?.[lod];
-    if (t && !lodSkip(p, lod) && !p.felled) total += t.count;
+    const t = T[p.type]?.[lod];
+    if (t && !lodSkip(p, lod)) total += t.count;
   }
   if (total === 0) return null;
   const pos = new Float32Array(total * 3), nrm = new Float32Array(total * 3), col = new Float32Array(total * 3);
   let o = 0;
   for (const p of props) {
-    const t = T[templateKey(p)]?.[lod];
-    // Milestone 5: felled trees are drawn as logs (voxel-destruction.ts), scorched ones charred.
-    if (!t || lodSkip(p, lod) || p.felled) continue;
+    const t = T[p.type]?.[lod];
+    if (!t || lodSkip(p, lod)) continue;
     const { sx, sy, sz, oy } = placement(p, _pl);
     const c = Math.cos(p.rot), s = Math.sin(p.rot);
     const tint = propTint(p);

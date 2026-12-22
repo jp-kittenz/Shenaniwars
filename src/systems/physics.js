@@ -207,7 +207,7 @@ export class PhysicsSystem {
     let moved = false;
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
-      if (!p.alive) continue;
+      if (!p.alive || p.felled) continue;
       const dx = pos.x - p.x, dz = pos.z - p.z;
       if (p.type === 'streetlight' || p.type === 'pole' || p.type === 'radar') {
         const pr = 0.16 + radius, d2 = dx * dx + dz * dz;
