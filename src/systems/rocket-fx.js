@@ -258,7 +258,7 @@ export class RocketFX {
 
     // Rocket glow: one light shared by the nearest burning motor (or a launch flash).
     this.light = q.cascades ? new THREE.PointLight(0xffa050, 0, 60, 1.6) : null;
-    if (this.light) render.scene.add(this.light);
+    if (this.light) render.shared.add(this.light);
     this._glow = { d: 1e18, x: 0, y: 0, z: 0, k: 0 };
     this._flash = 0;
     this._flashMax = 0;

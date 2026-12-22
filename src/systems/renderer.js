@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SharedLights } from './shared-lights.js';
 import { CSM } from 'three/addons/csm/CSM.js';
 import { isMobileDevice, qualityProfile } from '../core/config.js';
 import { clamp } from '../core/math.js';
@@ -101,6 +102,8 @@ export class RenderSystem {
     r.info.autoReset = false;
 
     this.scene = new THREE.Scene();
+    /** Lamps, headlights, flares, flashes and the torch: on phones they take turns with a few real lights. */
+    this.shared = new SharedLights(this.scene, this.mobile, this.quality.cascades ? 2 : 1, 1);
     this.scene.fog = new THREE.Fog(HORIZON.getHex(), q.viewDist * 0.3, q.viewDist * 0.98);
     this.camera = new THREE.PerspectiveCamera(72, 16 / 9, 0.2, q.viewDist);
     this.camera.rotation.order = 'YXZ';
@@ -594,6 +597,7 @@ gl_FragColor.a = HEAT_A;`);
 
   /** @param {number} dt */
   render(dt) {
+    this.shared.update(this.camera.position);
     this._govern(dt);
     const r = this.renderer, cam = this.camera;
     r.info.reset();

@@ -62,7 +62,7 @@ export class FlashlightSystem {
     // The player's own light: a real spot light (created once with zero intensity, so toggling it never
     // recompiles the scene's materials).
     this.spot = new THREE.SpotLight(0xfff2dc, 0, 48, 0.36, 0.55, 1.4);
-    game.render.scene.add(this.spot); game.render.scene.add(this.spot.target);
+    game.render.shared.add(this.spot, 20);           // (the one in the player's own hand comes before any headlight)
     this.playerOn = false;
     /** Per soldier: light on, and the time it may next switch. */
     this.on = new Uint8Array(game.soldiers.length + 8);

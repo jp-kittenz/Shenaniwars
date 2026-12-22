@@ -292,7 +292,7 @@ export class AtmosphereSystem {
     this.pool = [];
     for (let i = 0; i < poolSize; i++) {
       const l = new THREE.PointLight(0xffc890, 0, 28, 2);
-      render.scene.add(l);
+      render.shared.add(l);
       this.pool.push(l);
     }
     this._poolTimer = 0;
@@ -302,7 +302,7 @@ export class AtmosphereSystem {
     this.spots = [];
     for (let i = 0; i < spots; i++) {
       const l = new THREE.SpotLight(0xfff0d8, 0, 55, 0.62, 0.65, 1.3);
-      render.scene.add(l); render.scene.add(l.target);
+      render.shared.add(l);
       this.spots.push({ light: l, v: null });
     }
 

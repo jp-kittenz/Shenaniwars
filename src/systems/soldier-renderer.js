@@ -35,7 +35,7 @@ const LODS = [
   { build: 0, spec: null },
   { build: 1, spec: { error: 0.012, small: 0.04 } },
   { build: 1, spec: { error: 0.03, small: 0.1, thin: 0.03 } },
-  { build: 2, spec: { error: 0.03, small: 0.2, thin: 0.05 } },
+  { build: 2, spec: { error: 0.05, small: 0.25, thin: 0.06 } },
 ];
 const FAR = LODS.length - 1;
 /** At most this many soldiers use the detailed body at once (nearest first). */

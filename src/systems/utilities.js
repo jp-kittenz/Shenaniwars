@@ -94,7 +94,7 @@ export class Utilities {
     this.thrownMesh = mk(new THREE.SphereGeometry(0.05, 6, 5), 0x3c4232, 64);
     // one parachute flare at a time: a light and a bright dot
     this.flareLight = new THREE.PointLight(0xffe7b0, 0, 140, 1.4);
-    scene.add(this.flareLight);
+    this.game.render.shared.add(this.flareLight);
     this.flareDot = new THREE.Mesh(new THREE.SphereGeometry(0.25, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff2c0 }));
     this.flareDot.visible = false;
     scene.add(this.flareDot);
