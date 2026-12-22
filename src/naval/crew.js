@@ -345,7 +345,7 @@ export class ShipCrew {
       // moving about: where to (tx, ty, tz), how long to stay (wait), the stride phase, the area kept to (a room's
       // floor; deck hands: -1, they walk the upper / flight deck from waypoint to waypoint along its links)
       tx: new Float32Array(n), ty: new Float32Array(n), tz: new Float32Array(n), wait: new Float32Array(n), phase: new Float32Array(n), node: new Int32Array(n),
-      bx0: new Float32Array(n), bx1: new Float32Array(n), bz0: new Float32Array(n), bz1: new Float32Array(n), busy: new Uint8Array(n),
+      bx0: new Float32Array(n), bx1: new Float32Array(n), bz0: new Float32Array(n), bz1: new Float32Array(n), busy: new Uint8Array(n), far: new Uint8Array(n),
     };
     const rooms = new Map(L.rooms.map((r) => [r.id, r]));
     const deck = L.deckNodes.filter((ni) => L.nodes[ni]);
@@ -987,7 +987,7 @@ export class ShipCrew {
         this._crewSphere.center.copy(_v).y += 0.9;
         if (!this._frustum.intersectsSphere(this._crewSphere)) continue;
         const moving = C.muster[i] === -1 && (C.tx[i] !== C.x[i] || C.tz[i] !== C.z[i]);
-        const pose = (_v.distanceToSquared(cam) > far2 ? 4 : 0) + (moving ? STRIDE[Math.floor(C.phase[i]) & 3] : (C.busy[i] && C.muster[i] === -1 ? 3 : 0));
+        const far = C.far[i] = _v.distanceToSquared(cam) > far2 * (C.far[i] ? 0.81 : 1) ? 1 : 0, pose = far * 4 + (moving ? STRIDE[Math.floor(C.phase[i]) & 3] : (C.busy[i] && C.muster[i] === -1 ? 3 : 0));
         if (cnt[T + pose] >= 900) continue;
         _q.setFromAxisAngle(_y, sh.yaw + C.yaw[i]);
         _m.compose(_v, _q, _s);

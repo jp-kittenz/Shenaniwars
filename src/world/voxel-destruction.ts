@@ -436,7 +436,7 @@ export class VoxelDestruction {
       ch.lod.position.set(ch.b.x, ch.b.y, ch.b.z);
       ch.lod.rotation.y = ch.b.rot;
       this.group.add(ch.lod);
-      for (let k = 0; k < 3; k++) { const m = new THREE.Mesh(geo, this.mat); m.castShadow = k === 0; m.receiveShadow = true; ch.lod.addLevel(m, k === 0 ? 0 : tier.lod[k - 1]); }
+      for (let k = 0; k < 3; k++) { const m = new THREE.Mesh(geo, this.mat); m.castShadow = k === 0; m.receiveShadow = true; ch.lod.addLevel(m, k === 0 ? 0 : tier.lod[k - 1], 0.1); }
       ch.lod.updateMatrixWorld(true);
     } else {
       const m = ch.lod.levels[L].object as THREE.Mesh, old = m.geometry;

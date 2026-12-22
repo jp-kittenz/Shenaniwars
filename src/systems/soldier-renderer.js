@@ -353,7 +353,7 @@ function skin(material, texture, key, palette = PALETTE[0], selfSlot = null) {
 
 /**
  * @typedef {Object} Ragdoll
- * @property {number} slot @property {number} team @property {number} life
+ * @property {number} slot @property {number} team @property {number} life @property {number} lod
  * @property {Float32Array} p @property {Float32Array} o  joint positions / previous positions
  * @property {Float32Array} rest   link rest lengths
  * @property {Float32Array} pose   bone matrices at death (weapon, mag, pack)
@@ -364,7 +364,8 @@ function skin(material, texture, key, palette = PALETTE[0], selfSlot = null) {
  */
 
 const _frustum = new THREE.Frustum();
-const byDist = (a, b) => a.camDist2 - b.camDist2;
+/** Nearest first; one drawn in detail counts as a tenth nearer (so that two at the limit do not take turns). */
+const byDist = (a, b) => a.camDist2 * (a._lod === 0 ? 0.81 : 1) - b.camDist2 * (b._lod === 0 ? 0.81 : 1);
 /** Visual-only LOD: pose (skeleton) refresh interval by camera distance; AI is unaffected. */
 const POSE_NEAR2 = 60 * 60, POSE_MID2 = 200 * 200, POSE_MID_DT = 1 / 25, POSE_FAR_DT = 1 / 10;
 const _pv = new THREE.Matrix4();
@@ -426,6 +427,8 @@ export class SoldierRenderer {
       tex.needsUpdate = true;
       const selfSlot = { value: -1 };
       const material = skin(render.stylize ? render.stylize(render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), 0.38, 0.3) : render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), tex, `c${t}`, palette, selfSlot);
+      // (the others without the dither that opens the player's own body at his eye: solid, so the depth test can go first)
+      const solid = skin(render.stylize ? render.stylize(render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), 0.38, 0.3) : render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), tex, `s${t}`, palette);
       const depth = skin(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), tex, `d${t}`, palette);
       const batch = (bones, lod) => {
         const base = mergeSkinned(bones);
@@ -442,7 +445,7 @@ export class SoldierRenderer {
         weaps.setUsage(THREE.DynamicDrawUsage);
         geo.setAttribute('aWeap', weaps);
         geo.instanceCount = 0;
-        const mesh = new THREE.Mesh(geo, material);
+        const mesh = new THREE.Mesh(geo, lod === 0 ? material : solid);
         mesh.name = `soldiers LOD ${lod}`;
         mesh.customDepthMaterial = depth;
         mesh.frustumCulled = false;
@@ -465,13 +468,13 @@ export class SoldierRenderer {
         if (lod < FAR) racks.push(batch(rack, lod));
         lods.push(batch(parts, lod));
       }
-      const kept = Array.from({ length: KEPT }, () => ({ on: false, x: 0, y: 0, z: 0, skin: 0, weap: 0, seat: false }));
+      const kept = Array.from({ length: KEPT }, () => ({ on: false, x: 0, y: 0, z: 0, skin: 0, weap: 0, lod: 0, seat: false }));
       // rows rewritten this frame: only those go to the GPU (_upload)
       return { faction, members, capacity, data, tex, lods, work, racks, batches: [...lods, ...work, ...racks], kept, keptNext: 0, selfSlot, drows: new Int32Array(capacity), dflag: new Uint8Array(capacity), nd: 0 };
     });
     /** @type {Pool<Ragdoll>} */
     this.ragdolls = new Pool(RAGDOLLS * 2, (i) => ({
-      slot: i, team: 0, life: 0, p: new Float32Array(JOINTS * 3), o: new Float32Array(JOINTS * 3), rest: new Float32Array(LINKS.length),
+      slot: i, team: 0, life: 0, lod: 0, p: new Float32Array(JOINTS * 3), o: new Float32Array(JOINTS * 3), rest: new Float32Array(LINKS.length),
       pose: new Float32Array(MAT_FLOATS), wPos: new THREE.Vector3(), wVel: new THREE.Vector3(), wRot: new THREE.Quaternion(), wSpin: new THREE.Vector3(),
       weaponBone: -1, magBone: -1, torso0Inv: new THREE.Matrix4(), weapon0Inv: new THREE.Matrix4(),
     }));
@@ -970,7 +973,7 @@ export class SoldierRenderer {
         // about to age out: the settled body stays (frozen) as a kept body
         if (T.corpse[k] < 0.3 && !s._kept) { s._kept = 1; this._keep(s.team, s.row, X[kp], X[kp + 1], X[kp + 2], skinOf(s), weapCode(s, team.faction)); }
         const d2 = (X[kp] - cx) ** 2 + (X[kp + 1] - cy) ** 2 + (X[kp + 2] - cz) ** 2;
-        pushSkin(team, lodOf(d2, lod2), skinOf(s), weapCode(s, team.faction), s.row);
+        pushSkin(team, s._lod = lodOf(d2, lod2, s._lod), skinOf(s), weapCode(s, team.faction), s.row);
       }
     }
     const pool = this.ragdolls;
@@ -988,7 +991,7 @@ export class SoldierRenderer {
       this._writeRagdoll(r, team.data, row * MAT_FLOATS);
       this._dirty(team, row);
       const d2 = (r.p[0] - cx) ** 2 + (r.p[1] - cy) ** 2 + (r.p[2] - cz) ** 2;
-      pushSkin(team, lodOf(d2, lod2), r.skin || 0, r.weap, row);
+      pushSkin(team, r.lod = lodOf(d2, lod2, r.lod), r.skin || 0, r.weap, row);
     }
     if (this.seated.length) this._placeSeated();
     // kept bodies (frozen poses): only culling
@@ -1000,7 +1003,7 @@ export class SoldierRenderer {
         const d2 = (k.x - cx) ** 2 + (k.y - cy) ** 2 + (k.z - cz) ** 2;
         if (d2 > KEPT_DIST2 || d2 > this.fogCull2) continue;
         _sphere.center.set(k.x, k.y, k.z); _sphere.radius = 1.5;
-        if (_frustum.intersectsSphere(_sphere)) pushSkin(team, lodOf(d2, lod2), k.skin, k.weap, base + i);
+        if (_frustum.intersectsSphere(_sphere)) pushSkin(team, k.lod = lodOf(d2, lod2, k.lod), k.skin, k.weap, base + i);
       }
     }
     for (const team of this.teams) {

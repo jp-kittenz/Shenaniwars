@@ -1437,7 +1437,7 @@ export class Vehicle {
     // Glazed cabs and cockpits: the interior shows through the windows from outside when near.
     // Full quality at any range: no distance-based level of detail on vehicles.
     // (a cabin's interior only through the tinted glass up close: past 60 m it is not to be made out)
-    vis.interior.visible = this.seatView || vis.ins.open || (!!vis.cabin && camDistSq < CABIN2);
+    vis.interior.visible = this.seatView || vis.ins.open || (!!vis.cabin && camDistSq < CABIN2 * (vis.interior.visible ? 1.21 : 1));
     if (vis.doorGlass.length && vis.doorGlass[0].visible !== vis.interior.visible) for (const g of vis.doorGlass) g.visible = vis.interior.visible;
     if (vis.glass) vis.glass.visible = true;
     this._animateParts();
@@ -1527,7 +1527,7 @@ export class Vehicle {
     }
     // Shadows: every vehicle inside the shadow range casts (beyond it the cascades do not reach anyway).
     const shadowR = 180;
-    const shadow = camDistSq < shadowR * shadowR;
+    const shadow = camDistSq < shadowR * shadowR * (this._shadowOn ? 1.1 : 1);
     if (shadow !== this._shadowOn) {
       this._shadowOn = shadow;
       for (const m of vis.casters) m.castShadow = shadow;

@@ -222,6 +222,9 @@ function tankParts(silo) {
   return parts;
 }
 
+/** Crown colours of the distant trees, by species (chunk-manager.js draws the farthest in them too). */
+export const TREE_FAR = { tree: 0x365e40, oak: 0x4b7035, birch: 0x789644 };
+
 /** Lazily built templates per prop type: [high detail, low detail | null]. */
 export function propTemplates() {
   if (_templates) return _templates;
@@ -229,9 +232,9 @@ export function propTemplates() {
   const lods = (near, far = null) => [baked(near), far ? baked(far) : null];
   const cube = (color) => [box(2, 2, 2, 0, 0, 0, color)];
   _templates = {
-    tree: lods(pineParts(), [cyl(0.18, 0.29, 2, 3, 0, 1, 0, C.BARK), cyl(0, 1.84, 5.46, 6, 0, 4.1, 0, 0x365e40)]),
-    oak: lods(broadleafParts(false), [cyl(0.14, 0.31, 3.4, 3, 0, 1.7, 0, C.BARK), blob(1, 0, 0, 0, 0, 0x4b7035).scale(2.67, 2.04, 2.39).translate(0, 4.22, 0)]),
-    birch: lods(broadleafParts(true), [cyl(0.08, 0.18, 3.4, 3, 0, 1.7, 0, 0xd8cfb8), blob(1, 0, 0, 0, 0, 0x789644).scale(1.53, 2.81, 1.47).translate(0, 4.68, 0)]),
+    tree: lods(pineParts(), [cyl(0.18, 0.29, 2, 3, 0, 1, 0, C.BARK), cyl(0, 1.84, 5.46, 6, 0, 4.1, 0, TREE_FAR.tree)]),
+    oak: lods(broadleafParts(false), [cyl(0.14, 0.31, 3.4, 3, 0, 1.7, 0, C.BARK), blob(1, 0, 0, 0, 0, TREE_FAR.oak).scale(2.67, 2.04, 2.39).translate(0, 4.22, 0)]),
+    birch: lods(broadleafParts(true), [cyl(0.08, 0.18, 3.4, 3, 0, 1.7, 0, 0xd8cfb8), blob(1, 0, 0, 0, 0, TREE_FAR.birch).scale(1.53, 2.81, 1.47).translate(0, 4.68, 0)]),
     rock: lods([blob(0.94, 0, -0.12, 0.18, 0, C.ROCK).scale(1, 0.88, 1), blob(0.55, 0, 0.52, 0.1, 0.27, 0x918e84), blob(0.36, 0, 0.36, 0, -0.55, 0x625f5a)]),
     bush: lods([blob(0.8, 0, 0, 0.54, 0, 0x365636), blob(0.63, 0, 0.55, 0.43, 0.31, C.LEAF_C), blob(0.56, 0, -0.54, 0.37, -0.24, C.LEAF_A),
       blob(0.46, 0, -0.18, 0.94, 0.24, 0x6b8343)]),
@@ -298,6 +301,9 @@ const hash = (n) => {
   return ((n ^ (n >>> 15)) >>> 0) / 4294967296;
 };
 
+/** How light or dark a prop's paint or leaves are (and charred ones). */
+export const propTint = (p) => (0.82 + hash(p.id * 3 + 1) * 0.36) * (p.scorched ? 0.3 : 1);
+
 const _tint = new THREE.Color();
 /** Hue-driven paint for containers, cars and machinery. */
 export function tintOf(hue, out = _tint) {
@@ -347,7 +353,7 @@ export function buildPropGeometry(props, lod) {
     if (!t || lodSkip(p, lod) || p.felled) continue;
     const { sx, sy, sz, oy } = placement(p, _pl);
     const c = Math.cos(p.rot), s = Math.sin(p.rot);
-    const tint = (0.82 + hash(p.id * 3 + 1) * 0.36) * (p.scorched ? 0.3 : 1);
+    const tint = propTint(p);
     const paint = p.hue !== undefined ? tintOf(p.hue) : null;
     for (let i = 0; i < t.count; i++, o += 3) {
       const i3 = i * 3;

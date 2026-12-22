@@ -1250,7 +1250,7 @@ export class ShipSystem {
       const V = s.visual, h = V.half, level = levelAt(Math.hypot(Math.max(0, h.min.x - _l.x, _l.x - h.max.x), Math.max(0, h.min.y - _l.y, _l.y - h.max.y), Math.max(0, h.min.z - _l.z, _l.z - h.max.z)) / zoom, SHIP_FROM, V.level);
       if (level !== V.level) { V.level = level; for (const m of V.levels) m.userData.level = level; V.doors.visible = level < 4; }
       // interior geometry near the camera only
-      const box = s.visual.int.geometry.boundingBox, near = !!box && box.distanceToPoint(_l) < 40;
+      const box = s.visual.int.geometry.boundingBox, near = !!box && box.distanceToPoint(_l) < (s.visual.int.visible ? 44 : 40);
       if (s.visual.int.visible !== near) { s.visual.int.visible = near; s.visual.docs.visible = near; }
       this._fx(s, dt, cam);
     }

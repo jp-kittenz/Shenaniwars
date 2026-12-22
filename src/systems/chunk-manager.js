@@ -2,7 +2,7 @@ import { flagBaseY } from '../world/flag-volume.js';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { noise2, smoothstep, clamp } from '../core/math.js';
-import { buildPropGeometry, destructibleGeometry, placement, treeSpecies } from '../world/prop-geometry.js';
+import { buildPropGeometry, destructibleGeometry, placement, propTint, treeSpecies, TREE_FAR } from '../world/prop-geometry.js';
 import { buildingParts, emitParts } from '../world/buildings.js';
 import { SURF } from '../world/terrain.js';
 import { Grass } from '../world/grass.js';
@@ -259,15 +259,25 @@ export class ChunkManager {
     const chunkOf = (x, z) => [clamp(Math.floor((x + half) / this.size), 0, n - 1), clamp(Math.floor((z + half) / this.size), 0, n - 1)];
     const quad = (a, b, c2, d, rgb, ck) => { for (const v of [a, b, c2, a, c2, d]) { P.push(v[0], v[1], v[2]); C.push(rgb[0], rgb[1], rgb[2]); K.push(ck[0], ck[1]); } };
     for (const bd of this.map.buildings || []) {
-      const hgt = Math.max(2.5, (bd.floors || 1) * (bd.fh || 3) + (bd.roof === 'gable' ? 1.2 : 0.3));
+      const gable = bd.roof === 'gable', hgt = Math.max(2.5, (bd.floors || 1) * (bd.fh || 3) + (gable ? 0 : 0.3));
       const ck = chunkOf(bd.x, bd.z), c0 = Math.cos(bd.rot || 0), s0 = Math.sin(bd.rot || 0);
       const hw = (bd.w || 6) / 2, hd = (bd.d || 6) / 2, y0 = (bd.y ?? t.height(bd.x, bd.z)) - 0.5, y1 = y0 + 0.5 + hgt;
       const P4 = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([u, v]) => [bd.x + u * c0 + v * s0, bd.z - u * s0 + v * c0]);
-      col3.setHex(bd.pal ? bd.pal.wall : 0x9a9488); const wc = [col3.r, col3.g, col3.b];
-      col3.setHex(bd.pal ? bd.pal.roof : 0x6a5040); const rc = [col3.r, col3.g, col3.b];
+      // (the colours as buildings.js makes them for the near ones: a building keeps its shade as it comes closer)
+      const tone = (/** @type {number} */ hex) => [16, 8, 0].map((q) => ((hex >> q & 255) / 255) ** 2);
+      const wc = tone(bd.pal ? bd.pal.wall : 0x9a9488), rc = tone(bd.pal ? bd.pal.roof : 0x6a5040);
       for (let e = 0; e < 4; e++) {
-        const A = P4[e], B = P4[(e + 1) % 4], sh = e % 2 ? 0.85 : 1;
-        quad([A[0], y0, A[1]], [A[0], y1, A[1]], [B[0], y1, B[1]], [B[0], y0, B[1]], wc.map((v) => v * sh), ck);
+        const A = P4[e], B = P4[(e + 1) % 4];
+        quad([A[0], y0, A[1]], [A[0], y1, A[1]], [B[0], y1, B[1]], [B[0], y0, B[1]], wc, ck);
+      }
+      if (gable) {
+        // the pitched roof and its two gable ends (the ridge runs along the depth, eaves 0.4 m over the walls)
+        const w = hw + 0.4, l = hd + 0.4, y2 = y1 + Math.min(3, hw * 0.64);
+        const at = (/** @type {number} */ u, /** @type {number} */ y, /** @type {number} */ v) => [bd.x + u * c0 + v * s0, y, bd.z - u * s0 + v * c0];
+        quad(at(-w, y1, -l), at(-w, y1, l), at(0, y2, l), at(0, y2, -l), rc, ck);
+        quad(at(w, y1, l), at(w, y1, -l), at(0, y2, -l), at(0, y2, l), rc, ck);
+        for (const s of [1, -1]) for (const v of [at(-w * s, y1, hd * s), at(w * s, y1, hd * s), at(0, y2, hd * s)]) { P.push(v[0], v[1], v[2]); C.push(wc[0], wc[1], wc[2]); K.push(ck[0], ck[1]); }
+        continue;
       }
       quad([P4[0][0], y1, P4[0][1]], [P4[3][0], y1, P4[3][1]], [P4[2][0], y1, P4[2][1]], [P4[1][0], y1, P4[1][1]], rc, ck);
     }
@@ -276,8 +286,8 @@ export class ChunkManager {
       const species = treeSpecies(p.id), oak = species === 'oak', birch = species === 'birch';
       const ck = chunkOf(p.x, p.z), sc = placement(p, _pl), y = p.y;
       const h = (birch ? 7.38 : oak ? 6.4 : 6.8) * sc.sy, r = (birch ? 1.66 : oak ? 2.97 : 2.13) * sc.sx;
-      const g = 0.6 + 0.4 * ((p.id * 0.618) % 1);
-      const top = [p.x, y + h, p.z], cc = birch ? [0.17 * g, 0.28 * g, 0.066 * g] : oak ? [0.081 * g, 0.16 * g, 0.041 * g] : [0.038 * g, 0.11 * g, 0.051 * g];
+      const g = propTint(p);
+      const top = [p.x, y + h, p.z], cc = col3.setHex(TREE_FAR[species]).multiplyScalar(g).toArray();
       const ring = [0, 1, 2].map((m) => { const a = (m / 3) * Math.PI * 2 + p.id; return [p.x + Math.cos(a) * r, y + h * (oak ? 0.47 : birch ? 0.38 : 0.25), p.z + Math.sin(a) * r]; });
       for (let m = 0; m < 3; m++) { const a = ring[m], b = ring[(m + 1) % 3]; for (const v of [b, a, top]) { P.push(v[0], v[1], v[2]); C.push(cc[0], cc[1], cc[2]); K.push(ck[0], ck[1]); } }
     }
@@ -475,7 +485,7 @@ export class ChunkManager {
         const d = Math.sqrt(dx * dx + dz * dz) - halfDiag;
         // Hysteresis on the hi->lo boundary avoids LOD flicker when strafing along it.
         const hi = d < q.hiLodDist + (c.lod === 0 ? 16 : 0);
-        c.want = d > q.chunkDist ? -1 : hi ? 0 : 1;
+        c.want = d > q.chunkDist + (c.lod >= 0 ? 16 : 0) ? -1 : hi ? 0 : 1;
         if (c.want >= 0) {
           visible++;
           if (!c.built[c.want]) { c._d = d; this._queue.push(c); }
