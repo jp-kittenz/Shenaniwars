@@ -9,7 +9,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
  * @typedef {Object} VehicleVisual
  * @property {THREE.Group} root
  * @property {THREE.Mesh} hull
- * @property {({yaw: THREE.Object3D, pitch: THREE.Object3D}|null)[]} mounts  per mount (null = no moving parts)
+ * @property {({yaw: THREE.Object3D, pitch: THREE.Object3D, rounds: THREE.Mesh[]|null, covers: {side: number, node: THREE.Mesh}[]|undefined}|null)[]} mounts  per mount (null = no moving parts)
  * @property {THREE.InstancedMesh|null} wheels
  * @property {{node: THREE.Object3D, axis: 'x'|'y', dir: number, rate: number}[]} rotors
  * @property {{node: THREE.Object3D, rate: number}[]} spinners
@@ -19,7 +19,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
  * @property {THREE.Group} interior  crew / troop compartment, drawn from a seat view (open vehicles: when near)
  * @property {{node: THREE.Object3D, kind: string, side: number}[]} controls  steering wheel, levers, sticks
  * @property {{node: THREE.Object3D, seat: number}[]} hatches
- * @property {{node: THREE.Object3D, axis: string, open: number, z: number, seats: number[]}[]} doors
+ * @property {{node: THREE.Object3D, axis: string, open: number, x: number, z: number, seats: number[]}[]} doors
  * @property {import('./models/vehicle-interiors.js').InteriorSpec} ins
  * @property {{lenses: THREE.Mesh, beams: THREE.Group, anchor: THREE.Object3D, target: THREE.Object3D, lit: boolean, maxAlt?: number, reach?: number, far?: number}|null} headlights
  * @property {AirLights|null} airLights
@@ -91,19 +91,37 @@ export const BEAM_GEO = (() => {
 })();
 
 /**
+ * Sets a door to `t` (0 shut .. 1 open): hinged ones turn; a sliding one pops out of its opening, then runs back.
+ * @param {{node: THREE.Object3D, axis: string, open: number, x: number, z: number}} door
+ */
+export function moveDoor(door, t) {
+  const { node, axis, open } = door;
+  if (axis === 'slide') {
+    node.position.x = door.x + Math.sign(door.x) * 0.077 * Math.min(1, t * 8);
+    node.position.z = door.z + open * Math.max(0, (t * 8 - 1) / 7);
+  } else if (node.rotation[axis] !== open * t) node.rotation[axis] = open * t; // (a set re-derives the quaternion)
+}
+
+/** Swings a launcher's muzzle covers aside over the first few degrees of elevation. */
+export function turnCovers(covers, pitch) {
+  const a = 1.963 * Math.min(1, Math.max(0, pitch * 18));
+  for (const c of covers) c.node.rotation.z = -c.side * a;
+}
+
+/**
  * Recessed headlight housings built into the front of the hull: a dark bezel set into the bodywork with the lens
  * just behind its rim, plus a beam cone for each. Parented to the vehicle root (the interpolated render transform),
  * so they track yaw and pitch every frame. The front face is found from the hull geometry itself.
  */
-function addHeadlights(v, def, hullGeo) {
-  if (def.kind !== 'ground') return addAirLamps(v, def, hullGeo);
+function addHeadlights(v, def, hullGeo, lamps) {
+  if (def.kind !== 'ground') return addAirLamps(v, def, hullGeo, lamps);
   if (def.static || def.noHeadlights) return null;
   const pos = hullGeo.attributes.position.array;
   hullGeo.computeBoundingBox();
   const bb = /** @type {THREE.Box3} */ (hullGeo.boundingBox);
-  // A model with its own lamps names where they are (`def.lamps`, ground coordinates of the left lamp's lens): the lens
+  // A model with its own lamps names where they are (`lamps` in its spec, or `def.lamps`; ground coordinates of the left lamp's lens): the lens
   // and beam go there and no housing is added; otherwise housings are fitted at the front corners of the hull.
-  const own = def.lamps;
+  const own = lamps || def.lamps;
   const lx = own ? own[0] : Math.max(0.35, (bb.max.x - bb.min.x) * 0.36);
   const ly = own ? own[1] - def.ride : def.headlightY !== undefined ? def.headlightY - def.ride : Math.min(bb.max.y - 0.3, Math.max(bb.min.y + 0.45, 0.95 - def.ride));
   // Front surface at the lamp: the furthest-forward hull vertex near the lamp position.
@@ -119,7 +137,8 @@ function addHeadlights(v, def, hullGeo) {
       parts.push(box(0.34, 0.24, 0.16, x, ly, fz - 0.05, DARK));                 // bezel recess
       parts.push(box(0.4, 0.05, 0.2, x, ly + 0.15, fz - 0.04, STEEL));           // visor lip
     }
-    lens.push(cyl(0.095, 0.095, 0.04, 10, x, ly, fz - 0.02, 0xffffff, Math.PI / 2));
+    const r = lamps ? 0.054 : 0.095; // (the model's own lamp shows round the lens)
+    lens.push(cyl(r, r, 0.04, 10, x, ly, fz - 0.02, 0xffffff, Math.PI / 2));
     beams.push(x);
   }
   // The housings share the hull's material: merged into the hull mesh (no extra draw call per vehicle).
@@ -148,19 +167,19 @@ function addHeadlights(v, def, hullGeo) {
  * Aircraft lamps that throw light: a belly searchlight on helicopters (aimed well down ahead to light the landing
  * zone), paired landing lights under the transport plane's nose and a nose taxi light on jets. They come on at
  * night when crewed and low (`maxAlt`), reach much further than a car's headlights (`reach`) and show from
- * further away (`far`).
+ * further away (`far`). `lamps` (the model's own lamp position) replaces the place found from the hull.
  */
-function addAirLamps(v, def, hullGeo) {
+function addAirLamps(v, def, hullGeo, lamps) {
   const heli = def.kind === 'heli', transport = def.type === 'transportplane';
   const pos = hullGeo.attributes.position.array;
   hullGeo.computeBoundingBox();
   const bb = /** @type {THREE.Box3} */ (hullGeo.boundingBox), len = bb.max.z - bb.min.z;
-  const z = bb.max.z - len * (heli ? 0.2 : 0.12);
+  const z = lamps ? lamps[2] : bb.max.z - len * (heli ? 0.2 : 0.12);
   // Belly under the lamp: the lowest hull vertex near the centreline at that station.
   let y = 1e9;
   for (let i = 0; i < pos.length; i += 3) if (Math.abs(pos[i]) < 0.6 && Math.abs(pos[i + 2] - z) < len * 0.06 && pos[i + 1] < y) y = pos[i + 1];
   if (y > 1e8) y = bb.min.y;
-  y += 0.02;
+  y = lamps ? lamps[1] - def.ride : y + 0.02;
   const xs = transport ? [-0.45, 0.45] : [0];
   const tilt = heli ? 0.5 : transport ? 0.1 : 0.14, scale = heli ? 2.4 : transport ? 3 : 1.7;
   const parts = [], lens = [];
@@ -308,7 +327,7 @@ export function buildVehicleVisual(def, team, setupMaterial) {
     v.casters.push(tm); v.trailer = node;
   }
   v.airLights = addAirLights(v, def, v.hull.geometry);
-  v.headlights = addHeadlights(v, def, v.hull.geometry);
+  v.headlights = addHeadlights(v, def, v.hull.geometry, spec.lamps);
   // Tinted see-through glazing (the generated interior shows behind it) and retractable landing gear.
   if (spec.glass && spec.glass.length) {
     const g = new THREE.Mesh(merge(spec.glass, dy), GLASS_MAT);
@@ -360,7 +379,9 @@ export function buildVehicleVisual(def, team, setupMaterial) {
     if (parts && partsPitch) { const p = mesh(partsPitch, pitch, main); if (main) v.casters.push(p); else v.detail.push(p); }
     // Rounds carried on the mount that leave one by one (missiles on an erector).
     const rounds = parts && parts.rounds ? parts.rounds.map((r) => { const rm = mesh(r, pitch, true); v.casters.push(rm); return rm; }) : null;
-    v.mounts.push(rounds ? { yaw, pitch, rounds } : { yaw, pitch });
+    // Muzzle covers that swing clear as the launcher elevates (turnCovers).
+    const covers = parts?.covers?.map(({ geos, pos, side }) => { const node = mesh(geos, yaw, true); node.position.fromArray(pos); v.casters.push(node); return { side, node }; });
+    v.mounts.push({ yaw, pitch, rounds, covers });
   }
 
   if (spec.wheel && def.wheels.length) {
@@ -395,7 +416,13 @@ export function buildVehicleVisual(def, team, setupMaterial) {
     if (ins.shell) finish(ins.shell, scheme);
     for (const c of ins.controls) finish(c.geo, scheme);
     for (const h of ins.hatches) finish(h.geo, scheme);
-    for (const d of ins.doors) finish(d.geo, scheme);
+    for (const d of ins.doors) {
+      // (a sliding door is painted where it sits in the hull, so the camouflage runs on across it)
+      const slide = d.axis === 'slide';
+      if (slide) d.geo.translate(d.x, d.y + def.ride, d.z);
+      finish(d.geo, scheme);
+      if (slide) d.geo.translate(-d.x, -d.y - def.ride, -d.z);
+    }
   }
   v.cabin = !!spec.cabin;
   v.cabinSeats = spec.cabin && spec.cabin.seats ? new Set(spec.cabin.seats) : null;
@@ -427,7 +454,7 @@ export function buildVehicleVisual(def, team, setupMaterial) {
     // door panes are drawn with the interior (near): beyond that the open window frame reads the same
     if (d.glass) { const g = new THREE.Mesh(d.glass, GLASS_MAT); g.renderOrder = 2; node.add(g); (d.glassAlways ? v.detail : v.doorGlass).push(g); }
     root.add(node);
-    v.doors.push({ node, axis: d.axis, open: d.open, z: d.z, seats: d.seats });
+    v.doors.push({ node, axis: d.axis, open: d.open, x: d.x, z: d.z, seats: d.seats });
   }
   for (const s of spec.spinners || []) {
     const node = new THREE.Object3D();

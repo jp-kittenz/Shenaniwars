@@ -95,6 +95,7 @@ const _v = new THREE.Vector3();
 const _qi = new THREE.Quaternion();
 /** Soldier ids near one vehicle (_roadkill): filled from the AI spatial grid, no allocation. */
 const _rk = new Int32Array(1024);
+const _tc = new THREE.Vector3(); // a trailer's box centre (_roadkill)
 /** Shortest gap between rendered frames (ms): 60 Hz screens draw every refresh, faster ones every other. */
 const MIN_FRAME_MS = 1000 / 72;
 const IDLE_FRAME_MS = 1000 / 32;
@@ -240,7 +241,7 @@ export class Game {
       for (let k = 0; k < NCU_STAFF.length; k++) {
         const st = NCU_STAFF[k], pilot = st.kind === 'PILOT';
         const s = this._addSoldier(team, false, faction, 1, pilot ? CLASS.PILOT : CLASS.RIFLEMAN, Role.MEDIC, pilot ? SKIN_AIRCREW : SKIN_AMBULANCE, -1, 0, pilot ? Profile.VEOP_PILOT : Profile.VEOP_MEDICAL, '', false);
-        s.ncu = k + 1; s.callsign = st.callsign; s.goggle = 0; s.gear = packInstance(0, 0, st.kit || 0, 0);
+        s.ncu = k + 1; s.ncuKind = st.kind; s.callsign = st.callsign; s.goggle = 0; s.gear = packInstance(0, 0, st.kit || 0, 0);
       }
       // VeOp, Amb.: the five ambulance drivers of the field hospital. Their one job is the wheel of an ambulance
       // (the MEDEVAC runs: vehicle-orchestrator ctlMedevac, medical.js); they drive nothing else and redeploy at the
@@ -992,7 +993,7 @@ export class Game {
     const vehicles = this.vehicles.list, S = this.soldiers.length, grid = this.ai && this.ai.grid;
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
-      if (v.wreckTimer <= 0 && !v.alive) continue; // removed wreck awaiting respawn
+      if (v.cargoOf || (v.wreckTimer <= 0 && !v.alive)) continue; // stowed in a carrier, or a removed wreck awaiting respawn
       this._crush(v);
       const lethal = v.alive && v.driver !== null && v.def.kind === 'ground' && Math.abs(v.speed) > 5;
       // Soldiers near the hull, from the AI's spatial grid (rebuilt every frame) instead of all 600 (MM1: this loop
@@ -1001,23 +1002,42 @@ export class Game {
       // idling in front of a stopped transport otherwise held it — and the tower's runway — indefinitely)
       const held = v.isAircraft && v.driver && v.driver.ai && v.driver.ai.gBlockT > 1.5;
       const moving = v.alive && (Math.abs(v.speed) > 1.5 || held) && (v.def.kind === 'ground' || (v.isAircraft && v.grounded > 0 && v.altitude < 1.5));
-      const r = Math.max(8, moving ? v.def.half[2] + 3 + Math.abs(v.speed) * (v.isAircraft ? 4.5 : 2) + (v.isAircraft ? 32 : 0) : 0) + 2;
+      const hx = v.def.half[0] + 0.4, hz = v.def.half[2] + 0.4, hy = v.def.half[1] + 0.9;
+      const reach2 = hx * hx + hz * hz + hy * hy;   // (the hull's own size: a fixed 8 m missed the ends of a transport)
+      const T = v.trailer, D = v.def.trailer;
+      if (T) _tc.fromArray(D.c).applyQuaternion(T.q).add(T.h);
+      const r = Math.max(Math.sqrt(reach2), T ? _tc.distanceTo(v.pos) + D.half[2] + D.half[0] + 1 : 0,
+        moving ? v.def.half[2] + 3 + Math.abs(v.speed) * (v.isAircraft ? 4.5 : 2) + (v.isAircraft ? 32 : 0) : 0) + 2;
       let n = 0;
       if (grid) n = grid.queryRadius(v.pos.x, v.pos.z, r, _rk, 0, S);
       else { for (let k = 0; k < S && n < _rk.length; k++) _rk[n++] = k; }
       // Soldiers in the path of a moving vehicle step aside (they hear and see it coming), sideways away from the
       // hull's line, unless they are pinned in place by something else (seated, climbing, ragdoll).
       if (moving) this._dodge(v, _rk, n);
-      const hx = v.def.half[0] + 0.4, hz = v.def.half[2] + 0.4;
+      if (T) {
+        // The trailer is solid too: out through the nearest face of its box.
+        _qi.copy(T.q).invert();
+        for (let j = 0; j < n; j++) {
+          const s = this.soldiers[_rk[j]];
+          if (!s.alive || s.vehicle || s.transT > 0) continue;
+          _v.copy(s.pos).sub(_tc); _v.y += 0.9;
+          _v.applyQuaternion(_qi);
+          const ox = D.half[0] + 0.4 - Math.abs(_v.x), oz = D.half[2] + 0.4 - Math.abs(_v.z);
+          if (ox <= 0 || oz <= 0 || Math.abs(_v.y) > D.half[1] + 0.9) continue;
+          if (ox < oz) _v.set(Math.sign(_v.x || 1) * ox, 0, 0); else _v.set(0, 0, Math.sign(_v.z || 1) * oz);
+          _v.applyQuaternion(T.q);
+          s.pos.x += _v.x; s.pos.z += _v.z;
+        }
+      }
       _qi.copy(v.quat).invert();
       for (let j = 0; j < n; j++) {
         const s = this.soldiers[_rk[j]];
         if (!s.alive || s.vehicle) continue;
         _v.set(s.pos.x - v.pos.x, s.pos.y + 0.9 - v.pos.y, s.pos.z - v.pos.z);
-        if (_v.lengthSq() > 64) continue;
+        if (s.transT > 0 || _v.lengthSq() > reach2) continue;   // (climbing in or out)
         _v.applyQuaternion(_qi);
         const ox = hx - Math.abs(_v.x), oz = hz - Math.abs(_v.z);
-        if (ox <= 0 || oz <= 0 || Math.abs(_v.y) > 2) continue;
+        if (ox <= 0 || oz <= 0 || Math.abs(_v.y) > hy) continue;
         // A parked cargo aircraft's hold is open: with the ramp down, the corridor up the ramp and along the hold
         // floor is walkable (anyone standing on its decks is inside it, not in the way of the hull).
         const R = v.def.rampDeck;

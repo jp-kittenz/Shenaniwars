@@ -5,11 +5,11 @@ import { CONFIG } from '../core/config.js';
 const DECK_BIN = 64, DYN_BIN = 128;
 /** Height of a standing deck at (x, z), or -Infinity off it. */
 function deckY(d, x, z) {
-  if (!d.alive || x < d.minX || x > d.maxX || z < d.minZ || z > d.maxZ) return -Infinity;
+  if (!d.alive || !(d.hl > 0) || x < d.minX || x > d.maxX || z < d.minZ || z > d.maxZ) return -Infinity;
   const dx = x - d.x, dz = z - d.z;
   const lx = dx * d.c - dz * d.s, lz = dx * d.s + dz * d.c;
   if (Math.abs(lx) > d.hw || Math.abs(lz) > d.hl) return -Infinity;
-  return d.y0 + (d.y1 - d.y0) * (lz / d.hl * 0.5 + 0.5);
+  return d.y0 + (d.y1 - d.y0) * (lz / d.hl * 0.5 + 0.5) + lx * (d.crossSlope || 0);
 }
 
 /** Ground cover kinds (Terrain.surf). */
@@ -93,7 +93,7 @@ export class Terrain {
     // moving decks (ships, gangways, aircraft ramps) in a coarse grid rebuilt whenever one of them has been placed
     // (deckEpoch): a hundred of them were tested by every query of every wheel, soldier and shell
     if (this._dynEpoch !== this.deckEpoch) this._binDyn();
-    const dx = ((x + this.half) / DYN_BIN) | 0, dz = ((z + this.half) / DYN_BIN) | 0;
+    const dx = ((x + this.seaHalf) / DYN_BIN) | 0, dz = ((z + this.seaHalf) / DYN_BIN) | 0;
     if (dx >= 0 && dz >= 0 && dx < this._dn && dz < this._dn) {
       const D = this._dynBins[dz * this._dn + dx];
       for (let i = 0; i < D.length; i++) { const y = deckY(D[i], x, z); if (y > best && y <= yMax) { best = y; hit = D[i]; } }
@@ -103,9 +103,10 @@ export class Terrain {
     return best;
   }
 
+  /** (over the whole sea, not just the map: ships' decks out there are stood on too) */
   _binDyn() {
     this._dynEpoch = this.deckEpoch;
-    const nb = this._dn = Math.ceil(this.size / DYN_BIN);
+    const nb = this._dn = Math.ceil(2 * this.seaHalf / DYN_BIN);
     if (!this._dynBins) { this._dynBins = []; for (let i = 0; i < nb * nb; i++) this._dynBins.push([]); this._dynTouched = []; }
     const B = this._dynBins, T = this._dynTouched;
     for (let i = 0; i < T.length; i++) B[T[i]].length = 0;
@@ -113,9 +114,9 @@ export class Terrain {
     const D = this._dynDecks;
     for (let i = 0; i < D.length; i++) {
       const d = D[i];
-      if (!(d.maxX >= d.minX) || !(d.maxZ >= d.minZ)) continue;
-      const x0 = Math.max(0, ((d.minX + this.half) / DYN_BIN) | 0), x1 = Math.min(nb - 1, ((d.maxX + this.half) / DYN_BIN) | 0);
-      const z0 = Math.max(0, ((d.minZ + this.half) / DYN_BIN) | 0), z1 = Math.min(nb - 1, ((d.maxZ + this.half) / DYN_BIN) | 0);
+      if (!(d.hl > 0) || !(d.maxX >= d.minX) || !(d.maxZ >= d.minZ)) continue;
+      const x0 = Math.max(0, ((d.minX + this.seaHalf) / DYN_BIN) | 0), x1 = Math.min(nb - 1, ((d.maxX + this.seaHalf) / DYN_BIN) | 0);
+      const z0 = Math.max(0, ((d.minZ + this.seaHalf) / DYN_BIN) | 0), z1 = Math.min(nb - 1, ((d.maxZ + this.seaHalf) / DYN_BIN) | 0);
       for (let bz = z0; bz <= z1; bz++) for (let bx = x0; bx <= x1; bx++) { const k = bz * nb + bx; if (!B[k].length) T.push(k); B[k].push(d); }
     }
   }
@@ -144,7 +145,7 @@ export class Terrain {
     const bx = ((x + this.half) / DECK_BIN) | 0, bz = ((z + this.half) / DECK_BIN) | 0;
     const L = bx >= 0 && bz >= 0 && bx < this._bn && bz < this._bn ? this._bins[bz * this._bn + bx] : null;
     if (L) for (let i = 0; i < L.length; i++) { const y = deckY(L[i], x, z); if (y > by && y <= yMax) { by = y; best = L[i]; } }
-    const dx = ((x + this.half) / DYN_BIN) | 0, dz = ((z + this.half) / DYN_BIN) | 0;
+    const dx = ((x + this.seaHalf) / DYN_BIN) | 0, dz = ((z + this.seaHalf) / DYN_BIN) | 0;
     if (dx >= 0 && dz >= 0 && dx < this._dn && dz < this._dn) {
       const D = this._dynBins[dz * this._dn + dx];
       for (let i = 0; i < D.length; i++) { const y = deckY(D[i], x, z); if (y > by && y <= yMax) { by = y; best = D[i]; } }

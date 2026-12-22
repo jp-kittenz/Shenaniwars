@@ -30,7 +30,7 @@ export function groundAt(terrain, st, x, z, y) {
   // the ramp's lip up, not from under the belly).
   if (terrain.decks.length) {
     const d = terrain.deckAt(x, z);
-    if (d && d.group !== undefined) {
+    if (d && !d.ship && d.group !== undefined) {
       const dy = d.y0 + (d.y1 - d.y0) * (((x - d.x) * d.s + (z - d.z) * d.c) / d.hl * 0.5 + 0.5);
       if (dy > h && dy <= y + 0.6) { h = dy; _onStructure = true; }
     }
@@ -117,6 +117,8 @@ export class Soldier {
     this.ai = null;
     /** Non-combat unit (NCU): a soldier tailored to one job, driven by a small state machine (hospital.js), not the combat AI: 0 none, else his kind. */
     this.ncu = 0;
+    /** What kind of NCU he is (game.js): picks his uniform. */
+    this.ncuKind = '';
     /** NCU pose (soldier-rig.js NCU): sitting, typing, flying, reading papers, supporting / carrying a casualty, tending. */
     this.ncuAct = 0;
     /** Held in place by a script (no physics). */
@@ -334,7 +336,7 @@ export class Soldier {
     // Inside a parked aircraft's hold the walls hold the player in: he leaves only down the ramp, off its lip.
     if (this.isPlayer && step > 1e-5 && terrain.deckAt) {
       const d0 = terrain.deckAt(pos.x, pos.z);
-      if (d0 && d0.group !== undefined && pos.y > d0.y0 - 0.5) {
+      if (d0 && !d0.ship && d0.group !== undefined && pos.y > d0.y0 - 0.5) {
         const ok = (x, z) => {
           const d1 = terrain.deckAt(x, z);
           if (d1 && d1.group === d0.group) return true;
@@ -350,7 +352,7 @@ export class Soldier {
     pos.z = Math.max(-lim, Math.min(lim, nz));
     if (this.grounded || pos.y - ground0 < 3) physics.pushOut(pos, S.radius);
     if (st) st.pushOut(pos, S.radius);
-    if (SHIPS.sys) SHIPS.sys.pushOut(pos, S.radius);
+    if (SHIPS.sys) SHIPS.sys.pushOut(pos, S.radius, this.swimming);
 
     let ground = groundAt(terrain, st, pos.x, pos.z, pos.y);
     const onShip = _onShip;

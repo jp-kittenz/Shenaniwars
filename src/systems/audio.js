@@ -230,13 +230,16 @@ export class AudioSystem {
       const t = t0 + at;
       const src = ctx.createBufferSource();
       src.buffer = this.noise;
+      src.loop = true;   // (long rumbles outlast the noise buffer)
       src.playbackRate.value = 0.7 + Math.random() * 0.6;
       const f = ctx.createBiquadFilter();
       f.type = type; f.frequency.setValueAtTime(freq, t); f.Q.value = q;
       if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + decay);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(attackGain * g0, t);
-      g.gain.exponentialRampToValueAtTime(0.0008, t + decay);
+      // (a quiet sound still decays: the floor is always below its own peak)
+      const peak = Math.max(1e-6, attackGain * g0);
+      g.gain.setValueAtTime(peak, t);
+      g.gain.exponentialRampToValueAtTime(Math.min(0.0008, peak * 0.02), t + decay);
       src.connect(f).connect(g).connect(out);
       src.start(t, Math.random() * 0.5);
       src.stop(t + decay + 0.02);
@@ -258,8 +261,21 @@ export class AudioSystem {
       dur = Math.max(dur, at + decay);
     };
     const rnd = Math.random;
-    // a gun's report: supersonic crack, the muzzle blast's body, a low thump and a short tail
+    // a gun's report: supersonic crack, the muzzle blast's body, a low thump and a short tail; no two shots quite alike
     const report = (crack, body, thump, tail, k = 1) => {
+      const vary = 0.95 + rnd() * 0.1;
+      body *= vary; thump *= vary;
+      if (gain > 0.32) {
+        // close by: the action cycling
+        const at = 0.024 * k + rnd() * 0.006;
+        noise(3300 * vary, 'bandpass', 4, 0.18, 0.028, 1800, at);
+        noise(1650 * vary, 'bandpass', 3, 0.13, 0.042, 890, at + 0.032);
+      }
+      if (gain > 0.08) {
+        // the slap back off the walls: sooner, brighter and louder among buildings
+        const room = clamp(this.room, 0, 1);
+        noise(580 + room * 950, 'lowpass', 0.7, (0.12 + room * 0.17) * k, 0.26 * tail, 200, 0.14 - room * 0.085 + rnd() * 0.012);
+      }
       noise(5200, 'highpass', 0.7, 0.55 * k * crack, 0.035, 0, 0);
       noise(body, 'bandpass', 0.8, 1.0 * k, 0.09 + 0.05 * k, body * 0.4);
       tone('sine', thump, thump * 0.35, 0.5 * k, 0.12 + 0.06 * k);
@@ -339,6 +355,12 @@ export class AudioSystem {
       case 'gear': noise(3200, 'bandpass', 3, 0.08, 0.05); break;   // kit rattling on a running soldier
       default: noise(1500, 'bandpass', 1, 0.4, 0.1);
     }
+    // heel, then toe: the second, softer half of a step close by
+    if (gain > 0.2 && kind.startsWith('step')) {
+      const hard = kind === 'stepHard' || kind === 'stepMetal', at = 0.065 + rnd() * 0.045;
+      noise(hard ? 900 : 440, 'lowpass', 0.9, 0.17, 0.105, 130, at);
+      if (kind === 'stepGravel' || kind === 'stepSoft') noise(3700, 'bandpass', 1.2, 0.09, 0.14, 1100, at + 0.012);
+    }
     // the far layer: what a distant gun or blast still sounds like
     if (far) {
       const big = LOUD[kind] >= 2.5;
@@ -363,6 +385,11 @@ export class AudioSystem {
     if (!ctx || ctx.state !== 'running') return;
     const E = this._eng || (this._eng = []);
     let s = E[i];
+    // (a silent slot is left alone: no nodes made for it, no parameters touched every frame)
+    if (kind === 'off' || this.muted) {
+      if (s && !s.idle) { s.vol.gain.setTargetAtTime(0, ctx.currentTime, 0.25); s.idle = true; }
+      return;
+    }
     if (!s) {
       const osc = ctx.createOscillator(); osc.type = 'sawtooth';
       const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
@@ -385,7 +412,7 @@ export class AudioSystem {
       s = E[i] = { osc, lp, og, nf, ng, am, lfo, depth, air, vol, pan, kind: '' };
     }
     const t = ctx.currentTime, T = 0.12;
-    if (kind === 'off' || this.muted) { s.vol.gain.setTargetAtTime(0, t, 0.25); return; }
+    s.idle = false;
     let g = level, pan = 0, cut = 20000, dop = 1;
     if (x !== undefined && i > 0) {
       const l = this.listener, dx = x - l.x, dy = /** @type {number} */ (y) - l.y, dz = /** @type {number} */ (z) - l.z;
@@ -399,10 +426,18 @@ export class AudioSystem {
     s.osc.frequency.setTargetAtTime((P.f0 + P.f1 * rate) * dop, t, T);
     s.lp.frequency.setTargetAtTime(P.lp + P.lp1 * rate, t, T);
     s.og.gain.setTargetAtTime(P.og * (0.5 + 0.5 * rate), t, T);
-    if (s.kind !== kind) { s.nf.type = P.nt; s.nf.Q.value = P.nq; s.kind = kind; }
+    if (s.kind !== kind) {
+      s.nf.type = P.nt; s.nf.Q.value = P.nq; s.kind = kind;
+      const waves = this._waves || (this._waves = new Map());
+      if (!waves.has(P)) {
+        const imag = new Float32Array(P.harmonics);
+        waves.set(P, ctx.createPeriodicWave(new Float32Array(imag.length), imag));
+      }
+      s.osc.setPeriodicWave(waves.get(P));
+    }
     s.nf.frequency.setTargetAtTime((P.nf + P.nf1 * rate) * dop, t, T);
     s.ng.gain.setTargetAtTime(P.ng * (0.3 + 0.7 * rate), t, T);
-    s.lfo.frequency.setTargetAtTime(P.lfo + P.lfo1 * rate, t, T);
+    s.lfo.frequency.setTargetAtTime((P.lfo + P.lfo1 * rate) * dop, t, T);
     s.depth.gain.setTargetAtTime(P.depth, t, T);
     s.am.gain.setTargetAtTime(1 - P.depth * 0.5, t, T);
     s.air.frequency.setTargetAtTime(cut, t, 0.2);
@@ -417,15 +452,15 @@ const REF = { explosion: 45, cannon: 45, autocannon: 30, shotHeavy: 24, rocket: 
   stepSoft: 5, stepHard: 6, stepGravel: 6, stepMud: 5, stepMetal: 7, stepWater: 6, crawl: 4, gear: 3 };
 // Reports heard far away (strength of the far layer).
 const LOUD = { shot: 1, shotAK: 1.1, shotHeavy: 1.4, autocannon: 1.8, rocket: 1.4, missile: 1.2, cannon: 3, explosion: 3.5 };
-// Engine timbres: saw fundamental (f0 + f1*rate, lowpassed), a noise layer (filter nt at nf), amplitude chop (rotor
+// Engine timbres: a fundamental with its own harmonics (f0 + f1*rate, lowpassed), a noise layer (filter nt at nf), amplitude chop (rotor
 // blades, track links) at lfo + lfo1*rate with depth; vol overall.
 const ENGINE = {
-  tank: { f0: 28, f1: 30, lp: 160, lp1: 260, og: 0.9, nt: 'bandpass', nf: 700, nf1: 900, nq: 1.1, ng: 0.5, lfo: 4, lfo1: 22, depth: 0.45, vol: 0.16 },
-  car: { f0: 42, f1: 90, lp: 300, lp1: 700, og: 0.8, nt: 'lowpass', nf: 300, nf1: 500, nq: 0.7, ng: 0.35, lfo: 0, lfo1: 0, depth: 0, vol: 0.12 },
-  heli: { f0: 32, f1: 18, lp: 160, lp1: 120, og: 0.5, nt: 'lowpass', nf: 300, nf1: 450, nq: 0.8, ng: 1.1, lfo: 8, lfo1: 10, depth: 0.9, vol: 0.2 },
-  jet: { f0: 140, f1: 380, lp: 600, lp1: 2200, og: 0.25, nt: 'bandpass', nf: 700, nf1: 1600, nq: 0.5, ng: 1.3, lfo: 0, lfo1: 0, depth: 0, vol: 0.2 },
-  ship: { f0: 30, f1: 14, lp: 120, lp1: 80, og: 0.8, nt: 'lowpass', nf: 180, nf1: 160, nq: 0.7, ng: 0.6, lfo: 2.5, lfo1: 3, depth: 0.15, vol: 0.2 },
-  drone: { f0: 140, f1: 260, lp: 1800, lp1: 1600, og: 0.5, nt: 'bandpass', nf: 2400, nf1: 2000, nq: 1.4, ng: 0.4, lfo: 0, lfo1: 0, depth: 0, vol: 0.1 },
+  tank: { harmonics: [0, 1, 0.76, 0.21, 0.52, 0.17, 0.24, 0.08, 0.12], f0: 28, f1: 30, lp: 160, lp1: 260, og: 0.9, nt: 'bandpass', nf: 700, nf1: 900, nq: 1.1, ng: 0.5, lfo: 4, lfo1: 22, depth: 0.45, vol: 0.16 },
+  car: { harmonics: [0, 0.68, 1, 0.14, 0.32, 0.12, 0.16, 0.04, 0.07], f0: 42, f1: 90, lp: 300, lp1: 700, og: 0.8, nt: 'lowpass', nf: 300, nf1: 500, nq: 0.7, ng: 0.35, lfo: 0, lfo1: 0, depth: 0, vol: 0.12 },
+  heli: { harmonics: [0, 1, 0.42, 0.62, 0.11, 0.25, 0.06, 0.14], f0: 32, f1: 18, lp: 160, lp1: 120, og: 0.5, nt: 'lowpass', nf: 300, nf1: 450, nq: 0.8, ng: 1.1, lfo: 8, lfo1: 10, depth: 0.9, vol: 0.2 },
+  jet: { harmonics: [0, 1, 0.17, 0.08, 0.12, 0.04, 0.06], f0: 140, f1: 380, lp: 600, lp1: 2200, og: 0.25, nt: 'bandpass', nf: 700, nf1: 1600, nq: 0.5, ng: 1.3, lfo: 0, lfo1: 0, depth: 0, vol: 0.2 },
+  ship: { harmonics: [0, 1, 0.7, 0.41, 0.15, 0.08], f0: 30, f1: 14, lp: 120, lp1: 80, og: 0.8, nt: 'lowpass', nf: 180, nf1: 160, nq: 0.7, ng: 0.6, lfo: 2.5, lfo1: 3, depth: 0.15, vol: 0.2 },
+  drone: { harmonics: [0, 0.8, 0.28, 1, 0.18, 0.09, 0.3, 0.04, 0.07], f0: 140, f1: 260, lp: 1800, lp1: 1600, og: 0.5, nt: 'bandpass', nf: 2400, nf1: 2000, nq: 1.4, ng: 0.4, lfo: 0, lfo1: 0, depth: 0, vol: 0.1 },
 };
 // Engine voice reference distances (m).
 const EREF = { tank: 45, car: 28, heli: 140, jet: 260, ship: 110, drone: 18 };

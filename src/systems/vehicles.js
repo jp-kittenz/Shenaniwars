@@ -38,7 +38,7 @@ export class VehicleSystem {
     this.list = spawns.map((s, i) => new Vehicle(ctx, VEHICLE_DEFS[s.type], s, i));
     for (const v of this.list) if (v.spawn.pool) {
       v.pooled = true; v.poolable = true; v.alive = false; v.wreckTimer = 0; v.respawnTimer = Infinity;
-      v.body.setEnabled(false); v.visual.root.visible = false;
+      v.body.setEnabled(false); v.trailer?.body.setEnabled(false); v.visual.root.visible = false;
     }
     this._smoke = 0;
     game.bus.on('flares', (v) => game.particles.flares(v.pos.x, v.pos.y - 0.5, v.pos.z, v.vel.x, v.vel.y, v.vel.z));
@@ -112,6 +112,7 @@ export class VehicleSystem {
   loadCargo(carrier, v, atRamp = false) {
     v.cargoOf = carrier;
     v.body.setEnabled(false);
+    v.trailer?.body.setEnabled(false);
     v.stow = null;
     if (atRamp === 'parked') {
       // Driven up the ramp into the hold on its own wheels and stopped on its spot: lashed down where it stands.
@@ -243,11 +244,16 @@ export class VehicleSystem {
     const y = Math.max(carrier.pos.y - 3, v.terrain.height(x, z) + v.def.ride + 0.3);
     const yaw = carrier.yaw;
     v.body.setEnabled(true);
+    v.trailer?.body.setEnabled(true);
     v.body.setTranslation({ x, y, z }, true);
     v.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
     v.body.setLinvel({ x: carrier.vel.x * 0.25, y: -2, z: carrier.vel.z * 0.25 }, true);
     v.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     v.prevPos.set(x, y, z); v.curPos.set(x, y, z);
+    if (v.trailer) {
+      v.curQuat.set(0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)); v.prevQuat.copy(v.curQuat);
+      v._trailerReset();
+    }
     v.visual.root.visible = true;
     if (carrier.altitude > 8) {
       v.chute = true;
@@ -503,6 +509,7 @@ export class VehicleSystem {
           // Park the body out of the simulation entirely until it respawns.
           if (!v.def.static) { v.body.setLinvel({ x: 0, y: 0, z: 0 }, false); v.body.setAngvel({ x: 0, y: 0, z: 0 }, false); }
           v.body.setEnabled(false);
+          v.trailer?.body.setEnabled(false);
           v.respawnTimer = v.poolable ? Infinity : CONFIG.match.vehicleRespawnTime;
           // A field-built emplacement that was destroyed goes back to the HQ store (sappers can raise it again).
           if (v.poolable) v.pooled = true;

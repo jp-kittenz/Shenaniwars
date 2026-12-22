@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CONFIG, GROUP } from '../core/config.js';
 import { clamp, turnToward, angleDelta } from '../core/math.js';
 import { groups } from '../systems/physics.js';
-import { buildVehicleVisual } from './vehicle-visual.js';
+import { buildVehicleVisual, moveDoor, turnCovers } from './vehicle-visual.js';
 import { WeaponState } from './weapons.js';
 import { stepHelicopter } from './helicopter.js';
 import { startCrash, stepCrash } from './air-crash.js';
@@ -336,7 +336,7 @@ export class Vehicle {
     const desc = (def.static ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic()).setTranslation(spawn.x, y, spawn.z)
       .setRotation({ x: 0, y: Math.sin(spawn.yaw / 2), z: 0, w: Math.cos(spawn.yaw / 2) })
       .setLinearDamping(def.kind === 'ground' ? 0.03 : 0.02).setAngularDamping(def.kind === 'ground' ? 1.4 : 1.5);
-    if (def.kind === 'jet') desc.setCcdEnabled(true);
+    if (def.kind === 'jet' || def.kind === 'heli' || def.maxSpeed >= 35) desc.setCcdEnabled(true);
     this.body = ctx.physics.world.createRigidBody(desc);
     const fr = def.kind === 'jet' ? 0.3 : 0.6, cg = groups(GROUP.VEHICLE, GROUP.WORLD | GROUP.VEHICLE | 0xfff0);
     if (def.colliders) {
@@ -360,13 +360,13 @@ export class Vehicle {
     }
     this.mass = def.mass;
     // Articulated trailer (tractor-trailer rigs, towed trailers): a kinematic body that follows the hitch (see
-    // _trailerStep). Its collider reports hits as this vehicle's but does not collide with vehicles (it would shove
-    // its own tractor at the hitch); it blocks shots and sight like the hull.
+    // _trailerStep). Its collider reports hits as this vehicle's and blocks shots, sight and other vehicles like the
+    // hull; the contact with its own tractor at the hitch is filtered out (PhysicsSystem.hooks).
     this.trailer = null;
     if (def.trailer) {
       const D = def.trailer;
       const tb = ctx.physics.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(spawn.x, y, spawn.z));
-      const tc = ctx.physics.world.createCollider(R.ColliderDesc.cuboid(D.half[0], D.half[1], D.half[2]).setCollisionGroups(groups(GROUP.VEHICLE, GROUP.WORLD | 0xfff0)), tb);
+      const tc = ctx.physics.world.createCollider(R.ColliderDesc.cuboid(D.half[0], D.half[1], D.half[2]).setCollisionGroups(cg).setActiveHooks(R.ActiveHooks.FILTER_CONTACT_PAIRS), tb);
       ctx.physics.tagVehicle(tc, this);
       this.trailer = { body: tb, collider: tc, ax: 0, az: 0, curH: new THREE.Vector3(), prevH: new THREE.Vector3(), curQ: new THREE.Quaternion(), prevQ: new THREE.Quaternion(),
         h: new THREE.Vector3(), q: new THREE.Quaternion(), phi: 0 };
@@ -403,7 +403,7 @@ export class Vehicle {
     this.pooled = undefined; this.navShip = undefined; this.medevac = undefined; this.poolable = undefined; this.knockedOut = undefined; this._proxySig = NaN; this.deathKind = undefined; this._turretGone = null; this._tossMesh = null;
     this._carried = undefined; this._groundShip = undefined; this.dockShip = undefined; this._settle = NaN; this._lashM = undefined; this.tel = undefined;
     this._lash = undefined; this._decks = undefined; this._bigHit = undefined; this.rampDown = undefined; this._jlMat = undefined; this._assist = undefined;
-    this._proxyChk = NaN; this._proxyDirty = undefined; this.oppNext = undefined; this._jl = undefined; this._proxyCool = NaN; this.lureT = NaN;
+    this._proxyChk = id % 15; this._proxyDirty = undefined; this.oppNext = undefined; this._jl = undefined; this._proxyCool = NaN; this.lureT = NaN;
     this._jlState = undefined; this.logisticsRoute = undefined; this._padUp = undefined; this.crewBB = undefined; this.crates = undefined; this.idleStandby = undefined;
     this.cratesMax = undefined; this.prepWanted = NaN; this.hazard = NaN; this.dockDrive = undefined; this.craftDrive = undefined; this.chained = undefined; this._rearming = undefined; this._pennant = undefined;
     this._rearmedAt = NaN; this.crashes = NaN; this._clock = NaN; this._ashore = undefined; this.crashT = NaN;
@@ -810,6 +810,7 @@ export class Vehicle {
   reset() {
     const s = this.spawn, y = this._restHeight(s.x, s.z);
     this.body.setEnabled(true);
+    this.trailer?.body.setEnabled(true);
     this.body.setTranslation({ x: s.x, y, z: s.z }, true);
     this.body.setRotation({ x: 0, y: Math.sin(s.yaw / 2), z: 0, w: Math.cos(s.yaw / 2) }, true);
     if (!this.def.static) {
@@ -1268,6 +1269,7 @@ export class Vehicle {
       const y = this.mountYaw[i] - (parent !== undefined ? this.mountYaw[parent] : 0), x = -this.mountPitch[i];
       if (node.yaw.rotation.y !== y) node.yaw.rotation.y = y;
       if (node.pitch.rotation.x !== x) node.pitch.rotation.x = x;
+      if (node.covers) turnCovers(node.covers, -x);
     }
   }
 
@@ -1326,12 +1328,7 @@ export class Vehicle {
     const vis = this.visual;
     // (a rotation set re-derives the node's quaternion even when unchanged: only what moved is set)
     for (const h of vis.hatches) { const a = -this.hatchOpen[h.seat] * 1.75; if (h.node.rotation.x !== a) h.node.rotation.x = a; }
-    for (let i = 0; i < vis.doors.length; i++) {
-      const d = vis.doors[i], a = d.open * this.doorOpen[i];
-      if (d.axis === 'y') { if (d.node.rotation.y !== a) d.node.rotation.y = a; }
-      else if (d.axis === 'x') { if (d.node.rotation.x !== a) d.node.rotation.x = a; }
-      else d.node.position.z = d.z + a;
-    }
+    for (let i = 0; i < vis.doors.length; i++) moveDoor(vis.doors[i], this.doorOpen[i]);
     if (!vis.interior.visible) return;
     const c = this.controls;
     for (const ct of vis.controls) {

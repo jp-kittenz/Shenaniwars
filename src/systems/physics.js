@@ -44,6 +44,15 @@ export class PhysicsSystem {
     this.world.timestep = CONFIG.fixedDt;
     /** @type {Map<number, {kind:'terrain'|'prop'|'vehicle', ref:any}>} */
     this.userData = new Map();
+    this.events = new RAPIER.EventQueue(true);
+    /** A tractor and its own trailer do not push each other; every other pair collides (vehicle.js tags both). */
+    this.hooks = {
+      filterContactPair: (a, b) => {
+        const A = this.userData.get(a), B = this.userData.get(b);
+        return A?.kind === 'vehicle' && A.ref === B?.ref ? null : RAPIER.SolverFlags.COMPUTE_IMPULSE;
+      },
+      filterIntersectionPair: () => true,
+    };
     /** Collision groups of static world geometry (voxel chunk and wreck colliders use the same). */
     this.worldGroups = groups(GROUP.WORLD, 0xffff);
     this._ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
@@ -140,9 +149,9 @@ export class PhysicsSystem {
    */
   step() {
     const w = this.world;
-    if (!w.physicsPipeline) { w.step(); return; }
+    if (!w.physicsPipeline) { w.step(this.events, this.hooks); return; }
     w.physicsPipeline.step(w.gravity, w.integrationParameters, w.islands, w.broadPhase, w.narrowPhase, w.bodies, w.colliders,
-      w.softBodies, w.impulseJoints, w.multibodyJoints, w.ccdSolver, undefined, undefined);
+      w.softBodies, w.impulseJoints, w.multibodyJoints, w.ccdSolver, this.events, this.hooks);
   }
 
   /**

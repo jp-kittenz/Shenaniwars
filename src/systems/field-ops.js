@@ -1112,7 +1112,7 @@ export class FieldOps {
     // Earthworks: the side's IMR-2 is asked to come and blade with the engineers.
     if (cap === Role.ENGINEER && (kind === Build.TRENCH || kind === Build.CHECKPOINT || kind === Build.BARRACKS)) {
       const orch = this.game.ai.orchestrator;
-      if (orch && orch.requestDig && orch.requestDig(site, time)) this.note(`${CONFIG.teams[q.team].name} IMR-2 tasked to blade the ${site.name}`);
+      if (orch && orch.requestDig && orch.requestDig(site, time)) this.note(`${CONFIG.teams[q.team].name} engineering vehicle tasked to clear the ${site.name}`);
     }
     // Assign the builders.
     for (let i = 0; i < q.count; i++) { const s = this.game.soldiers[q.members[i]]; if (s && s.alive && s.role === cap) this.job[s.id] = site.id; }
