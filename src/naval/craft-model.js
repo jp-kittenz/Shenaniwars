@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { box, cyl, sphere, paint, DARK, STEEL } from '../entities/models/kit.js';
+import { box, cyl, sphere, paint, DARK, STEEL, tubeZ, top, tubeX } from '../entities/models/kit.js';
 
 /**
  * Fittings of the respawnable small craft (ship-defs.js CRAFT_SPECS), added to the generic hull / deck / deckhouse
@@ -41,9 +41,10 @@ export function fitCraft(Bd, def, col, H) {
   const L = Bd.L;
   L.seats = L.seats || [];
   L.craft = { cls: def.cls, helm: null, hoist: null, rope: [], lane: null, supply: def.supply || 0 };
-  if (def.fit === 'rhib') fitRhib(Bd, def, col, H);
+  if (def.lines === 'rhib') fitAssaultBoat(Bd, def, col, H);
+  else if (def.fit === 'rhib') fitRhib(Bd, def, col, H);
   else if (def.fit === 'lcraft') fitLandingCraft(Bd, def, col, H);
-  else if (def.fit === 'missileboat') fitMissileBoat(Bd, def, col, H);
+  else if (def.fit === 'missileboat') fitPegasus(Bd, def, col, H);
   else if (def.fit === 'patrolboat') fitPatrolBoat(Bd, def, col, H);
   // the rope points: amidships on each side, where a ship's crew drops a line or a boarding ladder comes down
   const zr = (Bd.zStern + Bd.zBow) / 2 - def.L * 0.05;
@@ -51,6 +52,59 @@ export function fitCraft(Bd, def, col, H) {
 }
 
 // ---------------------------------------------------------------------------------------------------- RHIB
+
+function fitAssaultBoat(Bd, def, col, H) {
+  const P = Bd.ext, L = Bd.L, y = def.D, z = def.console.z, zStern = Bd.zStern;
+  for (const s of [-1, 1]) {
+    const collar = Bd.E.slice(0, -1).map(([x2, y2, z2]) => [s * (x2 + 0.083), y2 + 0.07, z2]);
+    collar.unshift([collar[0][0], y + 0.07, zStern - 0.39]);
+    collar.push([0, def.D + def.bowRise + 0.07, Bd.zBow]);
+    for (let j = 1; j < collar.length; j++) {
+      const a = collar[j - 1], b = collar[j];
+      tube(P, a, b, 0.246, def.collar, 16);
+      P.push(sphere(0.247, ...a, def.collar, 1, 1, 1, 14, 10));
+      const strake = ([x2, y2, z2]) => [x2 + s * 0.235, y2 + 0.029, z2];
+      tube(P, strake(a), strake(b), 0.035, 0x384f67);
+      if (j % 3 === 0 && j < collar.length - 1) {
+        const [x2, y2, z2] = a;
+        tube(P, [x2, y2 + 0.25, z2], [x2, y2 + 0.25, z2 - 0.37], 0.018, DARK);
+        for (const z3 of [0, -0.37]) P.push(box(0.125, 0.06, 0.058, x2, y2 + 0.228, z2 + z3, STEEL));
+      }
+      if (j > 1) H.seg(L, a[0], a[2], b[0], b[2], y - 0.14, b[1] + 0.28, 0.085);
+    }
+    for (const z2 of [-2.86, -2.08, -1.3, -0.52, 1.92, 2.66]) {
+      const x2 = 0.485 * s, edgeY = H.edgeY(Bd.E, z2);
+      P.push(box(0.33, 0.063, 0.49, x2, edgeY + 0.024, z2, 0x45515a), cyl(0.065, 0.083, 0.37, 9, x2, edgeY + 0.22, z2, STEEL),
+        box(0.38, 0.153, 0.48, x2, edgeY + 0.46, z2, DARK), box(0.36, 0.44, 0.105, x2, edgeY + 0.688, z2 - 0.237, DARK, -0.22),
+        box(0.37, 0.055, 0.175, x2, edgeY + 0.115, z2 + 0.25, STEEL));
+      for (const s2 of [-1, 1]) tube(P, [x2 + 0.158 * s2, edgeY + 0.04, z2 + 0.03], [x2 + 0.158 * s2, edgeY + 0.8, z2 - 0.292], 0.022, STEEL);
+      L.seats.push({ x: x2, y: edgeY, z: z2, yaw: 0, sit: 0.54 });
+    }
+    const x = s * 0.52;
+    for (const dz of [-0.31, 0.27]) tube(P, [x, y + 0.32, z + dz], [0.78 * x, y + 2.27, z - 0.42 + dz * 0.31], 0.044, 0x45515a);
+    for (let j = 0; j < 4; j++) tube(P, [x, y + 0.61 + j * 0.35, z - 0.16 - j * 0.058], [x, y + 0.61 + j * 0.35, z + 0.22 - j * 0.093], 0.022, STEEL);
+    P.push(box(0.48, 0.28, 1.31, x, y + 0.14, zStern + 0.76, col.hull), tubeZ(0.158, 0.23, zStern - 0.48, zStern + 0.13, x, -0.08, 12, DARK),
+      tubeZ(0.125, 0.122, zStern - 0.51, zStern - 0.47, x, -0.08, 12, STEEL));
+  }
+  P.push(sphere(0.25, 0, y + def.bowRise + 0.07, Bd.zBow, def.collar),
+    top([[-0.6, z - 0.4], [0.6, z - 0.4], [0.6, z + 0.18], [0.4, z + 0.45], [-0.4, z + 0.45], [-0.6, z + 0.18]], y, 0.98, col.super, 0.79),
+    box(1.15, 0.11, 0.68, 0, y + 0.985, z, DARK), box(0.97, 0.085, 0.5, 0, y + 2.27, z - 0.42, 0x45515a),
+    cyl(0.244, 0.266, 0.108, 16, 0, y + 2.36, z - 0.4, 0xe3e6df), cyl(0.027, 0.03, 0.45, 8, -0.38, y + 2.5, z - 0.46, DARK),
+    sphere(0.065, -0.38, y + 2.74, z - 0.46, 0xcc4943), box(1.77, 0.135, 1.23, 0, y + 0.064, zStern + 0.6, col.deck));
+  Bd.glass.push(box(0.93, 0.41, 0.039, 0, y + 1.21, z + 0.25, 0x85a3b2, -0.38));
+  for (const s of [-1, 1]) P.push(box(0.36, 0.24, 0.065, s * 0.22, y + 0.82, z - 0.344, 0x19373d, -0.11));
+  P.push(cyl(0.15, 0.15, 0.08, 12, 0, y + 0.7, z - 0.418, DARK, Math.PI / 2));
+  L.craft.helm = { x: 0, y, z: z - 0.79, yaw: 0 };
+  L.stations.push({ ...L.craft.helm, kind: 'helm', room: -1 });
+  L.craft.hoist = { x: 0, y, z: -3.58 };
+  let last;
+  for (let z2 = -4; z2 < 4; z2 += 0.6) {
+    const node = H.node(L, Math.abs(z2 - z) < 0.72 ? 0.94 : 0, H.edgeY(Bd.E, z2), z2);
+    if (last !== undefined) H.link(L, last, node);
+    L.deckNodes.push(node);
+    last = node;
+  }
+}
 
 function fitRhib(Bd, def, col, H) {
   const P = Bd.ext, L = Bd.L, E = Bd.E, zS = Bd.zStern, zB = Bd.zBow;
@@ -80,22 +134,21 @@ function fitRhib(Bd, def, col, H) {
   P.push(box(0.5, 0.25, 0.08, 0, deck + 1.0, cz - 0.4, 0x22282b), cyl(0.18, 0.18, 0.04, 10, 0, deck + 1.0, cz - 0.48, DARK, Math.PI / 2 - 0.4));
   L.craft.helm = { x: 0, y: deck, z: cz - 0.85, yaw: 0 };
   L.stations.push({ kind: 'helm', x: 0, y: deck, z: cz - 0.85, yaw: 0, room: -1 });
-  if (def.console && def.console.tTop) {
-    // T-top: four tubes up to a canopy, the radar on a post above it, the light bar
-    for (const sx of [-0.55, 0.55]) for (const dz of [-0.75, 0.75]) tube(P, [sx, deck + 0.05, cz + dz - 0.4], [sx, deck + 2.15, cz + dz - 0.4], 0.035, STEEL, 6);
-    P.push(box(1.5, 0.08, 2.1, 0, deck + 2.2, cz - 0.4, col.super || 0x6c7275), box(1.55, 0.12, 0.08, 0, deck + 2.15, cz + 0.65, DARK));
-    P.push(cyl(0.05, 0.05, 0.6, 6, 0, deck + 2.5, cz - 0.7, STEEL), box(0.9, 0.14, 0.24, 0, deck + 2.85, cz - 0.7, 0xd8d6cf));
-  } else if (def.console && def.console.arch) {
-    // radar arch over the coxswain: an inverted U of square tube, the radome and antennas on its crown
-    const za = cz - 1.0;
-    for (const sx of [-1.1, 1.1]) H.beam(P, [sx, deck + 0.02, za], [sx * 0.85, deck + 2.0, za], 0.09, 0xb7b9b4);
-    H.beam(P, [-0.9, deck + 2.0, za], [0.9, deck + 2.0, za], 0.1, 0xb7b9b4);
-    P.push(cyl(0.32, 0.34, 0.2, 12, 0, deck + 2.15, za, 0xe4e2dc), cyl(0.02, 0.02, 1.2, 4, 0.7, deck + 2.6, za, DARK), cyl(0.02, 0.02, 0.9, 4, -0.7, deck + 2.45, za, DARK));
+  for (const sx of [-1, 1]) {
+    tube(P, [sx * 0.65, deck, cz + 0.42], [sx * 0.55, deck + 2.28, cz - 0.44], 0.055, STEEL);
+    tube(P, [sx * 0.65, deck, cz - 0.31], [sx * 0.59, deck + 1.32, cz - 0.09], 0.04, STEEL);
+    P.push(box(0.32, 0.19, 0.065, sx * 0.311, deck + 1.02, cz - 0.463, 0x477488), cyl(0.014, 0.021, 0.88, 6, sx * 0.54, deck + 2.77, cz - 0.44, DARK));
+    for (let za = -5; za < 3.95; za += 0.72) {
+      const x = sx * (H.edgeAt(E, za) + 0.19), y = H.edgeY(E, za);
+      P.push(box(0.15, 0.086, 0.24, x, y + 0.352, za, DARK));
+    }
   }
+  P.push(box(1.36, 0.11, 0.54, 0, deck + 2.29, cz - 0.44, cc), cyl(0.22, 0.25, 0.18, 14, 0, deck + 2.42, cz - 0.44, 0xd3d7d6),
+    cyl(0.043, 0.055, 0.35, 8, 0, deck + 2.65, cz - 0.44, STEEL), sphere(0.071, 0, deck + 2.854, cz - 0.44, 0xffffda));
   // jockey seats: two rows either side of the centreline, aft of the console then forward of it
-  const n = def.seats || 10, rows = def.seatRows || 2, per = Math.ceil(n / rows), nAft = Math.min(per, 4);
-  for (let i = 0; i < per; i++) {
-    const z = i < nAft ? cz - 1.35 - i * 0.82 : cz + 1.25 + (i - nAft) * 0.82;
+  const n = def.seats, rows = Math.ceil(n / 2);
+  for (let i = 0; i < rows; i++) {
+    const z = cz - 1.69 - i * 0.928;
     for (const s of [1, -1]) {
       if (L.seats.length >= n) break;
       const x = s * 0.56;
@@ -113,11 +166,6 @@ function fitRhib(Bd, def, col, H) {
       P.push(box(0.5, 0.45, 0.7, x, -0.15, zS - 0.25, DARK), cyl(0.18, 0.2, 0.3, 10, x, -0.15, zS - 0.65, 0x2a2c2e, Math.PI / 2));
     }
   }
-  for (let k = 0; k < (def.outboards || 0); k++) {
-    const x = (k - ((def.outboards || 2) - 1) / 2) * 0.85;
-    P.push(box(0.5, 0.75, 0.62, x, deck + 0.35, zS - 0.38, 0x1b1d1f), box(0.42, 0.12, 0.55, x, deck + 0.78, zS - 0.38, 0xc9c6bd));
-    P.push(box(0.14, 1.0, 0.24, x, -0.2, zS - 0.45, 0x2a2c2e), cyl(0.16, 0.16, 0.1, 8, x, -0.62, zS - 0.62, STEEL, Math.PI / 2));
-  }
   // the walker's way fore and aft, and the hoist point for a helicopter (the clear deck aft of the console)
   const ids = [];
   for (let z = zS + 1; z < zB - 1.2; z += 1.8) ids.push(H.node(L, Math.abs(z - cz) < 0.9 ? 0.95 : 0, deck, z));
@@ -130,24 +178,40 @@ function fitRhib(Bd, def, col, H) {
 
 function fitLandingCraft(Bd, def, col, H) {
   const P = Bd.ext, L = Bd.L, E = Bd.E, zB = Bd.zBow;
-  const deck = def.D, cg = def.cargo, hw = cg.w / 2, wallH = 2.1;
+  const deck = def.D, cg = def.cargo, hw = cg.w / 2, wallH = def.stations ? 0.42 : def.lines ? 1.03 : 2.1;
   const zh = zB - 0.35;                 // the ramp's hinge, at the bow
   const z0 = cg.z0, len = zh - z0, zm = (z0 + zh) / 2;
   // wing walls: from the well's side out to the hull side, full length of the well, their tops a walkway
   for (const s of [1, -1]) {
     const xo = H.edgeAt(E, zm), wW = Math.max(0.6, xo - hw);
-    P.push(box(wW, wallH, len, s * (hw + wW / 2), deck + wallH / 2, zm, col.hull));
-    P.push(box(wW + 0.05, 0.08, len, s * (hw + wW / 2), deck + wallH + 0.04, zm, col.deck));
-    P.push(box(0.05, 0.05, len, s * (hw + 0.06), deck + wallH + 0.9, zm, 0xc9c2b0));
-    for (let z = z0 + 1; z < zh; z += 2.4) {
-      // the gussets along the inside of the coaming, the stanchions of the wing rail
-      P.push(box(0.12, wallH - 0.2, 0.18, s * (hw + 0.06), deck + wallH / 2, z, 0x5f676b));
-      P.push(box(0.04, 0.9, 0.04, s * (hw + 0.06), deck + wallH + 0.45, z, 0x9aa1a6));
+    if (def.lines || def.stations) {
+      const gunwale = (z) => [s * Math.max(hw + 0.12, H.edgeAt(E, z)), deck + wallH + 0.84 * Math.max(0, z - 5) / (zh - 5), z];
+      for (let j = 0; j < 20; j++) {
+        const z = z0 + len * j / 20, hz = z0 + len * (j + 1) / 20, [x, y] = gunwale(z), [x2, y2] = gunwale(hz), x3 = s * hw, width = Math.abs((x + x2) / 2 - x3),
+          x4 = (x + x2 + 2 * x3) / 4, h = (y + y2) / 2;
+        P.push(top([[x3, z], [x, z], [x2, hz], [x3, hz]], deck - 0.02, h - deck + 0.02, col.hull));
+        H.beam(P, [x, y, z], [x2, y2, hz], 0.116, col.trim);
+        H.beam(P, [x3, y + 0.61, z], [x3, y2 + 0.61, hz], 0.046, STEEL);
+        P.push(cyl(0.035, 0.035, 0.74, 7, x3, y + 0.247, z, STEEL));
+        if (j % 3 === 0) P.push(box(0.17, 0.18, 0.34, x4, h + 0.065, (z + hz) / 2, STEEL));
+        H.walk(L, x4 - width / 2, x4 + width / 2, z, hz, y, y2);
+        L.colliders.push({ x: x4, y: (h + deck) / 2, z: (z + hz) / 2, hx: width / 2, hy: (h - deck) / 2, hz: (hz - z) / 2 });
+      }
+      H.seg(L, s * hw, z0, s * hw, zh, deck - 0.3, deck + wallH, 0.1);
+    } else {
+      P.push(box(wW, wallH, len, s * (hw + wW / 2), deck + wallH / 2, zm, col.hull));
+      P.push(box(wW + 0.05, 0.08, len, s * (hw + wW / 2), deck + wallH + 0.04, zm, col.deck));
+      P.push(box(0.05, 0.05, len, s * (hw + 0.06), deck + wallH + 0.9, zm, 0xc9c2b0));
+      for (let z = z0 + 1; z < zh; z += 2.4) {
+        // the gussets along the inside of the coaming, the stanchions of the wing rail
+        P.push(box(0.12, wallH - 0.2, 0.18, s * (hw + 0.06), deck + wallH / 2, z, 0x5f676b));
+        P.push(box(0.04, 0.9, 0.04, s * (hw + 0.06), deck + wallH + 0.45, z, 0x9aa1a6));
+      }
+      H.seg(L, s * hw, z0, s * hw, zh, deck - 0.3, deck + wallH, 0.1);
+      L.colliders.push({ x: s * (hw + wW / 2), y: deck + wallH / 2, z: zm, hx: wW / 2, hy: wallH / 2, hz: len / 2 });
+      // the well's side walkway on the wing wall's top (a man there can step down the ladders at the well's after end)
+      H.walk(L, s > 0 ? hw : hw - wW - hw * 2, s > 0 ? hw + wW : -hw, z0 + 0.6, zh - 0.6, deck + wallH + 0.08);
     }
-    H.seg(L, s * hw, z0, s * hw, zh, deck - 0.3, deck + wallH, 0.1);
-    L.colliders.push({ x: s * (hw + wW / 2), y: deck + wallH / 2, z: zm, hx: wW / 2, hy: wallH / 2, hz: len / 2 });
-    // the well's side walkway on the wing wall's top (a man there can step down the ladders at the well's after end)
-    H.walk(L, s > 0 ? hw : hw - wW - hw * 2, s > 0 ? hw + wW : -hw, z0 + 0.6, zh - 0.6, deck + wallH + 0.08);
     // the benches along the well's sides for the troops (seated facing in)
     const nb = Math.ceil((def.seats || 20) / 2), step = (len - 2.2) / nb;
     P.push(box(0.42, 0.08, len - 2, s * (hw - 0.3), deck + 0.48, zm, 0x6a5a46));
@@ -156,10 +220,11 @@ function fitLandingCraft(Bd, def, col, H) {
   }
   // the well floor: non-skid with the tie-down rings and lane lines
   P.push(box(cg.w, 0.05, len, 0, deck + 0.025, zm, col.deck));
-  for (const lx of [-0.9, 0.9]) P.push(box(0.1, 0.01, len - 1, lx, deck + 0.055, zm, 0xd8b23a));
+  if (def.stations) {
+    for (let z = z0 + 0.14; z < zh; z += 0.235) for (const s of [-1, 1]) P.push(box(1.77, 0.029, 0.084, s * 1.18, deck + 0.061, z, 0x303a3e));
+    for (let z = z0 + 1; z < zh; z += 3.7) P.push(cyl(0.116, 0.116, 0.024, 10, 0, deck + 0.058, z, STEEL));
+  } else for (const x of [-0.9, 0.9]) P.push(box(0.1, 0.01, len - 1, x, deck + 0.055, zm, 0xd8b23a));
   for (let z = z0 + 1.5; z < zh - 1; z += 2.2) for (const lx of [-hw + 0.5, hw - 0.5]) P.push(cyl(0.09, 0.09, 0.04, 8, lx, deck + 0.06, z, STEEL));
-  // after bulkhead of the well (the bridge house stands behind it)
-  P.push(box(cg.w, 1.1, 0.15, 0, deck + 0.55, z0 - 0.08, col.hull));
   // the bow ramp: one leaf hinged on the bow sill, up at sea (it is the bow), down onto the beach or the slip
   const rl = def.ramp.len, rw = Math.min(def.ramp.w, cg.w + 0.4);
   const gp = [box(rw, rl, 0.3, 0, rl / 2, 0.15, col.hull)];
@@ -179,25 +244,23 @@ function fitLandingCraft(Bd, def, col, H) {
   L.deckNodes.push(...ids);
   L.craft.rampNode = ids[ids.length - 1];
   // the helm is in the wheelhouse (its bridge station); the coxswain's spot is in front of it if it has none
-  L.craft.helm = { x: 0, y: deck, z: z0 - 1.6, yaw: 0 };
+  if (def.lines || def.stations) helmFromBridge(Bd, def);
+  else L.craft.helm = { x: 0, y: deck, z: z0 - 1.6, yaw: 0 };
 }
 
 // ---------------------------------------------------------------------------------------------------- missile boat
 
-function fitMissileBoat(Bd, def, col, H) {
-  const P = Bd.ext, L = Bd.L;
-  const f = def.foils;
-  if (f) {
-    // hydrofoils: a single strut and foil forward, two struts and a span-wide foil aft (raised clear at the berth: no,
-    // the Pegasus retracted them; here they stay down and the hull lifts on them at speed: ships.js _dynamics)
-    const yk = -def.T + 0.1, yf = -f.depth;
-    P.push(box(0.28, yk - yf, 1.3, 0, (yk + yf) / 2, f.fz, 0x3a3d40), box(2.6, 0.16, 1.1, 0, yf, f.fz + 0.1, 0x3a3d40));
-    for (const sx of [-1, 1]) {
-      const x = sx * f.span / 2, yt = -def.T * 0.4;
-      P.push(box(0.3, yt - yf, 1.5, x, (yt + yf) / 2, f.az, 0x3a3d40));
+function fitPegasus(Bd, def, col, H) {
+  const ext = Bd.ext, foils = def.foils;
+  if (foils) {
+    const y = -foils.depth;
+    for (const on of [0, -1, 1]) {
+      const x = on * foils.span / 2, z = on ? foils.az : foils.fz, x2 = on ? 2.64 : 2.1, h = (on ? 1.6 : -0.45) - y;
+      if (on) ext.push(tubeX(0.54, 1.6, x - on * 0.36, 1.55, z, 12, col.trim), tubeX(0.4, 0.14, x + on * 0.44, 1.55, z, 12, col.super));
+      ext.push(top([[x - 0.17, z - 0.9], [x + 0.17, z - 0.9], [x + 0.21, z + 0.74], [x, z + 1], [x - 0.21, z + 0.74]], y, h, col.hull, 0.84, [0, 0.28]),
+        tubeZ(0.33, 0.27, z - 1.6, z + 1, x, y, 12, col.trim), sphere(0.28, x, y, z + 1, col.trim, 1, 1, 2),
+        top([[x - x2, z - 0.95], [x, z - 0.62], [x + x2, z - 0.95], [x + x2, z - 0.16], [x, z + 0.7], [x - x2, z - 0.16]], y - 0.09, 0.18, col.hull, 0.96));
     }
-    P.push(box(f.span + 0.3, 0.18, 1.4, 0, yf, f.az + 0.1, 0x3a3d40));
-    P.push(cyl(0.35, 0.35, 1.2, 10, 0, yf + 0.1, f.az - 0.8, 0x2a2c2e, Math.PI / 2));
   }
   deckSeats(Bd, def, H, def.seats || 8);
   helmFromBridge(Bd, def);
@@ -214,12 +277,13 @@ function fitPatrolBoat(Bd, def, col, H) {
     if (def.sternRamp) {
       // on the stern ramp: the RHIB sits in a cradle on the after deck, nose forward, and slides out over the transom
       const z = Bd.zStern + 4.2, y = H.deckYAt(Bd, z, 0);
-      P.push(box(2.4, 0.12, 6.8, 0, y + 0.06, z, 0x3a3d40));
-      for (const sx of [-0.8, 0.8]) P.push(box(0.2, 0.2, 6.4, sx, y + 0.2, z, DARK));
-      L.boats.push({ x: 0, y, z: z + 4.2, side: 1, boat: { x: 0, y: y + 0.35, z }, geo: 'rhib', ramp: true });
+      const x2 = def.stations ? -1.64 : 0;
+      P.push(box(2.4, 0.12, 6.8, x2, y + 0.06, z, 0x3a3d40));
+      for (const sx of [-0.8, 0.8]) P.push(box(0.2, 0.2, 6.4, sx + x2, y + 0.2, z, DARK));
+      L.boats.push({ x: 0, y, z: z + 4.2, side: 1, boat: { x: x2, y: y + 0.35, z }, geo: 'rhib', ramp: true });
       continue;
     }
-    const z = -def.L * 0.06 + Math.floor(k / 2) * 9, w = H.edgeAt(E, z) + 1.5, yD = H.edgeY(E, z), x = side * w, y = yD + 1.6;
+    const z = def.lines ? -5.6 : -def.L * 0.06 + Math.floor(k / 2) * 9, w = def.lines ? 3.76 : H.edgeAt(E, z) + 1.5, yD = H.edgeY(E, z), x = side * w, y = yD + 1.6;
     for (const dz of [-2.4, 2.4]) {
       H.beam(P, [side * (w - 1.6), yD, z + dz], [side * (w + 0.1), y + 2.4, z + dz], 0.2, col.trim || 0x8d9396);
       P.push(box(0.45, 0.24, 0.24, side * (w + 0.05), y + 2.4, z + dz, STEEL));
@@ -229,8 +293,8 @@ function fitPatrolBoat(Bd, def, col, H) {
     L.boats.push({ x: side * (w - 2.6), y: yD, z, side, boat: { x, y, z }, geo: 'rhib' });
   }
   // supply pallets lashed on the after deck (a resupply run hands them over at the beach)
-  if (def.supply) {
-    const z = Bd.zStern + (def.sternRamp ? 10.5 : 8), y = H.deckYAt(Bd, z, 0);
+  if (def.supply && !def.stations) {
+    const z = def.lines ? -17.8 : Bd.zStern + (def.sternRamp ? 10.5 : 8), y = H.deckYAt(Bd, z, 0);
     for (let k = 0; k < Math.min(def.supply, 6); k++) {
       const x = (k % 2 ? 1 : -1) * 1.0, zz = z + Math.floor(k / 2) * 1.4;
       P.push(box(1.1, 0.12, 1.1, x, y + 0.06, zz, 0x7a5a36), box(1.0, 0.8, 1.0, x, y + 0.52, zz, k % 3 ? 0x5f6a3a : 0x6b5a3a));
@@ -245,7 +309,9 @@ function fitPatrolBoat(Bd, def, col, H) {
 /** Places for carried troops on the open deck: two files abreast, clear of mounts, deckhouses, pads and boats. */
 function deckSeats(Bd, def, H, n) {
   const L = Bd.L, E = Bd.E;
-  const busy = (x, z) => (def.blocks || []).some((b) => z > b.z0 - 1.2 && z < b.z1 + 1.2 && Math.abs(x - (b.x || 0)) < b.w / 2 + 0.8)
+  const busy = (x, z) => (def.blocks || []).some((b) => z > b.z0 - 1.2 && z < b.z1 + 1.2 && Math.abs(x - (b.x || 0)) < b.w / 2 + 0.8) ||
+    def.profile === 'pegasus' && Math.hypot(x, z + 12) < 1.25 ||
+    L.holes.some((hole) => x >= hole.x0 - 0.4 && x <= hole.x1 + 0.4 && z >= hole.z0 - 0.4 && z <= hole.z1 + 1)
     || def.mounts.some((m) => Math.hypot(m.x - x, m.z - z) < (m.type === 'ashm' || m.type === 'lacm' ? 3.6 : 2.4))
     || L.boats.some((b) => Math.abs(b.boat.z - z) < 4 && (b.ramp || Math.sign(b.x) === Math.sign(x)))
     || (def.pads || []).some((p) => Math.hypot(p.x - x, p.z - z) < 7);

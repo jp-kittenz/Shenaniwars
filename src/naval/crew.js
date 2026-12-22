@@ -180,9 +180,9 @@ const _j = Array.from({ length: 4 }, () => new THREE.Vector3());
  * sailorGeo and dressed for the sea: plain working coveralls in the side's navy colour and a ball cap; no helmet,
  * plate carrier, goggles, pack or long gun. Faces +z, feet at y 0.
  */
-export function crewmanGeo(team, pose) {
+export function crewmanGeo(team, pose, lod = 1) {
   const P = SAILOR_POSE[pose], ALL = (1 << SKIN_COUNT) - 1;
-  const bones = buildSoldierParts(CONFIG.teams[team].faction, team, 1);
+  const bones = buildSoldierParts(CONFIG.teams[team].faction, team, lod, true);
   const suit = new THREE.Color(team === 0 ? 0x2c4370 : 0x2e3644), cap = new THREE.Color(team === 0 ? 0x1c2a44 : 0x17191d);
   const lean = P[8], M = _bm;
   // trunk: pelvis at the hips, torso at the waist (leaning into the work), head on the neck
@@ -951,38 +951,50 @@ export class ShipCrew {
     for (const sh of this.sys.list) {
       sh.visual.boats = sh.L.boats.map((b) => { const m = new THREE.Mesh(b.geo === 'rhib' ? this.tenderGeo[sh.team] : this.boatGeo, mat); m.position.set(b.boat.x, b.boat.y, b.boat.z); m.castShadow = true; sh.visual.root.add(m); return m; });
     }
-    // crewmen: an instanced crewman (the soldier model in naval dress) per side and pose (standing, two stride frames, working)
-    this.crewMesh = [0, 1].map((team) => [0, 1, 2, 3].map((pose) => {
-      const im = new THREE.InstancedMesh(crewmanGeo(team, pose), mat, 900);
+    this._frustum = new THREE.Frustum();
+    this._crewSphere = new THREE.Sphere(new THREE.Vector3(), 1.45);
+    // crewmen: an instanced crewman (the soldier model in naval dress) per side and pose (standing, two stride frames, working),
+    // near and far (LOD 1 and 2)
+    this.crewMesh = [0, 1].map((team) => Array.from({ length: 8 }, (_, k) => {
+      const im = new THREE.InstancedMesh(crewmanGeo(team, k % 4, k < 4 ? 1 : 2), mat, 900);
       im.count = 0; im.frustumCulled = false; im.castShadow = false;
       R.scene.add(im);
       return im;
     }));
-    this._cnt = new Int32Array(8);
+    this._cnt = new Int32Array(16);
   }
 
   /** Moves and draws the crewmen of the ships near the camera. */
   render(dt, cam) {
     const cnt = this._cnt;
+    const camera = this.game.render.camera;
+    camera.updateMatrixWorld();
+    this._frustum.setFromProjectionMatrix(_m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    // (180 m, further through a scope)
+    const far2 = (180 * this.game.render.baseFov / camera.fov) ** 2;
     cnt.fill(0);
     for (const sh of this.sys.list) {
       if (sh.sunk || !sh.crewmen) continue;
       const dx = cam.x - sh.pos.x, dz = cam.z - sh.pos.z, r = sh.radius + 160;
       if (dx * dx + dz * dz > r * r) continue;
       this._wander(sh, Math.min(dt, 0.1));
-      const C = sh.crewmen, T = sh.team * 4, ims = this.crewMesh[sh.team];
+      const C = sh.crewmen, T = sh.team * 8, ims = this.crewMesh[sh.team];
       for (let i = 0; i < C.n; i++) {
         if (!C.alive[i]) continue;
-        const moving = C.muster[i] === -1 && (C.tx[i] !== C.x[i] || C.tz[i] !== C.z[i]);
-        const pose = moving ? STRIDE[Math.floor(C.phase[i]) & 3] : (C.busy[i] && C.muster[i] === -1 ? 3 : 0);
-        if (cnt[T + pose] >= 900) continue;
+        // (men below decks are not drawn while the ship's inside is not)
+        if (!sh.visual.int.visible && C.room[i] >= 0 && C.muster[i] === -1 && C.y[i] + 2 < sh.def.D && !sh.sinking) continue;
         sh.toWorld(C.x[i], C.y[i], C.z[i], _v);
+        this._crewSphere.center.copy(_v).y += 0.9;
+        if (!this._frustum.intersectsSphere(this._crewSphere)) continue;
+        const moving = C.muster[i] === -1 && (C.tx[i] !== C.x[i] || C.tz[i] !== C.z[i]);
+        const pose = (_v.distanceToSquared(cam) > far2 ? 4 : 0) + (moving ? STRIDE[Math.floor(C.phase[i]) & 3] : (C.busy[i] && C.muster[i] === -1 ? 3 : 0));
+        if (cnt[T + pose] >= 900) continue;
         _q.setFromAxisAngle(_y, sh.yaw + C.yaw[i]);
         _m.compose(_v, _q, _s);
         ims[pose].setMatrixAt(cnt[T + pose]++, _m);
       }
     }
-    for (let k = 0; k < 8; k++) { const im = this.crewMesh[k >> 2][k & 3]; im.count = cnt[k]; if (cnt[k]) im.instanceMatrix.needsUpdate = true; }
+    for (let k = 0; k < 16; k++) { const im = this.crewMesh[k >> 3][k & 7]; im.count = cnt[k]; if (cnt[k]) im.instanceMatrix.needsUpdate = true; }
   }
 
   stats() {

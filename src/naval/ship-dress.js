@@ -29,8 +29,9 @@ function facePt(H, lv, e, u, y) {
   const Rb = H.skinRing(lv, 0), Rt = H.skinRing(lv, 1), k = (y - lv.y) / (lv.yt - lv.y);
   const P = (R) => [R[e][0] + (R[e + 1][0] - R[e][0]) * u, R[e][1] + (R[e + 1][1] - R[e][1]) * u];
   const b = P(Rb), t = P(Rt);
-  const x = b[0] + (t[0] - b[0]) * k, z = b[1] + (t[1] - b[1]) * k;
-  const lean = Math.atan(Math.hypot(t[0] - b[0], t[1] - b[1]) / (lv.yt - lv.y));
+  const [nx, nz] = FACE_N[e], x = b[0] + (t[0] - b[0]) * k, z = b[1] + (t[1] - b[1]) * k;
+  // (the lean along the face's own normal: positive inwards)
+  const lean = Math.atan(((b[0] - t[0]) * nx + (b[1] - t[1]) * nz) / (lv.yt - lv.y));
   const len = Math.hypot(Rb[e + 1][0] - Rb[e][0], Rb[e + 1][1] - Rb[e][1]);
   return { x, z, lean, len };
 }
@@ -68,13 +69,28 @@ export function dressBlocks(Bd, col, H) {
     const out = blocks[bi], b = (def.blocks || [])[bi], sk = out.skin;
     if (!sk || !b) continue;
     const hangar = b.kind === 'hangar';
+    const sloped = ['sanantonio', 'burke', 'pegasus'].includes(def.profile), lv2 = sk[0];
+    if (lv2 && def.fit !== 'rhib') {
+      const y = lv2.yt - 0.38;
+      for (const [e, face] of [[0, 'p'], [4, 's']]) {
+        const count = Math.max(1, Math.round(facePt(H, lv2, e, 0.5, y).len / 9));
+        for (let k = 0; k < count; k++) {
+          const u = (k + 0.5) / count, at = facePt(H, lv2, e, u, y);
+          if (!(at.len < 2 || !faceClear(lv2, face, at.z - 0.26, at.z + 0.26))) {
+            facePanel(P, H, lv2, e, u, y + 0.1, 0.54, 0.08, 0.24, VENT);
+            facePanel(P, H, lv2, e, u, y, 0.44, 0.13, 0.16, 0xf2d6a8);
+            Bd.L.lights.push({ kind: 'passage', x: at.x + FACE_N[e][0] * 0.2, y, z: at.z });
+          }
+        }
+      }
+    }
     // strakes at the level lines (a shadow line round the block, the deck edges of the levels inside)
-    for (let i = 1; i < sk.length; i++) {
+    for (let i = 1; !sloped && i < sk.length; i++) {
       const R = H.skinRing(sk[i], 0), y = sk[i].y;
       for (let k = 0; k < R.length; k++) { const a = R[k], c = R[(k + 1) % R.length]; H.beam(P, [a[0], y, a[1]], [c[0], y, c[1]], 0.13, col.trim); }
     }
     if (!hangar) {
-      // louvred vent panels on the long faces of the lower levels
+      // louvred vent panels sloped the long faces of the lower levels
       for (let i = 0; i < Math.min(2, sk.length - 1); i++) {
         const lv = sk[i], y = lv.y + 1.55;
         for (const [e, k] of [[0, 'p'], [4, 's']]) {
@@ -98,10 +114,22 @@ export function dressBlocks(Bd, col, H) {
           const a = o.a1 + 0.55, u = (a - f0.z) / ((f1.z - f0.z) || 1);
           if (u > 0.05 && u < 0.95 && faceClear(lv0, k, a - 0.3, a + 0.3)) {
             facePanel(P, H, lv0, e, u, lv0.y + 1.2, 0.5, 0.7, 0.18, 0xa8302a);
-            facePanel(P, H, lv0, e, u, lv0.y + 2.3, 0.22, 0.16, 0.14, 0xe8e2c8);
+            const at = facePanel(P, H, lv0, e, u, lv0.y + 2.3, 0.22, 0.16, 0.14, 0xe8e2c8);
+            Bd.L.lights.push({ kind: 'passage', x: at.x + FACE_N[e][0] * 0.19, y: lv0.y + 2.3, z: at.z });
           }
         }
       }
+    }
+    if (sloped) {
+      if (def.profile === 'sanantonio' && bi !== 1 && !hangar) {
+        const lv = sk[sk.length - 2];
+        for (const e of [0, 4]) {
+          const u = bi === 0 ? 0.28 : 0.48, w = bi === 0 ? 6.1 : 3.4, y = lv.y + 1.58;
+          facePanel(P, H, lv, e, u, y, w, 1.7, 0.14, VENT);
+          for (let k = -2; k <= 2; k++) facePanel(P, H, lv, e, u, y + k * 0.31, w - 0.14, 0.105, 0.21, col.trim);
+        }
+      }
+      continue;
     }
     // the roof: whip antennas at the corners, SATCOM domes, equipment boxes, raft canister racks
     const top = sk[sk.length - 1], Rt = H.skinRing(top, 1), yR = top.yt;

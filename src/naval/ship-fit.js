@@ -26,6 +26,7 @@ const PALETTES = [
 ];
 export function shipPalette(def, rng) {
   const base = (def.faction === 'torsa' ? 1 : 0) + Math.floor(rng() * 3) * 2;
+  if (def.stations) return { ...PALETTES[3], floor: 0x52616a, runner: 0x404950, matt: 0x586f83, edge: def.cls === 'carrier' ? 0xd1a644 : 0x47958f, wall: 0xdce0df };
   return PALETTES[base % PALETTES.length];
 }
 
@@ -35,6 +36,36 @@ export function shipPalette(def, rng) {
  */
 export function roomPlan(def, rng) {
   const cls = def.cls;
+  if (def.profile === 'sanantonio') {
+    return [['office:ready', 'store:store', 'sickbay:sickbay', 'wardroom:wardroom', 'mess:mess', 'galley:galley', 'radio:radio', 'cic:cic'],
+      ['berth:troops', 'berth:troops', 'store:store', 'damage:damage', 'berth:berth', 'magazine:armory'],
+      ['engine:aux', 'engine:engine', 'engine:engine', 'store:store', 'berth:berth']];
+  }
+  if (def.profile === 'burke') {
+    return [['office:ready', 'mess:mess', 'galley:galley', 'berth:berth', 'radio:radio', 'cic:cic', 'wardroom:wardroom'],
+      ['magazine:vls', 'engine:engine', 'damage:damage', 'engine:engine', 'sickbay:sickbay', 'magazine:vls'],
+      ['store:store', 'engine:aux', 'berth:berth', 'cic:sonar']];
+  }
+  if (def.profile === 'ticonderoga') {
+    return [['office:ready', 'berth:berth', 'mess:mess', 'galley:galley', 'cic:cic', 'radio:radio', 'sickbay:sickbay', 'wardroom:wardroom'],
+      ['magazine:vls', 'store:store', 'engine:engine', 'engine:engine', 'damage:damage', 'berth:berth', 'magazine:vls'],
+      ['magazine:magazine', 'engine:aux', 'engine:engine', 'store:store', 'cic:sonar']];
+  }
+  if (def.profile === 'freedom') {
+    return [['store:store', 'office:ready', 'berth:berth', 'galley:galley', 'mess:mess', 'radio:radio', 'cic:cic', 'sickbay:sickbay'],
+      ['engine:aux', 'engine:engine', 'engine:engine', 'damage:damage', 'magazine:armory', 'berth:berth']];
+  }
+  if (def.profile === 'cutter') return [['store:store', 'berth:berth', 'engine:aux', 'mess:mess', 'radio:radio']];
+  if (def.stations) {
+    return cls === 'carrier'
+      ? [['office:ready', 'office:ready', 'radio:radio', 'cic:cic', 'sickbay:sickbay', 'wardroom:wardroom', 'mess:mess', 'galley:galley', 'berth:berth',
+          'store:laundry'],
+        ['store:store', 'magazine:armory', 'berth:berth', 'damage:damage', 'engine:aux', 'berth:berth', 'office:ready', 'sickbay:sickbay'],
+        ['store:store', 'engine:aux', 'engine:engine', 'engine:engine', 'damage:damage', 'magazine:magazine']]
+      : [['store:store', 'sickbay:sickbay', 'mess:mess', 'galley:galley', 'cic:cic', 'radio:radio', 'wardroom:wardroom', 'berth:berth'],
+        ['berth:berth', 'damage:damage', 'engine:engine', 'engine:aux', 'berth:berth', 'magazine:vls', 'cic:sonar'],
+        ['store:store', 'engine:engine', 'engine:engine', 'damage:damage', 'magazine:magazine', 'cic:sonar']];
+  }
   const L1 = ['berth:berth', 'mess:mess', 'galley:galley', 'sickbay:sickbay', 'cic:cic', 'wardroom:wardroom', 'office:office', 'berth:berth', 'radio:radio', 'damage:damage', 'store:laundry', 'berth:berth'];
   const L2 = ['magazine:magazine', 'berth:berth', 'store:store', 'engine:engine', 'engine:engine', 'damage:damage', 'berth:berth', 'store:store', 'engine:aux', 'berth:berth'];
   const L3 = ['magazine:magazine', 'store:store', 'engine:engine', 'engine:engine', 'store:store', 'engine:aux', 'magazine:magazine'];
@@ -111,6 +142,10 @@ export function fitRoom(B, L, room, style, o) {
     };
     row(wf, fs);
     if (w > 4.2) row(wn, -fs);
+    if (B.def?.lines === 'amphib' && w > 10) {
+      row(X(3.2), fs);
+      row(X(w - 3.2), -fs);
+    }
     // lockers against the after bulkhead, a red night lamp and white lamps
     for (let k = 0, x = X(0.9); k < 6 && Math.abs(x - wn) > 0.9; k++, x -= fs * 0.62) if (clear(x - 0.3, x + 0.3, za, za + 0.5)) P.push(box(0.58, 1.85, 0.5, x, y + 0.925, za + 0.25, 0x7f8a80), box(0.05, 0.25, 0.02, x + 0.18, y + 1.2, za + 0.51, DARKS));
     lamp(cx, cz - d * 0.25); lamp(cx, cz + d * 0.25, 0xd23a2a);
@@ -329,7 +364,7 @@ export function fitRoom(B, L, room, style, o) {
     // damage-control locker: red lockers, hose reels on the bulkhead, breathing sets, a stretcher, the plot board
     for (let k = 0; k < 3; k++) { const z = za + 0.35 + k * 0.62; if (z < zb - 0.4 && clear(wf, X(0.5), z - 0.3, z + 0.3)) P.push(box(0.5, 1.85, 0.58, X(0.25), y + 0.925, z, RED)); }
     for (let k = 0; k < 2; k++) { const z = zb - 0.6 - k * 1.0; if (z > za + 2.2) P.push(box(0.1, 0.1, 0.1, X(0.05), y + 1.2, z, DARKS), cyl(0.32, 0.32, 0.25, 14, X(0.22), y + 1.2, z, RED, 0, 0, Math.PI / 2), cyl(0.12, 0.12, 0.27, 10, X(0.22), y + 1.2, z, 0xd8c24a, 0, 0, Math.PI / 2)); }
-    for (let k = 0; k < 4; k++) { const z = za + 2.2 + k * 0.32; if (z < zb - 1.8) P.push(cyl(0.09, 0.09, 0.65, 10, X(0.1), y + 0.6, z, 0xd8c24a), box(0.04, 0.12, 0.2, X(0.02), y + 0.8, z, DARKS)); }
+    for (let k = 0; k < 4; k++) { const z = za + 2.2 + k * 0.32; if (z < zb - 1.8 && clear(wf, X(0.25), z - 0.12, z + 0.12)) P.push(cyl(0.09, 0.09, 0.65, 10, X(0.1), y + 0.6, z, 0xd8c24a), box(0.04, 0.12, 0.2, X(0.02), y + 0.8, z, DARKS)); }
     if (clear(wn, wn + fs * 0.2, cz - 1.0, cz + 1.0)) P.push(box(0.04, 1.0, 1.4, wn + fs * 0.02, y + 1.5, cz, WHITE), box(0.02, 0.9, 1.3, wn + fs * 0.045, y + 1.5, cz, 0xd6d4c8), box(0.12, 0.25, 1.9, wn + fs * 0.06, y + 0.65, cz, 0x5d6b45));
     block(wf, X(0.55), za, za + 2.2, 1.9);
     spots.push({ x: X(1.2), y, z: cz });
@@ -349,6 +384,14 @@ export function fitPassage(B, L, x0, x1, za, zb, y, H, doorsZ, o) {
   const free = (z, m = 1.0) => doorsZ.every((q) => Math.abs(q - z) > m);
   // the runner (the deck slab itself is the margin colour)
   P.push(box(x1 - x0 - 0.62, 0.02, len - 0.2, cx, y + 0.01, zc, pal.runner));
+  // (a painted guide line in each class's colour, with arrows)
+  if (B.def.profile) {
+    const color = { carrier: 0xf5bb45, cruiser: 0xe08858, frigate: 0x75d3cd, destroyer: 0xe4d4a5, corvette: 0x89c1ea }[B.def.profile];
+    for (const s of [-1, 1]) {
+      P.push(box(0.064, 0.012, len - 0.22, cx + s * ((x1 - x0) / 2 - 0.36), y + 0.024, zc, color));
+      for (let z = za + 2; z < zb - 1; z += 6) P.push(box(0.31, 0.012, 0.074, cx + s * 0.119, y + 0.024, z, color, 0, s * 0.63));
+    }
+  }
   // deckhead: three pipes on hangers, a cable tray, lights
   const pipes = [[x0 + 0.35, 0.07, pal.pipe], [x0 + 0.6, 0.05, 0x3f6f9f], [x1 - 0.45, 0.09, 0xd2cfc4]];
   for (const [px, r, c] of pipes) {
@@ -389,7 +432,8 @@ export function wtDoorFrame(B, x, z, y, w, h, sill, o) {
     P.push(box(0.12, h - sill + 0.12, 0.06, x - w / 2 - 0.06, y + (sill + h + 0.12) / 2, zf, c), box(0.12, h - sill + 0.12, 0.06, x + w / 2 + 0.06, y + (sill + h + 0.12) / 2, zf, c));
     P.push(box(w + 0.24, 0.12, 0.06, x, y + h + 0.06, zf, c), box(w + 0.24, 0.08, 0.06, x, y + sill - 0.04, zf, BLACK));
     // rounded corners: fillets across the top corners
-    for (const sx of [-1, 1]) P.push(box(0.32, 0.1, 0.06, x + sx * (w / 2 - 0.1), y + h - 0.1, zf, c, 0, 0, sx * Math.PI / 4));
+    const f = B.def.profile || B.def.lines ? 0.038 : 0.1;
+    for (const sx of [-1, 1]) P.push(box(3.2 * f, f, 0.06, x + sx * (w / 2 - f), y + h - f, zf, c, 0, 0, sx * Math.PI / 4));
     // dogs round the frame
     for (const [dx, dy] of [[-1, 0.35], [-1, 0.75], [1, 0.25], [1, 0.5], [1, 0.75]]) P.push(box(0.05, 0.16, 0.05, x + dx * (w / 2 + 0.06), y + sill + (h - sill) * dy, zf + s * 0.05, 0x9aa1a6));
   }

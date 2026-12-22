@@ -11,7 +11,12 @@
  * pilot's own camera can see (no camera housing, plate or battery), drawn in the view-model pass; and the camera's
  * position on the airframe.
  */
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { ITEMS } from '../../weapons/arsenal-data.js';
 import { box, cyl, cone, sphere, tubeZ, merge } from './kit.js';
+
+/** The drones a soldier can carry, in the order the skin bits number them (soldier-renderer.js). */
+export const DRONE_ITEMS = Object.keys(ITEMS).filter((id) => ITEMS[id].drone);
 
 const CARBON = 0x1e2022, MOTOR = 0x3b3f44, BELL = 0x8a8f96, OLIVE = 0x4c5a35, OLIVE_D = 0x37422a, PROP = 0x2a2c2e;
 const BAT = 0x2c2f33, BAT_LABEL = 0xc9a227, LENS = 0x10151a, ORANGE = 0xd26a1e, GREY = 0x8b8f93, GREY_D = 0x55595e, RED = 0x8a1c14;
@@ -30,12 +35,15 @@ function xFrame(a, armW, armH, motorR, list, cockpit, motorY = 0.012) {
 }
 
 /** Prop discs (spinning blur) over each motor. */
-function props(a, r, y, list) {
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) list.push(cyl(r, r, 0.003, 18, sx * a, y, sz * a, PROP));
+function props(a, r, y, list, motors, az = a) {
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    motors.push({ x: sx * a, y, z: sz * az, r });
+    list.push(cyl(r, r, 0.003, 18, sx * a, y, sz * az, PROP));
+  }
 }
 
 export function buildDrone(kind) {
-  const body = [], cockpit = [], pr = [];
+  const body = [], cockpit = [], pr = [], motors = [];
   let camera = [0, 0.03, 0.08];
   if (kind === 'suicide') {
     xFrame(0.105, 0.014, 0.006, 0.016, body, cockpit);
@@ -55,7 +63,7 @@ export function buildDrone(kind) {
       box(0.074, 0.008, 0.012, 0, -0.01, -0.04, ORANGE),
     ];
     body.push(...wh); for (const g of wh) cockpit.push(g.clone());
-    props(0.105, 0.089, 0.034, pr);
+    props(0.105, 0.089, 0.034, pr, motors);
     camera = [0, 0.028, 0.085];
   } else if (kind === 'bomber') {
     xFrame(0.17, 0.022, 0.01, 0.022, body, cockpit, 0.015);
@@ -71,19 +79,19 @@ export function buildDrone(kind) {
     const rel = [box(0.05, 0.03, 0.05, 0, -0.025, 0.02, GREY_D), sphere(0.03, 0.025, -0.07, 0.02, OLIVE_D), sphere(0.03, -0.025, -0.07, 0.02, OLIVE_D),
       cyl(0.008, 0.008, 0.03, 6, 0.025, -0.035, 0.02, GREY), cyl(0.008, 0.008, 0.03, 6, -0.025, -0.035, 0.02, GREY)];
     body.push(...rel); for (const g of rel) cockpit.push(g.clone());
-    props(0.17, 0.127, 0.042, pr);
+    props(0.17, 0.127, 0.042, pr, motors);
     camera = [0, 0.012, 0.135];
   } else if (kind === 'recon') {
     body.push(box(0.085, 0.06, 0.2, 0, 0, 0, GREY));
     body.push(box(0.07, 0.02, 0.12, 0, 0.035, -0.02, GREY_D));
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      body.push(box(0.012, 0.012, 0.13, sx * 0.09, 0.012 * sz, sz * 0.06, GREY_D, 0, Math.atan2(sx * 0.6, sz), 0));
+      body.push(box(0.012, 0.012, 0.115, sx * 0.079, 0.014, sz * 0.06, GREY_D, 0, Math.atan2(sx, sz), 0));
       body.push(cyl(0.013, 0.013, 0.018, 10, sx * 0.12, 0.022, sz * 0.1, MOTOR));
     }
     // gimbal under the nose: yoke and camera ball
     const gim = [box(0.03, 0.02, 0.02, 0, -0.035, 0.09, GREY_D), sphere(0.024, 0, -0.055, 0.095, GREY_D), cyl(0.012, 0.012, 0.01, 10, 0, -0.055, 0.118, LENS, Math.PI / 2)];
     body.push(...gim);
-    props(0.12, 0.065, 0.034, pr);
+    props(0.12, 0.065, 0.034, pr, motors, 0.1);
     camera = [0, -0.055, 0.12];
   } else {
     xFrame(0.08, 0.012, 0.005, 0.013, body, cockpit);
@@ -92,8 +100,22 @@ export function buildDrone(kind) {
     body.push(box(0.022, 0.022, 0.02, 0, 0.022, 0.05, LENS, -0.6));
     const ch = [tubeZ(0.022, 0.022, -0.04, 0.09, 0, -0.03, 10, OLIVE_D), cone(0.022, 0.04, 10, 0, -0.03, 0.11, RED, Math.PI / 2)];
     body.push(...ch); for (const g of ch) cockpit.push(g.clone());
-    props(0.08, 0.064, 0.03, pr);
+    props(0.08, 0.064, 0.03, pr, motors);
     camera = [0, 0.024, 0.06];
   }
-  return { body: merge(body, 0, false), props: merge(pr, 0, false), cockpit: cockpit.length ? merge(cockpit, 0, false) : null, camera };
+  return { motors, body: merge(body, 0, false), props: merge(pr, 0, false), cockpit: cockpit.length ? merge(cockpit, 0, false) : null, camera };
+}
+
+/** Drone `i` of DRONE_ITEMS as it is carried on a soldier's back: one welded mesh, its blades stopped. */
+export function carriedDrone(i) {
+  const kind = ITEMS[DRONE_ITEMS[i]].drone, { body, props: discs, cockpit, motors } = buildDrone(kind);
+  const all = merge([body, ...motors.map(({ x, y, z, r }) => box(2 * r, 0.005, 0.014, x, y, z, PROP, 0, Math.sign(x * z) * 0.1))], 0, false);
+  const geo = mergeVertices(all);
+  all.dispose();
+  discs.dispose();
+  cockpit?.dispose();
+  // (flat against the rack: its belly outwards, its top at z = 0; the suicide drone hangs by its frame, not its warhead)
+  geo.rotateX(Math.PI / 2);
+  geo.computeBoundingBox();
+  return geo.translate(0, 0, -(kind === 'suicide' ? 0.047 : geo.boundingBox.max.z));
 }

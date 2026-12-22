@@ -4,6 +4,9 @@ import { WEAPON_MODELS } from './models/weapon-models.js';
 import { CATS } from '../weapons/arsenal-data.js';
 import { gaitUpdate, gaitCarry, GaitOut, GAIT_CAP } from './gait.ts';
 
+/** The torso's axes while the arms are placed. */
+const _tRight = new THREE.Vector3(), _tUp = new THREE.Vector3(), _tFwd = new THREE.Vector3();
+
 /** Bone slots of the soldier skeleton (body parts, carried kit, accessories). */
 export const BONE = {
   PELVIS: 0, TORSO: 1, HEAD: 2, UARM_L: 3, FARM_L: 4, UARM_R: 5, FARM_R: 6,
@@ -392,14 +395,21 @@ export function poseSoldier(s, faction, time, out, off, joints) {
   const phase = s.walkPhase;
 
   let look = 0, rideBob = 0, rideSway = 0;
+  // how the seat's compartment holds him (vehicle-interiors.js): lowered, scaled, his knees and the wheel's rim
+  const fit = seatDef && veh.visual?.ins?.fit?.[s.seat], mountYaw = seatDef?.turret >= 0 ? veh.mountYaw[seatDef.turret] : 0;
   // Seated inside (driver, pilot, passenger on a bench): the body is fixed to the vehicle — tilting with it, facing
   // the seat's way (forward, or across the compartment on troop benches); the head turns to look. Open gunners
-  // (static guns, door guns) still turn with their weapon.
-  const fixedSeat = seated && !rider && seatDef !== null && seatDef.role !== 'gunner' && !veh.def.static;
+  // (static guns, door guns) still turn with their weapon; gunners under a hatch or in a turret turn with the turret.
+  const fixedSeat = seated && !rider && seatDef !== null && !veh.def.static && (seatDef.role !== 'gunner' || fit || veh._hasHatch?.[s.seat]);
   if (fixedSeat) {
     _yawRoot.makeRotationFromQuaternion(veh.quat).setPosition(s.pos.x, s.pos.y, s.pos.z);
-    ry(_yawRoot, seatDef.face || 0);
-    look = clamp(angleDelta(veh.yaw + (seatDef.face || 0), s.yaw), -1.1, 1.1);
+    const face = (seatDef.face || 0) + mountYaw;
+    ry(_yawRoot, face);
+    look = clamp(angleDelta(veh.yaw + face, s.yaw), -1.1, 1.1);
+    if (fit) {
+      tr(_yawRoot, 0, -fit.drop, 0);
+      _yawRoot.multiply(_t1.makeScale(fit.scale, fit.scale, fit.scale));
+    }
     const sp = Math.min(1, Math.abs(veh.speed || 0) / 8);
     rideBob = Math.sin(time * 8.1 + s.id * 1.3) * 0.008 * sp;
   } else if (rider) {
@@ -528,13 +538,26 @@ export function poseSoldier(s, faction, time, out, off, joints) {
     const st = holdWeapon(model, _hold, _w, _mag, rightHand, leftHand);
     rightHand.applyMatrix4(_aim); leftHand.applyMatrix4(_aim);
     _w.premultiply(_aim); _mag.premultiply(_aim);
+    // the weapon hand stays clear of the plate carrier: pushed out along the torso's forward axis when it comes too near
+    if (!prone && !seated) {
+      const out0 = KEY[8].setFromMatrixColumn(_torso, 2), at = KEY[9].setFromMatrixPosition(_torso), push = Math.max(0, 0.302 - (rightHand.dot(out0) - at.dot(out0)));
+      if (push) {
+        rightHand.addScaledVector(out0, push);
+        leftHand.addScaledVector(out0, push);
+        _w.setPosition(at.setFromMatrixPosition(_w).addScaledVector(out0, push));
+        _mag.setPosition(at.setFromMatrixPosition(_mag).addScaledVector(out0, push));
+      }
+    }
     write(wb, _w);
     if (st !== 'hidden') write(mb, _mag);
   }
-  // Slung weapons: anything carried but not in hand rides on the back.
-  for (const other of s.weapons) {
+  // Slung weapons: anything carried but not in hand rides on the back — which is taken by a drone rack, or by the seat.
+  const backTaken = s.kit?.util?.droneCarrier || seated && veh && !rider && !veh.def.static && !seatDef?.exterior;
+  if (!backTaken) for (const other of s.weapons) {
     if (handsOnWeapon && other === ws) continue;
     const otherModel = WEAPON_MODELS[other.id];
+    // (men in working uniform show a pistol at most)
+    if ((s.ncu || s.ncuAmb) && otherModel.kind !== 'pistol') continue;
     const obs = weaponBones(faction, other.id), ob = obs[0], omb = obs[1];
     _t2.copy(_torso);
     // Launchers and tools hang muzzle-down diagonally across the back; rifles ride muzzle-up the other way; pistols
@@ -550,12 +573,12 @@ export function poseSoldier(s, faction, time, out, off, joints) {
       write(omb, _mag);
     }
   }
-  if (s.launcher) { _t2.copy(_torso); tr(_t2, 0, 0.3, -0.31); write(BONE.PACK, _t2); }
+  if (s.launcher && !backTaken && !s.ncu && !s.ncuAmb) { _t2.copy(_torso); tr(_t2, 0, 0.3, -0.31); write(BONE.PACK, _t2); }
   if (chute) { _t2.copy(_root); tr(_t2, 0, 1.25, 0); ry(_t2, Math.sin(time * 0.7) * 0.1); write(BONE.CHUTE, _t2); }
 
   // --- Arms ----------------------------------------------------------------------------
-  _x.setFromMatrixColumn(_torso, 0); _y.setFromMatrixColumn(_torso, 1); _z.setFromMatrixColumn(_torso, 2);
-  const fwd = V[2].copy(_z);
+  _tRight.setFromMatrixColumn(_torso, 0); _tUp.setFromMatrixColumn(_torso, 1); _tFwd.setFromMatrixColumn(_torso, 2);
+  const fwd = V[2].copy(_tFwd);
   const shL = V[3].set(RIG.shoulderX, RIG.shoulderY, 0).applyMatrix4(_torso);
   const shR = V[4].set(-RIG.shoulderX, RIG.shoulderY, 0).applyMatrix4(_torso);
   if (!handsOnWeapon) {
@@ -603,8 +626,13 @@ export function poseSoldier(s, faction, time, out, off, joints) {
         // Hands on the steering wheel rim, turning with it.
         const spin = -(veh.steerAngle || 0) * 5;
         for (const [hand, side] of [[leftHand, 1], [rightHand, -1]]) {
-          const th = side * 1.2 + spin;
-          hand.set(Math.sin(th) * 0.19, -0.14 + Math.cos(th) * 0.16, 0.36 - Math.cos(th) * 0.09).applyMatrix4(_frame);
+          const th = side * 1.2 - spin;
+          if (fit?.rim) {
+            // (the model's own wheel: its radius, tilt and place before the seat)
+            const rim = fit.rim, rise = Math.cos(th) * rim.r;
+            hand.set(Math.sin(th) * rim.r, rim.up + rise * Math.cos(rim.tilt), rim.forward + rise * Math.sin(rim.tilt))
+              .multiplyScalar(1 / fit.scale).applyMatrix4(_yawRoot);
+          } else hand.set(Math.sin(th) * 0.19, -0.14 + Math.cos(th) * 0.16, 0.36 - Math.cos(th) * 0.09).applyMatrix4(_frame);
         }
       } else if (veh && s.seat === 0 && veh.def.kind === 'ground' && !veh.def.static) {
         // Tiller bars: the lever on the side of the turn is pulled back.
@@ -639,13 +667,13 @@ export function poseSoldier(s, faction, time, out, off, joints) {
       const ao = tb + (li ? 21 : 12);
       const ax = th[ao] + th[ao + 3] * 0.5, az = th[ao + 2] + th[ao + 5] * 0.5;
       if (ax || az) {
-        const d = KEY[9].subVectors(hand, sh), u = d.dot(_y), f = d.dot(fwd), l = d.dot(_x);
+        const d = KEY[9].subVectors(hand, sh), u = d.dot(_tUp), f = d.dot(fwd), l = d.dot(_tRight);
         const ca = Math.cos(ax), sa = Math.sin(ax), cz = Math.cos(az), sz = Math.sin(az);
         const u1 = u * ca - f * sa, f1 = u * sa + f * ca, l1 = l * cz - u1 * sz, u2 = l * sz + u1 * cz;
-        hand.copy(sh).addScaledVector(_x, l1).addScaledVector(_y, u2).addScaledVector(fwd, f1);
+        hand.copy(sh).addScaledVector(_tRight, l1).addScaledVector(_tUp, u2).addScaledVector(fwd, f1);
       }
     }
-    const pole = V[6].copy(sh).addScaledVector(down, 0.7).addScaledVector(_x, side * (pow ? 0.9 : 0.45)).addScaledVector(fwd, pow ? 0.2 : -0.15);
+    const pole = V[6].copy(sh).addScaledVector(down, 0.7).addScaledVector(_tRight, side * (pow ? 0.9 : handsOnWeapon ? 1.12 : 0.45)).addScaledVector(fwd, pow ? 0.2 : -0.15);
     if (pow) pole.y += 0.6;
     const elbow = V[7], h = V[8];
     ik(sh, hand, RIG.upperArm, RIG.foreArm, pole, elbow, h);
@@ -710,7 +738,7 @@ export function poseSoldier(s, faction, time, out, off, joints) {
       // Legs over the hull edge, swinging a little with the ride.
       rx(_t2, -1.45); rz(_t2, side * 0.14);
       knee = 1.3 + Math.sin(time * 1.1 + s.id + side) * 0.08 + rideBob * 4;
-    } else if (seated) { rx(_t2, -1.45); rz(_t2, side * 0.12); knee = 1.45; }
+    } else if (seated) { knee = fit ? Math.max(1.45, Math.acos(clamp((fit.legRoom / fit.scale - 0.39) / RIG.thigh, -1, 1))) : 1.45; rx(_t2, -knee); rz(_t2, side * 0.12); }
     else if (chute) { rx(_t2, -0.25 + Math.sin(time * 1.3 + ph) * 0.15); knee = 0.4; }
     else if (!s.grounded) { rx(_t2, -0.55); knee = 0.95; }
     else if (crouch) {

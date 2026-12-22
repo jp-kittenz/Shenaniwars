@@ -4,7 +4,7 @@ import { CONFIG } from '../core/config.js';
 /** Deck lookup bin (m). */
 const DECK_BIN = 64, DYN_BIN = 128;
 /** Height of a standing deck at (x, z), or -Infinity off it. */
-function deckY(d, x, z) {
+export function deckY(d, x, z) {
   if (!d.alive || !(d.hl > 0) || x < d.minX || x > d.maxX || z < d.minZ || z > d.maxZ) return -Infinity;
   const dx = x - d.x, dz = z - d.z;
   const lx = dx * d.c - dz * d.s, lz = dx * d.s + dz * d.c;

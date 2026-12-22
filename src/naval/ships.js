@@ -4,11 +4,14 @@ import { groups } from '../systems/physics.js';
 import { merge, box } from '../entities/models/kit.js';
 import { BASES, baseToWorld, BASE } from '../world/layout.js';
 import { SHIP_DEFS, SHIP_PAINT, shipsOfTeam } from './ship-defs.js';
-import { buildShipModel, shipMountGeo, beam } from './ship-model.js';
+import { buildShipModel, beam } from './ship-model.js';
 import { resolveShipContacts } from './hull-contact.js';
 import { seaHeight } from '../systems/water.js';
 import { SHIPS } from './ship-hook.js';
 import { berthFor, slipBerth, PIER, PIERS } from './harbour.js';
+import { shipLighting } from './ship-lighting.js';
+import { shipMountParts } from './ship-mounts.js';
+import { deckY } from '../world/terrain.js';
 
 /**
  * Naval vessels in the running game (non-respawnable).
@@ -57,6 +60,8 @@ function indexLayout(L) {
   L.doors.forEach((d, i) => { const hw = Math.max(d.w / 2 + 0.4, 1.8); put(D, d.x - hw, d.x + hw, d.z - hw, d.z + hw, i); });
   return { x0, z0, nx, nz, W, S, D, x1, z1 };
 }
+/** Edge of the bins that tell a walker which ships are near him (m). */
+const WALK_BIN = 128;
 const cellOf = (I, x, z) => {
   const i = Math.floor((x - I.x0) / CELL), j = Math.floor((z - I.z0) / CELL);
   return i < 0 || j < 0 || i >= I.nx || j >= I.nz ? -1 : j * I.nx + i;
@@ -150,7 +155,6 @@ export class ShipSystem {
       // (the respawnable craft of a class share one model)
       if (this.models.has(def.model || def.key)) continue;
       const m = buildShipModel(def);
-      m.index = indexLayout(m.layout);
       // hull walls: the waterline outline, so swimmers and boats meet the hull side
       this._hullWalls(def, m);
       m.index = indexLayout(m.layout);
@@ -175,6 +179,7 @@ export class ShipSystem {
     }
     this._visuals();
     this._physics();
+    this.walkBins = new Map();
     this._decks();
     this._gangways();
     this.stats = { sunk: [0, 0], hits: 0, floods: 0 };
@@ -196,8 +201,10 @@ export class ShipSystem {
         last = p;
       }
     }
-    const w0 = S.wl(0) + 0.15, zs = -S.L / 2;
-    L.walls.push({ ax: -w0, az: zs, bx: w0, bz: zs, y0: -def.T, y1: 1.8, t: 0.2, hull: true });
+    // (the ends of the hull: `end` 1 bow, -1 stern, so an open gate lets boats through)
+    const w0 = S.wl(0) + 0.15, w1 = Math.max(0.35, S.wl(1) + 0.15), zs = -S.L / 2;
+    L.walls.push({ ax: -w1, az: -zs, bx: w1, bz: -zs, end: 1, y0: -def.T, y1: def.D, t: 0.2, hull: true });
+    L.walls.push({ ax: -w0, az: zs, bx: w0, bz: zs, end: -1, y0: -def.T, y1: 1.8, t: 0.2, hull: true });
   }
 
   /** Sea routing grid: depth at 40 m, a clearance (distance to shallow water) per depth class. */
@@ -394,7 +401,6 @@ export class ShipSystem {
     const g = this.game, R = g.render;
     const stylize = R.stylize ? (m) => R.stylize(R.setupMaterial(m), 0.26, 0.55) : R.setupMaterial;
     this.material = stylize(new THREE.MeshLambertMaterial({ vertexColors: true }));
-    this.glassMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.75 });
     this.doorGeo = new THREE.BoxGeometry(1, 1, 1); this.doorGeo.translate(0.5, 0.5, 0);
     this.doorMat = stylize(new THREE.MeshLambertMaterial({ color: 0x7c868c }));
     // a classified folder (manila, a red band, a white label), lying flat: the documents raiders hunt for
@@ -412,6 +418,7 @@ export class ShipSystem {
         int: m.int.length ? merge(prep(m.int.map((x) => x.clone())), 0, true) : new THREE.BufferGeometry(),
         glass: m.glass.length ? merge(prep(m.glass.map((x) => x.clone())), 0, false) : null,
       };
+      if (m.int.length) c.int.computeBoundingBox();
       geoCache.set(mk, c);
       return c;
     };
@@ -419,10 +426,11 @@ export class ShipSystem {
       const G = geos(s.def);
       const root = new THREE.Group();
       root.matrixAutoUpdate = false;
-      const ext = new THREE.Mesh(G.ext, this.material); ext.castShadow = true; ext.receiveShadow = true;
-      const int = new THREE.Mesh(G.int, this.material); int.receiveShadow = true; int.visible = false;
+      const lighting = shipLighting(s, R, stylize);
+      const ext = new THREE.Mesh(G.ext, lighting.hull); ext.castShadow = true; ext.receiveShadow = true;
+      const int = new THREE.Mesh(G.int, lighting.inside); int.receiveShadow = true; int.visible = false;
       root.add(ext, int);
-      if (G.glass) { const gl = new THREE.Mesh(G.glass, this.glassMat); gl.renderOrder = 2; root.add(gl); }
+      if (G.glass) { const gl = new THREE.Mesh(G.glass, lighting.glass); gl.renderOrder = 2; root.add(gl); }
       const nd = s.L.doors.length;
       const doors = new THREE.InstancedMesh(this.doorGeo, this.doorMat, Math.max(1, nd));
       doors.count = nd; doors.frustumCulled = false;
@@ -431,7 +439,7 @@ export class ShipSystem {
       const docs = new THREE.InstancedMesh(this.docGeo, this.material, Math.max(1, s.docs.length));
       docs.count = s.docs.length; docs.frustumCulled = false; docs.visible = false;
       root.add(docs);
-      s.visual = { root, ext, int, doors, docs, turrets: [], gate: null };
+      s.visual = { root, ext, int, lighting, doors, docs, turrets: [], gate: null };
       if (s.L.gate) {
         const Gt = s.L.gate, node = new THREE.Object3D();
         node.position.set(0, Gt.y, Gt.z);
@@ -442,7 +450,7 @@ export class ShipSystem {
       // turrets (yaw / pitch nodes) for every trainable mount
       for (const mt of s.L.mounts) {
         if (mt.static) { s.visual.turrets.push(null); continue; }
-        const tg = shipMountGeo(mt.type, s.def.faction, SHIP_PAINT[s.def.faction]);
+        const tg = shipMountParts(mt.type, s.def.faction, SHIP_PAINT[s.def.faction]);
         const yawN = new THREE.Object3D(), pitchN = new THREE.Object3D();
         yawN.position.set(mt.x, mt.y, mt.z); yawN.rotation.y = mt.face || 0;
         pitchN.position.fromArray(tg.trunnion);
@@ -701,18 +709,44 @@ export class ShipSystem {
 
   _placeDecks(s) {
     const c = Math.cos(s.yaw), sn = Math.sin(s.yaw);
+    const sp = Math.sin(s.pitch), crossSlope = Math.sin(s.roll) * Math.cos(s.pitch), bx = Math.floor(s.pos.x / WALK_BIN), bz = Math.floor(s.pos.z / WALK_BIN);
+    if (bx !== s.binX || bz !== s.binZ) {
+      s.binX = bx;
+      s.binZ = bz;
+      this.walkBinsDirty = true;
+    }
     for (const d of s.decks) {
       s.toWorld(d.lx, (d.ly0 + d.ly1) / 2, d.lz, _v);
       const r = Math.hypot(d.hw, d.hl) + 1;
       // (the deck's own slope plus the ship's pitch along it)
       // (positive pitch puts the bow down)
-      const dp = Math.sin(s.pitch) * d.hl;
+      const dp = sp * d.hl;
+      d.crossSlope = crossSlope;
       d.x = _v.x; d.z = _v.z; d.c = c; d.s = sn;
       d.y0 = _v.y - (d.ly1 - d.ly0) / 2 + dp; d.y1 = _v.y + (d.ly1 - d.ly0) / 2 - dp;
       d.minX = d.x - r; d.maxX = d.x + r; d.minZ = d.z - r; d.maxZ = d.z + r;
       d.alive = s.sinking < 0.35 && ((d.kind !== 'ramp' && d.kind !== 'apron') || (s.gateT || 0) > 0.98 && (d.kind !== 'apron' || d.hl > 0.3));
     }
     this.terrain.deckEpoch++;
+  }
+
+  /** The ships a walker at (x, z) could be aboard or beside (from bins refilled when a ship changes bin), or undefined. */
+  _walkersNear(x, z) {
+    if (this.walkBinsDirty) {
+      for (const bin of this.walkBins.values()) bin.length = 0;
+      for (const s of this.list) {
+        const n = Math.ceil((s.radius + 3) / WALK_BIN);
+        for (let j = s.binZ - n; j <= s.binZ + n; j++) {
+          for (let k = s.binX - n; k <= s.binX + n; k++) {
+            const key = j * 1024 + k;
+            if (!this.walkBins.has(key)) this.walkBins.set(key, []);
+            this.walkBins.get(key).push(s);
+          }
+        }
+      }
+      this.walkBinsDirty = false;
+    }
+    return this.walkBins.get(Math.floor(z / WALK_BIN) * 1024 + Math.floor(x / WALK_BIN));
   }
 
   // ------------------------------------------------------------------------------------------------ queries (walkers)
@@ -735,9 +769,11 @@ export class ShipSystem {
   surface(x, z, y) {
     this._hit = null;
     let best = -Infinity;
-    for (let i = 0; i < this.list.length; i++) {
-      const s = this.list[i];
-      if (s.sunk) continue;
+    const near = this._walkersNear(x, z);
+    if (!near) return best;
+    for (let i = 0; i < near.length; i++) {
+      const s = near[i];
+      if (s.sunk || s.stowedIn) continue;
       const dx = x - s.pos.x, dz = z - s.pos.z;
       if (dx * dx + dz * dz > s.radius * s.radius) continue;
       s.toLocal(x, y, z, _l);
@@ -769,15 +805,27 @@ export class ShipSystem {
   }
 
   /** Pushes a walker at feet height pos.y out of ship walls and closed doors. */
-  pushOut(pos, radius) {
+  pushOut(pos, radius, swimming = false) {
     let moved = false;
-    for (let i = 0; i < this.list.length; i++) {
-      const s = this.list[i];
-      if (s.sunk) continue;
+    const near = this._walkersNear(pos.x, pos.z);
+    if (!near) return false;
+    for (let i = 0; i < near.length; i++) {
+      const s = near[i];
+      if (s.sunk || s.stowedIn) continue;
       const dx = pos.x - s.pos.x, dz = pos.z - s.pos.z;
       if (dx * dx + dz * dz > (s.radius + 2) * (s.radius + 2)) continue;
       s.toLocal(pos.x, pos.y, pos.z, _l);
       let lx = _l.x, lz = _l.z, hit = false;
+      // a swimmer inside the underwater hull goes out by the nearest side or end (unless he is in an open well deck)
+      const end = s.def.L * 0.5;
+      if (swimming && _l.y < -0.12 && _l.y > -s.def.T - 1.7 && Math.abs(lz) < end && !s.sinking) {
+        const wl = s.model.shape.wl(lz / s.def.L + 0.5), gate = s.L.gate;
+        if (!(gate && s.gateT >= 0.5 && Math.abs(lx) < gate.w * 0.5 && (gate.dir || -1) * (lz - gate.z) > -s.def.L * 0.5) && Math.abs(lx) < wl) {
+          if (end - Math.abs(lz) < wl - Math.abs(lx)) lz = Math.sign(lz || 1) * (end + radius + 0.21);
+          else lx = Math.sign(lx || 1) * (wl + radius + 0.37);
+          hit = true;
+        }
+      }
       const fy = _l.y;
       for (let pass = 0; pass < 2; pass++) {
         const k = cellOf(s.I, lx, lz);
@@ -785,6 +833,8 @@ export class ShipSystem {
         const Sg = s.I.S[k];
         if (Sg) for (let j = 0; j < Sg.length; j++) {
           const w = Sg[j];
+          // (the hull end under an open gate is open too)
+          if (w.end && s.L.gate && w.end === (s.L.gate.dir || -1) && s.gateT >= 0.5 && Math.abs(lx) + radius < s.L.gate.w * 0.5) continue;
           if (w.y1 < fy + 0.45 || w.y0 > fy + 1.7) continue;
           if (pushSeg(w, lx, lz, radius, _o)) { lx = _o.x; lz = _o.z; hit = true; }
         }
@@ -1126,6 +1176,7 @@ export class ShipSystem {
         if ((v.occupied && !v.chained) || v._towed || s.sunk || s.sinking >= 0.35 || v.navLaunch || v.deckTaxi) { v._lash = null; v.body.wakeUp(); }
         else { this._lashStep(v, s, Ls.m); continue; }
       }
+      if (!this._walkersNear(v.pos.x, v.pos.z)?.length) continue;
       const s = this._deckShip(v);
       if (!s) continue;
       const lv = v.body.linvel();
@@ -1167,8 +1218,9 @@ export class ShipSystem {
       if (s.sunk) { if (s.visual.root.visible) s.visual.root.visible = false; continue; }
       this._syncVisual(s);
       if (s._doorDirty) this._syncDoors(s);
+      s.toLocal(cam.x, cam.y, cam.z, _l);
       // interior geometry near the camera only
-      const dx = cam.x - s.pos.x, dz = cam.z - s.pos.z, near = dx * dx + dz * dz < (s.radius + 40) ** 2;
+      const box = s.visual.int.geometry.boundingBox, near = !!box && box.distanceToPoint(_l) < 40;
       if (s.visual.int.visible !== near) { s.visual.int.visible = near; s.visual.docs.visible = near; }
       this._fx(s, dt, cam);
     }
@@ -1400,8 +1452,7 @@ export class ShipSystem {
   _deckShip(v) {
     const t = v.body.translation(), d = this.terrain.deckAt(t.x, t.z, t.y + 1.5);
     if (!d || !d.ship) return null;
-    const lz = (t.x - d.x) * d.s + (t.z - d.z) * d.c, dy = d.y0 + (d.y1 - d.y0) * (lz / d.hl * 0.5 + 0.5);
-    return Math.abs(t.y - (v.def.ride || 0) - dy) < 2.5 ? d.ship : null;
+    return Math.abs(t.y - (v.def.ride || 0) - deckY(d, t.x, t.z)) < 2.5 ? d.ship : null;
   }
 
   // ------------------------------------------------------------------------------------------------ effects

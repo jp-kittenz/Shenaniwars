@@ -7,9 +7,11 @@ import { CATS } from '../weapons/arsenal-data.js';
 import { BONE, BONE_COUNT, RIG, poseSoldier, limbMatrix, weaponBones } from '../entities/soldier-rig.js';
 import { TIER_CAP } from '../physics/biped-tier.ts';
 import { gaitReset } from '../entities/gait.ts';
-import { buildSoldierParts, mergeSkinned } from '../entities/models/soldier-model.js';
+import { buildSoldierParts, mergeSkinned, crewParts } from '../entities/models/soldier-model.js';
 import { SKIN_COUNT } from '../ai/roles.ts';
 import { factionById } from '../core/manifests.ts';
+import { crewSkin } from '../entities/models/crew-uniforms.js';
+import { DRONE_ITEMS } from '../entities/models/drone-models.js';
 
 const RAGDOLLS = 28;
 const RAGDOLL_LIFE = 10;
@@ -74,6 +76,94 @@ function weapCode(s, faction) {
   return code;
 }
 
+/**
+ * Splits a merged soldier mesh into runs of triangles that are shown together (role mask, weapon mask), so the index
+ * can leave out what nobody on screen wears.
+ */
+function roleRuns(geo) {
+  const array = geo.index.array, runs = [], { aRoles, aBone, aWVar } = geo.attributes;
+  for (let start = 0; start < array.length; start += 3) {
+    const v = array[start], mask = aRoles.array[v], weapon = aWVar.array[v], slot = weapon <= 0 ? -1 : aBone.array[v] >= 15 ? 2 : +(aBone.array[v] >= 13),
+      last = runs[runs.length - 1];
+    if (last && mask === last.mask && last.weapon === weapon && last.slot === slot) last.end += 3;
+    else runs.push({ start, end: start + 3, mask, weapon, slot });
+  }
+  geo.setIndex(new THREE.BufferAttribute(array.slice(), 1).setUsage(THREE.DynamicDrawUsage));
+  return { src: array, runs, roles: 0, primary: 0, secondary: 0, launcher: 0 };
+}
+
+/** Rebuilds a batch's index from the runs some soldier in it shows. */
+function compactIndex(batch) {
+  const kit = batch.kit;
+  let roles = 0, primary = 0, secondary = 0, launcher = 0;
+  for (let i = 0; i < batch.count; i++) {
+    const w = batch.weaps.array[i];
+    roles |= 1 << (batch.skins.array[i] & 31);
+    primary |= 1 << (w & 31);
+    secondary |= 1 << (w >> 5 & 31);
+    launcher |= 1 << (w >> 10 & 31);
+  }
+  if (kit.roles === roles && kit.primary === primary && kit.secondary === secondary && kit.launcher === launcher) return;
+  kit.roles = roles;
+  kit.primary = primary;
+  kit.secondary = secondary;
+  kit.launcher = launcher;
+  const index = batch.geo.index;
+  let n = 0;
+  for (const run of kit.runs) {
+    if (!(roles & run.mask)) continue;
+    if (run.weapon > 0 && !(run.weapon & (run.slot === 0 ? primary : run.slot === 1 ? secondary : launcher))) continue;
+    index.array.set(kit.src.subarray(run.start, run.end), n);
+    n += run.end - run.start;
+  }
+  batch.geo.setDrawRange(0, n);
+  index.clearUpdateRanges();
+  if (n) {
+    index.addUpdateRange(0, n);
+    index.needsUpdate = true;
+  }
+}
+
+/**
+ * Queues one soldier for drawing: in the crew batch or the infantry batch of his LOD, and his drone rack when he
+ * carries one.
+ */
+function pushSkin(team, lod, skin, weapons, slot) {
+  const b = (skin & 224) === 224 ? team.work[lod] : team.lods[lod];
+  b.skins.array[b.count] = skin;
+  b.weaps.array[b.count] = weapons;
+  b.slots.array[b.count++] = slot;
+  if (lod < 2 && skin >> 17 & 3) {
+    const rack = team.racks[lod];
+    rack.skins.array[rack.count] = skin;
+    rack.slots.array[rack.count++] = slot;
+  }
+}
+
+/** Everything the shader needs to dress a soldier, in one number: role bits, gear, optics, carried drones. */
+function skinOf(s) {
+  const uniform = crewSkin(s);
+  if (uniform) return uniform;
+  const kit = (s.skin || 0) | s.gear | s.opticBits;
+  // aboard a vehicle: nothing on the back, and no headgear a low roof would cut
+  if (s.vehicle && !(s.transT > 0) && !s.vehicle.def.static && !s.vehicle.def.seats[s.seat]?.exterior) {
+    return kit & ~((s.vehicle.visual?.ins?.fit?.[s.seat] ? 32992 : 0) | 16384) | 1 << 19;
+  }
+  const util = s.kit?.util;
+  if (!util?.droneCarrier) return s.launcher ? kit | 1 << 19 : kit;
+  let n = 0, drones = 0;
+  for (let i = 0; i < DRONE_ITEMS.length && n < 2; i++) for (let j = util[DRONE_ITEMS[i]] | 0; j > 0 && n < 2; j--) drones |= i << 20 + 2 * n++;
+  return kit | 1 + n << 17 | drones;
+}
+
+/** True for a crewman nobody can see: a closed vehicle with its doors and hatches shut. */
+function sealedIn(v, seat) {
+  if (!v.visual?.hatches?.length || seat < 0 || v.seatView || v.def.openSeats || v.def.seats[seat]?.exterior || v.visual.cabinSeats?.has(seat) ||
+    v.hatchOpen[seat] > 0.01) return false;
+  for (const open of v.doorOpen) if (open > 0.01) return false;
+  return true;
+}
+
 const SKIN_VERT_HEAD = /* glsl */ `
 attribute float aSlot;
 attribute float aBone;
@@ -98,10 +188,22 @@ mat4 soldierBone() {
 // Weapons: every gun of the faction is in the mesh; a weapon vertex carries the variants (within its loadout slot)
 // it is drawn for (aWVar, 0 = not a weapon), the instance its variant per slot (aWeap: 5 bits each, 31 = none).
 bool soldierHidden() {
-  int m = int(aRoles + 0.25); int a = int(aSkin + 0.5); int k = a & 31;
+  int m = int(aRoles + 0.25); int a = int(aSkin); int k = a & 31;
   if (((m >> k) & 1) == 0) return true;
+  // Drone rack (aWVar < 0): 1 the frame, 2-3 its berths, 4 the kit on the back it replaces, 5.. the drones by berth and
+  // type; the instance's bits 17-18 say how many drones he carries (+1), 20-23 their types, bit 19 "nothing on the back".
+  if (aWVar < 0.0) {
+    int rack = (a >> 17) & 3;
+    if ((a & 524288) != 0) return true;
+    int tag = int(-aWVar);
+    if (tag >= 5) {
+      int slot = (tag - 5) >> 2;
+      int type = (a >> (20 + 2 * slot)) & 3;
+      if (rack < 2 + slot || type != ((tag - 5) & 3)) return true;
+    } else if (tag == 4 ? rack != 0 : rack < tag) return true;
+  }
   int wv = int(aWVar + 0.25);
-  if (wv != 0) {
+  if (wv > 0) {
     int b = int(aBone + 0.5); int w = int(aWeap + 0.5);
     int v = b >= 15 ? (w >> 10) & 31 : b >= 13 ? (w >> 5) & 31 : w & 31;
     if (v == 31 || ((wv >> v) & 1) == 0) return true;
@@ -113,13 +215,13 @@ bool soldierHidden() {
   if (gc == 6 && (kit & 33) != 0) return true;
   return pk > 0 && ((kit >> (pk - 1)) & 1) == 0;
 }
-vec3 soldierTint() { int m = int(aRoles + 0.25); int k = int(aSkin + 0.5) & 31; return ((m >> ${SKIN_COUNT}) & 1) == 1 ? uTint[k] * uPalette : vec3(1.0); }
+vec3 soldierTint() { int m = int(aRoles + 0.25); int k = int(aSkin) & 31; return ((m >> ${SKIN_COUNT}) & 1) == 1 ? uTint[k] * uPalette : vec3(1.0); }
 // M2-1: goggles flipped down (instance bit 15). The tubes swing ~124 degrees about the helmet mount from their stowed
 // up-and-back angle to level in front of the eyes (tube centre (0, 0.35, 0.17) in head space, see soldier-model).
 const vec3 NVG_C = vec3(0.0, 0.35, 0.17);
 const vec3 NVG_D = vec3(0.0, -0.17, 0.05);
 const float NVG_CA = -0.5653, NVG_SA = 0.8249; // cos / sin of 2.17 rad
-bool nvgDown() { int m = int(aRoles + 0.25); int gc = (m >> 18) & 7; return gc >= 1 && gc <= 4 && ((int(aSkin + 0.5) >> 15) & 1) == 1; }
+bool nvgDown() { int m = int(aRoles + 0.25); int gc = (m >> 18) & 7; return gc >= 1 && gc <= 4 && ((int(aSkin) >> 15) & 1) == 1; }
 vec3 nvgRot(vec3 q) { return vec3(q.x, NVG_CA * q.y - NVG_SA * q.z, NVG_SA * q.y + NVG_CA * q.z); }
 vec3 gearPos(vec3 p) { return nvgDown() ? nvgRot(p - NVG_C) + NVG_C + NVG_D : p; }
 vec3 gearNormal(vec3 n) { return nvgDown() ? nvgRot(n) : n; }`;
@@ -251,8 +353,8 @@ export class SoldierRenderer {
       const selfSlot = { value: -1 };
       const material = skin(render.stylize ? render.stylize(render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), 0.38, 0.3) : render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), tex, `c${t}`, palette, selfSlot);
       const depth = skin(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), tex, `d${t}`, palette);
-      const lods = [0, 1].map((lod) => {
-        const base = mergeSkinned(buildSoldierParts(cfg.faction, t, /** @type {0|1} */ (lod)));
+      const batch = (bones, lod) => {
+        const base = mergeSkinned(bones);
         const geo = new THREE.InstancedBufferGeometry();
         geo.index = base.index;
         for (const k in base.attributes) geo.setAttribute(k, base.attributes[k]);
@@ -273,11 +375,26 @@ export class SoldierRenderer {
         mesh.castShadow = lod === 0 || render.quality?.cascades >= 3;
         mesh.receiveShadow = true;
         render.scene.add(mesh);
-        return { mesh, geo, slots, skins, weaps, count: 0, verts: base.attributes.position.count };
-      });
+        return { mesh, geo, slots, skins, weaps, kit: roleRuns(geo), count: 0, verts: base.attributes.position.count };
+      };
+      // per LOD: the infantry, the men in working uniform (with the same weapons) and the drone racks of the infantry
+      const lods = [], work = [], racks = [];
+      for (const lod of [0, 1, 2]) {
+        const parts = buildSoldierParts(cfg.faction, t, lod), crew = crewParts(t, lod);
+        for (let b = BONE.RIFLE_A; b <= BONE.ROCKET; b++) crew[b] = parts[b];
+        work.push(batch(crew, lod));
+        if (lod < 2) {
+          // (weapon variants below 0 mark rack parts; -4 is the kit on the back the rack replaces, which stays with the body)
+          const onRack = (g) => g.userData.wvar < 0 && g.userData.wvar !== -4, rack = parts.map(() => []);
+          rack[BONE.TORSO] = parts[BONE.TORSO].filter(onRack);
+          parts[BONE.TORSO] = parts[BONE.TORSO].filter((g) => !onRack(g));
+          racks.push(batch(rack, lod));
+        }
+        lods.push(batch(parts, lod));
+      }
       const kept = Array.from({ length: KEPT }, () => ({ on: false, x: 0, y: 0, z: 0, skin: 0, weap: 0, seat: false }));
       // rows rewritten this frame: only those go to the GPU (_upload)
-      return { faction, members, capacity, data, tex, lods, kept, keptNext: 0, selfSlot, drows: new Int32Array(capacity), dflag: new Uint8Array(capacity), nd: 0 };
+      return { faction, members, capacity, data, tex, lods, work, racks, batches: [...lods, ...work, ...racks], kept, keptNext: 0, selfSlot, drows: new Int32Array(capacity), dflag: new Uint8Array(capacity), nd: 0 };
     });
     /** @type {Pool<Ragdoll>} */
     this.ragdolls = new Pool(RAGDOLLS * 2, (i) => ({
@@ -330,9 +447,7 @@ export class SoldierRenderer {
     const i = T.keptNext;
     T.keptNext = (i + 1) % KEPT;
     const row = T.members.length + RAGDOLLS + i, off = row * MAT_FLOATS, d = T.data;
-    s.ragdollPose = true;
     poseSoldier(s, T.faction, this._time, d, off, _tmpJoints);
-    s.ragdollPose = false;
     // slump: the upper body forward about the hips, the head further, a lean to one side
     _m.fromArray(d, off + BONE.PELVIS * 16);
     const px = d[off + BONE.PELVIS * 16 + 12], py = d[off + BONE.PELVIS * 16 + 13], pz = d[off + BONE.PELVIS * 16 + 14];
@@ -369,7 +484,7 @@ export class SoldierRenderer {
     }
     this._dirty(T, row);
     const k = T.kept[i];
-    k.on = true; k.seat = true; k.x = v.pos.x; k.y = v.pos.y; k.z = v.pos.z; k.skin = (s.skin || 0) | s.gear; k.weap = weapCode(s, T.faction);
+    k.on = true; k.seat = true; k.x = v.pos.x; k.y = v.pos.y; k.z = v.pos.z; k.skin = skinOf(s); k.weap = weapCode(s, T.faction);
     const rec = { team: s.team, i, row, local, v };
     this.seated.push(rec);
     return rec;
@@ -424,7 +539,8 @@ export class SoldierRenderer {
     for (const rec of this.seated) {
       const T = this.teams[rec.team], v = rec.v, M = v.visual.root.matrixWorld, e = M.elements;
       const k = T.kept[rec.i];
-      if (rec.sig === e[12] + e[13] * 3.1 + e[14] * 7.3 + e[0] + e[2] * 5.7) continue;
+      k.on = v.visual.root.visible && !sealedIn(v, rec.seat);
+      if (!k.on || rec.sig === e[12] + e[13] * 3.1 + e[14] * 7.3 + e[0] + e[2] * 5.7) continue;
       rec.sig = e[12] + e[13] * 3.1 + e[14] * 7.3 + e[0] + e[2] * 5.7;
       const d = T.data, off = rec.row * MAT_FLOATS;
       for (let b = 0; b < BONE_COUNT; b++) {
@@ -434,7 +550,6 @@ export class SoldierRenderer {
       }
       k.x = v.pos.x; k.y = v.pos.y; k.z = v.pos.z;
       // (hidden with the vehicle's model: a wreck gone back to its pad)
-      k.on = v.visual.root.visible;
       this._dirty(T, rec.row);
     }
   }
@@ -509,7 +624,7 @@ export class SoldierRenderer {
     let slot = 0;
     while (taken.has(slot)) slot++;
     r.lost = this.anatomy && s.id >= 0 && s.id < this.anatomy.lostMask.length ? this.anatomy.lostMask[s.id] : 0;
-    r.slot = slot; r.team = s.team; r.skin = (s.skin || 0) | s.gear; r.weap = weapCode(s, this.teams[s.team].faction); r.life = RAGDOLL_LIFE;
+    r.slot = slot; r.team = s.team; r.skin = skinOf(s); r.weap = weapCode(s, this.teams[s.team].faction); r.life = RAGDOLL_LIFE;
     s.ragdollPose = true;
     poseSoldier(s, team.faction, this._time, r.pose, 0, _tmpJoints);
     s.ragdollPose = false;
@@ -703,6 +818,8 @@ export class SoldierRenderer {
     _pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_pv);
     const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+    // (180 m, further through a scope: the simplest body beyond)
+    const far2 = (180 * (this.render.baseFov / camera.fov)) ** 2;
     const lod2 = (LOD_DIST * (this.render.baseFov / camera.fov)) ** 2;
     // Gather visible soldiers with their distance; the nearest few get the detailed body.
     const vis = this._visible;
@@ -710,7 +827,7 @@ export class SoldierRenderer {
     for (let t = 0; t < this.teams.length; t++) this.teams[t].selfSlot.value = hidden && hidden.team === t && this.drawSelf && !hidden.vehicle ? hidden.row : -1;
     const pf = this.pose ? this.pose.semanticPoseFlags : null, rk = this.pose ? this.pose.recoilKickState : null;
     for (const team of this.teams) {
-      team.lods[0].count = 0; team.lods[1].count = 0;
+      for (const b of team.batches) b.count = 0;
       const n = team.members.length;
       for (let i = 0; i < n; i++) {
         const s = team.members[i];
@@ -719,8 +836,11 @@ export class SoldierRenderer {
         if (!s.alive) continue;
         s._kept = 0; // (alive: his next body may be kept again)
         if (s === hidden && !(this.drawSelf && !s.vehicle)) continue;
-        // Every occupant is drawn, whoever rides the vehicle (inside a closed hull the hull hides him; through
-        // hatches, open benches, glazed cabs and cockpits he shows).
+        // (a crewman below decks while the ship's inside is not drawn)
+        const ship = s.pinned && s.navalShip;
+        if (ship && ship.visual && !ship.visual.int.visible && !ship.sinking && s.crewJob && s.crewJob.ly + 2 < ship.def.D) continue;
+        // Occupants show through hatches, open benches, glazed cabs and cockpits; in a hull shut all round they are not drawn.
+        if (s.vehicle && !(s.transT > 0) && sealedIn(s.vehicle, s.seat)) continue;
         _sphere.center.set(s.pos.x, s.pos.y + 1, s.pos.z);
         _sphere.radius = s.parachute ? 4 : 1.5;
         if (!_frustum.intersectsSphere(_sphere)) continue;
@@ -733,9 +853,9 @@ export class SoldierRenderer {
     if (vis.length > HI_MAX) vis.sort(byDist);
     for (let i = 0; i < vis.length; i++) {
       const s = vis[i], team = this.teams[s.team];
-      const l = team.lods[i < HI_MAX && s.camDist2 < lod2 ? 0 : 1];
+      const lod = i < HI_MAX && s.camDist2 < lod2 ? 0 : s.camDist2 > far2 && !s.parachute ? 2 : 1;
       // Skeleton refresh: every frame within 60 m, 25 Hz to 200 m, 10 Hz beyond.
-      const due = s.camDist2 < POSE_NEAR2 ? 0 : s.camDist2 < POSE_MID2 ? POSE_MID_DT : POSE_FAR_DT;
+      const due = s.vehicle && Math.abs(s.vehicle.speed) > 1 || s.camDist2 < POSE_NEAR2 ? 0 : s.camDist2 < POSE_MID2 ? POSE_MID_DT : POSE_FAR_DT;
       const tk = this.bipeds ? this.bipeds.slot(s) : -1;
       // injury tier released him this frame: his last body pose (still in his row) blends back into the animation
       if (tk < 0 && s._physT !== undefined && s._physT >= 0) { if (this._time - s._physT < 0.1) this._startFade(s, team.data, s.row * MAT_FLOATS); s._physT = -1; }
@@ -757,9 +877,7 @@ export class SoldierRenderer {
         else if (fade >= 0) this._blendFade(fade, s, team.data, s.row * MAT_FLOATS);
         if (this.anatomy && s.id >= 0) amputate(this.anatomy.lostMask[s.id], team.data, s.row * MAT_FLOATS);
       }
-      l.skins.array[l.count] = (s.skin || 0) | s.gear | s.opticBits;
-      l.weaps.array[l.count] = weapCode(s, team.faction);
-      l.slots.array[l.count++] = s.row;
+      pushSkin(team, lod, skinOf(s), weapCode(s, team.faction), s.row);
     }
     // near-tier corpses: drawn from their bodies in their own (dead) soldier's row
     if (this.bipeds) {
@@ -777,12 +895,9 @@ export class SoldierRenderer {
         if (this.anatomy && s.id >= 0) amputate(this.anatomy.lostMask[s.id], team.data, s.row * MAT_FLOATS);
         this._dirty(team, s.row);
         // about to age out: the settled body stays (frozen) as a kept body
-        if (T.corpse[k] < 0.3 && !s._kept) { s._kept = 1; this._keep(s.team, s.row, X[kp], X[kp + 1], X[kp + 2], (s.skin || 0) | s.gear, weapCode(s, team.faction)); }
+        if (T.corpse[k] < 0.3 && !s._kept) { s._kept = 1; this._keep(s.team, s.row, X[kp], X[kp + 1], X[kp + 2], skinOf(s), weapCode(s, team.faction)); }
         const d2 = (X[kp] - cx) ** 2 + (X[kp + 1] - cy) ** 2 + (X[kp + 2] - cz) ** 2;
-        const l = team.lods[d2 < lod2 ? 0 : 1];
-        l.skins.array[l.count] = (s.skin || 0) | s.gear;
-        l.weaps.array[l.count] = weapCode(s, team.faction);
-        l.slots.array[l.count++] = s.row;
+        pushSkin(team, d2 < lod2 ? 0 : d2 > far2 ? 2 : 1, skinOf(s), weapCode(s, team.faction), s.row);
       }
     }
     const pool = this.ragdolls;
@@ -800,10 +915,7 @@ export class SoldierRenderer {
       this._writeRagdoll(r, team.data, row * MAT_FLOATS);
       this._dirty(team, row);
       const d2 = (r.p[0] - cx) ** 2 + (r.p[1] - cy) ** 2 + (r.p[2] - cz) ** 2;
-      const l = team.lods[d2 < lod2 ? 0 : 1];
-      l.skins.array[l.count] = r.skin || 0;
-      l.weaps.array[l.count] = r.weap;
-      l.slots.array[l.count++] = row;
+      pushSkin(team, d2 < lod2 ? 0 : d2 > far2 ? 2 : 1, r.skin || 0, r.weap, row);
     }
     if (this.seated.length) this._placeSeated();
     // kept bodies (frozen poses): only culling
@@ -815,18 +927,15 @@ export class SoldierRenderer {
         const d2 = (k.x - cx) ** 2 + (k.y - cy) ** 2 + (k.z - cz) ** 2;
         if (d2 > KEPT_DIST2 || d2 > this.fogCull2) continue;
         _sphere.center.set(k.x, k.y, k.z); _sphere.radius = 1.5;
-        if (!_frustum.intersectsSphere(_sphere)) continue;
-        const l = team.lods[d2 < lod2 ? 0 : 1];
-        l.skins.array[l.count] = k.skin;
-        l.weaps.array[l.count] = k.weap;
-        l.slots.array[l.count++] = base + i;
+        if (_frustum.intersectsSphere(_sphere)) pushSkin(team, d2 < lod2 ? 0 : d2 > far2 ? 2 : 1, k.skin, k.weap, base + i);
       }
     }
     for (const team of this.teams) {
-      for (const l of team.lods) {
+      for (const l of team.batches) {
         l.geo.instanceCount = l.count;
         l.mesh.visible = l.count > 0;
         if (l.count === 0) continue;
+        compactIndex(l);
         // (only the instances drawn: the rest of the buffer is never read)
         for (const a of [l.slots, l.skins, l.weaps]) { a.clearUpdateRanges(); a.addUpdateRange(0, l.count); a.needsUpdate = true; }
       }

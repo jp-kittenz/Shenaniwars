@@ -27,6 +27,7 @@ export function hullFootprint(model, def) {
     const side = (z) => pts.push([O.port(z), z], [-O.stbd(z), z]);
     for (let z = O.z0; z < O.z1; z += 4) side(z);
     side(O.z1);
+    for (const e of fd.edges || []) side(e[0]);
   }
   // convex hull: monotone chain over the points sorted by x, then z
   pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
