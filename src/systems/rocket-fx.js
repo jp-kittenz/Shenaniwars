@@ -523,7 +523,7 @@ export class RocketFX {
     }
     this._nBodies = 0; this._nDots = 0;
     const cam = this.render.camera;
-    this._pxScale = this.render.renderer.domElement.height * 0.5 / Math.tan((cam.fov * Math.PI) / 360);
+    this._pxScale = this.render.pixelHeight * 0.5 / Math.tan((cam.fov * Math.PI) / 360);
     this.material.uniforms.uMinPx.value = 2.5 / this._pxScale;
     const u = this.material.uniforms;
     u.uTime.value = this.time;

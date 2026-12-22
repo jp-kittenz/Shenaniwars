@@ -108,7 +108,7 @@ export class RenderStats {
       calls: info.render.calls, tris: info.render.triangles, shadowTris, passes,
       geometries: info.memory.geometries, textures: info.memory.textures, programs: info.programs ? info.programs.length : 0,
       lights, dpr: R.devicePixelRatio * R.resScale, dprMin: R.devicePixelRatio * R.minScale, dprMax: R.devicePixelRatio,
-      width: el.width, height: el.height, msaa: R.post ? R.post.sceneRT.samples : 0, ssao: !!R.quality.ssao, mobile: R.mobile,
+      width: R.pixelWidth, height: R.pixelHeight, outWidth: el.width, outHeight: el.height, fxaa: R.picture.fxaa, sharp: R.picture.sharp, msaa: R.post ? R.post.sceneRT.samples : 0, ssao: !!R.quality.ssao, mobile: R.mobile,
       owners: [...owners.values()].sort((a, b) => b.tris - a.tris),
     };
   }

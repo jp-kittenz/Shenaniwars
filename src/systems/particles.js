@@ -334,7 +334,7 @@ export class ParticleSystem {
   /** @param {number} dt */
   update(dt) {
     const cam = this.render.camera;
-    const full = (this.render.renderer.domElement.height * 0.5) / Math.tan((cam.fov * Math.PI) / 360);
+    const full = (this.render.pixelHeight * 0.5) / Math.tan((cam.fov * Math.PI) / 360);
     // (point sizes are in render-target pixels: half on the half-resolution layer)
     this.material.uniforms.uScale.value = full * (this.half ? 0.5 : 1);
     this._fullScale = full;

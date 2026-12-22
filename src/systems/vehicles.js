@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
-import { Vehicle, PROXY_STATS, prebakeProxy } from '../entities/vehicle.js';
+import { Vehicle, PROXY_STATS, prebakeProxy, stepBake } from '../entities/vehicle.js';
 import { createVehicleBatches } from '../entities/vehicle-batch.js';
 import { telState, telUpdate } from '../entities/tel-launch.js';
 import { VEHICLE_DEFS } from '../entities/vehicle-defs.js';
@@ -21,6 +21,9 @@ export class VehicleSystem {
     for (const v of this.list) prebakeProxy(v);
     if (B) B.endLoading(this.list);
   }
+
+  /** One frame's slice of the stand-in being baked (tools drive the vehicles by hand). */
+  stepBake(ms) { stepBake(ms); }
 
   /** @param {import('./game.js').Game} game */
   constructor(game) {
@@ -430,6 +433,7 @@ export class VehicleSystem {
    * green over the drop zone, dark otherwise.
    */
   _jumpLights() {
+    stepBake();
     for (const v of this.list) {
       if (!v.def.rampDeck) continue;
       if (!v._jl) {

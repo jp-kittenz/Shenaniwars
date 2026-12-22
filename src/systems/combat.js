@@ -587,7 +587,7 @@ export class CombatSystem {
   update(dt) {
     this._airRoundsUpdate();
     const g = this.game, pool = this.projectiles, cam = g.render.camera;
-    const pxScale = g.render.renderer.domElement.height * 0.5 / Math.tan((cam.fov * Math.PI) / 360);
+    const pxScale = g.render.pixelHeight * 0.5 / Math.tan((cam.fov * Math.PI) / 360);
     for (let i = pool.active - 1; i >= 0; i--) {
       const p = pool.items[i];
       p.age += dt;

@@ -146,6 +146,25 @@ async function boot() {
     });
     btns.forEach((x, j) => x.classList.toggle('sel', j === grass.level));
   }
+  // Edge smoothing and sharpness of the finished picture: applied live, remembered (?aa=0|1, ?sharp=0..1 override).
+  {
+    const KEY = 'shenaniwars.picture', R = game.render, P = { ...R.picture };
+    try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); if (typeof s.fxaa === 'boolean') P.fxaa = s.fxaa; if (s.sharp >= 0 && s.sharp <= 1) P.sharp = s.sharp; } catch { /* storage unavailable */ }
+    if (params.get('aa')) P.fxaa = params.get('aa') !== '0';
+    if (params.get('sharp')) P.sharp = Math.min(1, Math.max(0, +(/** @type {string} */ (params.get('sharp'))) || 0));
+    if (P.fxaa !== R.picture.fxaa || P.sharp !== R.picture.sharp) R.setPicture(P);
+    const row = (id, key, /** @type {[string, any][]} */ opts) => {
+      const btns = opts.map(([nm, val]) => {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = nm;
+        b.addEventListener('click', () => { R.setPicture({ [key]: val }); try { localStorage.setItem(KEY, JSON.stringify(R.picture)); } catch { /* ignore */ } mark(); });
+        $(id).appendChild(b); return b;
+      });
+      const mark = () => btns.forEach((b, i) => b.classList.toggle('sel', opts[i][1] === R.picture[key]));
+      mark();
+    };
+    row('aa-row', 'fxaa', [['OFF', false], ['FXAA', true]]);
+    row('sharp-row', 'sharp', [['OFF', 0], ['LOW', 0.25], ['MED', 0.5], ['HIGH', 1]]);
+  }
   envRow('time-row', TIME_KEYS, TIMES, 'time');
   envRow('weather-row', WEATHER_KEYS, WEATHERS, 'weather');
   game.atmosphere.set(env.time === 'auto' ? 'morning' : env.time, env.weather === 'auto' ? 'clear' : env.weather);

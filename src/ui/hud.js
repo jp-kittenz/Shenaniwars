@@ -394,8 +394,8 @@ export class Hud {
     if (!s) return `${head}sampling…`;
     const P = s.passes, L = s.lights;
     // (the longest lines first: on a phone the lower ones have the medical buttons beside them)
-    return `${head}DPR ${(R.devicePixelRatio * R.resScale).toFixed(2)} (${s.dprMin.toFixed(2)}-${s.dprMax.toFixed(2)} of ${(window.devicePixelRatio || 1).toFixed(2)}) ${s.width}x${s.height}  geo ${s.geometries} tex ${s.textures} prog ${s.programs}\n`
-      + `AA ${s.msaa ? `${s.msaa}x` : S.device.canvasAA ? 'canvas' : 'off'}  SSAO ${s.ssao ? 'on' : 'off'}  lights ${L.total}: ${L.dir} sun ${L.hemi} sky ${L.point} point ${L.spot} spot\n`
+    return `${head}DPR ${(R.devicePixelRatio * R.resScale).toFixed(2)} (${s.dprMin.toFixed(2)}-${s.dprMax.toFixed(2)} of ${(window.devicePixelRatio || 1).toFixed(2)}) ${s.width}x${s.height}${s.outWidth !== s.width ? ` > ${s.outWidth}x${s.outHeight}` : ''}  geo ${s.geometries} tex ${s.textures} prog ${s.programs}\n`
+      + `AA ${[s.msaa ? `${s.msaa}x` : S.device.canvasAA ? 'canvas' : '', s.fxaa ? 'FXAA' : ''].filter(Boolean).join('+') || 'off'}  sharp ${s.sharp || 'off'}  SSAO ${s.ssao ? 'on' : 'off'}  lights ${L.total}: ${L.dir} sun ${L.hemi} sky ${L.point} point ${L.spot} spot\n`
       + `calls ${s.calls}: main ${P.main} shadow ${P.shadow} post ${P.post} other ${P.viewmodel + P.smoke + P.other}  tris ${k(s.tris)} (shadow ${k(s.shadowTris)})\n`
       + ` tris call  models\n${s.owners.slice(0, 9).map((o) => `${k(o.tris).padStart(5)} ${String(o.calls).padStart(3)} ${String(o.draws).padStart(4)} ${o.owner}`).join('\n')}`;
   }

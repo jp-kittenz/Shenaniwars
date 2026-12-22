@@ -8,7 +8,7 @@ import { stepHelicopter } from './helicopter.js';
 import { startCrash, stepCrash } from './air-crash.js';
 import { setupTrackAnim, stepTrackAnim } from './track-anim.js';
 import { stepJet } from './aircraft.js';
-import { batchable } from './vehicle-batch.js';
+import { batchable, finish } from './vehicle-batch.js';
 import { telLocked, telPitch } from './tel-launch.js';
 import { stockFor, fuelBurn, kitsFor } from '../ai/logistics.ts';
 
@@ -48,7 +48,7 @@ const STAND_OUT2 = 29 * 29, LIVE_NEAR2 = 30 * 30, LIVE_OUT2 = 34 * 34;
 const TREAD2 = 90 * 90;
 /** Proxied parts are taken off every render pass by their layer mask (the game's own visibility toggles stay intact). */
 const LAYER_ON = 1, LAYER_OFF = 0;
-const _pm = new THREE.Matrix4(), _pi = new THREE.Matrix4();
+const _pi = new THREE.Matrix4();
 /** Pose signature of the parts that move, and of which parts show (a new bake when it changes). */
 function proxySig(v) {
   const vis = v.visual, cab = batchedCab(v);
@@ -63,6 +63,15 @@ function proxySig(v) {
   const F = vis.full;
   F.traverse((o) => { if (o === F) return; k++; if (o.visible && !(cab && (o === vis.interior || o.renderOrder === 2))) s += k * 0.0131; });
   return s;
+}
+/** Whether the stand-in no longer looks like the vehicle: another pose, or wheels that stand or point otherwise. */
+function outdated(v) {
+  const W = v._bakedWheels, D = v.wheelDist;
+  if (W && v.visual.wheels) {
+    if (Math.abs(W[D.length] - v.steerAngle) > 0.06) return true;
+    for (let i = 0; i < D.length; i++) if (Math.abs(W[i] - D[i]) > 0.04) return true;
+  }
+  return proxySig(v) !== v._proxySig;
 }
 /** With batches a closed cabin is drawn beside the stand-in, not baked in: nothing to bake again when it comes into sight. */
 function batchedCab(v) { return !!v.ctx.batches && !v.visual.ins.open; }
@@ -80,10 +89,10 @@ function unhideBaked(vis) { if (vis._baked) for (const o of vis._baked) o.layers
  * Bakes the shown, bakeable parts under vis.full, in the root's frame: one indexed mesh per material and shadow role,
  * written straight into typed arrays.
  */
-function bakeProxy(v) {
-  const t0 = performance.now();
-  const vis = v.visual, root = vis.root;
-  unhideBaked(vis);
+function* bakeSteps(v) {
+  const vis = v.visual, root = vis.root, sig = proxySig(v);
+  if (vis.wheels) { const W = v._bakedWheels = new Float32Array(v.wheelDist.length + 1); W.set(v.wheelDist); W[v.wheelDist.length] = v.steerAngle; }
+  if (!v.ctx.batches) unhideBaked(vis);          // (with batches they are back already, or drawn from the batch)
   root.updateMatrixWorld(true);
   _pi.copy(root.matrixWorld).invert();
   // Parts whose material differs from the vehicle's own only in its flat colour fold into the vehicle's material,
@@ -92,7 +101,7 @@ function bakeProxy(v) {
   const plain = !!base && !!base.vertexColors && base.color.r === 1 && base.color.g === 1 && base.color.b === 1;
   const foldable = (m) => m === base || (plain && m.type === base.type && m.side === base.side && !!m.flatShading === !!base.flatShading
     && m.opacity === 1 && !m.emissiveMap && !m.lightMap && !m.aoMap && !m.envMap && !m.wireframe);
-  /** @type {Map<any, {mat: any, parts: any[], tint: any[], nv: number, ni: number}>} */
+  /** @type {Map<any, {mat: any, parts: any[], tint: any[], at: THREE.Matrix4[], nv: number, ni: number}>} */
   const groups = new Map(), baked = [], B = v.ctx.batches, cab = batchedCab(v);
   /** @type {any[]} with batches: parts drawn beside the baked model (glass, the closed cabin), shown or not */
   const beside = [];
@@ -107,11 +116,13 @@ function bakeProxy(v) {
     if (!bakeable(o)) { live++; return; }
     const fold = foldable(o.material), mat = fold ? base : o.material;
     let G = groups.get(mat);
-    if (!G) groups.set(mat, G = { mat, parts: [], tint: [], nv: 0, ni: 0 });
+    if (!G) groups.set(mat, G = { mat, parts: [], tint: [], at: [], nv: 0, ni: 0 });
     const geo = o.geometry, inst = o.isInstancedMesh ? o.count : 1, pc = geo.attributes.position.count;
     // (a folded part's colour relative to the vehicle material's; its own vertex colours only if it uses them)
     G.parts.push(o); G.tint.push(fold && o.material !== base ? o.material : null);
     G.nv += pc * inst; G.ni += (geo.index ? geo.index.count : pc) * inst;
+    // (the pose of this moment: the rest may take a few frames)
+    for (let q = 0; q < inst; q++) { const M = new THREE.Matrix4(); if (o.isInstancedMesh) { o.getMatrixAt(q, M); M.premultiply(o.matrixWorld); } else M.copy(o.matrixWorld); G.at.push(M.premultiply(_pi)); }
     baked.push(o);
   });
   if (!vis.proxy) { vis.proxy = new THREE.Group(); vis.proxy.matrixAutoUpdate = false; root.add(vis.proxy); }
@@ -127,7 +138,7 @@ function bakeProxy(v) {
     const pos = new Float32Array(G.nv * 3), nor = new Float32Array(G.nv * 3), col = vc ? new Uint8Array(G.nv * 3) : null;
     const idx = G.nv > 65535 ? new Uint32Array(G.ni) : new Uint16Array(G.ni);
     let vo = 0, io = 0;
-    const put = (geo, M) => {
+    const put = (geo, M, from, to) => {
       const e = M.elements, ps = geo.attributes.position, ns = geo.attributes.normal, cs = geo.attributes.color, ix = geo.index, n = ps.count;
       // normal matrix of an affine M: its upper 3x3 inverse-transposed
       const a = e[0], b = e[4], c = e[8], d = e[1], f = e[5], g = e[9], h = e[2], i = e[6], j = e[10];
@@ -137,7 +148,7 @@ function bakeProxy(v) {
       // (plain attributes read straight from their arrays; interleaved or normalised ones through the accessors)
       const direct = (A) => A && !A.isInterleavedBufferAttribute && !A.normalized ? A.array : null;
       const pa = direct(ps), na = direct(ns), ca = cs ? direct(cs) : null, cst = cs ? cs.itemSize : 3;
-      for (let k = 0; k < n; k++) {
+      for (let k = from; k < to; k++) {
         const k3 = k * 3;
         const x = pa ? pa[k3] : ps.getX(k), y = pa ? pa[k3 + 1] : ps.getY(k), z = pa ? pa[k3 + 2] : ps.getZ(k), w = (vo + k) * 3;
         pos[w] = e[0] * x + e[4] * y + e[8] * z + e[12]; pos[w + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; pos[w + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
@@ -152,16 +163,17 @@ function bakeProxy(v) {
           col[w] = (r >= 1 ? 1 : r) * 255 + 0.5 | 0; col[w + 1] = (gg >= 1 ? 1 : gg) * 255 + 0.5 | 0; col[w + 2] = (bb >= 1 ? 1 : bb) * 255 + 0.5 | 0;
         }
       }
+      if (to < n) return;
       if (ix) { const ia = ix.array; for (let k = 0; k < ix.count; k++) idx[io++] = ia[k] + vo; }
       else for (let k = 0; k < n; k++) idx[io++] = k + vo;
       vo += n;
     };
-    for (let pi = 0; pi < G.parts.length; pi++) {
+    for (let pi = 0, at = 0; pi < G.parts.length; pi++) {
       const o = G.parts[pi], t = G.tint[pi];
       if (t) { const bc = base.color; tr = t.color.r / (bc.r || 1); tg = t.color.g / (bc.g || 1); tb = t.color.b / (bc.b || 1); useCs = !!t.vertexColors; }
       else { tr = tg = tb = 1; useCs = true; }
-      if (o.isInstancedMesh) for (let q = 0; q < o.count; q++) { o.getMatrixAt(q, _pm); _pm.premultiply(o.matrixWorld).premultiply(_pi); put(o.geometry, _pm); }
-      else { _pm.multiplyMatrices(_pi, o.matrixWorld); put(o.geometry, _pm); }
+      const n = o.geometry.attributes.position.count;
+      for (let q = o.isInstancedMesh ? o.count : 1; q > 0; q--, at++) for (let k = 0; k < n; k += 4096) { put(o.geometry, G.at[at], k, Math.min(n, k + 4096)); yield; }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -175,14 +187,30 @@ function bakeProxy(v) {
     vis._proxyCasters.push(m);
     P.add(m);
   }
-  if (B) B.setProxy(v, models, beside);
+  if (B) yield* B.setProxy(v, models, beside);
   vis._baked = baked;
   // (every shown part baked: the whole model can leave the scene walk; else only the baked parts leave the passes)
   vis._allBaked = live === 0;
   P.visible = false; P.matrixWorldNeedsUpdate = true;
-  v._proxySig = proxySig(v);
+  v._proxySig = sig;
+}
+function bakeProxy(v) {
+  const t0 = performance.now();
+  finish(bakeSteps(v));
   _lastBake = performance.now();
-  PROXY_STATS.bakes++; PROXY_STATS.ms += _lastBake - t0;
+  bakeCost(_lastBake - t0); PROXY_STATS.bakes++;
+}
+function bakeCost(ms) { PROXY_STATS.ms += ms; if (ms > PROXY_STATS.most) PROXY_STATS.most = ms; }
+/** With batches: the stand-in being baked, a slice a frame; its vehicle is drawn from its parts until it is ready. @type {{v: any, steps: Generator}|null} */
+let _job = null;
+/** Once a frame (vehicles.js), before the vehicles choose how they are drawn. @param {number} [budget] milliseconds */
+export function stepBake(budget = 1) {
+  if (!_job) return;
+  const t0 = performance.now();
+  let done = false;
+  while (!done && performance.now() - t0 < budget) done = !!_job.steps.next().done;
+  if (done) { _job = null; PROXY_STATS.bakes++; }
+  bakeCost(performance.now() - t0);
 }
 /** Shows the proxy in place of the baked parts, or the parts again. */
 function setProxy(v, on) {
@@ -193,9 +221,15 @@ function setProxy(v, on) {
   else { vis.full.visible = true; for (const o of vis._baked) o.layers.mask = on ? LAYER_OFF : LAYER_ON; }
 }
 /** Bakes a vehicle's proxy ahead of need (the loading screen): none is baked mid-match unless a part has moved. */
-export function prebakeProxy(v) { if (v.visual && v.visual.full && (v.ctx.batches || !v.def.static) && !v._proxyOn) bakeProxy(v); }
-/** Proxy bake count and milliseconds (profiling). */
-export const PROXY_STATS = { bakes: 0, ms: 0 };
+export function prebakeProxy(v) {
+  if (!v.visual || !v.visual.full || (!v.ctx.batches && v.def.static) || v._proxyOn) return;
+  // (no physics step yet: the wheels where the springs will hold them, not still inside the hull)
+  const d = v.def, rest = d.suspRest + d.wheelRadius - d.suspSag;
+  if (v.wheelDist.length && v.wheelDist.every((x) => x === 0)) { v.wheelDist.fill(rest); v._syncVisual(); }
+  bakeProxy(v);
+}
+/** Proxy bake count, milliseconds and the most in one frame (profiling). */
+export const PROXY_STATS = { bakes: 0, ms: 0, most: 0 };
 /** One proxy bake every few milliseconds at most: a base coming into view bakes over a few frames, not in one. */
 let _lastBake = -1e9;
 
@@ -423,7 +457,7 @@ export class Vehicle {
     this.pooled = undefined; this.navShip = undefined; this.medevac = undefined; this.poolable = undefined; this.knockedOut = undefined; this._proxySig = NaN; this.deathKind = undefined; this._turretGone = null; this._tossMesh = null;
     this._carried = undefined; this._groundShip = undefined; this.dockShip = undefined; this._settle = NaN; this._lashM = undefined; this.tel = undefined;
     this._lash = undefined; this._decks = undefined; this._bigHit = undefined; this.rampDown = undefined; this._jlMat = undefined; this._assist = undefined;
-    this._proxyChk = id % 15; this._proxyDirty = undefined; this.oppNext = undefined; this._jl = undefined; this._proxyCool = NaN; this.lureT = NaN;
+    this._proxyChk = id % 15; this._proxyDirty = undefined; this._poseWas = NaN; /** Wheel heights and steering of the stand-in. @type {Float32Array|null} */ this._bakedWheels = null; this.oppNext = undefined; this._jl = undefined; this._proxyCool = NaN; this.lureT = NaN;
     this._jlState = undefined; this.logisticsRoute = undefined; this._padUp = undefined; this.crewBB = undefined; this.crates = undefined; this.idleStandby = undefined;
     this.cratesMax = undefined; this.prepWanted = NaN; this.hazard = NaN; this.dockDrive = undefined; this.craftDrive = undefined; this.chained = undefined; this._rearming = undefined; this._pennant = undefined;
     this._rearmedAt = NaN; this.crashes = NaN; this._clock = NaN; this._ashore = undefined; this.crashT = NaN; this._vb = null;
@@ -1444,12 +1478,24 @@ export class Vehicle {
     const proxy = camDistSq > (B && !this._proxyOn ? STAND_OUT2 : PROXY_NEAR2) && !this.ctx.noProxy && !this.occupied && !this.seatView && still && (B || !this.def.static) && !this._towed
       && !(now < (this._proxyCool || 0));
     if (proxy) {
-      if (this._proxyOn && (this._proxyChk = (this._proxyChk || 0) + 1) % 15 === 0 && proxySig(this) !== this._proxySig) {
+      if (this._proxyOn && (this._proxyChk = (this._proxyChk || 0) + 1) % 15 === 0 && outdated(this)) {
         setProxy(this, false); this._proxyCool = now + 1500; this._proxyDirty = true;
       } else if (!this._proxyOn && now - _lastBake > 6) {
-        if (!vis.proxy || this._proxyDirty || proxySig(this) !== this._proxySig) { bakeProxy(this); this._proxyDirty = false; }
-        if (B) B.detachLive(this);
-        setProxy(this, true);
+        // (with batches one is baked at a time, over a few frames)
+        if (B && _job) { /* wait, drawn from its parts */ }
+        else if (!vis.proxy || this._proxyDirty || outdated(this)) {
+          // (batched it costs nothing to wait: baked once its pose has been the same for a second, or a turret still
+          // turning home would be baked over and over)
+          const sig = B ? proxySig(this) : 0;
+          if (B && sig !== this._poseWas) { this._poseWas = sig; this._proxyCool = now + 1000; }
+          else {
+            this._proxyDirty = false;
+            if (B) _job = { v: this, steps: bakeSteps(this) }; else { bakeProxy(this); setProxy(this, true); }
+          }
+        } else {
+          if (B) B.detachLive(this);
+          setProxy(this, true);
+        }
       }
     } else if (this._proxyOn) setProxy(this, false);
     if (this.def.static) vis.root.visible = this.alive || this.wreckTimer > 0;

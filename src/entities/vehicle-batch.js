@@ -28,6 +28,8 @@ const LAYER_ON = 1, LAYER_OFF = 0;
 const PLAIN_OBC = THREE.Material.prototype.onBeforeCompile;
 /** Triangle corners of a page opened during the match, the share of them that are vertices of their own, and the room left over in one filled while loading (share of it). */
 const PAGE_MORE = 1 << 17, OWN = 0.75, SPARE = 0.04;
+/** Corners worked on between two yields (some tenths of a millisecond). */
+const STEP = 4096;
 const _m = new THREE.Matrix4(), _s = new THREE.Matrix4(), _white = new THREE.Color(1, 1, 1);
 
 /** Material class: everything but the colour (that goes per instance). */
@@ -52,16 +54,17 @@ export function batchable(o) {
 /**
  * A geometry in the batches' layout: `n` corners (the index) over `m` vertices; positions as 16-bit steps of its own box (a 20 m aircraft: 0.3 mm; the
  * instance's matrix puts them back to scale: `box` = centre and half size), byte normals and — for materials with vertex colours —
- * byte colours (floats where they go past 1: lamps that bloom). `key` identifies the content.
+ * byte colours (floats where they go past 1: lamps that bloom). `key` identifies the content. In steps, so that a stand-in
+ * baked during a match is spread over frames (vehicle.js stepBake).
  */
-function pack(geo, vc, hdr) {
+function* packSteps(geo, vc, hdr) {
   const P = geo.attributes.position, N = geo.attributes.normal, C = geo.attributes.color, ix = geo.index, n = ix ? ix.count : P.count;
   const flat = (/** @type {any} */ A) => (A && !A.isInterleavedBufferAttribute && !A.normalized && A.itemSize === 3 ? A.array : null);
   const pa = flat(P), na = flat(N), ca = flat(C), ia = ix ? ix.array : null, cn = C && C.normalized && C.array instanceof Uint8Array && C.itemSize === 3 ? C.array : null;
   const full = new Float32Array(n * 3), pos = new Int16Array(n * 4), nor = new Int8Array(n * 4), col = vc ? (hdr ? new Float32Array(n * 4) : new Uint8Array(n * 4)) : null, one = hdr ? 1 : 255;
   const b8 = (/** @type {number} */ c) => (hdr ? c : (c >= 1 ? 255 : c <= 0 ? 0 : c * 255 + 0.5 | 0));
   let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
-  for (let i = 0; i < n; i++) {
+  const read = (from, to) => { for (let i = from; i < to; i++) {
     const s = ia ? ia[i] : i, s3 = s * 3, w = i * 3, q = i * 4;
     const x = full[w] = pa ? pa[s3] : P.getX(s), y = full[w + 1] = pa ? pa[s3 + 1] : P.getY(s), z = full[w + 2] = pa ? pa[s3 + 2] : P.getZ(s);
     if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
@@ -71,33 +74,36 @@ function pack(geo, vc, hdr) {
     else if (C) { col[q] = b8(ca ? ca[s3] : C.getX(s)); col[q + 1] = b8(ca ? ca[s3 + 1] : C.getY(s)); col[q + 2] = b8(ca ? ca[s3 + 2] : C.getZ(s)); }
     else col[q] = col[q + 1] = col[q + 2] = one;
     col[q + 3] = one;
-  }
+  } };
+  for (let i = 0; i < n; i += STEP) { read(i, Math.min(n, i + STEP)); yield; }
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
   const h = Math.max(x1 - x0, y1 - y0, z1 - z0) / 2 || 1, k = 32767 / h;
   let r2 = 0;
-  for (let i = 0; i < n; i++) {
+  const fit = (from, to) => { for (let i = from; i < to; i++) {
     const w = i * 3, q = i * 4, x = pos[q] = Math.round((full[w] - cx) * k), y = pos[q + 1] = Math.round((full[w + 1] - cy) * k), z = pos[q + 2] = Math.round((full[w + 2] - cz) * k);
     const d = x * x + y * y + z * z;
     if (d > r2) r2 = d;
-  }
+  } };
+  for (let i = 0; i < n; i += STEP) { fit(i, Math.min(n, i + STEP)); yield; }
   // (two 32-bit hashes over every word)
   let a = 0x811c9dc5, b = 5381;
   for (const A of col ? [pos, nor, col] : [pos, nor]) {
     const u = new Uint32Array(A.buffer);
-    for (let i = 0; i < u.length; i++) { a = Math.imul(a ^ u[i], 0x01000193); b = (Math.imul(b, 33) + u[i]) | 0; }
+    const hash = (from, to) => { for (let i = from; i < to; i++) { a = Math.imul(a ^ u[i], 0x01000193); b = (Math.imul(b, 33) + u[i]) | 0; } };
+    for (let i = 0; i < u.length; i += STEP * 4) { hash(i, Math.min(u.length, i + STEP * 4)); yield; }
   }
-  const { m, index } = share(n, pos, nor, col);
+  const { m, index } = yield* share(n, pos, nor, col);
   return { n, m, index, pos: pos.subarray(0, m * 4), nor: nor.subarray(0, m * 4), col: col && col.subarray(0, m * 4), box: [cx, cy, cz, h], key: `${n}:${a >>> 0}:${b >>> 0}:${[cx, cy, cz, h].map(Math.fround).join()}`, sphere: new THREE.Sphere(new THREE.Vector3(), Math.sqrt(r2) / 32767) };
 }
 
 /** Corners alike in every attribute become one vertex: the arrays are packed in place, `index` leads from corner to vertex. */
-function share(n, pos, nor, col) {
+function* share(n, pos, nor, col) {
   const p = new Int32Array(pos.buffer), q = new Int32Array(nor.buffer), c = col ? new Int32Array(col.buffer) : null, w = col instanceof Float32Array ? 4 : 1;
   let size = 1024;
   while (size < n * 1.5) size *= 2;
   const table = new Int32Array(size).fill(-1), index = new Uint32Array(n);
   let m = 0;
-  for (let i = 0; i < n; i++) {
+  const run = (from, to) => { for (let i = from; i < to; i++) {
     const a = p[i * 2], b = p[i * 2 + 1], d = q[i], e = c ? c[i * w] : 0;
     let h = Math.imul(a, 0x9e3779b1) ^ Math.imul(b, 0x85ebca77) ^ Math.imul(d, 0xc2b2ae3d) ^ Math.imul(e, 0x27d4eb2f);
     h = (h ^ h >>> 15) & size - 1;
@@ -113,11 +119,26 @@ function share(n, pos, nor, col) {
       if (c) for (let j = 0; j < w; j++) c[k * w + j] = c[i * w + j];
     }
     index[i] = k;
-  }
+  } };
+  for (let i = 0; i < n; i += STEP) { run(i, Math.min(n, i + STEP)); yield; }
   return { m, index };
 }
 
+/** Runs steps to their end. */
+export function finish(steps) { let r = steps.next(); while (!r.done) r = steps.next(); return r.value; }
+const pack = (geo, vc, hdr) => finish(packSteps(geo, vc, hdr));
 const sizeOf = (p) => ({ key: p.key, m: p.m, n: p.n });
+
+/**
+ * Where a part stands in its vehicle, from the local matrices. The model a stand-in replaces is hidden, and hidden
+ * objects keep the world matrix they were hidden with (renderer.js): the glass drawn beside it has to go by the root.
+ */
+function placeIn(root, o, sub) {
+  const M = new THREE.Matrix4();
+  if (sub >= 0) o.getMatrixAt(sub, M);
+  for (let x = o; x && x !== root; x = x.parent) { if (x.matrixAutoUpdate) x.updateMatrix(); M.premultiply(x.matrix); }
+  return M;
+}
 
 function toGeometry(p) {
   const g = new THREE.BufferGeometry();
@@ -135,7 +156,7 @@ class Page {
     this.cls = cls; this.cap = verts; this.used = 0; this.capN = corners; this.usedN = 0;
     /** @type {any[]} slots no instance uses (their content stays findable until written over) */
     this.free = [];
-    this.live = 0;
+    this.live = 0; this.slots = 0; this.onGpu = false;
     const M = this.mesh = new THREE.BatchedMesh(64, verts, corners, cls.mat);
     M.name = 'vehicles: batches';
     M.frustumCulled = false;                     // (instances are culled one by one, per pass)
@@ -150,8 +171,9 @@ class Page {
     this.cast = new Uint8Array(64);
     M.userData.page = this;                      // (render-stats.js: triangles by owner)
     const any = /** @type {any} */ (M), page = this;
-    any.onBeforeRender = function (r, scene, camera, geometry, material) { mgr._tick(r); any._updateDrawParameters(camera, geometry, material); };
+    any.onBeforeRender = function (r, scene, camera, geometry, material) { page.sent(); mgr._tick(r); any._updateDrawParameters(camera, geometry, material); };
     any.onBeforeShadow = function (r, o, camera, shadowCamera, geometry, depthMaterial) {
+      page.sent();
       mgr._tick(r);
       any._updateDrawParameters(shadowCamera, geometry, depthMaterial);
       // parts that cast no shadow leave the list
@@ -202,6 +224,25 @@ class Page {
     for (let k = 0, o = i * 16; k < 15; k++) if (a[o + k] !== Math.fround(e[k])) { a.set(e, o); T.needsUpdate = true; return; }
   }
 
+  /**
+   * The buffers were just made on the GPU, whole. The ranges written until then are still noted as changes to send:
+   * dropped here, or the first slot written later would send all of them again (tens of megabytes in one frame).
+   */
+  sent() {
+    if (this.onGpu) return;
+    this.onGpu = true;
+    const G = this.mesh.geometry;
+    for (const k in G.attributes) /** @type {THREE.BufferAttribute} */ (G.attributes[k]).clearUpdateRanges();
+    G.index.clearUpdateRanges();
+  }
+
+  /** Forgets every slot; the buffers stay, to be written again from the start. */
+  empty() {
+    for (const f of this.free) this.mesh.deleteGeometry(f.gid);
+    this.mesh.optimize();
+    this.free.length = 0; this.slots = 0; this.used = 1; this.usedN = 3;   // (the unseen instance's own)
+  }
+
   close() { this.mesh.removeFromParent(); this.mesh.dispose(); }
 }
 
@@ -223,6 +264,8 @@ export class VehicleBatches {
     this._frame = -1;
     /** Stand-ins gathered while loading (endLoading sizes their buffer to fit). @type {any[]|null} */
     this._loading = null;
+    /** Frames left in which every page is drawn, used or not (endLoading). */
+    this._warm = 0;
     this.stats = { slots: 0, items: 0, pagesOpened: 0, uploads: 0 };
   }
 
@@ -259,7 +302,13 @@ export class VehicleBatches {
   }
 
   /** The slot holding a geometry's content, written if it is not there yet. */
-  _slot(c, geo) { return this._take(c, this._key(c, geo).key) || this._place(c, pack(geo, c.vc, c.hdr)); }
+  _slot(c, geo) {
+    const K = this._keys.get(geo), known = K && K.ver === geo.attributes.position.version && K.fmt === (c.vc ? 1 : 0) + (c.hdr ? 2 : 0);
+    if (known) return this._take(c, K.key) || this._place(c, pack(geo, c.vc, c.hdr));
+    const p = pack(geo, c.vc, c.hdr);
+    this._keys.set(geo, { ver: geo.attributes.position.version, fmt: (c.vc ? 1 : 0) + (c.hdr ? 2 : 0), ...sizeOf(p) });
+    return this._take(c, p.key) || this._place(c, p);
+  }
 
   _take(c, key) {
     const s = c.slots.get(key);
@@ -284,6 +333,7 @@ export class VehicleBatches {
       }
       page = this._open(c, Math.max(p.m + 1, PAGE_MORE * OWN), Math.max(p.n + 3, PAGE_MORE));
     }
+    page.slots++;
     s = { page, gid: page._put(p), cap: p.m, capN: p.n, box: p.box, key: p.key, refs: 1 };
     this.stats.slots++;
     c.slots.set(p.key, s);
@@ -301,13 +351,13 @@ export class VehicleBatches {
     if (--s.refs > 0) return;
     const page = s.page;
     page.free.push(s);
-    // (a further page nothing uses any more is closed; the first one stays)
-    if (page.live === 0 && c.pages.indexOf(page) > 0) {
-      for (const f of page.free) c.slots.delete(f.key);
-      this.stats.slots -= page.free.length;
-      c.pages.splice(c.pages.indexOf(page), 1);
-      page.close();
-    }
+    // A further page nothing uses any more is emptied and kept for the next need; a second such page is closed. (The
+    // first one, filled while loading, keeps its content.)
+    if (page.free.length < page.slots || c.pages.indexOf(page) < 1) return;
+    for (const f of page.free) c.slots.delete(f.key);
+    this.stats.slots -= page.free.length;
+    if (c.pages.some((q, i) => i > 0 && q !== page && q.slots === 0)) { c.pages.splice(c.pages.indexOf(page), 1); page.close(); }
+    else page.empty();
   }
 
   // ---------------------------------------------------------------- per frame
@@ -317,6 +367,7 @@ export class VehicleBatches {
     const f = r.info.render.frame;
     if (f === this._frame) return;
     this._frame = f;
+    if (this._warm > 0 && --this._warm === 0) for (const c of this.classes.values()) for (const p of c.pages) p.mesh.visible = p.live > 0;
     for (const v of this.active) this._sync(v);
   }
 
@@ -336,6 +387,7 @@ export class VehicleBatches {
       if (on !== it.on) { it.on = on; M.setVisibleAt(it.inst, on); }
       if (!on) continue;
       if (!o) it.page.setMatrix(it.inst, root.matrixWorld, it.box);
+      else if (it.rel) it.page.setMatrix(it.inst, _m.multiplyMatrices(root.matrixWorld, it.rel), it.box);
       else if (it.sub >= 0) { o.getMatrixAt(it.sub, _m); it.page.setMatrix(it.inst, _m.premultiply(o.matrixWorld), it.box); }
       else it.page.setMatrix(it.inst, o.matrixWorld, it.box);
       it.page.cast[it.inst] = (o ? o.castShadow : v._shadowOn) ? 1 : 0;
@@ -353,7 +405,7 @@ export class VehicleBatches {
   /** One instance: a baked model (part null), or a part at its own matrix (sub: its place in an InstancedMesh). */
   _item(v, c, slot, part, sub, mat, proxy) {
     const page = slot.page, inst = page.instance(slot.gid, v);
-    const it = { c, slot, page, box: slot.box, inst, part, sub, mat, proxy, self: false, on: false, cr: NaN, cg: NaN, cb: NaN };
+    const it = { c, slot, page, box: slot.box, inst, part, sub, mat, proxy, self: false, on: false, /** @type {THREE.Matrix4|null} */ rel: null, cr: NaN, cg: NaN, cb: NaN };
     page.mesh.setVisibleAt(inst, false);                  // (shown by _sync once it has its matrix)
     v._vb.items.push(it);
     this.stats.items++;
@@ -363,7 +415,10 @@ export class VehicleBatches {
   _part(v, o, proxy) {
     const c = this._class(o.material, o.renderOrder, o.receiveShadow);
     let it = null;
-    for (let q = o.isInstancedMesh ? 0 : -1, n = o.isInstancedMesh ? o.count : 0; q < n; q++) it = this._item(v, c, this._slot(c, o.geometry), o, q, o.material, proxy);
+    for (let q = o.isInstancedMesh ? 0 : -1, n = o.isInstancedMesh ? o.count : 0; q < n; q++) {
+      it = this._item(v, c, this._slot(c, o.geometry), o, q, o.material, proxy);
+      if (proxy) it.rel = placeIn(v.visual.root, o, q);
+    }
     return it;
   }
 
@@ -387,14 +442,18 @@ export class VehicleBatches {
    * for; `parts` are drawn at their own matrices with it (glass, the cabin behind it).
    * @param {any} v @param {{geo: THREE.BufferGeometry, mat: THREE.Material}[]} groups @param {any[]} parts
    */
-  setProxy(v, groups, parts) {
+  *setProxy(v, groups, parts) {
     const R = this._rec(v);
     if (this._loading) {
       this._loading.push({ v, parts, groups: groups.map((G) => { const c = this._class(G.mat, 0, true, true); return { c, mat: G.mat, key: this._gather(c, pack(G.geo, c.vc, c.hdr)).key }; }) });
       return;
     }
+    const packed = [];
+    for (const G of groups) { const c = this._class(G.mat, 0, true, true); packed.push({ c, mat: G.mat, p: yield* packSteps(G.geo, c.vc, c.hdr) }); }
+    // (from here in one go: the old stand-in out, the new one in; drawn from its parts it takes them back at once)
+    this.detachLive(v);
     this._drop(v, true);
-    for (const G of groups) { const c = this._class(G.mat, 0, true, true); this._item(v, c, this._slot(c, G.geo), null, -1, G.mat, true); }
+    for (const { c, mat, p } of packed) this._item(v, c, this._take(c, p.key) || this._place(c, p), null, -1, mat, true);
     for (const o of parts) this._part(v, o, true);
     if (R.items.length) this.active.add(v);
   }
@@ -444,6 +503,10 @@ export class VehicleBatches {
       for (const o of beside) this._part(v, o, true);
       this.active.add(v);
     }
+    // (every page is taken through a few frames behind the menu, used or not: its buffers go to the GPU then, not in
+    // the frame of the match that first needs them)
+    this._warm = 4;
+    for (const M of this.meshes()) M.visible = true;
   }
 
   // ---------------------------------------------------------------- live parts

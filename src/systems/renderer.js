@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { CSM } from 'three/addons/csm/CSM.js';
 import { isMobileDevice, qualityProfile } from '../core/config.js';
 import { clamp } from '../core/math.js';
-import { FULLSCREEN_VERT, BRIGHT_FRAG, BLUR_FRAG, COMPOSITE_FRAG, RAYS_FRAG } from '../shaders/post.js';
+import { FULLSCREEN_VERT, BRIGHT_FRAG, BLUR_FRAG, COMPOSITE_FRAG, RAYS_FRAG, FXAA_FRAG, SHARPEN_FRAG } from '../shaders/post.js';
 import { SKY_VERT, SKY_FRAG, cloudNoiseTexture } from '../shaders/sky.js';
 
 const _cloudC = new THREE.Color();
+/** Sharpness the upscale starts with (0..1), and the most canvas pixels per CSS pixel it writes. */
+export const SHARP_DEFAULT = 0.5;
+const OUT_MAX = 3;
 
 // Hidden subtrees are not walked by the per-frame world-matrix update (three walks all ~5600 objects every frame,
 // hidden ones too: parked vehicles' full models behind their far proxies, pooled effects, stowed parts). A subtree
@@ -197,6 +200,16 @@ export class RenderSystem {
     /** Set by the player controller each frame: whether anything is in hand to draw. */
     this.vmVisible = false;
 
+    /**
+     * Edge smoothing and the sharpened upscale to the screen (setPicture): on by default where nothing multisamples
+     * (phones), the upscale not on LOW. @type {{fxaa: boolean, sharp: number}}
+     */
+    this.picture = { fxaa: this.mobile, sharp: this.mobile && q.post ? SHARP_DEFAULT : 0 };
+    /** Size in pixels the scene is drawn at (the canvas is larger while the upscale is on). */
+    this.pixelWidth = 1; this.pixelHeight = 1;
+    /** Drawn scale over canvas scale: for sizes three works out from the canvas (PointsMaterial). */
+    this.pointScale = 1;
+    this.finish = null;
     this._initPost();
     this.resize();
   }
@@ -327,6 +340,62 @@ gl_FragColor.a = HEAT_A;`);
   }
 
   /**
+   * Anti-aliasing (FXAA) and sharpness (0 off .. 1) of the finished picture; live, from the menu. With both off the
+   * picture goes straight to a canvas of the drawn size and the browser stretches it over the screen.
+   * @param {{fxaa?: boolean, sharp?: number}} o
+   */
+  setPicture(o) {
+    Object.assign(this.picture, o);
+    this.resize();
+  }
+
+  /**
+   * The passes after the composite. Order: the composite (LOW: the materials themselves) tone maps and encodes to sRGB
+   * → `ldr`, 8 bits a channel holding display values → FXAA → `smooth` → sharpened upscale → canvas. A pass that is
+   * switched off is left out, its target with it.
+   */
+  _initFinish() {
+    const { fxaa, sharp } = this.picture, on = fxaa || sharp > 0;
+    if (!on) { if (this.finish) { this.finish.ldr.dispose(); this.finish.smooth.dispose(); this.finish = null; } return; }
+    if (this.finish) return;
+    const target = (depthBuffer) => {
+      const t = new THREE.WebGLRenderTarget(4, 4, { depthBuffer });
+      // (plain bytes: the shaders' own encoding is stored and read back untouched, never decoded by the sampler)
+      t.texture.internalFormat = 'RGBA8';
+      return t;
+    };
+    const mat = (frag, uniforms) => new THREE.ShaderMaterial({ vertexShader: FULLSCREEN_VERT, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false, toneMapped: false });
+    const ldr = target(!this.post), smooth = target(false);
+    // LOW draws the scene itself into it: three then tone maps and encodes exactly as it does for the canvas, with the
+    // same shader programs (it treats a target marked so as a screen).
+    if (!this.post) { /** @type {any} */ (ldr).isXRRenderTarget = true; ldr.texture.colorSpace = this.renderer.outputColorSpace; }
+    const tri = new THREE.BufferGeometry();
+    tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    tri.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2));
+    const quad = new THREE.Mesh(tri, undefined);
+    quad.frustumCulled = false;
+    this.finish = {
+      ldr, smooth, quad, camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
+      fxaaMat: mat(FXAA_FRAG, { tInput: { value: ldr.texture }, texel: { value: new THREE.Vector2() } }),
+      sharpMat: mat(SHARPEN_FRAG, { tInput: { value: null }, uSize: { value: new THREE.Vector2() }, uSharp: { value: 0 } }),
+    };
+  }
+
+  /** From `ldr` to the canvas. @param {boolean} noisy  static, scan lines or tube noise in the picture: sharpened less */
+  _finish(noisy) {
+    const F = this.finish, r = this.renderer, { fxaa, sharp } = this.picture;
+    if (!F) return;
+    const pass = (material, to) => { F.quad.material = material; r.setRenderTarget(to); r.render(F.quad, F.camera); };
+    if (fxaa) pass(F.fxaaMat, sharp > 0 ? F.smooth : null);
+    if (sharp > 0) {
+      const u = F.sharpMat.uniforms;
+      u.tInput.value = fxaa ? F.smooth.texture : F.ldr.texture;
+      u.uSharp.value = noisy ? sharp * 0.3 : sharp;
+      pass(F.sharpMat, null);
+    }
+  }
+
+  /**
    * Applies a lighting setup (time of day + weather; see AtmosphereSystem):
    * sun / moon direction, colour and strength, sky gradient, ambient
    * hemisphere, fog and exposure.
@@ -375,13 +444,24 @@ gl_FragColor.a = HEAT_A;`);
     const h = Math.max(1, canvas.clientHeight || window.innerHeight);
     const pr = this.devicePixelRatio * this.resScale;
     this.width = w; this.height = h;
-    this.renderer.setPixelRatio(pr);
-    this.renderer.setSize(w, h, false);
+    this._initFinish();
+    // The canvas: the drawn size, or the screen's own pixels while the upscale writes them (else the browser would
+    // stretch the picture once more). It is then left alone when the governor changes the drawn size.
+    const native = window.devicePixelRatio || 1, up = this.picture.sharp > 0 && native > pr, box = up ? canvas.getBoundingClientRect() : null;
+    const out = up ? Math.min(native, OUT_MAX) : pr, cw = box && box.width > 1 ? box.width + 1e-3 : w, chh = box && box.height > 1 ? box.height + 1e-3 : h;
+    if (canvas.width !== Math.floor(cw * out) || canvas.height !== Math.floor(chh * out) || this.renderer.getPixelRatio() !== out) this.renderer.setDrawingBufferSize(cw, chh, out);
+    this.pixelWidth = up ? Math.max(2, Math.round(w * pr)) : canvas.width; this.pixelHeight = up ? Math.max(2, Math.round(h * pr)) : canvas.height;
+    this.pointScale = pr / out;
+    if (this.finish) {
+      const F = this.finish, fw = this.pixelWidth, fh = this.pixelHeight, both = this.picture.fxaa && this.picture.sharp > 0;
+      F.ldr.setSize(fw, fh); F.smooth.setSize(both ? fw : 4, both ? fh : 4);
+      F.fxaaMat.uniforms.texel.value.set(1 / fw, 1 / fh); F.sharpMat.uniforms.uSize.value.set(fw, fh);
+    }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     if (this.csm) this.csm.updateFrustums();
     if (this.post) {
-      const pw = Math.max(2, Math.round(w * pr)), ph = Math.max(2, Math.round(h * pr));
+      const pw = this.finish ? this.pixelWidth : Math.max(2, Math.round(w * pr)), ph = this.finish ? this.pixelHeight : Math.max(2, Math.round(h * pr));
       const p = this.post;
       p.sceneRT.setSize(pw, ph);
       p.maskRT.setSize(pw, ph);
@@ -536,10 +616,11 @@ gl_FragColor.a = HEAT_A;`);
     } else this._vAcc = 0;
     if (!this.post) {
       if (hold) return;
-      r.setRenderTarget(null);
+      r.setRenderTarget(this.finish ? this.finish.ldr : null);
       this._cullHide(cam);
       try { r.render(this.scene, cam); } finally { this._cullShow(); }
       this._drawViewModel();
+      this._finish(false);
       return;
     }
     const p = this.post;
@@ -548,8 +629,9 @@ gl_FragColor.a = HEAT_A;`);
       cu.uTime.value = (cu.uTime.value + dt) % 1000;
       cu.uLink.value.set(L.stat, L.noImage, L.analog || 0);
       p.quad.material = p.compositeMat;
-      r.setRenderTarget(null);
+      r.setRenderTarget(this.finish ? this.finish.ldr : null);
       r.render(p.quad, p.camera);
+      this._finish(true);
       return;
     }
     r.setRenderTarget(p.sceneRT);
@@ -628,12 +710,14 @@ gl_FragColor.a = HEAT_A;`);
     cu.damage.value = this.damage;
     cu.uTrauma.value.copy(this.trauma); cu.uLens.value.copy(this.lens);
     if (L) cu.uLink.value.set(L.stat, L.noImage, L.analog || 0); else cu.uLink.value.set(0, 0, 0);
-    pass(p.compositeMat, null);
+    pass(p.compositeMat, this.finish ? this.finish.ldr : null);
+    this._finish(!!(L || this.optic));
   }
 
   dispose() {
     if (this.csm) { this.csm.remove(); this.csm.dispose(); }
     if (this.post) for (const k of ['sceneRT', 'bright', 'blurA', 'blurB', 'blurC', 'blurD', 'rays', 'fxRT', 'maskRT']) this.post[k].dispose();
+    if (this.finish) { this.finish.ldr.dispose(); this.finish.smooth.dispose(); }
     this.renderer.dispose();
   }
 }

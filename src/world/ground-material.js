@@ -10,7 +10,7 @@ import { noise2 } from '../core/math.js';
 const SIZE = 256;
 
 /** The grain: speckle in red, blades and tufts in green, dry straw in blue. */
-function grainTexture() {
+function grainTexture(aniso) {
   const data = new Uint8Array(SIZE * SIZE * 4);
   for (let y = 0; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
@@ -27,12 +27,14 @@ function grainTexture() {
   tex.generateMipmaps = true;
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.anisotropy = aniso;                        // (the ground is seen at a slant: without it the grain blurs a few metres off)
   tex.needsUpdate = true;
   return tex;
 }
 
 export function groundMaterial(render) {
-  const mat = render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), base = mat.onBeforeCompile, grain = grainTexture();
+  const mat = render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), base = mat.onBeforeCompile, 
+    grain = grainTexture(Math.min(4, render.renderer ? render.renderer.capabilities.getMaxAnisotropy() : 1));
   mat.onBeforeCompile = (shader, gl) => {
     base.call(mat, shader, gl);
     shader.uniforms.uGround = { value: grain };

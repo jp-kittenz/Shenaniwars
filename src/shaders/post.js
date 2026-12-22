@@ -401,3 +401,92 @@ void main() {
   outc += (h21(gl_FragCoord.xy + fract(uTime * 13.7) * vec2(71.0, 113.0)) - 0.5) * (0.012 + 0.022 * uNight);
   gl_FragColor = vec4(outc, 1.0);
 }`;
+
+/**
+ * Edge smoothing (FXAA, after T. Lottes' FXAA 3) in one pass over the finished picture. `tInput` must hold display values
+ * (tone mapped and sRGB encoded, 0..1): edges are found by how bright they look, which linear HDR values do not tell.
+ * `texel` is 1 / the size of that picture and follows every change of the render resolution.
+ */
+export const FXAA_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D tInput;
+uniform vec2 texel;
+varying vec2 vUv;
+float lum(vec2 u) { return dot(textureLod(tInput, u, 0.0).rgb, vec3(0.299, 0.587, 0.114)); }
+void main() {
+  vec4 here = textureLod(tInput, vUv, 0.0);
+  float m = dot(here.rgb, vec3(0.299, 0.587, 0.114));
+  float n = lum(vUv + vec2(0.0, texel.y)), s = lum(vUv - vec2(0.0, texel.y)), e = lum(vUv + vec2(texel.x, 0.0)), w = lum(vUv - vec2(texel.x, 0.0));
+  float hi = max(m, max(max(n, s), max(e, w))), lo = min(m, min(min(n, s), min(e, w))), range = hi - lo;
+  // (most of the picture stops here; the film grain stays below the threshold)
+  if (range < max(0.05, hi * 0.1)) { gl_FragColor = here; return; }
+  float ne = lum(vUv + texel), sw = lum(vUv - texel), nw = lum(vUv + vec2(-texel.x, texel.y)), se = lum(vUv + vec2(texel.x, -texel.y));
+  // single bright or dark pixels (thin wires, far railings): blended with what is round them, not fully, to keep detail
+  float sub = clamp(abs((2.0 * (n + s + e + w) + ne + nw + se + sw) / 12.0 - m) / range, 0.0, 1.0);
+  sub = sub * sub * (3.0 - 2.0 * sub);
+  sub = sub * sub * 0.6;
+  // the edge's direction, and the side of the pixel it runs on
+  float eh = abs(n + s - 2.0 * m) * 2.0 + abs(ne + se - 2.0 * e) + abs(nw + sw - 2.0 * w);
+  float ev = abs(e + w - 2.0 * m) * 2.0 + abs(ne + nw - 2.0 * n) + abs(se + sw - 2.0 * s);
+  bool hor = eh >= ev;
+  float a = hor ? n : e, b = hor ? s : w, ga = abs(a - m), gb = abs(b - m), px = hor ? texel.y : texel.x;
+  if (ga < gb) px = -px;
+  float mid = 0.5 * (m + (ga < gb ? b : a)), stop = 0.25 * max(ga, gb);
+  // along the edge both ways to where it ends
+  vec2 along = hor ? vec2(texel.x, 0.0) : vec2(0.0, texel.y), start = vUv + (hor ? vec2(0.0, px) : vec2(px, 0.0)) * 0.5;
+  float da = 1.0, db = 1.0, la = lum(start + along) - mid, lb = lum(start - along) - mid, stepK = 1.5;
+  for (int i = 0; i < 5; i++) {
+    bool ea = abs(la) >= stop, eb = abs(lb) >= stop;
+    if (ea && eb) break;
+    if (!ea) { da += stepK; la = lum(start + along * da) - mid; }
+    if (!eb) { db += stepK; lb = lum(start - along * db) - mid; }
+    stepK = i == 0 ? 2.0 : i < 3 ? stepK : 4.0;
+  }
+  float near = min(da, db), side = da <= db ? la : lb;
+  float k = (side >= 0.0) == (m >= mid) ? 0.0 : 0.5 - near / (da + db);
+  k = max(k, sub);
+  gl_FragColor = textureLod(tInput, vUv + (hor ? vec2(0.0, px * k) : vec2(px * k, 0.0)), 0.0);
+}`;
+
+/**
+ * The last pass: the finished picture drawn onto the canvas at the screen's own resolution, sharpened across edges.
+ * After Snapdragon Game Super Resolution 1 (Copyright (c) 2023, Qualcomm Innovation Center, Inc.; BSD-3-Clause, see
+ * public/third-party-licenses.txt): flat areas are filtered bilinearly from four texels; where there is an edge the
+ * green channel is rebuilt from twelve with weights that follow it, held between the darkest and brightest of the
+ * four nearest texels, so no bright or dark fringe forms along the skyline. `uSharp` 0..1; `uSize` the picture's size.
+ */
+export const SHARPEN_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D tInput;
+uniform vec2 uSize;
+uniform float uSharp;
+varying vec2 vUv;
+ivec2 top;
+vec3 at(ivec2 p) { return texelFetch(tInput, clamp(p, ivec2(0), top), 0).rgb; }
+void tap(inout vec2 acc, vec2 d, float c, float k) {
+  float x = dot(d, d) * 0.55 + clamp(abs(c) * k, 0.0, 1.0);
+  float a = x - 4.0, w = (x * a - a) * a * a;
+  acc += vec2(w, w * c);
+}
+void main() {
+  vec2 p = vUv * uSize - 0.5, f = floor(p), t = p - f;
+  ivec2 o = ivec2(f);
+  top = ivec2(uSize) - 1;
+  vec3 c00 = at(o), c10 = at(o + ivec2(1, 0)), c01 = at(o + ivec2(0, 1)), c11 = at(o + ivec2(1, 1));
+  vec3 col = mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
+  float lo = min(min(c00.g, c10.g), min(c01.g, c11.g)), hi = max(max(c00.g, c10.g), max(c01.g, c11.g));
+  if (hi - lo > 8.0 / 255.0) {
+    float mean = 0.25 * (c00.g + c10.g + c01.g + c11.g);
+    vec4 q = vec4(c00.g, c10.g, c01.g, c11.g) - mean;
+    vec4 r = vec4(at(o + ivec2(0, -1)).g, at(o + ivec2(1, -1)).g, at(o + ivec2(0, 2)).g, at(o + ivec2(1, 2)).g) - mean;
+    vec4 u = vec4(at(o + ivec2(-1, 0)).g, at(o + ivec2(2, 0)).g, at(o + ivec2(-1, 1)).g, at(o + ivec2(2, 1)).g) - mean;
+    float k = 2.181818 / (dot(abs(q), vec4(1.0)) + dot(abs(r), vec4(1.0)) + dot(abs(u), vec4(1.0)));
+    vec2 acc = vec2(0.0);
+    tap(acc, t, q.x, k); tap(acc, t - vec2(1.0, 0.0), q.y, k); tap(acc, t - vec2(0.0, 1.0), q.z, k); tap(acc, t - 1.0, q.w, k);
+    tap(acc, t - vec2(0.0, -1.0), r.x, k); tap(acc, t - vec2(1.0, -1.0), r.y, k); tap(acc, t - vec2(0.0, 2.0), r.z, k); tap(acc, t - vec2(1.0, 2.0), r.w, k);
+    tap(acc, t - vec2(-1.0, 0.0), u.x, k); tap(acc, t - vec2(2.0, 0.0), u.y, k); tap(acc, t - vec2(-1.0, 1.0), u.z, k); tap(acc, t - vec2(2.0, 1.0), u.w, k);
+    float g = clamp((1.0 + uSharp) * acc.y / acc.x + mean, lo, hi);
+    col += clamp(g - col.g, -0.09, 0.09) * sqrt(uSharp);
+  }
+  gl_FragColor = vec4(col, 1.0);
+}`;

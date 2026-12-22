@@ -123,6 +123,8 @@ export class FireSystem {
     const w = g.atmosphere && g.atmosphere.weather;
     const rain = w === 'light_rain' || w === 'storm' || w === 'rain';
     const grid = g.ai && g.ai.smokeGrid;
+    // (three sizes points from the canvas, which the sharpened upscale makes larger than the picture)
+    if (this.points) this.points.material.size = 0.34 * g.render.pointScale;
     this.nGlow = 0;
     let removed = false;
     for (let i = this.list.length - 1; i >= 0; i--) {
