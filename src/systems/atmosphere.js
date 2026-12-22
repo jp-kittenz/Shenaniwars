@@ -45,7 +45,7 @@ export const TIMES = {
   },
   night: {
     label: 'NIGHT', sun: dirFrom(0.75, 0.6), sunColor: C(0.52, 0.64, 1.0), sunI: 0.15, skySun: C(0.26, 0.29, 0.36),
-    zenith: C(0.0024, 0.0038, 0.0095), horizon: C(0.009, 0.013, 0.024), hemiSky: C(0.24, 0.32, 0.58), hemiGround: C(0.03, 0.03, 0.04), hemiI: 0.11,
+    zenith: C(0.0024, 0.0038, 0.0095), horizon: C(0.009, 0.013, 0.024), hemiSky: C(0.24, 0.32, 0.58), hemiGround: C(0.03, 0.03, 0.04), hemiI: 0.165,
     fog: C(0.006, 0.009, 0.017), exposure: 1.15, dark: 1,
   },
 };
@@ -74,7 +74,7 @@ TIMES.evening.label = 'SUNSET';
 Object.assign(TIMES, {
   sunrise: blendTime(TIMES.night, TIMES.morning, 0.68, 'SUNRISE'),
   dusk: blendTime(TIMES.evening, TIMES.night, 0.55, 'DUSK'),
-  midnight: { ...blendTime(TIMES.night, TIMES.night, 0, 'MIDNIGHT'), sunI: 0.085, hemiI: 0.07, exposure: 1.15, zenith: C(0.0013, 0.0021, 0.006), horizon: C(0.005, 0.0075, 0.014), fog: C(0.0035, 0.0055, 0.011) },
+  midnight: { ...blendTime(TIMES.night, TIMES.night, 0, 'MIDNIGHT'), sunI: 0.085, hemiI: 0.105, exposure: 1.15, zenith: C(0.0013, 0.0021, 0.006), horizon: C(0.005, 0.0075, 0.014), fog: C(0.0035, 0.0055, 0.011) },
 });
 const ORDERED_TIMES = ['sunrise', 'morning', 'midday', 'evening', 'dusk', 'night', 'midnight'];
 for (const k of ORDERED_TIMES) { const v = TIMES[k]; delete TIMES[k]; TIMES[k] = v; }
@@ -112,7 +112,7 @@ varying vec3 vCol;
 void main() {
   vec2 d = gl_PointCoord - 0.5;
   float r = dot(d, d) * 4.0;
-  float a = exp(-r * 3.2) * (1.0 - r);
+  float a = (exp(-r * 24.0) + .39 * exp(-r * 2.7)) * (1.0 - r);
   if (a <= 0.003) discard;
   gl_FragColor = vec4(vCol * a, a);
 }`;

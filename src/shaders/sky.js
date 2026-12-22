@@ -46,10 +46,10 @@ void main() {
     float lit = clamp((n - th) * 3.0 + 0.45, 0.0, 1.0);
 #endif
     vec3 cc = mix(uCloudShade, uCloudLit, lit) + sunColor * pow(s, 8.0) * 0.35 * (1.0 - lit);
-    col = mix(col, mix(cc, horizon, smoothstep(0.25, 0.0, d.y) * 0.6), c * 0.96);
+    col = mix(col, mix(cc, horizon, (1.0 - smoothstep(0.0, 0.25, d.y)) * 0.6), c * 0.96);
   }
   // sun: a bright disc and a wide glow; moon: a small, sharp disc with a faint halo
-  float disc = mix(pow(s, 600.0) * 12.0, smoothstep(0.99985, 0.99992, s) * 2.6 + pow(s, 90.0) * 0.06, uNight);
+  float disc = mix(smoothstep(.99984,.99994,s) * 14.0 + pow(s, 850.0) * 3.5, smoothstep(0.99985, 0.99992, s) * 2.6 + pow(s, 90.0) * 0.06, uNight);
   col += sunColor * (disc * (1.0 - c) + pow(s, 12.0) * mix(0.28, 0.05, uNight));
   // stars: one in a few hundred cells of a fine grid on the sky dome, twinkling, hidden by cloud and the horizon haze
   if (uNight > 0.01 && d.y > 0.0) {

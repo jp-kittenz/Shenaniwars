@@ -98,7 +98,7 @@ export class RenderSystem {
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog(HORIZON.getHex(), q.viewDist * 0.3, q.viewDist * 0.98);
-    this.camera = new THREE.PerspectiveCamera(72, 16 / 9, 0.12, q.viewDist);
+    this.camera = new THREE.PerspectiveCamera(72, 16 / 9, 0.2, q.viewDist);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
     this.baseFov = 72;
@@ -120,7 +120,13 @@ export class RenderSystem {
         lightNear: 1, lightFar: 600, lightMargin: 120, shadowBias: -0.00025,
       });
       this.csm.fade = true;
-      for (const l of this.csm.lights) { l.color.set(0xfff1d6); l.shadow.normalBias = 0.06; }
+      // (bias and softness grow with each cascade's texel size: tight contact shadows up close, no acne far off)
+      this.csm.lights.forEach((l, i) => {
+        l.color.set(0xfff1d6);
+        l.shadow.normalBias = 0.023 + 0.022 * i;
+        l.shadow.bias = -0.000065 * (i + 1);
+        l.shadow.radius = 0.78 + 0.18 * i;
+      });
     } else {
       const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
       sun.position.copy(SUN_DIR).multiplyScalar(100);
@@ -175,8 +181,8 @@ export class RenderSystem {
     this._vAcc = 0;
 
     // First-person view model (the gun and arms in hand): its own little scene and camera, near plane 1 cm, far 4 m,
-    // drawn over the world in the front tenth of the depth range (the world's near plane is 12 cm, so nothing of it
-    // gets a depth below 0.1 short of 13 cm). That slice holds millions of depth steps, so the gun's own parts never
+    // drawn over the world in the front tenth of the depth range (the world's near plane is 20 cm, so nothing of it
+    // gets a depth below 0.1 short of 22 cm). That slice holds millions of depth steps, so the gun's own parts never
     // fight each other for depth. Nothing in hand is ever cut open by the near plane (the stock
     // at the cheek, the gun hugged to the chest looking down, tucked at a wall), and the world's depth (fog, smoke,
     // thermal sky, ambient occlusion) is left as it was. Lit by copies of the sky and the sun.
@@ -237,17 +243,30 @@ export class RenderSystem {
    */
   stylize = (material, k = 0.3, heat = 0.92) => {
     const prev = material.onBeforeCompile, rim = this.rimColor;
-    // (M2-4: `heat` goes out in the scene target's alpha — the thermal sights' source: 1 cold … 0 hot.)
-    material.defines = { ...(material.defines || {}), RIM_K: k.toFixed(2), HEAT_A: heat.toFixed(2) };
+    const skyU = /** @type {THREE.ShaderMaterial} */ (this.sky.material).uniforms;
+    // (painted metal — vehicles and ships, heat 0.55 — also gets a highlight from the sun or moon)
+    const keyShine = heat === 0.55 && this.quality.post;
+    // (M2-4: `heat` goes out in the scene target's alpha — the thermal sights' source: 1 cold … 0 hot. Without the post
+    // chain nothing reads it and the canvas keeps an opaque alpha.)
+    material.defines = { ...(material.defines || {}), RIM_K: k.toFixed(2), HEAT_A: this.quality.post ? heat.toFixed(2) : '1.0' };
     material.onBeforeCompile = (shader, renderer) => {
       prev.call(material, shader, renderer);
       shader.uniforms.uRim = rim;
+      shader.uniforms.uKeyDir = skyU.sunDir;
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 uRim;')
+        .replace('#include <common>', '#include <common>\nuniform vec3 uRim, uKeyDir;')
         .replace('#include <opaque_fragment>', `{
   vec3 rimN = normalize(normal), rimV = normalize(vViewPosition);
   float rimF = pow(1.0 - clamp(dot(rimN, rimV), 0.0, 1.0), 3.0);
-  outgoingLight += uRim * rimF * RIM_K;
+  // Upward-facing edges catch more sky. Direct diffuse already carries
+  // the cascade visibility, so painted highlights disappear in shadow.
+  vec3 worldN = transformDirectionByInverseViewMatrix(rimN, viewMatrix);
+  outgoingLight += uRim * rimF * RIM_K * (.32 + .26*worldN.y);
+  ${keyShine ? `
+  vec3 key = mat3(viewMatrix)*uKeyDir;
+  float shine = max(dot(reflect(-rimV,rimN),key),0.);
+  outgoingLight += reflectedLight.directDiffuse * (.38*pow(shine,22.) + .65*pow(shine,110.));
+  ` : ''}
 }
 #include <opaque_fragment>
 gl_FragColor.a = HEAT_A;`);
@@ -324,10 +343,10 @@ gl_FragColor.a = HEAT_A;`);
     u.uCloudLit.value.copy(L.sunColor).multiplyScalar(L.sunIntensity * 0.3).add(_cloudC.copy(L.hemiSky).multiplyScalar(L.hemiIntensity * 0.55));
     u.uCloudShade.value.copy(L.hemiSky).multiplyScalar(L.hemiIntensity * 0.62).lerp(L.horizon, 0.25);
     const fog = /** @type {THREE.Fog} */ (this.scene.fog);
-    fog.color.copy(L.fog); fog.near = L.fogNear; fog.far = L.fogFar;
+    fog.color.copy(L.fog); fog.near = Math.min(L.fogNear, 0.085 * L.fogFar); fog.far = L.fogFar;
     this.hemi.color.copy(L.hemiSky); this.hemi.groundColor.copy(L.hemiGround); this.hemi.intensity = L.hemiIntensity;
     this.vmHemi.color.copy(L.hemiSky); this.vmHemi.groundColor.copy(L.hemiGround); this.vmHemi.intensity = L.hemiIntensity;
-    this.vmSun.color.copy(L.sunColor); this.vmSun.intensity = L.sunIntensity * (this.csm ? this.csm.lights.length : 1); this.vmSunDir.copy(L.sunDir);
+    this.vmSun.color.copy(L.sunColor); this.vmSun.intensity = L.sunIntensity; this.vmSunDir.copy(L.sunDir);
     // (rim: the sky's colour at the hemisphere's strength — bright edges by day, faint by night)
     this.rimColor.value.copy(L.hemiSky).multiplyScalar(Math.min(1, L.hemiIntensity / 1.15) * 0.9);
     if (this.csm) {
@@ -338,10 +357,14 @@ gl_FragColor.a = HEAT_A;`);
       this.sun.color.copy(L.sunColor); this.sun.intensity = L.sunIntensity;
     }
     // (the light shafts take the sun's / moon's colour; clouds and murk thin them, haze makes more of them)
-    this._rayCol = (this._rayCol || new THREE.Color()).copy(L.sunColor).multiplyScalar(L.sunIntensity * (L.night > 0.5 ? 0.9 : 0.16)
+    this._rayCol = (this._rayCol || new THREE.Color()).copy(L.sunColor).multiplyScalar(L.sunIntensity * (L.night > 0.5 ? 0.52 : 0.19 + 0.11 * (1 - L.sunDir.y))
       * Math.max(0.15, 1 - (L.cloud || 0) * 0.7) * (1 + (L.haze || 0)));
-    if (this.post) this.post.compositeMat.uniforms.exposure.value = L.exposure;
-    else this.renderer.toneMappingExposure = L.exposure * 1.08;
+    if (this.post) {
+      this.post.compositeMat.uniforms.exposure.value = L.exposure;
+      // (at night the lamps are what glows: a lower threshold, a stronger bloom)
+      this.post.brightMat.uniforms.threshold.value = 1.12 - 0.78 * this.night;
+      this.post.compositeMat.uniforms.bloomStrength.value = 0.33 + 0.12 * this.night;
+    } else this.renderer.toneMappingExposure = L.exposure * 1.08;
   }
 
   /** Re-reads the canvas size and reallocates targets at the current resolution scale. */

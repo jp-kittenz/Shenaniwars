@@ -35,14 +35,21 @@ uniform vec2 uInvRes;
 uniform float uNear, uFar;
 #endif
 void main() {
-  float d = length(gl_PointCoord - 0.5);
-  float a = smoothstep(0.5, 0.18, d) * vData.x;
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float r2 = dot(p,p);
+  if (r2 >= 1.0) discard;
+  // Irregular, softly lit lobes in dust and a tight incandescent core in sparks.
+  float lobe = p.x * (p.x*p.x - 3.0*p.y*p.y);
+  float edge = r2 + (1.0 - vData.y) * (0.17*lobe + 0.14*p.x*p.y);
+  float a = (1.0 - smoothstep(0.10, 0.94, edge)) * vData.x;
+  vec3 tint = mix(vec3(1.0 - 0.22*p.y), vec3(1.0,0.56,0.24)
+      + vec3(0.7,1.2,2.1) * (1.0 - smoothstep(0.0,0.36,r2)), vData.y);
   #ifdef SOFT
   a *= clamp((-perspectiveDepthToViewZ(texture2D(uDepth, gl_FragCoord.xy * uInvRes).r, uNear, uFar) - vViewZ) / 0.4, 0.0, 1.0);
   #endif
   if (a < 0.004) discard;
   // Premultiplied output lets additive (fire) and alpha (smoke) particles share one draw call.
-  gl_FragColor = vec4(vColor * a, a * (1.0 - vData.y));
+  gl_FragColor = vec4(vColor * tint * a, a * (1.0 - vData.y));
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -53,8 +60,15 @@ const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const Z = new THREE.Vector3(0, 0, 1);
-const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 const TRACERS = 384;
+
+/** Uploads only the first `count` items of a dynamic attribute (nothing when there are none). */
+function uploadRange(attr, count) {
+  if (!count) return;
+  attr.clearUpdateRanges();
+  attr.addUpdateRange(0, count * attr.itemSize);
+  attr.needsUpdate = true;
+}
 
 /**
  * Fixed-capacity GPU point-sprite particle system plus pooled bullet tracers.
@@ -80,6 +94,11 @@ export class ParticleSystem {
     this._next = 0;
 
     const geo = new THREE.BufferGeometry();
+    // Slots of the live particles, packed at the front: only these are updated, uploaded and drawn.
+    this._live = new THREE.BufferAttribute(new Uint16Array(n), 1).setUsage(THREE.DynamicDrawUsage);
+    this._count = 0;
+    geo.setIndex(this._live);
+    geo.setDrawRange(0, 0);
     this._aPos = new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
     this._aData = new THREE.BufferAttribute(this.data, 4).setUsage(THREE.DynamicDrawUsage);
     this._aCol = new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage);
@@ -113,15 +132,17 @@ export class ParticleSystem {
     this.tracerMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), tracerMat, TRACERS);
     this.tracerMesh.frustumCulled = false;
     this.tracerMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < TRACERS; i++) this.tracerMesh.setMatrixAt(i, _zero);
+    this.tracerMesh.count = 0;
     render.scene.add(this.tracerMesh);
-    /** @type {Pool<{slot:number, ox:number, oy:number, oz:number, dx:number, dy:number, dz:number, dist:number, t:number}>} */
-    this.tracers = new Pool(TRACERS, (i) => ({ slot: i, ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: 1, dist: 0, t: 0 }));
+    /** @type {Pool<{ox:number, oy:number, oz:number, dx:number, dy:number, dz:number, dist:number, t:number}>} */
+    this.tracers = new Pool(TRACERS, () => ({ ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: 1, dist: 0, t: 0 }));
   }
 
   /** Emits one particle (overwrites the oldest when the ring is full). */
   emit(x, y, z, vx, vy, vz, life, size0, size1, r, g, b, alpha, additive, gravity, drag) {
+    if (!(life > 0)) return;
     const i = this._next;
+    if (this.life[i] <= 0) this._live.array[this._count++] = i;
     this._next = (i + 1) % this.capacity;
     const i3 = i * 3;
     this.pos[i3] = x; this.pos[i3 + 1] = y; this.pos[i3 + 2] = z;
@@ -322,11 +343,16 @@ export class ParticleSystem {
       u.uInvRes.value.set(1 / fx.width, 1 / fx.height); u.uNear.value = cam.near; u.uFar.value = cam.far;
     }
     const { pos, vel, life, maxLife, data } = this;
-    for (let i = 0; i < this.capacity; i++) {
-      if (life[i] <= 0) continue;
+    // (`live` is compacted in place as particles die; `top` is one past the highest slot in use: the range to upload)
+    const live = this._live.array;
+    let alive = 0, top = 0;
+    for (let q = 0; q < this._count; q++) {
+      const i = live[q];
       const l = (life[i] -= dt);
       const i3 = i * 3, i4 = i * 4;
-      if (l <= 0) { data[i4] = 0; data[i4 + 1] = 0; continue; }
+      if (l <= 0) continue;
+      live[alive++] = i;
+      top = Math.max(top, i + 1);
       const f = Math.max(0, 1 - this.drag[i] * dt);
       vel[i3] *= f; vel[i3 + 1] = vel[i3 + 1] * f - this.grav[i] * dt; vel[i3 + 2] *= f;
       pos[i3] += vel[i3] * dt; pos[i3 + 1] += vel[i3 + 1] * dt; pos[i3 + 2] += vel[i3 + 2] * dt;
@@ -334,17 +360,21 @@ export class ParticleSystem {
       data[i4] = this.size1[i] + (this.size0[i] - this.size1[i]) * k;
       data[i4 + 1] = this.alpha[i] * Math.min(1, k * 2.2);
     }
-    this._aPos.needsUpdate = true;
-    this._aData.needsUpdate = true;
-    this._aCol.needsUpdate = true;
+    this.render.spritesVisible = alive > 0;
+    this._count = alive;
+    this.points.geometry.setDrawRange(0, alive);
+    uploadRange(this._live, alive);
+    uploadRange(this._aPos, top);
+    uploadRange(this._aData, top);
+    uploadRange(this._aCol, top);
 
     const pool = this.tracers, scale = this._fullScale;
-    for (let i = pool.active - 1; i >= 0; i--) {
+    // (a released tracer's place is taken by the last one, so `i` only moves on past a live one)
+    for (let i = 0; i < pool.active;) {
       const t = pool.items[i];
       t.t += 480 * dt;
       const len = Math.min(11, t.dist * 0.5);
       if (t.t - len > t.dist) {
-        this.tracerMesh.setMatrixAt(t.slot, _zero);
         pool.releaseAt(i);
         continue;
       }
@@ -355,8 +385,9 @@ export class ParticleSystem {
       // Thin streak: a little over true size up close, about half a pixel far off (still visible as a hairline).
       const w = Math.max(0.02, _p.distanceTo(cam.position) * 0.55 / scale);
       _m.compose(_p, _q.setFromUnitVectors(Z, _d), _s.set(w, w, Math.max(0.1, head - tail)));
-      this.tracerMesh.setMatrixAt(t.slot, _m);
+      this.tracerMesh.setMatrixAt(i++, _m);
     }
-    this.tracerMesh.instanceMatrix.needsUpdate = true;
+    this.tracerMesh.count = pool.active;
+    uploadRange(this.tracerMesh.instanceMatrix, pool.active);
   }
 }

@@ -28,7 +28,9 @@ void main() {
          + sc(vUv + texel * vec2( 1.0,  1.0));
   c *= 0.25;
   float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  float w = smoothstep(threshold, threshold * 2.0, luma);
+  // Preserve saturated lamp colours without blooming ordinary white paint.
+  float peak = max(max(c.r,c.g),c.b);
+  float w = smoothstep(threshold * .82, threshold * 1.85, mix(luma, peak, .52));
   gl_FragColor = vec4(min(c * w, vec3(8.0)), 1.0);
 }`;
 
@@ -66,7 +68,7 @@ float src(vec2 uv) {
   vec2 d = (uv - uSun) * vec2(uAspect, 1.0);
   float glow = exp(-dot(d, d) * 14.0);
   float l = dot(texture2D(tScene, uv).rgb, vec3(0.2126, 0.7152, 0.0722));
-  return sky * glow * (0.3 + min(l, 4.0));
+  return sky * glow * min(l * 1.35, 3.5);
 }
 void main() {
   vec2 delta = (uSun - vUv) * (0.92 / 28.0);
@@ -263,27 +265,28 @@ void main() {
 
   vec3 bl = texture2D(tBloom, vUv).rgb + texture2D(tBloom2, vUv).rgb * 0.9;
   col += bl * bloomStrength;
-  col += texture2D(tRays, vUv).r * uRayColor;
+  float shafts = texture2D(tRays, vUv).r;
+  col += shafts * uRayColor * (1.0 - fx.a);
   // sun in view: faint lens ghosts of the bright pass, mirrored through the centre (a real lens's internal flare)
   if (uFlare.z > 0.0) {
     vec2 gv = 0.5 - vUv;
     vec3 gh = texture2D(tBloom2, vUv + gv * 0.7).rgb * vec3(0.9, 0.7, 0.4) + texture2D(tBloom2, vUv + gv * 1.45).rgb * vec3(0.35, 0.6, 1.0)
       + texture2D(tBloom, vUv + gv * 2.3).rgb * vec3(0.6, 1.0, 0.6) * 0.5;
-    col += gh * uFlare.z;
+    col += gh * uFlare.z * smoothstep(.25, 1.1, texture2D(tRays, uFlare.xy).r);
   }
   // night: the eye's rods take over in the dark — colour drains to a cold blue-grey, lamps and fires keep theirs
   if (uNight > 0.0) {
     float L = dot(col, vec3(0.2126, 0.7152, 0.0722)) * exposure;
     float rod = uNight * (1.0 - smoothstep(0.02, 0.4, L));
-    col = mix(col, vec3(dot(col, vec3(0.1, 0.45, 0.45))) * vec3(0.66, 0.8, 1.05), rod * 0.85);
+    col = mix(col, vec3(dot(col, vec3(0.1, 0.45, 0.45))) * vec3(0.66, 0.8, 1.05), rod * 0.62);
   }
   col = aces(col * exposure);
 
-  // Split-tone grade: cool shadows, warm highlights, gentle S-curve and saturation lift.
+  // Neutral midtones with slight sky bounce in shade and warm sunlit highlights.
   float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(luma), col, 0.96);
-  col *= mix(vec3(0.95, 1.0, 1.06), vec3(1.05, 1.01, 0.95), smoothstep(0.0, 0.8, luma));
-  col = mix(col, col * col * (3.0 - 2.0 * col), 0.28);
+  col *= mix(vec3(0.97, 1.0, 1.045), vec3(1.028, 1.008, 0.98), smoothstep(0.0, 0.8, luma));
+  col = mix(col, col * col * (3.0 - 2.0 * col), mix(.14,.06,uNight));
 
   // --- Diegetic sensor veil (AR panes): inside, the optic's picture (1 plain, 2 thermal, 3 night vision) with a
   // hard 2 px frame and a soft inner glow; just outside the panes, a subtle outer glow. Damage tears the picture.

@@ -72,12 +72,15 @@ export class Water {
 
     const sky = render.sky && render.sky.material ? render.sky.material.uniforms : null;
     const U = this.uniforms = {
+      // (the nearest ship's four working lamps, world xyz + strength: ship-lights.js)
+      uShipLamps: { value: render.quality?.post ? Array.from({ length: 4 }, () => new THREE.Vector4(0, 0, 0, 0)) : null },
       uTime: { value: 0 }, uDepth: { value: depthTex }, uFoam: { value: foamTex }, uHalf: { value: half },
       uW: { value: W.map((s) => new THREE.Vector4(s.dx, s.dz, s.k, s.amp)) },
       uW2: { value: W.map((s) => new THREE.Vector4(s.w, s.ph, s.fade, 0)) },
       uHorizon: sky ? sky.horizon : { value: new THREE.Color(0xbcd0dc) }, uZenith: sky ? sky.zenith : { value: new THREE.Color(0x5d8fc0) },
     };
-    const mat = new THREE.MeshPhongMaterial({ color: 0x1d5f7c, specular: 0x9a9a9a, shininess: 90, transparent: true, opacity: 1 });
+    const mat = new THREE.MeshPhongMaterial({ color: 0x1d5f7c, specular: 0xababab, shininess: 145, transparent: true, opacity: 1 });
+    if (render.quality?.post) mat.defines = { SHIP_REFLECTIONS: 1 };
     render.setupMaterial(mat);
     const base = mat.onBeforeCompile;
     mat.onBeforeCompile = (sh, gl) => {
@@ -102,6 +105,9 @@ hW *= att;
 vec3 transformed = position; transformed.y += hW;
 vWPos = vec3(wp0.x, hW, wp0.z); vDepth = depth;`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>${common}
+#ifdef SHIP_REFLECTIONS
+uniform vec4 uShipLamps[4];
+#endif
 float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float wNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(wHash(i), wHash(i + vec2(1, 0)), u.x), mix(wHash(i + vec2(0, 1)), wHash(i + vec2(1, 1)), u.x), u.y); }`)
@@ -116,15 +122,20 @@ for (int i = 0; i < 4; i++) {
   gW += nf * uW[i].xy * (uW[i].w * uW[i].z * cos(dot(uW[i].xy, vWPos.xz) * uW[i].z - uW2[i].x * uTime + uW2[i].y));
 }
 gW *= att;
-float rf = 1.0 - smoothstep(8.0, 45.0, dCam);
-gW += rf * 0.05 * vec2(cos(dot(vWPos.xz, vec2(0.83, 0.55)) * 1.9 - uTime * 4.3), cos(dot(vWPos.xz, vec2(-0.47, 0.88)) * 2.6 - uTime * 5.1));
+float n1 = wNoise(vWPos.xz * 0.35 + vec2(uTime * 0.12, uTime * 0.07)), n2 = wNoise(vWPos.xz * 1.3 - vec2(uTime * 0.2));
+// Break up parallel wave crests with the existing whitecap and surf fields.
+// Fade high frequencies when a pixel covers several wavelets.
+float footprint = length(fwidth(vWPos.xz));
+vec2 chop = (vec2(n1,n2) - .5) * (1.0 - smoothstep(vec2(.5,.16), vec2(3.,1.), vec2(footprint)));
+gW += chop * .13;
+float rf = 1.0 - smoothstep(12.0, 85.0, dCam);
+gW += rf * 0.035 * vec2(cos(dot(vWPos.xz, vec2(0.83, 0.55)) * 1.9 + 5.*chop.x - uTime * 4.3), cos(dot(vWPos.xz, vec2(-0.47, 0.88)) * 2.6 + 4.*chop.y - uTime * 5.1));
 vec3 nW = normalize(vec3(-gW.x, 1.0, -gW.y));
 float d = max(vDepth - vWPos.y, 0.0);
 vec3 shallow = vec3(0.1, 0.6, 0.58), deep = vec3(0.025, 0.2, 0.27);
 vec3 wCol = mix(shallow, deep, 1.0 - exp(-d / 6.0));
 float wA = mix(0.4, 0.97, smoothstep(0.0, 7.0, d));
 // surf: bands rolling in over the last metre of depth, broken up by noise; whitecaps on the swell tops
-float n1 = wNoise(vWPos.xz * 0.35 + vec2(uTime * 0.12, uTime * 0.07)), n2 = wNoise(vWPos.xz * 1.3 - vec2(uTime * 0.2));
 float surf = (1.0 - smoothstep(0.05, 2.2, d)) * smoothstep(0.35, 0.7, 0.55 + 0.45 * sin(d * 4.5 - uTime * 1.6 + n1 * 3.0)) * (0.55 + 0.45 * n2);
 surf = max(surf, (1.0 - smoothstep(0.0, 0.35, d)) * 0.85);
 float cap = smoothstep(0.42, 0.6, vWPos.y) * smoothstep(0.55, 0.8, n2) * 0.5;
@@ -136,8 +147,29 @@ normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);`)
         .replace('#include <opaque_fragment>', `{
   // sky in the water: the horizon's colour at grazing angles, the zenith's looking down
   vec3 vDir = normalize(vWPos - cameraPosition);
-  float fr = pow(1.0 - clamp(dot(-vDir, nW), 0.0, 1.0), 4.0) * (1.0 - foam);
-  outgoingLight = mix(outgoingLight, mix(uHorizon, uZenith, clamp(reflect(vDir, nW).y * 2.0, 0.0, 1.0)) * 0.85, fr * 0.5);
+  vec3 reflected = reflect(vDir, nW);
+  float fr = .025 + .92 * pow(1.0 - clamp(dot(-vDir, nW), 0.0, 1.0), 5.0);
+  vec3 sky = mix(uHorizon, uZenith, smoothstep(0.0, .75, reflected.y));
+  // Retain the shadowed sun glint when the sky dominates at grazing angles.
+  outgoingLight = mix(outgoingLight, sky * .69 + reflectedLight.directSpecular, fr * (1.0 - foam));
+  #ifdef SHIP_REFLECTIONS
+  // Virtual images of the nearest ship's lamps. Slope and foam break the
+  // reflections into moving streaks without a second render of the fleet.
+  if (uShipLamps[0].w > 0.0 && cameraPosition.y > 0.0 && dCam < 480.0) {
+    float streak = 0.0;
+    for (int i=0; i<4; ++i) {
+      vec3 l = uShipLamps[i].xyz - vWPos;
+      float along = dot(l.xz, vDir.xz);
+      float side = l.x * vDir.z - l.z * vDir.x;
+      float width = 1.0 + .036 * abs(along);
+      float error = (side + (n2-.5)*width*2.0)/width;
+      float elev = (l.y + along*vDir.y + 2.0*along*dot(nW.xz,vDir.xz)) / (2.0 + .17*abs(along));
+      streak += uShipLamps[i].w * smoothstep(-.5,1.0,along) /
+        ((1.0 + error*error*3.0 + elev*elev) * (1.0 + .002*along*along));
+    }
+    outgoingLight += vec3(1.0,.62,.26)*streak*(.08+.6*n1*n2)*(1.0-foam);
+  }
+  #endif
 }
 #include <opaque_fragment>`);
     };

@@ -586,12 +586,12 @@ export class RocketFX {
     if (this._next >= n) this._next = 0;
     this.mesh.visible = n > 0;
     // (the half-resolution layer also holds the sprites of particles.js, so it is drawn while either has any)
-    this.render.fxVisible = !!this.render.post;
+    this.render.fxVisible = n > 0 || this.render.spritesVisible;
     if (this.render.post) { const u = this.material.uniforms; u.uNear.value = cam.near; u.uFar.value = cam.far; }
     // Only the live range is drawn and uploaded.
     this.geo.instanceCount = n;
     for (const [a, w] of [[this._aPos, 3], [this._aData, 4], [this._aCol, 4]]) {
-      a.clearUpdateRanges(); if (n > 0) a.addUpdateRange(0, n * w); a.needsUpdate = true;
+      if (n > 0) { a.clearUpdateRanges(); a.addUpdateRange(0, n * w); a.needsUpdate = true; }
     }
 
     if (this.light) {
