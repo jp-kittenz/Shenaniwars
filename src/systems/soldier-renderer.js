@@ -369,6 +369,7 @@ export class SoldierRenderer {
         geo.setAttribute('aWeap', weaps);
         geo.instanceCount = 0;
         const mesh = new THREE.Mesh(geo, material);
+        mesh.name = `soldiers LOD ${lod}`;
         mesh.customDepthMaterial = depth;
         mesh.frustumCulled = false;
         // Far bodies only cast shadows on the high tier.

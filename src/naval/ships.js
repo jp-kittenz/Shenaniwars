@@ -507,6 +507,7 @@ export class ShipSystem {
       P.push(box(1.5, 0.12, 0.6, 0, 0.06, len - 0.3, 0x2c2d2e), box(1.6, 0.05, 0.8, 0, 0.025, 0.4, 0xd8b23a));
       const inner = new THREE.Mesh(merge(P, 0, false), this.material);
       inner.castShadow = true;
+      inner.name = 'gangways';
       const hinge = new THREE.Group();
       hinge.position.set(bx, qy + 0.02, bz); hinge.add(inner);
       g.render.scene.add(hinge);
@@ -523,6 +524,7 @@ export class ShipSystem {
         L.push(box(0.6, 0.6, 0.6, qx, qy + 0.3, qz, 0x2c2d2e));
       }
       const lines = new THREE.Mesh(merge(L, 0, false), this.material);
+      lines.name = 'mooring lines';
       g.render.scene.add(lines);
       const deck = { alive: false, group: 'gangway', x: (bx + tx) / 2, z: (bz + tz) / 2, c: Math.cos(rot), s: Math.sin(rot), hw: 0.62, hl: hlen / 2, y0: qy + 0.1, y1: ty, minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
       const R = hlen / 2 + 1;

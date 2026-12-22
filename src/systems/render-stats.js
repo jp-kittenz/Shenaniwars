@@ -1,0 +1,138 @@
+/**
+ * What one frame costs the GPU, split by pass and by owner (the game system a mesh belongs to). One frame is sampled on
+ * request: begin() listens to every draw the renderer submits, end() adds them up. Nothing is hooked in between, so
+ * other frames pay nothing. Shared by the debug HUD (ui/hud.js) and tools/render-audit.mjs.
+ */
+
+/** @typedef {{owner: string, calls: number, main: number, shadow: number, other: number, tris: number, shadowTris: number}} OwnerRow */
+
+/** How deep the scan for owners looks into a game system's fields. */
+const SCAN_DEPTH = 2;
+
+export class RenderStats {
+  /** @param {any} game */
+  constructor(game) {
+    this.game = game;
+    /** The last sampled frame (null until the first). @type {ReturnType<RenderStats['_sum']>|null} */
+    this.last = null;
+    this.armed = false;
+    /** @type {{o: any, pass: string, calls: number, tris: number}[]} */
+    this._draws = [];
+    this._draw = null;
+    /** Object3D → the game system field holding it. @type {WeakMap<object, string>} */
+    this._held = new WeakMap();
+    /** Root of a vehicle or ship → the vehicle or 'ships'. @type {Map<object, any>} */
+    this._roots = new Map();
+    const rr = game.render.renderer, gl = rr.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    this.device = {
+      multiDraw: rr.extensions.has('WEBGL_multi_draw'),
+      webgl2: typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext,
+      gpu: String(gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
+      canvasAA: !!(gl.getContextAttributes() || {}).antialias,
+    };
+  }
+
+  /** Listens to the draws of the next frame. */
+  begin() {
+    this._draws.length = 0;
+    if (this.armed) return;
+    const R = this.game.render, rr = R.renderer, info = rr.info.render, draws = this._draws, draw = rr.renderBufferDirect;
+    this.armed = true;
+    this._draw = draw;
+    // (the shadow maps pass no scene; the full-screen passes draw a bare quad)
+    rr.renderBufferDirect = (camera, scene, geometry, material, object, group) => {
+      const calls = info.calls, tris = info.triangles;
+      draw(camera, scene, geometry, material, object, group);
+      if (info.calls === calls) return;
+      const pass = scene === null ? 'shadow' : scene === R.scene ? 'main' : scene === R.fxScene ? 'smoke' : scene === R.vmScene ? 'viewmodel'
+        : R.post && object === R.post.quad ? 'post' : 'other';
+      draws.push({ o: object, pass, calls: info.calls - calls, tris: info.triangles - tris });
+    };
+  }
+
+  /** After the frame: sums it up in `last`. Does nothing when no frame was asked for. */
+  end() {
+    if (!this.armed) return null;
+    this.game.render.renderer.renderBufferDirect = this._draw;
+    this.armed = false;
+    this.last = this._sum();
+    this._draws.length = 0;
+    return this.last;
+  }
+
+  _sum() {
+    const g = this.game, R = g.render, info = R.renderer.info;
+    this._roots.clear();
+    for (const v of g.vehicles.list) if (v.visual && v.visual.root) this._roots.set(v.visual.root, v);
+    for (const s of g.ships.list) if (s.visual && s.visual.root) this._roots.set(s.visual.root, 'ships');
+    /** @type {Map<string, OwnerRow>} */
+    const owners = new Map();
+    /** @type {Record<string, number>} */
+    const passes = { main: 0, shadow: 0, viewmodel: 0, smoke: 0, post: 0, other: 0 };
+    let shadowTris = 0, scanned = false;
+    for (const d of this._draws) {
+      passes[d.pass] += d.calls;
+      if (d.pass === 'shadow') shadowTris += d.tris;
+      let owner = d.pass === 'post' ? 'post-processing' : this._ownerOf(d.o);
+      if (!owner && !scanned) { this._scan(); scanned = true; owner = this._ownerOf(d.o); }
+      if (!owner) owner = `? ${d.o.type} ${d.o.geometry?.attributes?.position?.count || 0}v`;
+      let row = owners.get(owner);
+      if (!row) owners.set(owner, row = { owner, calls: 0, main: 0, shadow: 0, other: 0, tris: 0, shadowTris: 0 });
+      row.calls += d.calls;
+      row[d.pass === 'main' || d.pass === 'shadow' ? d.pass : 'other'] += d.calls;
+      row.tris += d.tris;
+      if (d.pass === 'shadow') row.shadowTris += d.tris;
+    }
+    // Lights compiled into every lit material (a visible light counts even while its intensity is zero)
+    const lights = { dir: 0, hemi: 0, point: 0, spot: 0, total: 0 };
+    R.scene.traverseVisible((/** @type {any} */ o) => {
+      if (!o.isLight) return;
+      lights.total++;
+      if (o.isDirectionalLight) lights.dir++; else if (o.isHemisphereLight) lights.hemi++; else if (o.isPointLight) lights.point++; else if (o.isSpotLight) lights.spot++;
+    });
+    const el = R.renderer.domElement;
+    return {
+      calls: info.render.calls, tris: info.render.triangles, shadowTris, passes,
+      geometries: info.memory.geometries, textures: info.memory.textures, programs: info.programs ? info.programs.length : 0,
+      lights, dpr: R.devicePixelRatio * R.resScale, dprMin: R.devicePixelRatio * R.minScale, dprMax: R.devicePixelRatio,
+      width: el.width, height: el.height, msaa: R.post ? R.post.sceneRT.samples : 0, ssao: !!R.quality.ssao, mobile: R.mobile,
+      owners: [...owners.values()].sort((a, b) => b.tris - a.tris),
+    };
+  }
+
+  /** @param {any} o @returns {string} '' when nothing claims it */
+  _ownerOf(o) {
+    for (let x = o; x; x = x.parent) {
+      const r = this._roots.get(x);
+      if (r) return typeof r === 'string' ? r : vehicleOwner(r);
+    }
+    for (let x = o; x; x = x.parent) {
+      if (x.name) return x.name;
+      const h = this._held.get(x);
+      if (h) return h;
+    }
+    return '';
+  }
+
+  /** Finds which system holds each object: the fields of every game system, a couple of levels deep. */
+  _scan() {
+    const g = this.game, held = this._held, systems = new Set([g, g.render, ...Object.values(g)]);
+    const visit = (/** @type {any} */ v, /** @type {string} */ label, /** @type {number} */ depth) => {
+      if (!v || typeof v !== 'object') return;
+      if (v.isObject3D) { if (!v.isScene && !held.has(v)) held.set(v, label); return; }
+      if (depth > SCAN_DEPTH || (depth && systems.has(v))) return;
+      if (v.isMaterial || v.isBufferGeometry || v.isTexture || ArrayBuffer.isView(v)) return;
+      if (Array.isArray(v)) { if (v.length < 5000) for (const e of v) visit(e, label, depth + 1); return; }
+      if (v instanceof Map) { for (const e of v.values()) visit(e, label, depth + 1); return; }
+      for (const f of Object.keys(v)) { const x = v[f]; if (x && typeof x === 'object') visit(x, depth ? label : `${label}.${f}`, depth + 1); }
+    };
+    if (g.render.sky) held.set(g.render.sky, 'sky');
+    for (const k of Object.keys(g)) if (k !== 'soldiers' && k !== 'map' && k !== 'render' && k !== 'renderStats') visit(g[k], k, 0);
+  }
+}
+
+/** @param {any} v */
+function vehicleOwner(v) {
+  return v.def.static ? 'vehicles: emplacements' : !v.alive ? 'vehicles: wrecks' : v._proxyOn ? 'vehicles: parked stand-ins' : v.occupied ? 'vehicles: crewed' : 'vehicles: empty';
+}

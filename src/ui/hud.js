@@ -350,13 +350,34 @@ export class Hud {
         }
       }
       if (this.debug) {
-        const info = g.render.renderer.info;
-        e.debug.textContent = `${this._fps.toFixed(0)} fps  res ${(g.render.resScale * g.render.devicePixelRatio).toFixed(2)}x\n` +
-          `calls ${info.render.calls}  tris ${(info.render.triangles / 1000).toFixed(0)}k\n` +
-          `chunks ${g.chunks.stats.visible}/${g.chunks.stats.built} built\n${g.render.qualityName}\n${g.ai.statsLine()}` + this._explain(g);
+        e.debug.textContent = `${this._gpu(g)}\n` +
+          `chunks ${g.chunks.stats.visible}/${g.chunks.stats.built} built\n${g.ai.statsLine()}` + this._explain(g);
       }
     }
     if ((this._mapTimer -= dt) <= 0) { this._mapTimer = 0.125; this._drawMinimap(); }
+  }
+
+  /** @param {boolean} on the debug readout (?debug or the menu's DEBUG button) */
+  setDebug(on) {
+    this.debug = on;
+    this.el.debug.classList.toggle('hidden', !on);
+  }
+
+  /** Debug readout: what a frame costs the GPU. One frame in every two seconds is broken down by owner. */
+  _gpu(g) {
+    const S = g.renderStats, R = g.render, now = performance.now();
+    if (now - (this._gpuAt || -1e9) > 2000) { this._gpuAt = now; S.begin(); }   // (summed up after this frame's render)
+    const s = S.last, k = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${(n / 1000).toFixed(0)}k`);
+    const head = `${g.fps || this._fps.toFixed(0)} fps${g._lock30 ? ' (locked to 30)' : ''}  ${R.qualityName}${R.mobile ? ' mobile' : ' desktop'}\n`
+      + `WEBGL_multi_draw: ${S.device.multiDraw ? 'YES' : 'NO'}\n`;
+    if (!s) return `${head}sampling…`;
+    const P = s.passes, L = s.lights;
+    return `${head}DPR ${(R.devicePixelRatio * R.resScale).toFixed(2)} (${s.dprMin.toFixed(2)}-${s.dprMax.toFixed(2)}, screen ${(window.devicePixelRatio || 1).toFixed(2)})  ${s.width}x${s.height}\n`
+      + `AA ${s.msaa ? `${s.msaa}x` : S.device.canvasAA ? 'canvas' : 'off'}  SSAO ${s.ssao ? 'on' : 'off'}  lights ${L.total} (${L.dir} sun ${L.hemi} sky ${L.point} point ${L.spot} spot)\n`
+      + `calls ${s.calls}: main ${P.main} shadow ${P.shadow} post ${P.post} other ${P.viewmodel + P.smoke + P.other}\n`
+      + `tris ${k(s.tris)} (shadow ${k(s.shadowTris)})\n`
+      + `geometries ${s.geometries}  textures ${s.textures}  programs ${s.programs}\n`
+      + `--- triangles / calls by owner ---\n${s.owners.slice(0, 8).map((o) => `${k(o.tris).padStart(6)} ${String(o.calls).padStart(4)}  ${o.owner}`).join('\n')}\n---`;
   }
 
   /** ?debug: what the AI knows about the soldier or vehicle under the crosshair (refreshed twice a second). */

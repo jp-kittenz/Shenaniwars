@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CSM } from 'three/addons/csm/CSM.js';
-import { QUALITY } from '../core/config.js';
+import { isMobileDevice, qualityProfile } from '../core/config.js';
 import { clamp } from '../core/math.js';
 import { FULLSCREEN_VERT, BRIGHT_FRAG, BLUR_FRAG, COMPOSITE_FRAG, RAYS_FRAG } from '../shaders/post.js';
 import { SKY_VERT, SKY_FRAG, cloudNoiseTexture } from '../shaders/sky.js';
@@ -83,11 +83,12 @@ export class RenderSystem {
   constructor(canvas, qualityName) {
     this.qualityName = qualityName;
     /** @type {import('../core/config.js').QualityTier} */
-    this.quality = QUALITY[qualityName];
+    this.mobile = isMobileDevice();
+    this.quality = qualityProfile(qualityName, this.mobile);
     const q = this.quality;
 
     this.renderer = new THREE.WebGLRenderer({
-      canvas, antialias: !q.post, powerPreference: 'high-performance', stencil: false, alpha: false,
+      canvas, antialias: q.antialias, powerPreference: 'high-performance', stencil: false, alpha: false,
     });
     const r = this.renderer;
     r.shadowMap.enabled = q.cascades > 0;
@@ -405,6 +406,9 @@ gl_FragColor.a = HEAT_A;`);
     if (this.csm) this.csm.updateFrustums();
   }
 
+  /** The lowest resolution scale: the tier's floor (minPixelRatio, in CSS pixels) as a part of the ceiling. */
+  get minScale() { return Math.min(1, this.quality.minPixelRatio / this.devicePixelRatio); }
+
   /**
    * Frame-time driven resolution governor: sheds pixels when the device
    * cannot hold ~60 FPS and claws them back when there is headroom.
@@ -414,17 +418,16 @@ gl_FragColor.a = HEAT_A;`);
     this._resTimer += dt;
     if (this._resTimer < 2) return;
     this._resTimer = 0;
-    const q = this.quality;
-    const min = Math.max(1, Math.min(q.minPixelRatio, this.devicePixelRatio)) / this.devicePixelRatio, prev = this.resScale;
-    this._resMin = Math.min(min, 1);
+    const min = this.minScale, prev = this.resScale;
+    this._resMin = min;
     // Frames are capped near 60 FPS, so the average can never drop far below 16.7 ms: "headroom" is holding the
     // cap steadily (three windows in a row, ~6 s) rather than beating it. Shed fast, recover slowly, no ping-pong.
     const ft = this.frameTarget || 16.7;
     // (a frame the main thread alone fills is not sped up by fewer pixels: keep the picture sharp then)
     this.cpuBound = this.cpuAvg > ft * 0.85;
-    if (this._frameAvg > ft * 1.17 && !this.cpuBound) { this.resScale = clamp(this.resScale - 0.1, Math.min(min, 1), 1); this._calm = 0; }
+    if (this._frameAvg > ft * 1.17 && !this.cpuBound) { this.resScale = clamp(this.resScale - 0.1, min, 1); this._calm = 0; }
     else if (this._frameAvg < ft * 1.055) {
-      if ((this._calm = (this._calm || 0) + 1) >= 3) { this._calm = 1; this.resScale = clamp(this.resScale + 0.05, Math.min(min, 1), 1); }
+      if ((this._calm = (this._calm || 0) + 1) >= 3) { this._calm = 1; this.resScale = clamp(this.resScale + 0.05, min, 1); }
     } else this._calm = 0;
     if (this.resScale !== prev) this.resize();
   }

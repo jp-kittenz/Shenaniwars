@@ -217,6 +217,7 @@ export class Checkpoints {
     if (!geo) return;
     if (cp.mesh) { scene.remove(cp.mesh); cp.mesh.geometry.dispose(); }
     cp.mesh = new THREE.Mesh(geo, this.mat);
+    cp.mesh.name = 'checkpoints';
     cp.mesh.position.set(cp.x, y0, cp.z); cp.mesh.rotation.y = cp.yaw;
     cp.mesh.castShadow = true; cp.mesh.receiveShadow = true;
     scene.add(cp.mesh);

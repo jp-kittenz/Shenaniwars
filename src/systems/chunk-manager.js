@@ -354,6 +354,7 @@ export class ChunkManager {
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, lod ? this.terrainMat : this.nearTerrainMat);
+    mesh.name = lod ? 'chunks: far' : 'chunks: near ground';
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     return mesh;
@@ -379,6 +380,7 @@ export class ChunkManager {
     }
     if (geo) {
       const mesh = new THREE.Mesh(geo, this.propMat);
+      mesh.name = 'chunks: props and buildings';
       mesh.castShadow = lod === 0;
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
@@ -567,14 +569,17 @@ export class ChunkManager {
       if (f.host) {
         const pole = new THREE.Mesh(merge([cyl(0.09, 0.12, 11, 6, 0, 5.5, 0, 0xcfd2d4), box(1.4, 0.3, 1.4, 0, 0.15, 0, 0x5a5d60)]), this.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })));
         pole.position.set(f.x, y, f.z);
+        pole.name = 'flag poles';
         this.render.scene.add(pole);
         this.hosted.push({ f, pole, banner, y });
       } else poles.push(cyl(0.09 * k, 0.12 * k, 11 * k, 6, f.x, f.y + 5.5 * k, f.z, 0xcfd2d4), box(1.4 * k, 0.3, 1.4 * k, f.x, f.y + 0.15, f.z, 0x5a5d60));
+      banner.name = 'flag banners';
       this.render.scene.add(banner);
       this.banners.push(banner);
     }
     const mesh = new THREE.Mesh(merge(poles), this.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })));
     mesh.castShadow = true;
+    mesh.name = 'flag poles';
     this.render.scene.add(mesh);
   }
 

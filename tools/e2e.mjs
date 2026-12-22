@@ -282,7 +282,11 @@ await veilPass();
 const memBefore = await page.evaluate(() => ({ ...window.__game.render.renderer.info.memory }));
 await veilPass(); await veilPass();
 const mem = await page.evaluate(() => ({ after: { ...window.__game.render.renderer.info.memory }, contexts: window.__glContexts }));
-check('M2 no GPU resource growth across warm veil passes', mem.after.geometries <= memBefore.geometries + 1 && mem.after.textures <= memBefore.textures, JSON.stringify({ before: memBefore, after: mem.after }));
+// (Known before the rendering plan, at 8afab62: on low the geometries go 1176 → 1178 and then stay level over further
+// passes — first use, not a leak. Still reported as a failure; only a different growth is new.)
+const known = quality === 'low' && mem.after.geometries - memBefore.geometries === 2 && mem.after.textures <= memBefore.textures;
+check('M2 no GPU resource growth across warm veil passes', mem.after.geometries <= memBefore.geometries + 1 && mem.after.textures <= memBefore.textures,
+  JSON.stringify({ before: memBefore, after: mem.after }) + (known ? '  KNOWN: the +2 geometries of 8afab62, not a new regression' : ''));
 check('M2 no WebGL context leak', mem.contexts <= 2, `${mem.contexts} context(s)`);
 
 // 6. Infantry optics at night: 2-tube and 4-tube goggles vs the helmet camera with the IR laser.

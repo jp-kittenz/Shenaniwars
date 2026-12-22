@@ -14,6 +14,7 @@ import { TeamSlots } from './manifests.ts';
  * @property {boolean} post          Enables the HDR post chain (bloom/grade/vignette).
  * @property {boolean} ssao          Depth-based ambient occlusion in the composite pass.
  * @property {number} msaa           MSAA samples on the scene target.
+ * @property {boolean} antialias     Multisampled canvas (only the tier without the post chain draws straight to it).
  * @property {number} viewDist       Camera far plane (the far landscape reaches it).
  * @property {number} hiLodDist      Distance under which chunks use full detail.
  * @property {number} chunkDist      Detailed (streamed) terrain / props / buildings out to here; the far landscape beyond.
@@ -23,16 +24,16 @@ import { TeamSlots } from './manifests.ts';
 /** @type {Record<'low'|'medium'|'high', QualityTier>} */
 export const QUALITY = {
   low: {
-    maxPixelRatio: 1.5, minPixelRatio: 1, cascades: 0, shadowMapSize: 512, shadowFar: 0,
-    post: false, ssao: false, msaa: 0, viewDist: 2400, chunkDist: 480, hiLodDist: 110, particles: 512,
+    maxPixelRatio: 1.25, minPixelRatio: 0.85, cascades: 0, shadowMapSize: 512, shadowFar: 0,
+    post: false, ssao: false, msaa: 0, antialias: true, viewDist: 2400, chunkDist: 480, hiLodDist: 110, particles: 512,
   },
   medium: {
-    maxPixelRatio: 2, minPixelRatio: 1.25, cascades: 2, shadowMapSize: 2048, shadowFar: 160,
-    post: true, ssao: false, msaa: 2, viewDist: 3000, chunkDist: 600, hiLodDist: 150, particles: 1024,
+    maxPixelRatio: 1.5, minPixelRatio: 0.85, cascades: 2, shadowMapSize: 2048, shadowFar: 160,
+    post: true, ssao: false, msaa: 2, antialias: false, viewDist: 3000, chunkDist: 600, hiLodDist: 150, particles: 1024,
   },
   high: {
     maxPixelRatio: 2, minPixelRatio: 1.5, cascades: 3, shadowMapSize: 2048, shadowFar: 170,
-    post: true, ssao: true, msaa: 4, viewDist: 3400, chunkDist: 680, hiLodDist: 200, particles: 2048,
+    post: true, ssao: true, msaa: 4, antialias: false, viewDist: 3400, chunkDist: 680, hiLodDist: 200, particles: 2048,
   },
 };
 
@@ -96,6 +97,30 @@ export const GROUP = {
   /** The terrain heightfield (inside the vehicles' 0xfff0 filter; line-of-sight checks march it in JS instead). */
   TERRAIN: 0x0010,
 };
+
+/**
+ * What phones and tablets change in each tier: no multisampling and no ambient occlusion, whichever tier the menu picks
+ * (both cost fill rate and heat), and a lower resolution range on HIGH.
+ * @type {Record<'low'|'medium'|'high', Partial<QualityTier>>}
+ */
+const MOBILE_QUALITY = {
+  low: { antialias: false },
+  medium: { msaa: 0 },
+  high: { maxPixelRatio: 1.5, minPixelRatio: 1, msaa: 0, ssao: false },
+};
+
+/** Phone or tablet (iPadOS calls itself a Macintosh, with touch). ?profile=mobile|desktop overrides, for testing. */
+export function isMobileDevice() {
+  const forced = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('profile') : null;
+  if (forced === 'mobile' || forced === 'desktop') return forced === 'mobile';
+  const nav = typeof navigator !== 'undefined' ? navigator : /** @type {any} */ ({}), ua = nav.userAgent || '';
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/.test(ua) && (nav.maxTouchPoints || 0) > 1);
+}
+
+/** The settings of a tier on this device. @param {'low'|'medium'|'high'} name @param {boolean} [mobile] @returns {QualityTier} */
+export function qualityProfile(name, mobile = isMobileDevice()) {
+  return mobile ? { ...QUALITY[name], ...MOBILE_QUALITY[name] } : QUALITY[name];
+}
 
 /**
  * Picks a starting quality tier from coarse device signals. The dynamic

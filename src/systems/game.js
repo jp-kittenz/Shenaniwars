@@ -9,6 +9,7 @@ import { WEAPONS as _WDEFS } from '../entities/weapons.js';
 applyNamingRegistry(_VDEFS, _WDEFS);
 import { IndirectFire, AmmoPools, GearPickups } from './ballistics.ts';
 import { tierKey } from '../core/quality.js';
+import { RenderStats } from './render-stats.js';
 import { VoxelDestruction } from '../world/voxel-destruction.ts';
 import { DynamicCoverGrid } from './navigation.js';
 import { ProceduralTrenchBuilder } from './trenches.js';
@@ -375,6 +376,8 @@ export class Game {
     this.sensors = new DiegeticSensors(this);
     this.optics = new InfantryOptics(this);
     this.staging = new RespawnStaging(this);
+    /** One frame's draw calls and triangles by owner, sampled on request (debug HUD, tools/render-audit.mjs). */
+    this.renderStats = new RenderStats(this);
     this.hud = new Hud(this);
     this.conditionHud = new ConditionHud(this);
     /** G2 / G3: kits, the bag and looting; the loadout / bag / loot panels. */
@@ -716,6 +719,7 @@ export class Game {
       else if (this.mode === 'playing' || this.mode === 'menu') this._simulate(dt);
       else if (this.mode === 'over') this._simulate(dt * 0.25); // slow-motion epilogue
       this.render.render(dt);
+      this.renderStats.end();
       // (main-thread work of the frame: the resolution governor sheds pixels only when the GPU is what is slow)
       const R = this.render, w = performance.now() - now;
       R.cpuAvg += (Math.min(w, 100) - R.cpuAvg) * 0.05;

@@ -1,10 +1,14 @@
-// Draw-call audit: boots the built game, lets the battle run, then renders from fixed cameras and splits one
-// frame's draw calls by pass (shadow cascades, scene, view model, smoke layer, post quads) and by owner (the game
-// system holding the mesh). Also reports renderer.info.render (calls, triangles), renderer.info.memory
-// (geometries, textures), the shader program count, WEBGL_multi_draw support and the median render time.
-// renderer.info.autoReset is off in renderer.js and reset at the start of render(), so the numbers are a whole frame.
-// Usage: npm run build && node tools/render-audit.mjs [q=high] [--json out.json] [--budget N] [--cams spawn,park,...]
-//   (--budget: exit 1 when any camera's total frame calls reach N)
+// Rendering audit: boots the built game, lets the battle run, then renders from fixed cameras and reports what a frame
+// costs: draw calls and triangles by pass and by owner (the game system holding the mesh), live geometries, textures and
+// shader programs, lights compiled into the lit materials, resolution, and WEBGL_multi_draw support.
+// The counting is the game's own (src/systems/render-stats.js, also behind the debug HUD). renderer.info.autoReset is off
+// and reset at the start of render(), so the numbers are a whole frame, shadow maps included.
+// Every camera reports the frame in which all shadow cascades redraw (the worst one) and the average over six frames
+// (the outer cascades take turns). base and combat turn to the busiest of eight directions.
+// Usage: npm run build && node tools/render-audit.mjs [q=high] [--profile mobile|desktop] [--dpr 2.625] [--cams spawn,base,...]
+//   [--budget N] [--top N] [--sim seconds] [--json out.json] [--port N]
+//   (--profile: the phone or the desktop settings of the tier; --dpr: the screen's pixel ratio; --budget: exit 1 when any
+//   camera's worst frame reaches N calls; --port: run tiers side by side)
 import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
 import { preview } from 'vite';
@@ -13,143 +17,104 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const args = process.argv.slice(2);
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
 const q = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--'))) || 'high';
-const jsonOut = opt('--json'), budget = +(opt('--budget') || 0), top = +(opt('--top') || 14);
-const cams = (opt('--cams') || 'spawn,park,town,harbour').split(',');
+const jsonOut = opt('--json'), budget = +(opt('--budget') || 0), top = +(opt('--top') || 14), port = +(opt('--port') || 4188);
+const profile = opt('--profile') || 'desktop', dpr = +(opt('--dpr') || 1), sim = +(opt('--sim') || 40);
+const cams = (opt('--cams') || 'spawn,base,harbour,combat').split(',');
 
-const server = await preview({ preview: { port: 4188, strictPort: true }, logLevel: 'error' });
+const server = await preview({ preview: { port, strictPort: true }, logLevel: 'error' });
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: dpr });
 const errors = []; page.on('pageerror', (e) => errors.push(e.stack || e.message));
-await page.goto(`http://localhost:4188/?q=${q}&simseed=3`);
+await page.goto(`http://localhost:${port}/?q=${q}&profile=${profile}&simseed=3`);
 await page.waitForFunction(() => window.__game && window.__game.mode === 'menu', null, { timeout: 300000 });
 await page.click('#btn-deploy');
 await page.waitForFunction(() => window.__game.mode === 'playing', null, { timeout: 120000 });
 
-const out = await page.evaluate(async ([cams]) => {
-  const g = window.__game, R = g.render, rr = R.renderer, sc = R.scene, T = g.map.terrain;
+const out = await page.evaluate(async ([cams, sim]) => {
+  const g = window.__game, R = g.render, rr = R.renderer, T = g.map.terrain, S = g.renderStats, gl = rr.getContext(), px = new Uint8Array(4);
   g.stop();
-  for (let i = 0; i < 60 * 20; i++) g._simulate(1 / 60);   // the battle under way (fixed seed)
-  const gl = rr.getContext(), px = new Uint8Array(4);
-  const env = {
-    multiDraw: !!rr.extensions.has('WEBGL_multi_draw'), webgl2: rr.capabilities.isWebGL2 !== false,
-    renderer: (() => { const d = gl.getExtension('WEBGL_debug_renderer_info'); return d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); })(),
-  };
+  for (let i = 0; i < 60 * sim; i++) g._simulate(1 / 60);   // the battle under way (fixed seed)
+  const ALL = 6;                                            // a frame number on which every cascade redraws
+  const frame = (n) => { R._shadowFrame = n - 1; R.render(1 / 60); };
+  const timed = () => { const t = performance.now(); R.render(1 / 60); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return performance.now() - t; };
 
-  // ---- owners: every Object3D the game systems hold (2 levels deep), the nearest labelled ancestor names a mesh
-  const lab = new Map();
-  const tag = (o, l) => { if (o && o.isObject3D && !lab.has(o)) lab.set(o, l); };
-  const scan = (v, l, depth) => {
-    if (!v || typeof v !== 'object' || depth > 2) return;
-    if (v.isObject3D) { tag(v, l); return; }
-    if (v.isMaterial || v.isBufferGeometry || v.isTexture || ArrayBuffer.isView(v)) return;
-    if (Array.isArray(v)) { if (v.length < 5000) for (const e of v) { if (e && typeof e === 'object') { if (e.isObject3D) tag(e, l + '[]'); else if (e.visual && e.visual.root) tag(e.visual.root, l + '[].visual'); else scan(e, l + '[]', depth + 1); } } return; }
-    if (v instanceof Map) { for (const e of v.values()) scan(e, l + '{}', depth + 1); return; }
-    for (const f of Object.keys(v)) { let x; try { x = v[f]; } catch { continue; } if (x && typeof x === 'object') scan(x, `${l}.${f}`, depth + 1); }
+  // ---- cameras: [x, y, z, yaw, pitch], or null for the player's own view; `turn`: the busiest of eight directions
+  const p = g.player, team = p.team, fc = g.freecam, cam = R.camera;
+  let at = null;
+  const place = () => {
+    if (!at) return;
+    const [x, y, z, yaw, pitch] = at;
+    cam.position.set(x, y, z); cam.rotation.set(pitch, yaw, 0, 'YXZ');
+    fc.yaw = fc.tYaw = yaw; fc.pitch = fc.tPitch = pitch; fc.vx = fc.vy = fc.vz = 0;
   };
-  for (const k of Object.keys(g)) { const s = g[k]; if (!s || typeof s !== 'object' || s === R || k === 'soldiers' || k === 'map') continue; scan(s, k, 0); }
-  for (const k of ['sun', 'hemi', 'sky', 'vmScene', 'fxScene']) if (R[k]) scan(R[k], 'render.' + k, 1);
-  const labelOf = (o) => {
-    let x = o;
-    while (x) { if (lab.has(x)) return lab.get(x); if (x.parent === sc || !x.parent) break; x = x.parent; }
-    const geo = o.geometry, n = geo && geo.attributes && geo.attributes.position ? geo.attributes.position.count : 0;
-    const col = o.material && o.material.color ? '#' + o.material.color.getHexString() : '';
-    return `?${(x || o).name || (x || o).type}:${o.type}:${(geo && geo.type) || ''}:${n}v:${o.material && o.material.type}${col}`;
+  const from = (tx, tz, back, up, dx, dz) => {              // `back` metres off a target along (dx, dz), looking at it
+    const n = Math.hypot(dx, dz) || 1, ty = Math.max(T.height(tx, tz), 0);
+    return [tx - dx / n * back, ty + up, tz - dz / n * back, Math.atan2(-dx, -dz), Math.atan2(2 - up, back)];
   };
-  // Vehicle state of a mesh: proxy (baked stand-in), batch, or the full model
-  const vehState = new Map();
-  for (const v of g.vehicles.list) if (v.visual && v.visual.root) vehState.set(v.visual.root, v);
-
-  const frame = () => { const t = performance.now(); g.render.render(1 / 60); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return performance.now() - t; };
-
-  const measure = () => {
-    const C = {}; let phase = 'main';
-    const bump = (l, p) => { const e = C[l] || (C[l] = { main: 0, shadow: 0, other: 0 }); e[p]++; };
-    const hooked = [];
-    const hook = (root) => root.traverse((o) => {
-      if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite)) return;
-      const l = labelOf(o), b = o.onBeforeRender, bs = o.onBeforeShadow; hooked.push([o, b, bs]);
-      o.onBeforeRender = function (...a) { bump(l, phase); return b.apply(this, a); };
-      o.onBeforeShadow = function (...a) { bump(l, 'shadow'); return bs ? bs.apply(this, a) : undefined; };
-    });
-    hook(sc); if (R.fxScene) hook(R.fxScene); if (R.vmScene) hook(R.vmScene);
-    const passes = {}; const or = rr.render.bind(rr);
-    const name = (s) => (s === sc ? 'scene' : s === R.fxScene ? 'smoke' : s === R.vmScene ? 'viewmodel' : s.isMesh ? 'post' : 'other');
-    rr.render = (s, c) => { const b = rr.info.render.calls; phase = s === sc ? 'main' : 'other'; or(s, c); const k = name(s); passes[k] = (passes[k] || 0) + rr.info.render.calls - b; };
-    const osm = rr.shadowMap.render.bind(rr.shadowMap); let shadow = 0, shadowRenders = 0;
-    rr.shadowMap.render = (...a) => { const b = rr.info.render.calls; osm(...a); shadow += rr.info.render.calls - b; shadowRenders++; };
-    frame();
-    const info = rr.info;
-    const res = { calls: info.render.calls, tris: info.render.triangles, geometries: info.memory.geometries, textures: info.memory.textures, programs: info.programs ? info.programs.length : -1 };
-    rr.render = or; rr.shadowMap.render = osm; for (const [o, b, bs] of hooked) { o.onBeforeRender = b; o.onBeforeShadow = bs; }
-    passes.scene = (passes.scene || 0) - shadow;   // (the shadow maps are drawn inside the scene's render call)
-    passes.shadow = shadow; passes.shadowMaps = shadowRenders;
-    const rows = Object.entries(C).map(([k, v]) => ({ k, ...v, t: v.main + v.shadow + v.other })).sort((a, b) => b.t - a.t);
-    // vehicles by state, in view (full model meshes / proxies)
-    const vs = { full: 0, proxy: 0, batched: 0, hidden: 0, meshesFull: 0 };
-    for (const v of g.vehicles.list) {
-      const r = v.visual && v.visual.root; if (!r) continue;
-      if (!r.visible) { vs.hidden++; continue; }
-      if (v._batchSlot != null && v._batched) vs.batched++; else if (v._proxyOn) vs.proxy++; else { vs.full++; r.traverseVisible((o) => { if (o.isMesh) vs.meshesFull++; }); }
+  const base = g.map.bases.find((b) => b.team === team) || g.map.bases[0], F = base.flagpole;
+  const mean = (L) => (L.length ? [L.reduce((s, v) => s + v.x, 0) / L.length, L.reduce((s, v) => s + v.z, 0) / L.length] : [F.x, F.z]);
+  /** The densest crowd of soldiers and crewed vehicles away from our own base (both sides present counts extra). */
+  const crowd = () => {
+    const men = g.soldiers.filter((s) => s.alive && s.pos.y > -100), crewed = g.vehicles.list.filter((v) => v.alive && v.occupied && !v.def.static);
+    let best = { score: -1, x: F.x, z: F.z };
+    for (const a of men) {
+      if (Math.hypot(a.pos.x - F.x, a.pos.z - F.z) < 350) continue;
+      const n = [0, 0]; let k = 0;
+      for (const b of men) if ((a.pos.x - b.pos.x) ** 2 + (a.pos.z - b.pos.z) ** 2 < 8100) n[b.team]++;
+      for (const v of crewed) if ((a.pos.x - v.pos.x) ** 2 + (a.pos.z - v.pos.z) ** 2 < 14400) k++;
+      const score = n[0] + n[1] + 3 * Math.min(n[0], n[1]) + 4 * k;
+      if (score > best.score) best = { score, x: a.pos.x, z: a.pos.z, men: n, vehicles: k };
     }
-    return { ...res, passes, vehicles: vs, rows };
+    return best;
   };
-
-  // ---- cameras
-  const p = g.player, team = p.team, fc = g.freecam;
-  const look = (x, y, z, tx, ty, tz) => {
-    const c = R.camera; c.position.set(x, y, z);
-    const dx = tx - x, dy = ty - y, dz = tz - z, h = Math.hypot(dx, dz);
-    fc.yaw = fc.tYaw = Math.atan2(-dx, -dz); fc.pitch = fc.tPitch = Math.atan2(dy, h); fc.vx = fc.vy = fc.vz = 0;
-    c.rotation.set(fc.pitch, fc.yaw, 0, 'YXZ');
-  };
-  const from = (tx, tz, back, up, dirx, dirz) => { const ty = T.height(tx, tz); const n = Math.hypot(dirx, dirz) || 1; return [tx - dirx / n * back, Math.max(ty, 0) + up, tz - dirz / n * back, tx, Math.max(ty, 0) + 2, tz]; };
-  const base = g.map.bases.find((b) => b.team === team) || g.map.bases[0];
-  const ground = g.vehicles.list.filter((v) => v.alive && v.team === team && v.def.kind !== 'jet' && Math.hypot(v.pos.x - base.flagpole.x, v.pos.z - base.flagpole.z) < 400);
-  const cen = (L) => { let x = 0, z = 0; for (const v of L) { x += v.pos.x; z += v.pos.z; } return L.length ? [x / L.length, z / L.length] : [base.flagpole.x, base.flagpole.z]; };
-  const [px0, pz0] = cen(ground);
+  const [vx, vz] = mean(g.vehicles.list.filter((v) => v.alive && v.team === team && v.def.kind !== 'jet' && Math.hypot(v.pos.x - F.x, v.pos.z - F.z) < 400).map((v) => v.pos));
+  const [sx, sz] = mean(g.ships.list.filter((s) => s.team === team && !s.def.small).map((s) => s.pos || s.position || s.root.position));
   const lima = g.capture.flags.find((f) => f.name === 'LIMA') || g.capture.flags[7];
-  const myShips = (g.ships ? g.ships.list : []).filter((s) => s.team === team && !s.def.small);
-  const [sx0, sz0] = myShips.length ? cen(myShips.map((s) => ({ pos: s.pos || s.position || s.root.position }))) : [base.flagpole.x, base.flagpole.z];
-  const camDefs = {
-    spawn: null,                                                                     // the player's own view
-    park: from(px0, pz0, 70, 30, px0 - base.flagpole.x || 1, pz0 - base.flagpole.z),  // over the vehicle park
-    town: from(lima.x, lima.z, 150, 40, 0, -1),                                       // LIMA from 150 m (as fps-bench)
-    harbour: from(sx0, sz0, 260, 60, sx0 - base.flagpole.x || 1, sz0 - base.flagpole.z), // the fleet alongside
+  const CAMS = {
+    spawn: () => ({ at: null }),                                                         // the player's own view, gun in hand
+    base: () => ({ at: [F.x + 6, T.height(F.x + 6, F.z + 6) + 14, F.z + 6, 0, -0.12], turn: true }),
+    park: () => ({ at: from(vx, vz, 70, 30, vx - F.x || 1, vz - F.z) }),                 // over the vehicle park
+    town: () => ({ at: from(lima.x, lima.z, 150, 40, 0, -1) }),                          // LIMA from 150 m (as fps-bench)
+    harbour: () => ({ at: from(sx, sz, 260, 60, sx - F.x || 1, sz - F.z) }),             // the fleet alongside
+    combat: () => { const c = crowd(); return { at: [c.x, T.height(c.x, c.z) + 6, c.z, 0, -0.08], turn: true, note: c.men ? `${c.men[0]} v ${c.men[1]} soldiers within 90 m, ${c.vehicles} crewed vehicles` : '' }; },
   };
   const results = {};
   for (const name of cams) {
-    const cd = camDefs[name];
-    if (cd === undefined) { results[name] = { error: 'unknown camera' }; continue; }
-    if (cd) { if (!fc.on) fc.toggle(true); } else if (fc.on) fc.toggle(false);
-    const place = () => { if (cd) look(...cd); };
-    for (let i = 0; i < 120; i++) { g._simulate(1 / 60); place(); }   // stream chunks, settle proxies
-    for (let i = 0; i < 4; i++) { place(); frame(); }
-    const times = []; for (let i = 0; i < 24; i++) { g._simulate(1 / 60); place(); times.push(frame()); }
-    times.sort((a, b) => a - b);
-    place();
-    const m = measure();
-    m.renderMs = +times[12].toFixed(1);
-    m.cam = R.camera.position.toArray().map((x) => +x.toFixed(0));
-    m.dpr = +(R.resScale * R.devicePixelRatio).toFixed(2);
-    results[name] = m;
+    if (!CAMS[name]) { results[name] = { error: 'unknown camera' }; continue; }
+    const c = CAMS[name](); at = c.at;
+    if (!!at !== fc.on) fc.toggle(!!at);
+    for (let i = 0; i < 90; i++) { g._simulate(1 / 60); place(); }   // stream chunks, settle the parked vehicles' stand-ins
+    if (c.turn) {
+      let most = -1, yaw = 0;
+      for (let k = 0; k < 8; k++) { at[3] = k * Math.PI / 4; place(); frame(ALL); if (rr.info.render.calls > most) { most = rr.info.render.calls; yaw = at[3]; } }
+      at[3] = yaw;
+      for (let i = 0; i < 30; i++) { g._simulate(1 / 60); place(); }
+    }
+    place(); frame(ALL);
+    const times = [timed(), timed(), timed(), timed(), timed()].sort((a, b) => a - b);
+    S.begin(); frame(ALL); const m = S.end();
+    let sum = m.calls; for (let k = 1; k < 6; k++) { frame(ALL + k); sum += rr.info.render.calls; }
+    results[name] = { ...m, avgCalls: Math.round(sum / 6), renderMs: +times[2].toFixed(0), cam: cam.position.toArray().map(Math.round), note: c.note || '' };
   }
   if (fc.on) fc.toggle(false);
-  return { env, results };
-}, [cams]);
+  return { device: S.device, results };
+}, [cams, sim]);
 
+const k = (n) => `${(n / 1000).toFixed(0)}k`, D = out.device;
 let over = 0;
-console.log(`render-audit q=${q}  WEBGL_multi_draw ${out.env.multiDraw ? 'yes' : 'NO'}  webgl2 ${out.env.webgl2}  (${out.env.renderer})`);
+console.log(`render-audit q=${q} (${profile})  WEBGL_multi_draw supported: ${D.multiDraw ? 'yes' : 'NO'}  webgl2 ${D.webgl2}  canvas AA ${D.canvasAA ? 'on' : 'off'}  (${D.gpu})`);
 for (const [name, r] of Object.entries(out.results)) {
   if (r.error) { console.log(`${name}: ${r.error}`); continue; }
   if (budget && r.calls >= budget) over++;
-  const P = r.passes;
-  console.log(`\n[${name}] calls ${r.calls}  tris ${(r.tris / 1000).toFixed(0)}k  geometries ${r.geometries}  textures ${r.textures}  programs ${r.programs}  render ${r.renderMs} ms  res ${r.dpr}x  cam ${r.cam.join(',')}`);
-  console.log(`  passes: scene ${P.scene}  shadow ${P.shadow} (${P.shadowMaps} maps)  viewmodel ${P.viewmodel || 0}  smoke ${P.smoke || 0}  post ${P.post || 0}  other ${P.other || 0}`);
-  const V = r.vehicles;
-  console.log(`  vehicles: full ${V.full} (${V.meshesFull} meshes)  proxy ${V.proxy}  batched ${V.batched}  hidden ${V.hidden}`);
-  for (const e of r.rows.slice(0, top)) console.log(`  ${String(e.t).padStart(4)}  main ${String(e.main).padStart(3)}  shadow ${String(e.shadow).padStart(3)}  other ${String(e.other).padStart(2)}  ${e.k}`);
+  const P = r.passes, L = r.lights, un = r.owners.filter((o) => o.owner.startsWith('?')).length;
+  console.log(`\n[${name}] calls ${r.calls} (avg ${r.avgCalls})  tris ${k(r.tris)} (shadow ${k(r.shadowTris)})  render ${r.renderMs} ms  cam ${r.cam.join(',')}  ${r.note}`);
+  console.log(`  geometries ${r.geometries}  textures ${r.textures}  programs ${r.programs}  lights ${L.total} (${L.dir} sun, ${L.hemi} sky, ${L.point} point, ${L.spot} spot)`);
+  console.log(`  DPR ${r.dpr.toFixed(2)} (${r.dprMin.toFixed(2)}-${r.dprMax.toFixed(2)})  ${r.width}x${r.height}  MSAA ${r.msaa}x  SSAO ${r.ssao ? 'on' : 'off'}`);
+  console.log(`  passes: main ${P.main}  shadow ${P.shadow}  viewmodel ${P.viewmodel}  smoke ${P.smoke}  post ${P.post}  other ${P.other}${un ? `  UNOWNED: ${un} (name the mesh where it is made)` : ''}`);
+  console.log('     tris (shadow)   calls   main shadow other  owner, most triangles first');
+  for (const o of r.owners.slice(0, top)) console.log(`  ${k(o.tris).padStart(7)} ${`(${k(o.shadowTris)})`.padStart(8)}  ${String(o.calls).padStart(6)} ${String(o.main).padStart(6)} ${String(o.shadow).padStart(6)} ${String(o.other).padStart(5)}  ${o.owner}`);
 }
-if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ q, ...out }, null, 1));
+if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ q, profile, dpr, ...out }, null, 1));
 console.log(errors.length ? '\nerrors:\n' + errors.slice(0, 3).join('\n') : '\nno errors');
 await browser.close(); await server.close();
 if (budget && over) { console.log(`FAIL: ${over} camera(s) at or over ${budget} calls`); process.exit(1); }

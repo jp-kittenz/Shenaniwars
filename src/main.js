@@ -211,6 +211,15 @@ async function boot() {
     game.audio.setMuted(!game.audio.muted);
     $('btn-mute').textContent = game.audio.muted ? 'SOUND OFF' : 'SOUND ON';
   });
+  // Debug HUD (GPU cost, what the AI knows): a button, remembered; ?debug turns it on as well.
+  {
+    const DEBUG_KEY = 'shenaniwars.debug';
+    let on = game.hud.debug;
+    try { on = on || localStorage.getItem(DEBUG_KEY) === '1'; } catch { /* storage unavailable */ }
+    const set = (/** @type {boolean} */ v) => { game.hud.setDebug(v); $('btn-debug').textContent = v ? 'DEBUG ON' : 'DEBUG OFF'; };
+    set(on);
+    $('btn-debug').addEventListener('click', () => { on = !on; set(on); try { localStorage.setItem(DEBUG_KEY, on ? '1' : '0'); } catch { /* ignore */ } });
+  }
   $('btn-restart').addEventListener('click', () => { over.classList.add('hidden'); relaunch(false); });
   // M1-7 replay theater (from the pause menu or the end screen; EXIT returns there).
   $('btn-replay').addEventListener('click', () => { if (game.theater.enter()) menu.classList.add('hidden'); });
