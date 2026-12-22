@@ -27,10 +27,14 @@ await page.waitForFunction(() => window.__game.mode === 'playing' && window.__ga
 // Stage: a vehicle of `type` on the player's runway, locked from the AI, emptied; returns its id.
 await page.evaluate(() => {
   const g = window.__game;
-  window.__stage = (type, lane) => {
+  // (a type that is not on this map is stood in for by its like; `want` picks among those of the type)
+  const LIKE = { tank: ['mbt'], jeep: ['tigr', 'uaz', 'brdm'], heli: ['transportheli'] };
+  window.__stage = (type, lane, want = () => true) => {
     const p = g.player;
-    let v = g.vehicles.list.find((x) => x.def.type === type && x.alive);
-    if (!v) { v = g.vehicles.list.find((x) => x.def.type === type); v.reset(); }
+    const L = g.vehicles.list, types = [type, ...(LIKE[type] || [])];
+    const any = types.flatMap((t) => L.filter((x) => x.def.type === t));
+    let v = any.find((x) => x.alive && want(x)) || any.find(want) || any[0];
+    if (!v.alive) v.reset();
     g.ai.orchestrator.lock(v, true);
     for (const o of v.seats.slice()) if (o) v.exit(o);
     const rw = g.map.runways.find((r) => r.team === p.team) || g.map.runways[0];
@@ -108,7 +112,7 @@ check('riders are thrown clear when the vehicle is destroyed', ride.thrown > 0 &
 const hatch = await page.evaluate(async () => {
   const g = window.__game, team = g.player.team;
   const type = team === 0 ? 'tank' : 'mbt';
-  const id = window.__stage(type, 2), v = g.vehicles.list[id];
+  const id = window.__stage(type, 2, (x) => x.visual.hatches.length > 0), v = g.vehicles.list[id];
   const crew = window.__bots(3);
   for (let i = 0; i < Math.min(crew.length, v.seats.length); i++) if (v.def.seats[i].role !== 'rider') v.enter(crew[i], i);
   await window.__sim(2);
@@ -133,7 +137,7 @@ check('a hit buttons the crew up (hatches shut, crew hidden)', button);
 const doors = await page.evaluate(async () => {
   const g = window.__game, team = g.player.team;
   const type = team === 0 ? 'jeep' : 'ifv';
-  const id = window.__stage(type, 4), v = g.vehicles.list[id];
+  const id = window.__stage(type, 4, (x) => x.doorOpen.length > 0 && x.def.seats.some((s) => s.role === 'passenger')), v = g.vehicles.list[id];
   const b = window.__bots(1)[0];
   const from = b.pos.clone();
   b.pos.set(v.pos.x + 3, v.pos.y - v.def.ride, v.pos.z);

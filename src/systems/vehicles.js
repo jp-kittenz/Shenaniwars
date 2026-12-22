@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { Vehicle, PROXY_STATS, prebakeProxy } from '../entities/vehicle.js';
+import { createVehicleBatches } from '../entities/vehicle-batch.js';
 import { telState, telUpdate } from '../entities/tel-launch.js';
 import { VEHICLE_DEFS } from '../entities/vehicle-defs.js';
 
@@ -13,10 +14,15 @@ const _qi = new THREE.Quaternion(), _qy = new THREE.Quaternion(), _Y = new THREE
 
 const DUST_EARTH = [0.52, 0.43, 0.31], DUST_FIELD = [0.6, 0.53, 0.38], DUST_GREEN = [0.46, 0.43, 0.32], DUST_GRAVEL = [0.55, 0.53, 0.5];
 export class VehicleSystem {
-  /** @param {import('./game.js').Game} game */
   /** Bakes every vehicle's parked model behind the loading screen (Vehicle.updateVisual shows it when parked). */
-  prebakeProxies() { for (const v of this.list) prebakeProxy(v); }
+  prebakeProxies() {
+    const B = this.batches;
+    if (B) B.beginLoading();
+    for (const v of this.list) prebakeProxy(v);
+    if (B) B.endLoading(this.list);
+  }
 
+  /** @param {import('./game.js').Game} game */
   constructor(game) {
     /** Far-model bake counters (profiling). */
     this.proxyStats = PROXY_STATS;
@@ -25,8 +31,12 @@ export class VehicleSystem {
     const ctx = {
       physics: game.physics, terrain: game.map.terrain, bus: game.bus,
       scene: game.render.scene, setupMaterial: game.render.stylize ? (m) => game.render.stylize(game.render.setupMaterial(m), 0.26, 0.55) : game.render.setupMaterial, time: 0,
+      /** @type {import('../entities/vehicle-batch.js').VehicleBatches|null} */
+      batches: null,
     };
     this.ctx = ctx;
+    /** The shared draw calls of vehicles past the near distance (null without WEBGL_multi_draw). */
+    this.batches = ctx.batches = createVehicleBatches(game.render, ctx.setupMaterial);
     /** @type {Vehicle[]} */
     // Faction vehicles first, then the static emplacements (turrets, AA guns, searchlights).
     // Milestone 3: a small pool of HMG emplacements per side, held in the HQ store until sappers / engineers raise

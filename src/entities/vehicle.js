@@ -8,6 +8,7 @@ import { stepHelicopter } from './helicopter.js';
 import { startCrash, stepCrash } from './air-crash.js';
 import { setupTrackAnim, stepTrackAnim } from './track-anim.js';
 import { stepJet } from './aircraft.js';
+import { batchable } from './vehicle-batch.js';
 import { telLocked, telPitch } from './tel-launch.js';
 import { stockFor, fuelBurn, kitsFor } from '../ai/logistics.ts';
 
@@ -39,13 +40,19 @@ function makePennant(v) {
 // — every part, its colours, materials and shadow — at a fraction of the draw calls: a base or a harbour of parked
 // vehicles and aircraft cost hundreds of calls, one per part per vehicle, in the main pass and again per shadow cascade)
 const PROXY_NEAR2 = 25 * 25;
+// With batches (vehicle-batch.js) the stand-in goes into a shared batch, and so do the parts of vehicles that are crewed
+// or moving. The full scene graph is drawn inside 30 m; a vehicle going away is batched from 34 m (25 / 29 m for a
+// parked one), so that one at the boundary does not switch back and forth.
+const STAND_OUT2 = 29 * 29, LIVE_NEAR2 = 30 * 30, LIVE_OUT2 = 34 * 34;
+/** Running treads show up to here (the hull of a tank that has moved draws itself: its shader slides the cleats). */
+const TREAD2 = 90 * 90;
 /** Proxied parts are taken off every render pass by their layer mask (the game's own visibility toggles stay intact). */
 const LAYER_ON = 1, LAYER_OFF = 0;
 const _pm = new THREE.Matrix4(), _pi = new THREE.Matrix4();
 /** Pose signature of the parts that move, and of which parts show (a new bake when it changes). */
 function proxySig(v) {
-  const vis = v.visual;
-  let s = (vis.gear && vis.gear.visible ? 1 : 0) + (vis.interior.visible ? 2 : 0) + (v.alive ? 4 : 0);
+  const vis = v.visual, cab = batchedCab(v);
+  let s = (vis.gear && vis.gear.visible ? 1 : 0) + (!cab && vis.interior.visible ? 2 : 0) + (v.alive ? 4 : 0);
   for (const m of vis.mounts) if (m) s += m.yaw.rotation.y * 13.1 + m.pitch.rotation.x * 7.3 + (m.pitch.visible ? 0.5 : 0);
   if (vis.trailer) s += vis.trailer.rotation.y * 3.7 + vis.trailer.rotation.x * 2.9;
   for (let i = 0; i < v.hatchOpen.length; i++) s += v.hatchOpen[i] * (i + 1.7);
@@ -54,9 +61,11 @@ function proxySig(v) {
   // (parts shown or hidden: spent rounds, damage, lights)
   let k = 0;
   const F = vis.full;
-  F.traverse((o) => { if (o === F) return; k++; if (o.visible) s += k * 0.0131; });
+  F.traverse((o) => { if (o === F) return; k++; if (o.visible && !(cab && (o === vis.interior || o.renderOrder === 2))) s += k * 0.0131; });
   return s;
 }
+/** With batches a closed cabin is drawn beside the stand-in, not baked in: nothing to bake again when it comes into sight. */
+function batchedCab(v) { return !!v.ctx.batches && !v.visual.ins.open; }
 /** Plain-material opaque meshes are baked; custom shaders, glass and anything textured, skinned or morphed stay live. */
 function bakeable(o) {
   if (!o.isMesh || o.isSkinnedMesh || o.renderOrder || o.instanceColor) return false;
@@ -84,10 +93,17 @@ function bakeProxy(v) {
   const foldable = (m) => m === base || (plain && m.type === base.type && m.side === base.side && !!m.flatShading === !!base.flatShading
     && m.opacity === 1 && !m.emissiveMap && !m.lightMap && !m.aoMap && !m.envMap && !m.wireframe);
   /** @type {Map<any, {mat: any, parts: any[], tint: any[], nv: number, ni: number}>} */
-  const groups = new Map(), baked = [];
+  const groups = new Map(), baked = [], B = v.ctx.batches, cab = batchedCab(v);
+  /** @type {any[]} with batches: parts drawn beside the baked model (glass, the closed cabin), shown or not */
+  const beside = [];
+  if (B) {
+    vis.root.traverse((o) => { if (batchable(o) && o.material.transparent) beside.push(o); });
+    if (cab) vis.interior.traverse((o) => { if (bakeable(o)) beside.push(o); });
+  }
+  const aside = new Set(beside);
   let live = 0;
   vis.full.traverseVisible((o) => {
-    if (!o.isMesh && !o.isPoints && !o.isLine && !o.isSprite) return;
+    if ((!o.isMesh && !o.isPoints && !o.isLine && !o.isSprite) || aside.has(o)) return;
     if (!bakeable(o)) { live++; return; }
     const fold = foldable(o.material), mat = fold ? base : o.material;
     let G = groups.get(mat);
@@ -103,6 +119,8 @@ function bakeProxy(v) {
   for (const c of P.children) c.geometry.dispose();
   P.clear();
   vis._proxyCasters = [];
+  /** @type {{geo: THREE.BufferGeometry, mat: any}[]} */
+  const models = [];
   for (const G of groups.values()) {
     const vc = !!G.mat.vertexColors;
     let tr = 1, tg = 1, tb = 1, useCs = true;
@@ -150,12 +168,14 @@ function bakeProxy(v) {
     geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     if (col) geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    if (B) { models.push({ geo, mat: G.mat }); continue; }
     geo.computeBoundingSphere();
     const m = new THREE.Mesh(geo, G.mat);
     m.matrixAutoUpdate = false; m.receiveShadow = true; m.castShadow = !!v._shadowOn;
     vis._proxyCasters.push(m);
     P.add(m);
   }
+  if (B) B.setProxy(v, models, beside);
   vis._baked = baked;
   // (every shown part baked: the whole model can leave the scene walk; else only the baked parts leave the passes)
   vis._allBaked = live === 0;
@@ -168,12 +188,12 @@ function bakeProxy(v) {
 function setProxy(v, on) {
   const vis = v.visual;
   v._proxyOn = on;
-  vis.proxy.visible = on;
+  if (v.ctx.batches) v.ctx.batches.showProxy(v, on); else vis.proxy.visible = on;
   if (vis._allBaked) { vis.full.visible = !on; unhideBaked(vis); }
   else { vis.full.visible = true; for (const o of vis._baked) o.layers.mask = on ? LAYER_OFF : LAYER_ON; }
 }
 /** Bakes a vehicle's proxy ahead of need (the loading screen): none is baked mid-match unless a part has moved. */
-export function prebakeProxy(v) { if (v.visual && v.visual.full && !v.def.static && !v._proxyOn) bakeProxy(v); }
+export function prebakeProxy(v) { if (v.visual && v.visual.full && (v.ctx.batches || !v.def.static) && !v._proxyOn) bakeProxy(v); }
 /** Proxy bake count and milliseconds (profiling). */
 export const PROXY_STATS = { bakes: 0, ms: 0 };
 /** One proxy bake every few milliseconds at most: a base coming into view bakes over a few frames, not in one. */
@@ -406,7 +426,7 @@ export class Vehicle {
     this._proxyChk = id % 15; this._proxyDirty = undefined; this.oppNext = undefined; this._jl = undefined; this._proxyCool = NaN; this.lureT = NaN;
     this._jlState = undefined; this.logisticsRoute = undefined; this._padUp = undefined; this.crewBB = undefined; this.crates = undefined; this.idleStandby = undefined;
     this.cratesMax = undefined; this.prepWanted = NaN; this.hazard = NaN; this.dockDrive = undefined; this.craftDrive = undefined; this.chained = undefined; this._rearming = undefined; this._pennant = undefined;
-    this._rearmedAt = NaN; this.crashes = NaN; this._clock = NaN; this._ashore = undefined; this.crashT = NaN;
+    this._rearmedAt = NaN; this.crashes = NaN; this._clock = NaN; this._ashore = undefined; this.crashT = NaN; this._vb = null;
     if (ctx.scene) ctx.scene.add(this.visual.root);
     this._syncVisual();
   }
@@ -1420,17 +1440,25 @@ export class Vehicle {
     // the vehicle off its proxy for a moment and it is baked again once it has settled.
     const still = this._lash || (this.vel.lengthSq() < 0.04 && Math.abs(this.rotorSpeed || 0) < 1e-3);
     const now = performance.now();
-    const proxy = camDistSq > PROXY_NEAR2 && !this.ctx.noProxy && !this.occupied && !this.seatView && still && !this.def.static && !this._towed
+    const B = this.ctx.batches;
+    const proxy = camDistSq > (B && !this._proxyOn ? STAND_OUT2 : PROXY_NEAR2) && !this.ctx.noProxy && !this.occupied && !this.seatView && still && (B || !this.def.static) && !this._towed
       && !(now < (this._proxyCool || 0));
     if (proxy) {
       if (this._proxyOn && (this._proxyChk = (this._proxyChk || 0) + 1) % 15 === 0 && proxySig(this) !== this._proxySig) {
         setProxy(this, false); this._proxyCool = now + 1500; this._proxyDirty = true;
       } else if (!this._proxyOn && now - _lastBake > 6) {
         if (!vis.proxy || this._proxyDirty || proxySig(this) !== this._proxySig) { bakeProxy(this); this._proxyDirty = false; }
+        if (B) B.detachLive(this);
         setProxy(this, true);
       }
     } else if (this._proxyOn) setProxy(this, false);
     if (this.def.static) vis.root.visible = this.alive || this.wreckTimer > 0;
+    if (B) {
+      // anything else past the near distance (crewed, moving, or settling before its stand-in shows): its own parts, batched
+      const on = B.isLive(this), live = !this._proxyOn && !this.seatView && !this.ctx.noProxy && vis.root.visible && camDistSq > (on ? LIVE_NEAR2 : LIVE_OUT2);
+      if (live && !on) { if (now - _lastBake > 6) { B.attachLive(this); _lastBake = performance.now(); } } else if (on && !live) B.detachLive(this);
+      if (B.isLive(this)) { const T = vis.track; B.updateLive(this, !!T && camDistSq < TREAD2 && (T.u.x !== 0 || T.u.y !== 0)); }
+    }
     // Shadows: every vehicle inside the shadow range casts (beyond it the cascades do not reach anyway).
     const shadowR = 180;
     const shadow = camDistSq < shadowR * shadowR;

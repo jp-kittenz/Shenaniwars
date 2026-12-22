@@ -88,6 +88,7 @@ export class Hud {
     this.damageFlash = 0;
     this.debug = new URLSearchParams(location.search).has('debug');
     this.el.debug.classList.toggle('hidden', !this.debug);
+    this._dbg = this.el.debug.appendChild(document.createElement('span'));
     this._fps = 60;
 
     const bus = game.bus;
@@ -216,6 +217,7 @@ export class Hud {
     g.render.damage = this.damageFlash + (s.alive ? clamp(1 - s.health / 45, 0, 0.6) : g.playerCtl.overhead ? 0 : 0.5);
     if (this._noticeTimer > 0 && (this._noticeTimer -= dt) <= 0) e.notice.classList.remove('show');
     this._fps += (1 / Math.max(dt, 0.001) - this._fps) * 0.05;
+    if (this.debug) this._spikes(g);
     // FPS readout: frames actually presented (game._frame counts them over half-second windows)
     if (g.fps && g.fps !== this._c.fps) {
       const f = this._c.fps = g.fps;
@@ -350,7 +352,7 @@ export class Hud {
         }
       }
       if (this.debug) {
-        e.debug.textContent = `${this._gpu(g)}\n` +
+        this._dbg.textContent = document.body.classList.contains('touch') ? this._gpu(g) : `${this._gpu(g)}\n` +
           `chunks ${g.chunks.stats.visible}/${g.chunks.stats.built} built\n${g.ai.statsLine()}` + this._explain(g);
       }
     }
@@ -363,21 +365,39 @@ export class Hud {
     this.el.debug.classList.toggle('hidden', !on);
   }
 
+  /**
+   * Debug readout: the frames of the last two seconds one by one. An average hides the hitches: this keeps the time
+   * between frames as shown on screen, and how often the resolution governor changed the canvas size (each time every
+   * render target is made anew). Called every frame while the readout is on.
+   */
+  _spikes(g) {
+    const now = performance.now(), F = this._ft || (this._ft = { ms: new Float32Array(300), n: 0, last: now, since: now, res: g.render.resScale, resizes: 0, total: 0, cpu: 0, line: '' });
+    const d = now - F.last, scale = g.render.resScale;
+    F.last = now;
+    if (d > 1500) { F.n = 0; F.since = now; return; }        // (paused, or the readout was off)
+    if (F.n < F.ms.length) F.ms[F.n++] = d;
+    if (scale !== F.res) { F.res = scale; F.resizes++; F.total++; }
+    if (now - F.since < 2000 || !F.n) return;
+    const a = F.ms.slice(0, F.n).sort(), slow = a.length - a.findLastIndex((x) => x <= 34) - 1;
+    F.line = `frame ms: median ${a[a.length >> 1].toFixed(0)}  p95 ${a[Math.min(a.length - 1, Math.floor(a.length * 0.95))].toFixed(0)}  max ${a[a.length - 1].toFixed(0)}  over 34: ${slow}/${a.length}\n`
+      + `main thread ${g.render.cpuAvg.toFixed(0)} ms  DPR changes ${F.resizes} (${F.total} in all)\n`;
+    F.n = 0; F.since = now; F.resizes = 0;
+  }
+
   /** Debug readout: what a frame costs the GPU. One frame in every two seconds is broken down by owner. */
   _gpu(g) {
     const S = g.renderStats, R = g.render, now = performance.now();
     if (now - (this._gpuAt || -1e9) > 2000) { this._gpuAt = now; S.begin(); }   // (summed up after this frame's render)
     const s = S.last, k = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${(n / 1000).toFixed(0)}k`);
-    const head = `${g.fps || this._fps.toFixed(0)} fps${g._lock30 ? ' (locked to 30)' : ''}  ${R.qualityName}${R.mobile ? ' mobile' : ' desktop'}\n`
-      + `WEBGL_multi_draw: ${S.device.multiDraw ? 'YES' : 'NO'}\n`;
+    const head = `${g.fps || this._fps.toFixed(0)} fps${g._lock30 ? ' (locked to 30)' : ''}  ${R.qualityName}${R.mobile ? ' mobile' : ' desktop'}  multi_draw ${S.device.multiDraw ? 'YES' : 'NO'}${g.vehicles.batches ? '' : ' (vehicles unbatched)'}\n`
+      + ((this._ft && this._ft.line) || 'frame ms: sampling…\n');
     if (!s) return `${head}sampling…`;
     const P = s.passes, L = s.lights;
-    return `${head}DPR ${(R.devicePixelRatio * R.resScale).toFixed(2)} (${s.dprMin.toFixed(2)}-${s.dprMax.toFixed(2)}, screen ${(window.devicePixelRatio || 1).toFixed(2)})  ${s.width}x${s.height}\n`
-      + `AA ${s.msaa ? `${s.msaa}x` : S.device.canvasAA ? 'canvas' : 'off'}  SSAO ${s.ssao ? 'on' : 'off'}  lights ${L.total} (${L.dir} sun ${L.hemi} sky ${L.point} point ${L.spot} spot)\n`
-      + `calls ${s.calls}: main ${P.main} shadow ${P.shadow} post ${P.post} other ${P.viewmodel + P.smoke + P.other}\n`
-      + `tris ${k(s.tris)} (shadow ${k(s.shadowTris)})\n`
-      + `geometries ${s.geometries}  textures ${s.textures}  programs ${s.programs}\n`
-      + `--- triangles / calls by owner ---\n${s.owners.slice(0, 8).map((o) => `${k(o.tris).padStart(6)} ${String(o.calls).padStart(4)}  ${o.owner}`).join('\n')}\n---`;
+    // (the longest lines first: on a phone the lower ones have the medical buttons beside them)
+    return `${head}DPR ${(R.devicePixelRatio * R.resScale).toFixed(2)} (${s.dprMin.toFixed(2)}-${s.dprMax.toFixed(2)} of ${(window.devicePixelRatio || 1).toFixed(2)}) ${s.width}x${s.height}  geo ${s.geometries} tex ${s.textures} prog ${s.programs}\n`
+      + `AA ${s.msaa ? `${s.msaa}x` : S.device.canvasAA ? 'canvas' : 'off'}  SSAO ${s.ssao ? 'on' : 'off'}  lights ${L.total}: ${L.dir} sun ${L.hemi} sky ${L.point} point ${L.spot} spot\n`
+      + `calls ${s.calls}: main ${P.main} shadow ${P.shadow} post ${P.post} other ${P.viewmodel + P.smoke + P.other}  tris ${k(s.tris)} (shadow ${k(s.shadowTris)})\n`
+      + ` tris call  models\n${s.owners.slice(0, 9).map((o) => `${k(o.tris).padStart(5)} ${String(o.calls).padStart(3)} ${String(o.draws).padStart(4)} ${o.owner}`).join('\n')}`;
   }
 
   /** ?debug: what the AI knows about the soldier or vehicle under the crosshair (refreshed twice a second). */

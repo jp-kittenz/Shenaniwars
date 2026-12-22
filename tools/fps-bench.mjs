@@ -2,19 +2,56 @@
 // smoke screen and repeated blasts at a point 150 m in front of a fixed camera. Reports the CPU cost of the
 // simulation and of building / submitting the frame, and the render time (SwiftShader rasterises on the CPU, so it
 // stands in for GPU fill and shader cost), plus how many smoke puffs and particles are alive.
+// VIEW=base looks over the player's own base instead (parked and crewed vehicles, no smoke) and times the main thread's
+// share of a frame — walking the scene and submitting it — for each culling / sorting setting of the vehicle batches,
+// the settings taking turns so that a busy machine slows them alike.
+// QUERY='batch=0&profile=mobile' is added to the address; PORT lets two runs share a machine.
 // Usage: npm run build && [DIST=150] node tools/fps-bench.mjs [q=medium] [frames=120] [outDir=dist]   (DIST: camera to target, m)
 import { createRequire } from 'node:module';
 import { preview } from 'vite';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const q = process.argv[2] || 'medium', frames = +(process.argv[3] || 120), outDir = process.argv[4] || 'dist', dist = +(process.env.DIST || 150);
-const server = await preview({ build: { outDir }, preview: { port: 4182, strictPort: true }, logLevel: 'error' });
+const server = await preview({ build: { outDir }, preview: { port: +(process.env.PORT || 4182), strictPort: true }, logLevel: 'error' });
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
 const errors = []; page.on('pageerror', (e) => errors.push(e.stack || e.message));
-await page.goto(`http://localhost:4182/?q=${q}&simseed=3`);
+await page.goto(`http://localhost:${process.env.PORT || 4182}/?q=${q}&simseed=3${process.env.QUERY ? `&${process.env.QUERY}` : ''}`);
 await page.waitForFunction(() => window.__game && window.__game.mode === 'menu', null, { timeout: 180000 });
 await page.click('#btn-deploy');
 await page.waitForFunction(() => window.__game.mode === 'playing', null, { timeout: 60000 });
+if (process.env.VIEW === 'base') {
+  const r = await page.evaluate((frames) => {
+    const g = window.__game, R = g.render, gl = R.renderer.getContext(), px = new Uint8Array(4), T = g.map.terrain, V = g.vehicles.batches;
+    g.stop();
+    for (let i = 0; i < 60 * 40; i++) g._simulate(1 / 60);
+    const base = g.map.bases.find((b) => b.team === g.player.team) || g.map.bases[0], F = base.flagpole;
+    g.freecam.toggle(true);
+    let yaw = 0;
+    const place = () => { const c = R.camera; c.position.set(F.x + 6, T.height(F.x + 6, F.z + 6) + 14, F.z + 6); c.rotation.set(-0.12, yaw, 0, 'YXZ'); g.freecam.yaw = g.freecam.tYaw = yaw; g.freecam.pitch = g.freecam.tPitch = -0.12; g.freecam.vx = g.freecam.vy = g.freecam.vz = 0; };
+    place();
+    for (let i = 0; i < 90; i++) { g._simulate(1 / 60); place(); }
+    let most = -1, best = 0;                                             // the direction with the most to draw
+    for (let k = 0; k < 8; k++) { yaw = k * Math.PI / 4; place(); R.render(1 / 60); const n = R.renderer.info.render.triangles; if (n > most) { most = n; best = yaw; } }
+    yaw = best;
+    for (let i = 0; i < 30; i++) { g._simulate(1 / 60); place(); }
+    const sets = V ? [[true, false], [false, false], [true, true], [false, true]] : [null];
+    const acc = sets.map(() => ({ submit: [], total: [], tris: [], calls: 0 }));
+    for (let i = 0; i < frames; i++) for (let k = 0; k < sets.length; k++) {
+      if (sets[k]) V.configure({ cull: sets[k][0], sort: sets[k][1] });
+      g._simulate(1 / 60); place();
+      R._shadowFrame = i % 6;
+      const t = performance.now(); R.render(1 / 60); const t1 = performance.now();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      acc[k].submit.push(t1 - t); acc[k].total.push(performance.now() - t); acc[k].tris.push(R.renderer.info.render.triangles); acc[k].calls = Math.max(acc[k].calls, R.renderer.info.render.calls);
+    }
+    const q = (a, p) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, a.length * p | 0)];
+    return acc.map((a, k) => ({ set: sets[k] ? `cull ${sets[k][0] ? 'on ' : 'off'} sort ${sets[k][1] ? 'on ' : 'off'}` : 'no batches', submit: q(a.submit, 0.5), p90: q(a.submit, 0.9), total: q(a.total, 0.5), tris: a.tris.reduce((x, y) => x + y, 0) / a.tris.length, calls: a.calls }));
+  }, frames);
+  for (const a of r) console.log(`${q} base view, ${a.set}: main thread ${a.submit.toFixed(2)} ms (p90 ${a.p90.toFixed(2)}), with the software GPU ${a.total.toFixed(0)} ms, ${(a.tris / 1e6).toFixed(2)}M triangles, ${a.calls} draw calls at most`);
+  console.log(errors.length ? errors.slice(0, 3).join('\n') : 'no errors');
+  await browser.close(); await server.close();
+  process.exit(errors.length ? 1 : 0);
+}
 const r = await page.evaluate(([frames, dist, nosmoke]) => {
   const g = window.__game; g.stop();
   for (let i = 0; i < 60 * 30; i++) g._simulate(1 / 60);              // battle under way

@@ -4,7 +4,11 @@
  * other frames pay nothing. Shared by the debug HUD (ui/hud.js) and tools/render-audit.mjs.
  */
 
-/** @typedef {{owner: string, calls: number, main: number, shadow: number, other: number, tris: number, shadowTris: number}} OwnerRow */
+/**
+ * `draws`: models drawn (above `calls` where one call draws many: the vehicle batches). The batches' calls stand in a
+ * row of their own; their triangles are counted for the vehicles they belong to.
+ * @typedef {{owner: string, calls: number, main: number, shadow: number, other: number, tris: number, shadowTris: number, draws: number}} OwnerRow
+ */
 
 /** How deep the scan for owners looks into a game system's fields. */
 const SCAN_DEPTH = 2;
@@ -16,7 +20,7 @@ export class RenderStats {
     /** The last sampled frame (null until the first). @type {ReturnType<RenderStats['_sum']>|null} */
     this.last = null;
     this.armed = false;
-    /** @type {{o: any, pass: string, calls: number, tris: number}[]} */
+    /** @type {{o: any, pass: string, calls: number, tris: number, parts: Map<any, number[]>|null}[]} */
     this._draws = [];
     this._draw = null;
     /** Object3D → the game system field holding it. @type {WeakMap<object, string>} */
@@ -47,7 +51,7 @@ export class RenderStats {
       if (info.calls === calls) return;
       const pass = scene === null ? 'shadow' : scene === R.scene ? 'main' : scene === R.fxScene ? 'smoke' : scene === R.vmScene ? 'viewmodel'
         : R.post && object === R.post.quad ? 'post' : 'other';
-      draws.push({ o: object, pass, calls: info.calls - calls, tris: info.triangles - tris });
+      draws.push({ o: object, pass, calls: info.calls - calls, tris: info.triangles - tris, parts: object.isBatchedMesh && object.userData.page ? batchParts(object) : null });
     };
   }
 
@@ -71,18 +75,26 @@ export class RenderStats {
     /** @type {Record<string, number>} */
     const passes = { main: 0, shadow: 0, viewmodel: 0, smoke: 0, post: 0, other: 0 };
     let shadowTris = 0, scanned = false;
+    const rowOf = (/** @type {string} */ owner) => {
+      let row = owners.get(owner);
+      if (!row) owners.set(owner, row = { owner, calls: 0, main: 0, shadow: 0, other: 0, tris: 0, shadowTris: 0, draws: 0 });
+      return row;
+    };
+    const add = (/** @type {OwnerRow} */ row, /** @type {string} */ pass, /** @type {number} */ tris, /** @type {number} */ n) => {
+      row.tris += tris; row.draws += n;
+      if (pass === 'shadow') row.shadowTris += tris;
+    };
     for (const d of this._draws) {
       passes[d.pass] += d.calls;
       if (d.pass === 'shadow') shadowTris += d.tris;
       let owner = d.pass === 'post' ? 'post-processing' : this._ownerOf(d.o);
       if (!owner && !scanned) { this._scan(); scanned = true; owner = this._ownerOf(d.o); }
       if (!owner) owner = `? ${d.o.type} ${d.o.geometry?.attributes?.position?.count || 0}v`;
-      let row = owners.get(owner);
-      if (!row) owners.set(owner, row = { owner, calls: 0, main: 0, shadow: 0, other: 0, tris: 0, shadowTris: 0 });
+      const row = rowOf(owner);
       row.calls += d.calls;
       row[d.pass === 'main' || d.pass === 'shadow' ? d.pass : 'other'] += d.calls;
-      row.tris += d.tris;
-      if (d.pass === 'shadow') row.shadowTris += d.tris;
+      if (d.parts) for (const [v, [n, tris]] of d.parts) add(rowOf(vehicleOwner(v)), d.pass, tris, n);
+      else add(row, d.pass, d.tris, d.calls);
     }
     // Lights compiled into every lit material (a visible light counts even while its intensity is zero)
     const lights = { dir: 0, hemi: 0, point: 0, spot: 0, total: 0 };
@@ -130,6 +142,19 @@ export class RenderStats {
     if (g.render.sky) held.set(g.render.sky, 'sky');
     for (const k of Object.keys(g)) if (k !== 'soldiers' && k !== 'map' && k !== 'render' && k !== 'renderStats') visit(g[k], k, 0);
   }
+}
+
+/** What a vehicle batch has just drawn: vehicle → [models, triangles]. @param {any} o */
+function batchParts(o) {
+  const out = new Map(), ids = o._indirectTexture.image.data, who = o.userData.page.who;
+  for (let i = 0; i < o._multiDrawCount; i++) {
+    const v = who[ids[i]];
+    if (!v) continue;
+    const e = out.get(v) || [0, 0];
+    e[0]++; e[1] += o._multiDrawCounts[i] / 3;
+    out.set(v, e);
+  }
+  return out;
 }
 
 /** @param {any} v */

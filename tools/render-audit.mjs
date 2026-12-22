@@ -6,7 +6,8 @@
 // Every camera reports the frame in which all shadow cascades redraw (the worst one) and the average over six frames
 // (the outer cascades take turns). base and combat turn to the busiest of eight directions.
 // Usage: npm run build && node tools/render-audit.mjs [q=high] [--profile mobile|desktop] [--dpr 2.625] [--cams spawn,base,...]
-//   [--budget N] [--top N] [--sim seconds] [--json out.json] [--port N]
+//   [--budget N] [--top N] [--sim seconds] [--json out.json] [--port N] [--out dist] [--query 'batch=0']
+//   (--out: another build's folder; --query: added to the address, batch=0 being the path without WEBGL_multi_draw)
 //   (--profile: the phone or the desktop settings of the tier; --dpr: the screen's pixel ratio; --budget: exit 1 when any
 //   camera's worst frame reaches N calls; --port: run tiers side by side)
 import { createRequire } from 'node:module';
@@ -21,11 +22,11 @@ const jsonOut = opt('--json'), budget = +(opt('--budget') || 0), top = +(opt('--
 const profile = opt('--profile') || 'desktop', dpr = +(opt('--dpr') || 1), sim = +(opt('--sim') || 40);
 const cams = (opt('--cams') || 'spawn,base,harbour,combat').split(',');
 
-const server = await preview({ preview: { port, strictPort: true }, logLevel: 'error' });
+const server = await preview({ build: { outDir: opt('--out') || 'dist' }, preview: { port, strictPort: true }, logLevel: 'error' });
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: dpr });
 const errors = []; page.on('pageerror', (e) => errors.push(e.stack || e.message));
-await page.goto(`http://localhost:${port}/?q=${q}&profile=${profile}&simseed=3`);
+await page.goto(`http://localhost:${port}/?q=${q}&profile=${profile}&simseed=3${opt('--query') ? `&${opt('--query')}` : ''}`);
 await page.waitForFunction(() => window.__game && window.__game.mode === 'menu', null, { timeout: 300000 });
 await page.click('#btn-deploy');
 await page.waitForFunction(() => window.__game.mode === 'playing', null, { timeout: 120000 });
@@ -97,7 +98,8 @@ const out = await page.evaluate(async ([cams, sim]) => {
     results[name] = { ...m, avgCalls: Math.round(sum / 6), renderMs: +times[2].toFixed(0), cam: cam.position.toArray().map(Math.round), note: c.note || '' };
   }
   if (fc.on) fc.toggle(false);
-  return { device: S.device, results };
+  const V = g.vehicles.batches;
+  return { device: S.device, results, batches: V && V.report ? V.report() : null };
 }, [cams, sim]);
 
 const k = (n) => `${(n / 1000).toFixed(0)}k`, D = out.device;
@@ -111,9 +113,10 @@ for (const [name, r] of Object.entries(out.results)) {
   console.log(`  geometries ${r.geometries}  textures ${r.textures}  programs ${r.programs}  lights ${L.total} (${L.dir} sun, ${L.hemi} sky, ${L.point} point, ${L.spot} spot)`);
   console.log(`  DPR ${r.dpr.toFixed(2)} (${r.dprMin.toFixed(2)}-${r.dprMax.toFixed(2)})  ${r.width}x${r.height}  MSAA ${r.msaa}x  SSAO ${r.ssao ? 'on' : 'off'}`);
   console.log(`  passes: main ${P.main}  shadow ${P.shadow}  viewmodel ${P.viewmodel}  smoke ${P.smoke}  post ${P.post}  other ${P.other}${un ? `  UNOWNED: ${un} (name the mesh where it is made)` : ''}`);
-  console.log('     tris (shadow)   calls   main shadow other  owner, most triangles first');
-  for (const o of r.owners.slice(0, top)) console.log(`  ${k(o.tris).padStart(7)} ${`(${k(o.shadowTris)})`.padStart(8)}  ${String(o.calls).padStart(6)} ${String(o.main).padStart(6)} ${String(o.shadow).padStart(6)} ${String(o.other).padStart(5)}  ${o.owner}`);
+  console.log('     tris (shadow)   calls   main shadow other   models  owner, most triangles first');
+  for (const o of r.owners.slice(0, top)) console.log(`  ${k(o.tris).padStart(7)} ${`(${k(o.shadowTris)})`.padStart(8)}  ${String(o.calls).padStart(6)} ${String(o.main).padStart(6)} ${String(o.shadow).padStart(6)} ${String(o.other).padStart(5)} ${String(o.draws ?? '').padStart(8)}  ${o.owner}`);
 }
+if (out.batches) console.log(`\nvehicle batches: ${JSON.stringify(out.batches)}`);
 if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ q, profile, dpr, ...out }, null, 1));
 console.log(errors.length ? '\nerrors:\n' + errors.slice(0, 3).join('\n') : '\nno errors');
 await browser.close(); await server.close();

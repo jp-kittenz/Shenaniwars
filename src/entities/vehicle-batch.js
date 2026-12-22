@@ -3,144 +3,316 @@ import * as THREE from 'three';
 /**
  * Shared vehicle batches: every vehicle that is not right by the camera is drawn from a handful of BatchedMeshes
  * (one per material class) instead of one draw call per part per vehicle in every pass.
- *  - Proxies (vehicle.js bakeProxy): a parked vehicle's parts baked in its root's frame, one instance per material
- *    class; the instance follows the root (a vehicle lashed to a deck moves with the ship).
- *  - Live parts: a crewed or moving vehicle beyond LIVE_NEAR keeps its full scene graph — the rotors spin, the turret
- *    turns, the gear folds — but its plain parts leave the render passes (layer mask) and are drawn from the batch at
- *    their own world matrices, copied every frame. Nothing is simplified: the same geometry at the same pose.
+ *  - Stand-ins (vehicle.js bakeProxy): a parked vehicle's parts baked in its root's frame, one instance; it follows
+ *    the root (a vehicle lashed to a deck moves with the ship).
+ *  - Live parts: a crewed or moving vehicle beyond the near distance keeps its full scene graph — the rotors spin, the
+ *    turret turns, the gear folds — but its plain parts leave the render passes (layer mask) and are drawn from the
+ *    batch at their own world matrices. Nothing is simplified: the same geometry at the same pose.
  *  - Glass (one transparent batch, sorted back to front) for both.
- * Each instance's colour is its material's colour (the batch material is white), so per-vehicle paint, a wreck's
- * darkening and tinted parts all fold into one material. With WEBGL_multi_draw a batch is one draw call per pass;
- * without it three.js draws each instance in turn, so live parts are not batched there (no gain, only the overhead).
+ * An instance's colour is its material's colour (the batch material is white), so a wreck's darkening and tinted parts
+ * fold into one material.
+ *
+ * Memory: a geometry is stored once however many vehicles show it (found by content: every vehicle builds its own copy
+ * of its type's model), 16 bytes a vertex and corners that agree sharing one: a batched vertex reads its matrix from a
+ * texture, so each one saved counts on a phone. Everything the vehicles of the match can show is written behind the loading
+ * screen into buffers of exactly that size, so nothing is uploaded when a vehicle is boarded or spawns. Only what
+ * changes later (a thrown track, a stand-in baked in a new pose) needs a new slot; one no longer used is kept until its
+ * room is needed, then written over. A full buffer is never grown — that would copy and upload all of it in the middle
+ * of a match — a further small one is opened, and closed again when nothing uses it.
+ *
+ * Needs WEBGL_multi_draw (one call per batch and pass). Without it three.js would draw each instance in turn, so no
+ * batches are made and vehicles draw as they always did (createVehicleBatches returns null).
  */
 
-export const LAYER_ON = 1, LAYER_OFF = 0;
-/** Live parts are batched beyond this distance (90 m: inside it the treads animate and the cab interior shows). */
-export const LIVE_NEAR2 = 90 * 90;
+const LAYER_ON = 1, LAYER_OFF = 0;
 const PLAIN_OBC = THREE.Material.prototype.onBeforeCompile;
-const _c = new THREE.Color(), _m = new THREE.Matrix4();
+/** Triangle corners of a page opened during the match, the share of them that are vertices of their own, and the room left over in one filled while loading (share of it). */
+const PAGE_MORE = 1 << 17, OWN = 0.75, SPARE = 0.04;
+const _m = new THREE.Matrix4(), _s = new THREE.Matrix4(), _white = new THREE.Color(1, 1, 1);
 
 /** Material class: everything but the colour (that goes per instance). */
-function sigOf(m, renderOrder) {
+function sigOf(m, renderOrder, receive) {
   return [m.type, m.side, !!m.flatShading, !!m.vertexColors, m.emissive ? m.emissive.getHex() : -1, m.emissiveIntensity,
     m.transparent, m.opacity, m.depthWrite, m.depthTest, m.roughness, m.metalness, m.toneMapped, m.fog, m.blending,
     m.polygonOffset ? `${m.polygonOffsetFactor},${m.polygonOffsetUnits}` : '', m.onBeforeCompile === PLAIN_OBC ? 0 : 1,
-    m.defines && m.defines.RIM_K, renderOrder | 0].join('|');
+    m.defines && m.defines.RIM_K, renderOrder | 0, !!receive].join('|');
 }
 
-/** Parts the live batch can draw: plain-material meshes (no textures, custom shaders, skinning or morphs). */
+/** Parts a batch can draw: plain-material meshes (no textures, custom shaders, skinning or morphs). */
 export function batchable(o) {
   if (!o.isMesh || o.isSkinnedMesh || o.isBatchedMesh || o.instanceColor) return false;
   const m = o.material;
   if (!m || Array.isArray(m) || m.isShaderMaterial || m.map || m.alphaMap || m.alphaTest > 0 || m.wireframe) return false;
   if (m.transparent && !o.renderOrder) return false;   // (sorted glass only: other blended parts keep their own order)
   const g = o.geometry;
-  if (!g || !g.attributes.position || (g.morphAttributes && g.morphAttributes.position) || g.groups.length > 1) return false;
+  if (!g || !g.attributes.position || !g.attributes.normal || (g.morphAttributes && g.morphAttributes.position) || g.groups.length > 1) return false;
   return o.isInstancedMesh ? o.count > 0 && o.count <= 64 : true;
 }
 
-/** The batch layout of a geometry: position, normal, and colour (normalised bytes) when the material uses it; indexed. */
-function canon(geo, vc) {
-  const P = geo.attributes.position, N = geo.attributes.normal, C = geo.attributes.color, n = P.count;
-  const g = new THREE.BufferGeometry();
-  const pos = new Float32Array(n * 3);
-  for (let k = 0; k < n; k++) { pos[k * 3] = P.getX(k); pos[k * 3 + 1] = P.getY(k); pos[k * 3 + 2] = P.getZ(k); }
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const ix = geo.index;
-  const idx = n > 65535 ? new Uint32Array(ix ? ix.count : n) : new Uint16Array(ix ? ix.count : n);
-  if (ix) for (let k = 0; k < ix.count; k++) idx[k] = ix.getX(k); else for (let k = 0; k < n; k++) idx[k] = k;
-  g.setIndex(new THREE.BufferAttribute(idx, 1));
-  if (N) {
-    const nor = new Float32Array(n * 3);
-    for (let k = 0; k < n; k++) { nor[k * 3] = N.getX(k); nor[k * 3 + 1] = N.getY(k); nor[k * 3 + 2] = N.getZ(k); }
-    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  } else g.computeVertexNormals();
-  if (vc) {
-    const col = new Uint8Array(n * 3);
-    if (C) for (let k = 0; k < n; k++) {
-      col[k * 3] = Math.min(1, C.getX(k)) * 255 + 0.5 | 0; col[k * 3 + 1] = Math.min(1, C.getY(k)) * 255 + 0.5 | 0; col[k * 3 + 2] = Math.min(1, C.getZ(k)) * 255 + 0.5 | 0;
-    } else col.fill(255);
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+/**
+ * A geometry in the batches' layout: `n` corners (the index) over `m` vertices; positions as 16-bit steps of its own box (a 20 m aircraft: 0.3 mm; the
+ * instance's matrix puts them back to scale: `box` = centre and half size), byte normals and — for materials with vertex colours —
+ * byte colours (floats where they go past 1: lamps that bloom). `key` identifies the content.
+ */
+function pack(geo, vc, hdr) {
+  const P = geo.attributes.position, N = geo.attributes.normal, C = geo.attributes.color, ix = geo.index, n = ix ? ix.count : P.count;
+  const flat = (/** @type {any} */ A) => (A && !A.isInterleavedBufferAttribute && !A.normalized && A.itemSize === 3 ? A.array : null);
+  const pa = flat(P), na = flat(N), ca = flat(C), ia = ix ? ix.array : null, cn = C && C.normalized && C.array instanceof Uint8Array && C.itemSize === 3 ? C.array : null;
+  const full = new Float32Array(n * 3), pos = new Int16Array(n * 4), nor = new Int8Array(n * 4), col = vc ? (hdr ? new Float32Array(n * 4) : new Uint8Array(n * 4)) : null, one = hdr ? 1 : 255;
+  const b8 = (/** @type {number} */ c) => (hdr ? c : (c >= 1 ? 255 : c <= 0 ? 0 : c * 255 + 0.5 | 0));
+  let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
+  for (let i = 0; i < n; i++) {
+    const s = ia ? ia[i] : i, s3 = s * 3, w = i * 3, q = i * 4;
+    const x = full[w] = pa ? pa[s3] : P.getX(s), y = full[w + 1] = pa ? pa[s3 + 1] : P.getY(s), z = full[w + 2] = pa ? pa[s3 + 2] : P.getZ(s);
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+    nor[q] = Math.round((na ? na[s3] : N.getX(s)) * 127); nor[q + 1] = Math.round((na ? na[s3 + 1] : N.getY(s)) * 127); nor[q + 2] = Math.round((na ? na[s3 + 2] : N.getZ(s)) * 127);
+    if (!col) continue;
+    if (cn && !hdr) { col[q] = cn[s3]; col[q + 1] = cn[s3 + 1]; col[q + 2] = cn[s3 + 2]; }
+    else if (C) { col[q] = b8(ca ? ca[s3] : C.getX(s)); col[q + 1] = b8(ca ? ca[s3 + 1] : C.getY(s)); col[q + 2] = b8(ca ? ca[s3 + 2] : C.getZ(s)); }
+    else col[q] = col[q + 1] = col[q + 2] = one;
+    col[q + 3] = one;
   }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
+  const h = Math.max(x1 - x0, y1 - y0, z1 - z0) / 2 || 1, k = 32767 / h;
+  let r2 = 0;
+  for (let i = 0; i < n; i++) {
+    const w = i * 3, q = i * 4, x = pos[q] = Math.round((full[w] - cx) * k), y = pos[q + 1] = Math.round((full[w + 1] - cy) * k), z = pos[q + 2] = Math.round((full[w + 2] - cz) * k);
+    const d = x * x + y * y + z * z;
+    if (d > r2) r2 = d;
+  }
+  // (two 32-bit hashes over every word)
+  let a = 0x811c9dc5, b = 5381;
+  for (const A of col ? [pos, nor, col] : [pos, nor]) {
+    const u = new Uint32Array(A.buffer);
+    for (let i = 0; i < u.length; i++) { a = Math.imul(a ^ u[i], 0x01000193); b = (Math.imul(b, 33) + u[i]) | 0; }
+  }
+  const { m, index } = share(n, pos, nor, col);
+  return { n, m, index, pos: pos.subarray(0, m * 4), nor: nor.subarray(0, m * 4), col: col && col.subarray(0, m * 4), box: [cx, cy, cz, h], key: `${n}:${a >>> 0}:${b >>> 0}:${[cx, cy, cz, h].map(Math.fround).join()}`, sphere: new THREE.Sphere(new THREE.Vector3(), Math.sqrt(r2) / 32767) };
+}
+
+/** Corners alike in every attribute become one vertex: the arrays are packed in place, `index` leads from corner to vertex. */
+function share(n, pos, nor, col) {
+  const p = new Int32Array(pos.buffer), q = new Int32Array(nor.buffer), c = col ? new Int32Array(col.buffer) : null, w = col instanceof Float32Array ? 4 : 1;
+  let size = 1024;
+  while (size < n * 1.5) size *= 2;
+  const table = new Int32Array(size).fill(-1), index = new Uint32Array(n);
+  let m = 0;
+  for (let i = 0; i < n; i++) {
+    const a = p[i * 2], b = p[i * 2 + 1], d = q[i], e = c ? c[i * w] : 0;
+    let h = Math.imul(a, 0x9e3779b1) ^ Math.imul(b, 0x85ebca77) ^ Math.imul(d, 0xc2b2ae3d) ^ Math.imul(e, 0x27d4eb2f);
+    h = (h ^ h >>> 15) & size - 1;
+    let k = table[h];
+    for (; k >= 0; k = table[h = h + 1 & size - 1]) {
+      if (p[k * 2] !== a || p[k * 2 + 1] !== b || q[k] !== d || (c && c[k * w] !== e)) continue;
+      if (w === 4 && c && (c[k * 4 + 1] !== c[i * 4 + 1] || c[k * 4 + 2] !== c[i * 4 + 2])) continue;
+      break;
+    }
+    if (k < 0) {
+      k = table[h] = m++;
+      p[k * 2] = a; p[k * 2 + 1] = b; q[k] = d;
+      if (c) for (let j = 0; j < w; j++) c[k * w + j] = c[i * w + j];
+    }
+    index[i] = k;
+  }
+  return { m, index };
+}
+
+const sizeOf = (p) => ({ key: p.key, m: p.m, n: p.n });
+
+function toGeometry(p) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(p.pos, 4, true));
+  g.setAttribute('normal', new THREE.BufferAttribute(p.nor, 4, true));
+  if (p.col) g.setAttribute('color', new THREE.BufferAttribute(p.col, 4, p.col instanceof Uint8Array));
+  g.setIndex(new THREE.BufferAttribute(p.index, 1));
+  g.boundingSphere = p.sphere;
   return g;
 }
 
-class Batch {
-  constructor(mgr, src, renderOrder) {
-    const mat = src.clone();
-    if (mat.color) mat.color.setRGB(1, 1, 1);
-    // (the same shader set-up as the vehicles' own: cascaded shadows and the stylised rim)
-    if (src.onBeforeCompile !== PLAIN_OBC && mgr.setup) mgr.setup(mat);
-    this.vc = !!src.vertexColors;
-    this.mesh = new THREE.BatchedMesh(256, 1 << 16, 1 << 17, mat);
-    const M = this.mesh;
-    M.name = 'vehicleBatch';
+/** One BatchedMesh: fixed vertex and index buffers divided into slots, and the instances drawing them. */
+class Page {
+  constructor(mgr, cls, verts, corners) {
+    this.cls = cls; this.cap = verts; this.used = 0; this.capN = corners; this.usedN = 0;
+    /** @type {any[]} slots no instance uses (their content stays findable until written over) */
+    this.free = [];
+    this.live = 0;
+    const M = this.mesh = new THREE.BatchedMesh(64, verts, corners, cls.mat);
+    M.name = 'vehicles: batches';
     M.frustumCulled = false;                     // (instances are culled one by one, per pass)
-    M.perObjectFrustumCulled = true;
-    M.sortObjects = !!src.transparent;
-    M.castShadow = !src.transparent; M.receiveShadow = true;
-    M.renderOrder = renderOrder | 0;
-    M.visible = false;
-    const obr = M.onBeforeRender, obs = M.onBeforeShadow;
-    M.onBeforeRender = function (r, ...a) { mgr._tick(r); return obr.call(this, r, ...a); };
-    M.onBeforeShadow = function (r, ...a) { mgr._tick(r); return obs.call(this, r, ...a); };
-    this.verts = 0; this.inds = 0; this.instances = 0;
+    M.boundingSphere = new THREE.Sphere();       // (never measured: only read to order the scene's draws)
+    M.perObjectFrustumCulled = mgr.cull;
+    M.sortObjects = cls.mat.transparent || mgr.sort;
+    M.castShadow = !cls.mat.transparent; M.receiveShadow = cls.receive;
+    M.renderOrder = cls.order;
+    M.matrixAutoUpdate = false;
+    /** Per instance: the vehicle it belongs to, and whether it casts a shadow. @type {any[]} */
+    this.who = [];
+    this.cast = new Uint8Array(64);
+    M.userData.page = this;                      // (render-stats.js: triangles by owner)
+    const any = /** @type {any} */ (M), page = this;
+    any.onBeforeRender = function (r, scene, camera, geometry, material) { mgr._tick(r); any._updateDrawParameters(camera, geometry, material); };
+    any.onBeforeShadow = function (r, o, camera, shadowCamera, geometry, depthMaterial) {
+      mgr._tick(r);
+      any._updateDrawParameters(shadowCamera, geometry, depthMaterial);
+      // parts that cast no shadow leave the list
+      const ids = any._indirectTexture.image.data, S = any._multiDrawStarts, N = any._multiDrawCounts, cast = page.cast, n = any._multiDrawCount;
+      let k = 0;
+      for (let i = 0; i < n; i++) if (cast[ids[i]]) { ids[k] = ids[i]; S[k] = S[i]; N[k] = N[i]; k++; }
+      any._multiDrawCount = k;
+      any._visibilityChanged = true;             // (the scene pass builds its own list)
+    };
+    // (an unseen instance: the page has its buffers and colour texture, so its shaders compile behind the loading screen)
+    this._put(pack(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3))
+      .setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3)), cls.vc, cls.hdr));
+    M.setVisibleAt(this.instance(0, null), false);
+    this.live = 0; M.visible = false;
     mgr.scene.add(M);
   }
 
-  /** Adds a geometry already in the batch layout; makes room (compacts, then grows) when full. */
-  add(geo) {
-    const M = this.mesh, nv = geo.attributes.position.count, ni = geo.index.count;
-    const fits = () => M._nextVertexStart + nv <= M.maxVertexCount && M._nextIndexStart + ni <= M.maxIndexCount;
-    if (!fits()) M.optimize();
-    if (!fits()) {
-      let V = M.maxVertexCount, I = M.maxIndexCount;
-      while (M._nextVertexStart + nv > V) V = Math.ceil(V * 1.5);
-      while (M._nextIndexStart + ni > I) I = Math.ceil(I * 1.5);
-      M.setGeometrySize(V, I);
+  _put(p) {
+    const g = toGeometry(p), gid = this.mesh.addGeometry(g);
+    this.used += p.m; this.usedN += p.n;
+    return gid;
+  }
+
+  fits(p) { return this.used + p.m <= this.cap && this.usedN + p.n <= this.capN; }
+
+  instance(gid, v) {
+    const M = this.mesh, any = /** @type {any} */ (M);
+    if (any._instanceInfo.length >= M.maxInstanceCount && !any._availableInstanceIds.length) {
+      M.setInstanceCount(M.maxInstanceCount * 2);
+      const c = new Uint8Array(M.maxInstanceCount); c.set(this.cast); this.cast = c;
     }
-    return M.addGeometry(geo);
+    const i = M.addInstance(gid);
+    M.setColorAt(i, _white);
+    this.who[i] = v; this.cast[i] = 0;
+    this.live++; M.visible = true;
+    return i;
   }
 
-  instance(gid) {
-    const M = this.mesh;
-    if (M._instanceInfo.length >= M.maxInstanceCount && M._availableInstanceIds.length === 0) M.setInstanceCount(M.maxInstanceCount * 2);
-    this.instances++;
-    M.visible = true;
-    return M.addInstance(gid);
+  drop(i) { this.mesh.deleteInstance(i); this.who[i] = null; if (--this.live === 0) this.mesh.visible = false; }
+
+  /** The matrix of a part, its geometry's 16-bit box put back to scale. */
+  setMatrix(i, m, box) {
+    const T = /** @type {any} */ (this.mesh)._matricesTexture, a = T.image.data, e = _s.elements, f = m.elements, x = box[0], y = box[1], z = box[2], h = box[3];
+    for (let k = 0; k < 3; k++) {
+      e[k] = f[k] * h; e[k + 4] = f[k + 4] * h; e[k + 8] = f[k + 8] * h;
+      e[k + 12] = f[k] * x + f[k + 4] * y + f[k + 8] * z + f[k + 12];
+    }
+    for (let k = 0, o = i * 16; k < 15; k++) if (a[o + k] !== Math.fround(e[k])) { a.set(e, o); T.needsUpdate = true; return; }
   }
 
-  drop(inst) { this.mesh.deleteInstance(inst); if (--this.instances === 0) this.mesh.visible = false; }
+  close() { this.mesh.removeFromParent(); this.mesh.dispose(); }
 }
 
 export class VehicleBatches {
   /**
    * @param {THREE.Scene} scene
    * @param {(m: THREE.Material) => THREE.Material} setup  the vehicles' material set-up (cascaded shadows, rim)
-   * @param {THREE.WebGLRenderer|null} renderer
    */
-  constructor(scene, setup, renderer) {
+  constructor(scene, setup) {
     this.scene = scene; this.setup = setup;
-    /** WEBGL_multi_draw: a batch is one call; without it live parts stay as they are. */
-    this.multiDraw = !!(renderer && renderer.extensions && renderer.extensions.has('WEBGL_multi_draw'));
-    /** @type {Map<string, Batch>} */
-    this.batches = new Map();
-    /** live-batched geometry per batch: source geometry → {gid, refs, ver} */
-    this._geo = new Map();
+    /** Instances outside a pass's view are left out; opaque ones are sorted front to back (glass always is). */
+    this.cull = true; this.sort = false;
+    /** Material classes: pages, and slots by content. @type {Map<string, any>} */
+    this.classes = new Map();
+    /** Source geometry → its content key (hashed once per version). @type {WeakMap<object, any>} */
+    this._keys = new WeakMap();
     /** @type {Set<any>} vehicles with instances in the batches */
     this.active = new Set();
     this._frame = -1;
-    this.stats = { proxies: 0, live: 0, items: 0 };
+    /** Stand-ins gathered while loading (endLoading sizes their buffer to fit). @type {any[]|null} */
+    this._loading = null;
+    this.stats = { slots: 0, items: 0, pagesOpened: 0, uploads: 0 };
   }
 
-  _batch(mat, renderOrder) {
-    const k = sigOf(mat, renderOrder);
-    let b = this.batches.get(k);
-    if (!b) this.batches.set(k, b = new Batch(this, mat, renderOrder));
-    return b;
+  /** @param {{cull?: boolean, sort?: boolean}} o  (tools/fps-bench.mjs compares the settings) */
+  configure(o) {
+    Object.assign(this, o);
+    for (const M of this.meshes()) { M.perObjectFrustumCulled = this.cull; M.sortObjects = M.material.transparent || this.sort; M._visibilityChanged = true; }
   }
 
-  /** Once per rendered frame (the first batch drawn, shadow pass or scene): instances follow their vehicles. */
+  *meshes() { for (const c of this.classes.values()) for (const p of c.pages) yield p.mesh; }
+
+  _class(mat, order, receive, baked = false) {
+    const k = sigOf(mat, order, receive) + (baked ? '|baked' : '');
+    let c = this.classes.get(k);
+    if (!c) {
+      const m = mat.clone();
+      if (m.color) m.color.setRGB(1, 1, 1);
+      // (the same shader set-up as the vehicles' own: cascaded shadows and the stylised rim)
+      if (mat.onBeforeCompile !== PLAIN_OBC && this.setup) this.setup(m);
+      const vc = !!mat.vertexColors;
+      this.classes.set(k, c = { mat: m, order: order | 0, receive: !!receive, vc, hdr: vc && mat.toneMapped === false, baked, pages: [], slots: new Map() });
+    }
+    return c;
+  }
+
+  // ---------------------------------------------------------------- slots
+
+  /** What identifies a geometry's content, and its vertices and corners (worked out once per version of it). */
+  _key(c, geo) {
+    const ver = geo.attributes.position.version, fmt = (c.vc ? 1 : 0) + (c.hdr ? 2 : 0);
+    let K = this._keys.get(geo);
+    if (!K || K.ver !== ver || K.fmt !== fmt) this._keys.set(geo, K = { ver, fmt, ...sizeOf(pack(geo, c.vc, c.hdr)) });
+    return K;
+  }
+
+  /** The slot holding a geometry's content, written if it is not there yet. */
+  _slot(c, geo) { return this._take(c, this._key(c, geo).key) || this._place(c, pack(geo, c.vc, c.hdr)); }
+
+  _take(c, key) {
+    const s = c.slots.get(key);
+    if (!s) return null;
+    if (s.refs++ === 0) s.page.free.splice(s.page.free.indexOf(s), 1);
+    return s;
+  }
+
+  _place(c, p) {
+    this.stats.uploads++;
+    let page = c.pages.find((q) => q.fits(p)), s = null;
+    if (!page) {
+      // the closest-fitting slot nobody uses is written over
+      for (const q of c.pages) for (const f of q.free) if (f.cap >= p.m && f.capN >= p.n && (!s || f.cap < s.cap)) s = f;
+      if (s) {
+        s.page.free.splice(s.page.free.indexOf(s), 1);
+        c.slots.delete(s.key);
+        s.page.mesh.setGeometryAt(s.gid, toGeometry(p));
+        s.key = p.key; s.box = p.box; s.refs = 1;
+        c.slots.set(p.key, s);
+        return s;
+      }
+      page = this._open(c, Math.max(p.m + 1, PAGE_MORE * OWN), Math.max(p.n + 3, PAGE_MORE));
+    }
+    s = { page, gid: page._put(p), cap: p.m, capN: p.n, box: p.box, key: p.key, refs: 1 };
+    this.stats.slots++;
+    c.slots.set(p.key, s);
+    return s;
+  }
+
+  _open(c, verts, corners) {
+    const page = new Page(this, c, verts, corners);
+    c.pages.push(page);
+    this.stats.pagesOpened++;
+    return page;
+  }
+
+  _give(c, s) {
+    if (--s.refs > 0) return;
+    const page = s.page;
+    page.free.push(s);
+    // (a further page nothing uses any more is closed; the first one stays)
+    if (page.live === 0 && c.pages.indexOf(page) > 0) {
+      for (const f of page.free) c.slots.delete(f.key);
+      this.stats.slots -= page.free.length;
+      c.pages.splice(c.pages.indexOf(page), 1);
+      page.close();
+    }
+  }
+
+  // ---------------------------------------------------------------- per frame
+
+  /** Once per rendered view (the first batch drawn, shadow pass or scene): instances follow their vehicles. */
   _tick(r) {
     const f = r.info.render.frame;
     if (f === this._frame) return;
@@ -149,169 +321,189 @@ export class VehicleBatches {
   }
 
   _sync(v) {
-    const R = v._vb, root = v.visual.root;
-    let shown = true;
-    for (let o = root; o; o = o.parent) if (!o.visible) { shown = false; break; }
-    let lost = false;
+    const R = v._vb, root = v.visual.root, full = v.visual.full;
+    const shown = root.visible;
+    if (!shown && !R.shown) return;
+    R.shown = shown;
     for (const it of R.items) {
-      const M = it.b.mesh;
-      let on = shown && (it.part && !it.pg ? R.mode === 'live' : R.proxyOn);
-      if (on && it.part) {
-        let o = it.part;
-        for (; o && o !== root; o = o.parent) if (!o.visible) { on = false; break; }
-        // (a part taken off the vehicle — a turret thrown clear — goes back to drawing itself)
-        if (!o) { it.lost = lost = true; on = false; }
+      const M = it.page.mesh, o = it.part;
+      let on = shown && !it.self && (it.proxy ? R.proxyOn : true);
+      // (a stand-in's glass and cabin stand for themselves while the model they belong to is out of the scene)
+      if (on && o) for (let x = o; x !== root; x = x.parent) {
+        if (!x) { R.stale = true; on = false; break; }
+        if (!x.visible && !(it.proxy && x === full)) { on = false; break; }
       }
       if (on !== it.on) { it.on = on; M.setVisibleAt(it.inst, on); }
       if (!on) continue;
-      if (!it.part) M.setMatrixAt(it.inst, root.matrixWorld);
-      else if (it.sub >= 0) { it.part.getMatrixAt(it.sub, _m); M.setMatrixAt(it.inst, _m.premultiply(it.part.matrixWorld)); }
-      else M.setMatrixAt(it.inst, it.part.matrixWorld);
+      if (!o) it.page.setMatrix(it.inst, root.matrixWorld, it.box);
+      else if (it.sub >= 0) { o.getMatrixAt(it.sub, _m); it.page.setMatrix(it.inst, _m.premultiply(o.matrixWorld), it.box); }
+      else it.page.setMatrix(it.inst, o.matrixWorld, it.box);
+      it.page.cast[it.inst] = (o ? o.castShadow : v._shadowOn) ? 1 : 0;
       const c = it.mat.color;
       if (c && (c.r !== it.cr || c.g !== it.cg || c.b !== it.cb)) { it.cr = c.r; it.cg = c.g; it.cb = c.b; M.setColorAt(it.inst, c); }
-      if (it.src && it.src.attributes.position.version !== it.ver) this._refresh(it);
+      if (o && o.material !== it.mat) R.stale = true;     // (a lamp switched on: another material class)
     }
-    if (lost) { this._dropItems(R, (it) => !!it.lost); this._touch(v); }
   }
 
   _rec(v) {
-    if (!v._vb) v._vb = { mode: null, proxyOn: false, items: [] };
+    if (!v._vb) v._vb = { live: false, proxyOn: false, stale: false, shown: true, hull: null, items: [] };
     return v._vb;
   }
 
-  /** Registers a part's geometry in a batch (shared by every vehicle using the same geometry). */
-  _geoOf(b, src) {
-    let G = this._geo.get(b);
-    if (!G) this._geo.set(b, G = new Map());
-    let e = G.get(src);
-    if (!e) { const cg = canon(src, b.vc); e = { gid: b.add(cg), refs: 0, ver: src.attributes.position.version }; G.set(src, e); cg.dispose(); }
-    e.refs++;
-    return e;
-  }
-
-  _unGeo(b, src) {
-    const G = this._geo.get(b), e = G && G.get(src);
-    if (!e || --e.refs > 0) return;
-    G.delete(src);
-    b.mesh.deleteGeometry(e.gid);
-  }
-
-  /** A part's geometry was edited in place (a track thrown): the batch copy is rewritten. */
-  _refresh(it) {
-    const G = this._geo.get(it.b), e = G && G.get(it.src);
-    it.ver = it.src.attributes.position.version;
-    if (!e || e.ver === it.ver) return;
-    e.ver = it.ver;
-    const cg = canon(it.src, it.b.vc);
-    try { it.b.mesh.setGeometryAt(e.gid, cg); } catch { /* (grown past its reserved space: left as it was) */ }
-    cg.dispose();
-  }
-
-  /** One instance: a proxy group (part null), a live part (sub: its instance in an InstancedMesh), or the glass shown
-   *  with the proxy (pg). */
-  _item(R, b, inst, part, sub, mat, src, pg) {
-    const it = { b, inst, part, sub, mat, src, pg, on: true, lost: false, cr: NaN, cg: NaN, cb: NaN, gid: -1, ver: src ? src.attributes.position.version : 0 };
-    R.items.push(it);
+  /** One instance: a baked model (part null), or a part at its own matrix (sub: its place in an InstancedMesh). */
+  _item(v, c, slot, part, sub, mat, proxy) {
+    const page = slot.page, inst = page.instance(slot.gid, v);
+    const it = { c, slot, page, box: slot.box, inst, part, sub, mat, proxy, self: false, on: false, cr: NaN, cg: NaN, cb: NaN };
+    page.mesh.setVisibleAt(inst, false);                  // (shown by _sync once it has its matrix)
+    v._vb.items.push(it);
     this.stats.items++;
     return it;
   }
 
-  _dropItems(R, pred) {
-    const keep = [];
+  _part(v, o, proxy) {
+    const c = this._class(o.material, o.renderOrder, o.receiveShadow);
+    let it = null;
+    for (let q = o.isInstancedMesh ? 0 : -1, n = o.isInstancedMesh ? o.count : 0; q < n; q++) it = this._item(v, c, this._slot(c, o.geometry), o, q, o.material, proxy);
+    return it;
+  }
+
+  _drop(v, proxy) {
+    const R = v._vb, keep = [];
     for (const it of R.items) {
-      if (!pred(it)) { keep.push(it); continue; }
-      it.b.drop(it.inst);
-      if (it.src) this._unGeo(it.b, it.src);
+      if (it.proxy !== proxy) { keep.push(it); continue; }
+      it.page.drop(it.inst);
+      this._give(it.c, it.slot);
       if (it.part) it.part.layers.mask = LAYER_ON;
-      if (!it.part && it.gid >= 0) it.b.mesh.deleteGeometry(it.gid);
       this.stats.items--;
     }
     R.items = keep;
+    if (keep.length) this.active.add(v); else this.active.delete(v);
   }
 
-  _touch(v) { const R = v._vb; if (R && R.items.length) this.active.add(v); else this.active.delete(v); }
-
-  // ---------------------------------------------------------------- proxies
+  // ---------------------------------------------------------------- stand-ins
 
   /**
-   * Replaces a vehicle's baked proxy: `groups` are geometries in the root's frame (batch layout), each with the
-   * material it stands for. The vehicle's glass joins the transparent batch while the proxy shows.
-   * @param {any} v @param {{geo: THREE.BufferGeometry, mat: THREE.Material}[]} groups
+   * Replaces a vehicle's stand-in: `groups` are geometries baked in the root's frame, each with the material it stands
+   * for; `parts` are drawn at their own matrices with it (glass, the cabin behind it).
+   * @param {any} v @param {{geo: THREE.BufferGeometry, mat: THREE.Material}[]} groups @param {any[]} parts
    */
-  setProxy(v, groups) {
+  setProxy(v, groups, parts) {
     const R = this._rec(v);
-    this._dropItems(R, (it) => !it.part || it.pg);
-    for (const G of groups) {
-      const b = this._batch(G.mat, 0), gid = b.add(G.geo);
-      const it = this._item(R, b, b.instance(gid), null, -1, G.mat, null, false);
-      it.gid = gid;
-      b.mesh.setVisibleAt(it.inst, false); it.on = false;
-      G.geo.dispose();
+    if (this._loading) {
+      this._loading.push({ v, parts, groups: groups.map((G) => { const c = this._class(G.mat, 0, true, true); return { c, mat: G.mat, key: this._gather(c, pack(G.geo, c.vc, c.hdr)).key }; }) });
+      return;
     }
-    // (glass is outside the baked model: drawn from the glass batch at its own matrix while proxied)
-    const gl = v.visual.glass;
-    if (gl && batchable(gl)) {
-      const b = this._batch(gl.material, gl.renderOrder), e = this._geoOf(b, gl.geometry);
-      const it = this._item(R, b, b.instance(e.gid), gl, -1, gl.material, gl.geometry, true);
-      b.mesh.setVisibleAt(it.inst, false); it.on = false;
-    }
-    this.stats.proxies++;
-    this._touch(v);
+    this._drop(v, true);
+    for (const G of groups) { const c = this._class(G.mat, 0, true, true); this._item(v, c, this._slot(c, G.geo), null, -1, G.mat, true); }
+    for (const o of parts) this._part(v, o, true);
+    if (R.items.length) this.active.add(v);
   }
 
-  /** Proxy items' geometries are their own: freed with their instances. */
-  clearProxy(v) {
-    const R = v._vb;
-    if (!R) return;
-    this._dropItems(R, (it) => !it.part || it.pg);
-    R.proxyOn = false;
-    this._touch(v);
-  }
-
-  /** Shows the batched proxy (or hides it); the glass leaves its own pass with it. */
+  /** Shows the stand-in (or hides it); the parts drawn with it leave their own passes. */
   showProxy(v, on) {
     const R = this._rec(v);
     R.proxyOn = on;
-    for (const it of R.items) if (it.pg) it.part.layers.mask = on ? LAYER_OFF : LAYER_ON;
-    this._touch(v);
+    for (const it of R.items) if (it.proxy && it.part) it.part.layers.mask = on ? LAYER_OFF : LAYER_ON;
+  }
+
+  beginLoading() { this._loading = []; }
+
+  _gather(c, p) {
+    const G = c.gather || (c.gather = new Map());
+    if (!G.has(p.key)) G.set(p.key, p);
+    return G.get(p.key);
+  }
+
+  /** Behind the loading screen: buffers of the size of all the stand-ins and all the parts of these vehicles, filled. */
+  endLoading(list) {
+    const L = this._loading || [];
+    this._loading = null;
+    /** @type {Map<any, {geos: Map<string, any>, m: number, n: number}>} the parts of each class by content (the keys are kept, the copies made again) */
+    const parts = new Map();
+    for (const v of list) v.visual.root.traverse((/** @type {any} */ o) => {
+      if (!batchable(o)) return;
+      const c = this._class(o.material, o.renderOrder, o.receiveShadow);
+      let P = parts.get(c);
+      if (!P) parts.set(c, P = { geos: new Map(), m: 0, n: 0 });
+      const K = this._key(c, o.geometry);
+      if (!P.geos.has(K.key)) { P.geos.set(K.key, o.geometry); P.m += K.m; P.n += K.n; }
+    });
+    for (const [c, P] of parts) {
+      this._open(c, Math.ceil(P.m * (1 + SPARE)) + 1, Math.ceil(P.n * (1 + SPARE)) + 3);
+      for (const geo of P.geos.values()) this._give(c, this._slot(c, geo));
+    }
+    for (const c of this.classes.values()) if (c.gather) {
+      let m = 0, n = 0;
+      for (const p of c.gather.values()) { m += p.m; n += p.n; }
+      this._open(c, Math.ceil(m * (1 + SPARE)) + 1, Math.ceil(n * (1 + SPARE)) + 3);
+      for (const p of c.gather.values()) this._give(c, this._place(c, p));
+      c.gather = null;
+    }
+    for (const { v, parts: beside, groups } of L) {
+      for (const G of groups) this._item(v, G.c, this._take(G.c, G.key), null, -1, G.mat, true);
+      for (const o of beside) this._part(v, o, true);
+      this.active.add(v);
+    }
   }
 
   // ---------------------------------------------------------------- live parts
 
+  isLive(v) { return !!v._vb && v._vb.live; }
+
   /** The vehicle's plain parts (and glass) leave the render passes and are drawn from the batches. */
   attachLive(v) {
-    if (!this.multiDraw) return false;
-    const R = this._rec(v);
-    if (R.mode === 'live') return true;
-    const vis = v.visual, parts = [];
-    vis.root.traverse((o) => { if (o !== vis.proxy && batchable(o) && !isUnder(o, vis.proxy)) parts.push(o); });
+    const R = this._rec(v), parts = [];
+    if (R.live) return;
+    v.visual.root.traverse((/** @type {any} */ o) => { if (batchable(o)) parts.push(o); });
     for (const o of parts) {
-      const b = this._batch(o.material, o.renderOrder), e = this._geoOf(b, o.geometry);
-      if (o.isInstancedMesh) for (let q = 0; q < o.count; q++) { this._item(R, b, b.instance(e.gid), o, q, o.material, o.geometry, false); if (q) e.refs++; }
-      else this._item(R, b, b.instance(e.gid), o, -1, o.material, o.geometry, false);
+      const it = this._part(v, o, false);
+      if (o === v.visual.hull) R.hull = it;
       o.layers.mask = LAYER_OFF;
     }
-    R.mode = 'live';
-    this.stats.live++;
-    this._touch(v);
-    return true;
+    R.live = true; R.stale = false; R.shown = true;
+    R.ver = v.visual.hull.geometry.attributes.position.version;
+    this.active.add(v);
   }
 
-  /** Back to the full scene graph (near the camera, boarded, or about to show its proxy). */
+  /** Back to the full scene graph (near the camera, or about to show its stand-in). */
   detachLive(v) {
     const R = v._vb;
-    if (!R || R.mode !== 'live') return;
-    this._dropItems(R, (it) => !!it.part && !it.pg);
-    R.mode = null;
-    this.stats.live--;
-    this._touch(v);
+    if (!R || !R.live) return;
+    this._drop(v, false);
+    R.live = false; R.hull = null;
   }
 
-  /** Every instance of a vehicle gone (vehicle removed for good). */
-  release(v) { this.detachLive(v); this.clearProxy(v); }
+  /** Before rendering: a vehicle whose parts changed is taken in again; treads that run are drawn by the hull itself. */
+  updateLive(v, treads) {
+    const R = v._vb;
+    if (R.stale || v.visual.hull.geometry.attributes.position.version !== R.ver) { this.detachLive(v); this.attachLive(v); }
+    const H = R.hull;
+    if (H && H.self !== treads) { H.self = treads; H.part.layers.mask = treads ? LAYER_ON : LAYER_OFF; }
+  }
 
-  /** Draw calls the batches can cost per pass (one each with multi-draw). */
-  get count() { return this.batches.size; }
+  /** What the batches hold (debugging, tools). */
+  report() {
+    let verts = 0, corners = 0, used = 0, idle = 0, bytes = 0, pages = 0;
+    for (const c of this.classes.values()) for (const p of c.pages) {
+      pages++; verts += p.cap; corners += p.capN; used += p.used;
+      for (const f of p.free) idle += f.cap;
+      const A = p.mesh.geometry.attributes;
+      for (const k of Object.keys(A)) bytes += A[k].array.byteLength;
+      bytes += p.mesh.geometry.index.array.byteLength;
+    }
+    let live = 0, proxies = 0;
+    for (const v of this.active) { if (v._vb.live) live++; if (v._vb.proxyOn) proxies++; }
+    return { classes: this.classes.size, pages, verts, corners, used, idle, mb: +(bytes / 1048576).toFixed(1), live, proxies, ...this.stats };
+  }
 }
 
-function isUnder(o, anc) { if (!anc) return false; for (let x = o.parent; x; x = x.parent) if (x === anc) return true; return false; }
+/**
+ * The vehicles' batches, or null where they would not help: no WEBGL_multi_draw, or no renderer (headless tests).
+ * `?batch=0` in the address turns them off (to see the plain path on a device that has the extension).
+ */
+export function createVehicleBatches(render, setup) {
+  const r = render && render.renderer;
+  if (!r || !r.extensions || !r.extensions.has('WEBGL_multi_draw')) return null;
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('batch') === '0') return null;
+  return new VehicleBatches(render.scene, setup);
+}
