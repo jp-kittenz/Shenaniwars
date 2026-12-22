@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { partLevels, loadedLevels, levelAt, VEHICLE_FROM } from './vehicle-lod.js';
 
 /**
  * Shared vehicle batches: every vehicle that is not right by the camera is drawn from a handful of BatchedMeshes
@@ -57,7 +58,7 @@ export function batchable(o) {
  * byte colours (floats where they go past 1: lamps that bloom). `key` identifies the content. In steps, so that a stand-in
  * baked during a match is spread over frames (vehicle.js stepBake).
  */
-function* packSteps(geo, vc, hdr) {
+function* packSteps(geo, vc, hdr, ranges = null) {
   const P = geo.attributes.position, N = geo.attributes.normal, C = geo.attributes.color, ix = geo.index, n = ix ? ix.count : P.count;
   const flat = (/** @type {any} */ A) => (A && !A.isInterleavedBufferAttribute && !A.normalized && A.itemSize === 3 ? A.array : null);
   const pa = flat(P), na = flat(N), ca = flat(C), ia = ix ? ix.array : null, cn = C && C.normalized && C.array instanceof Uint8Array && C.itemSize === 3 ? C.array : null;
@@ -93,7 +94,7 @@ function* packSteps(geo, vc, hdr) {
     for (let i = 0; i < u.length; i += STEP * 4) { hash(i, Math.min(u.length, i + STEP * 4)); yield; }
   }
   const { m, index } = yield* share(n, pos, nor, col);
-  return { n, m, index, pos: pos.subarray(0, m * 4), nor: nor.subarray(0, m * 4), col: col && col.subarray(0, m * 4), box: [cx, cy, cz, h], key: `${n}:${a >>> 0}:${b >>> 0}:${[cx, cy, cz, h].map(Math.fround).join()}`, sphere: new THREE.Sphere(new THREE.Vector3(), Math.sqrt(r2) / 32767) };
+  return { n, m, index, ranges, pos: pos.subarray(0, m * 4), nor: nor.subarray(0, m * 4), col: col && col.subarray(0, m * 4), box: [cx, cy, cz, h], key: `${n}:${a >>> 0}:${b >>> 0}:${[cx, cy, cz, h].map(Math.fround).join()}`, sphere: new THREE.Sphere(new THREE.Vector3(), Math.sqrt(r2) / 32767) };
 }
 
 /** Corners alike in every attribute become one vertex: the arrays are packed in place, `index` leads from corner to vertex. */
@@ -126,7 +127,7 @@ function* share(n, pos, nor, col) {
 
 /** Runs steps to their end. */
 export function finish(steps) { let r = steps.next(); while (!r.done) r = steps.next(); return r.value; }
-const pack = (geo, vc, hdr) => finish(packSteps(geo, vc, hdr));
+const pack = (geo, vc, hdr, ranges = null) => finish(packSteps(geo, vc, hdr, ranges));
 const sizeOf = (p) => ({ key: p.key, m: p.m, n: p.n });
 
 /**
@@ -169,13 +170,17 @@ class Page {
     /** Per instance: the vehicle it belongs to, and whether it casts a shadow. @type {any[]} */
     this.who = [];
     this.cast = new Uint8Array(64);
+    /** Per instance: where each version of its model lies in the index (start, count, ...), and which one is drawn. @type {any[]} */
+    this.at = [];
+    this.level = new Uint8Array(64);
     M.userData.page = this;                      // (render-stats.js: triangles by owner)
     const any = /** @type {any} */ (M), page = this;
-    any.onBeforeRender = function (r, scene, camera, geometry, material) { page.sent(); mgr._tick(r); any._updateDrawParameters(camera, geometry, material); };
+    any.onBeforeRender = function (r, scene, camera, geometry, material) { page.sent(); mgr._tick(r); any._updateDrawParameters(camera, geometry, material); page.pick(0); };
     any.onBeforeShadow = function (r, o, camera, shadowCamera, geometry, depthMaterial) {
       page.sent();
       mgr._tick(r);
       any._updateDrawParameters(shadowCamera, geometry, depthMaterial);
+      page.pick(1);                              // (a shadow never needs the finest version)
       // parts that cast no shadow leave the list
       const ids = any._indirectTexture.image.data, S = any._multiDrawStarts, N = any._multiDrawCounts, cast = page.cast, n = any._multiDrawCount;
       let k = 0;
@@ -204,15 +209,36 @@ class Page {
     if (any._instanceInfo.length >= M.maxInstanceCount && !any._availableInstanceIds.length) {
       M.setInstanceCount(M.maxInstanceCount * 2);
       const c = new Uint8Array(M.maxInstanceCount); c.set(this.cast); this.cast = c;
+      const l = new Uint8Array(M.maxInstanceCount); l.set(this.level); this.level = l;
     }
     const i = M.addInstance(gid);
     M.setColorAt(i, _white);
-    this.who[i] = v; this.cast[i] = 0;
+    this.who[i] = v; this.cast[i] = 0; this.level[i] = 0; this.at[i] = null;
     this.live++; M.visible = true;
     return i;
   }
 
   drop(i) { this.mesh.deleteInstance(i); this.who[i] = null; if (--this.live === 0) this.mesh.visible = false; }
+
+  /** Draws of the list just made take the version each instance is at, no finer than `least`. */
+  pick(least) {
+    const any = /** @type {any} */ (this.mesh), ids = any._indirectTexture.image.data, S = any._multiDrawStarts, N = any._multiDrawCounts, at = this.at, level = this.level;
+    const bytes = any.geometry.index.array.BYTES_PER_ELEMENT;
+    for (let i = 0; i < any._multiDrawCount; i++) {
+      const a = at[ids[i]];
+      if (!a) continue;
+      const k = Math.min(Math.max(level[ids[i]], least), a.length / 2 - 1) * 2;
+      S[i] = a[k] * bytes; N[i] = a[k + 1];
+    }
+  }
+
+  /** Where the versions of a model just written lie in the page's index. */
+  spans(gid, ranges) {
+    if (!ranges) return null;
+    const start = /** @type {any} */ (this.mesh)._geometryInfo[gid].indexStart, a = [];
+    for (const r of ranges) a.push(start + r.start, r.count);
+    return a;
+  }
 
   /** The matrix of a part, its geometry's 16-bit box put back to scale. */
   setMatrix(i, m, box) {
@@ -302,10 +328,10 @@ export class VehicleBatches {
   }
 
   /** The slot holding a geometry's content, written if it is not there yet. */
-  _slot(c, geo) {
+  _slot(c, geo, ranges) {
     const K = this._keys.get(geo), known = K && K.ver === geo.attributes.position.version && K.fmt === (c.vc ? 1 : 0) + (c.hdr ? 2 : 0);
-    if (known) return this._take(c, K.key) || this._place(c, pack(geo, c.vc, c.hdr));
-    const p = pack(geo, c.vc, c.hdr);
+    if (known) return this._take(c, K.key) || this._place(c, pack(geo, c.vc, c.hdr, ranges));
+    const p = pack(geo, c.vc, c.hdr, ranges);
     this._keys.set(geo, { ver: geo.attributes.position.version, fmt: (c.vc ? 1 : 0) + (c.hdr ? 2 : 0), ...sizeOf(p) });
     return this._take(c, p.key) || this._place(c, p);
   }
@@ -327,14 +353,15 @@ export class VehicleBatches {
         s.page.free.splice(s.page.free.indexOf(s), 1);
         c.slots.delete(s.key);
         s.page.mesh.setGeometryAt(s.gid, toGeometry(p));
-        s.key = p.key; s.box = p.box; s.refs = 1;
+        s.key = p.key; s.box = p.box; s.refs = 1; s.at = s.page.spans(s.gid, p.ranges);
         c.slots.set(p.key, s);
         return s;
       }
       page = this._open(c, Math.max(p.m + 1, PAGE_MORE * OWN), Math.max(p.n + 3, PAGE_MORE));
     }
     page.slots++;
-    s = { page, gid: page._put(p), cap: p.m, capN: p.n, box: p.box, key: p.key, refs: 1 };
+    const gid = page._put(p);
+    s = { page, gid, cap: p.m, capN: p.n, box: p.box, key: p.key, refs: 1, at: page.spans(gid, p.ranges) };
     this.stats.slots++;
     c.slots.set(p.key, s);
     return s;
@@ -390,6 +417,7 @@ export class VehicleBatches {
       else if (it.rel) it.page.setMatrix(it.inst, _m.multiplyMatrices(root.matrixWorld, it.rel), it.box);
       else if (it.sub >= 0) { o.getMatrixAt(it.sub, _m); it.page.setMatrix(it.inst, _m.premultiply(o.matrixWorld), it.box); }
       else it.page.setMatrix(it.inst, o.matrixWorld, it.box);
+      it.page.level[it.inst] = R.level;
       it.page.cast[it.inst] = (o ? o.castShadow : v._shadowOn) ? 1 : 0;
       const c = it.mat.color;
       if (c && (c.r !== it.cr || c.g !== it.cg || c.b !== it.cb)) { it.cr = c.r; it.cg = c.g; it.cb = c.b; M.setColorAt(it.inst, c); }
@@ -398,13 +426,14 @@ export class VehicleBatches {
   }
 
   _rec(v) {
-    if (!v._vb) v._vb = { live: false, proxyOn: false, stale: false, shown: true, hull: null, items: [] };
+    if (!v._vb) v._vb = { live: false, proxyOn: false, stale: false, shown: true, hull: null, items: [], level: 0 };
     return v._vb;
   }
 
   /** One instance: a baked model (part null), or a part at its own matrix (sub: its place in an InstancedMesh). */
   _item(v, c, slot, part, sub, mat, proxy) {
     const page = slot.page, inst = page.instance(slot.gid, v);
+    page.at[inst] = slot.at;
     const it = { c, slot, page, box: slot.box, inst, part, sub, mat, proxy, self: false, on: false, /** @type {THREE.Matrix4|null} */ rel: null, cr: NaN, cg: NaN, cb: NaN };
     page.mesh.setVisibleAt(inst, false);                  // (shown by _sync once it has its matrix)
     v._vb.items.push(it);
@@ -413,10 +442,10 @@ export class VehicleBatches {
   }
 
   _part(v, o, proxy) {
-    const c = this._class(o.material, o.renderOrder, o.receiveShadow);
+    const c = this._class(o.material, o.renderOrder, o.receiveShadow), L = partLevels(o, v.visual);
     let it = null;
     for (let q = o.isInstancedMesh ? 0 : -1, n = o.isInstancedMesh ? o.count : 0; q < n; q++) {
-      it = this._item(v, c, this._slot(c, o.geometry), o, q, o.material, proxy);
+      it = this._item(v, c, this._slot(c, L.geo, L.ranges), o, q, o.material, proxy);
       if (proxy) it.rel = placeIn(v.visual.root, o, q);
     }
     return it;
@@ -440,16 +469,16 @@ export class VehicleBatches {
   /**
    * Replaces a vehicle's stand-in: `groups` are geometries baked in the root's frame, each with the material it stands
    * for; `parts` are drawn at their own matrices with it (glass, the cabin behind it).
-   * @param {any} v @param {{geo: THREE.BufferGeometry, mat: THREE.Material}[]} groups @param {any[]} parts
+   * @param {any} v @param {{geo: THREE.BufferGeometry, ranges: {start: number, count: number}[], mat: THREE.Material}[]} groups @param {any[]} parts
    */
   *setProxy(v, groups, parts) {
     const R = this._rec(v);
     if (this._loading) {
-      this._loading.push({ v, parts, groups: groups.map((G) => { const c = this._class(G.mat, 0, true, true); return { c, mat: G.mat, key: this._gather(c, pack(G.geo, c.vc, c.hdr)).key }; }) });
+      this._loading.push({ v, parts, groups: groups.map((G) => { const c = this._class(G.mat, 0, true, true); return { c, mat: G.mat, key: this._gather(c, pack(G.geo, c.vc, c.hdr, G.ranges)).key }; }) });
       return;
     }
     const packed = [];
-    for (const G of groups) { const c = this._class(G.mat, 0, true, true); packed.push({ c, mat: G.mat, p: yield* packSteps(G.geo, c.vc, c.hdr) }); }
+    for (const G of groups) { const c = this._class(G.mat, 0, true, true); packed.push({ c, mat: G.mat, p: yield* packSteps(G.geo, c.vc, c.hdr, G.ranges) }); }
     // (from here in one go: the old stand-in out, the new one in; drawn from its parts it takes them back at once)
     this.detachLive(v);
     this._drop(v, true);
@@ -457,6 +486,9 @@ export class VehicleBatches {
     for (const o of parts) this._part(v, o, true);
     if (R.items.length) this.active.add(v);
   }
+
+  /** How finely a vehicle is drawn (vehicle-lod.js). @param {any} v @param {number} dist to the camera, a scope's magnification taken off (m) */
+  setDistance(v, dist) { const R = v._vb; if (R) R.level = levelAt(dist, VEHICLE_FROM, R.level); }
 
   /** Shows the stand-in (or hides it); the parts drawn with it leave their own passes. */
   showProxy(v, on) {
@@ -477,19 +509,19 @@ export class VehicleBatches {
   endLoading(list) {
     const L = this._loading || [];
     this._loading = null;
-    /** @type {Map<any, {geos: Map<string, any>, m: number, n: number}>} the parts of each class by content (the keys are kept, the copies made again) */
+    /** @type {Map<any, {geos: Map<string, import('./vehicle-lod.js').Levels>, m: number, n: number}>} the parts of each class by content (the keys are kept, the copies made again) */
     const parts = new Map();
     for (const v of list) v.visual.root.traverse((/** @type {any} */ o) => {
       if (!batchable(o)) return;
       const c = this._class(o.material, o.renderOrder, o.receiveShadow);
       let P = parts.get(c);
       if (!P) parts.set(c, P = { geos: new Map(), m: 0, n: 0 });
-      const K = this._key(c, o.geometry);
-      if (!P.geos.has(K.key)) { P.geos.set(K.key, o.geometry); P.m += K.m; P.n += K.n; }
+      const L = partLevels(o, v.visual), K = this._key(c, L.geo);
+      if (!P.geos.has(K.key)) { P.geos.set(K.key, L); P.m += K.m; P.n += K.n; }
     });
     for (const [c, P] of parts) {
       this._open(c, Math.ceil(P.m * (1 + SPARE)) + 1, Math.ceil(P.n * (1 + SPARE)) + 3);
-      for (const geo of P.geos.values()) this._give(c, this._slot(c, geo));
+      for (const L of P.geos.values()) this._give(c, this._slot(c, L.geo, L.ranges));
     }
     for (const c of this.classes.values()) if (c.gather) {
       let m = 0, n = 0;
@@ -506,6 +538,7 @@ export class VehicleBatches {
     // (every page is taken through a few frames behind the menu, used or not: its buffers go to the GPU then, not in
     // the frame of the match that first needs them)
     this._warm = 4;
+    loadedLevels();
     for (const M of this.meshes()) M.visible = true;
   }
 

@@ -106,7 +106,7 @@ async function main() {
         const root = v.visual.root, W = v.visual.wheels; base.vehicles++;
         for (const it of v._vb.items) if (it.proxy && it.part && it.on) {
           base.glass++; place(it.part, root, it.sub).premultiply(root.matrixWorld); it.page.mesh.getMatrixAt(it.inst, m1);
-          const d = Q.set(it.box[0], it.box[1], it.box[2]).applyMatrix4(N).distanceTo(P.setFromMatrixPosition(m1)); if (d > base.glassOff) { base.glassOff = d; base.worst = v.spawn.type; }
+          const d = Q.set(it.box[0], it.box[1], it.box[2]).applyMatrix4(N).distanceTo(P.setFromMatrixPosition(m1)); if (d > base.glassOff) { base.glassOff = d; base.worst = `${v.spawn.type} ${it.part === W ? 'wheel' : it.part.material.transparent ? 'glass' : it.part.name || 'cabin'} in ${it.part.parent === v.visual.interior ? 'interior' : it.part.parent.name || 'model'}, moved ${v._proxyCool > performance.now() || v.vel.length() > 0.01}`; }
         }
         if (v.def.static || !W || !W.isInstancedMesh || !v.wheelDist.length) continue;
         let real = 1e9, baked = 1e9; for (let i = 0; i < W.count; i++) real = Math.min(real, lowest(W.geometry, place(W, root, i)));
@@ -120,6 +120,22 @@ async function main() {
     out.edge = { d40: at(40), d32in: at(32), d29: at(29), d31: at(31), d33: at(33), d36: at(36) };
     let flips = 0, was = at(32); for (let i = 0; i < 40; i++) { const x = at(32 + Math.sin(i) * 1.8); if (x !== was) flips++; was = x; }
     out.flips = flips;
+    // ---- 3b simpler with distance: which version is drawn, its triangles, and no switching back and forth
+    {
+      const far = (d) => { look(tank, d, 3); step(); draw(); return tank._vb.level; };
+      const L = { near: far(60), mid: far(125), back: far(112), in: far(105), far: far(360), hold: far(330), again: far(300) };
+      const tris = (lv) => { let n = 0; for (const v of S.list) if (v._vb) for (const it of v._vb.items) { const a = it.slot.at; if (a) n += a[Math.min(lv, a.length / 2 - 1) * 2 + 1] / 3; } return Math.round(n); };
+      let wheel = 0, bad = 0;
+      for (const v of S.list) if (v._vb) for (const it of v._vb.items) {
+        const a = it.slot.at, G = it.page.mesh._geometryInfo[it.slot.gid];
+        if (!a || a[0] !== G.indexStart || a.reduce((s, x, i) => s + (i & 1 ? x : 0), 0) > G.reservedIndexCount) bad++;
+        if (a && it.sub >= 0) wheel = Math.max(wheel, a[1] / 3);
+      }
+      const seen = []; { const P = tank._vb.items[0].page, ids = P.mesh._indirectTexture.image.data; look(tank, 125, 12); step(); draw(); for (const it of tank._vb.items) if (it.on) { const M = it.page.mesh, D = M._indirectTexture.image.data; for (let i = 0; i < M._multiDrawCount; i++) if (D[i] === it.inst) seen.push(M._multiDrawCounts[i] === it.slot.at[Math.min(1, it.slot.at.length / 2 - 1) * 2 + 1]); } }
+      // (through a scope the vehicle in the picture is drawn as from that much nearer, the one behind is not)
+      look(tank, 125, 3); c.fov = 12; c.updateProjectionMatrix(); S.update(0, c.position); const scoped = tank._vb.level; c.fov = R.baseFov; c.updateProjectionMatrix();
+      out.levels = { ...L, tris: [tris(0), tris(1), tris(2)], wheel, bad, drawn: seen.length, right: seen.filter(Boolean).length, scoped };
+    }
     // ---- 4 deaths, respawns, boarding and stand-ins baked in new poses, over and over
     look(tank, 40, 12); c.position.set(F.x, tank.pos.y + 60, F.z + 200); c.lookAt(F.x, 0, F.z); c.updateMatrixWorld(); settle(120); draw();
     const cars = S.list.filter((v) => !v.def.static && !v.occupied && !v.pooled && !v._lash).slice(0, 24), log = [];
@@ -148,8 +164,11 @@ async function main() {
   const p = r.report;
   check('batches in use', p.live > 0 && p.proxies > 0, JSON.stringify(p));
   check('the comparison sees the batches', r.control.colours > 500 && r.control.without > 0.3, JSON.stringify(r.control));
-  check('same picture as the full scene graph', r.picture.differing < 0.05 + r.picture.noise, `${r.picture.differing} % of pixels differ (${r.picture.shadowed} % with shadows, ${r.picture.noise} % between two alike); ${r.picture.callsA} calls instead of ${r.picture.callsB}`);
+  check('near enough the picture of the full models', r.picture.differing < 1 + r.picture.noise, `${r.picture.differing} % of pixels differ (${r.picture.shadowed} % with shadows, ${r.picture.noise} % between two alike); ${r.picture.callsA} calls instead of ${r.picture.callsB}`);
   check('turret, barrel, wheels and paint follow the vehicle', r.sync.live && r.sync.checked > 50 && r.sync.wheels > 0 && r.sync.far < 0.002 && r.sync.paint === 0, `${r.sync.checked} parts of ${r.sync.vehicles} vehicles (${r.sync.wheels} wheels), at most ${(r.sync.far * 1000).toFixed(2)} mm off`);
+  const l = r.levels;
+  check('simpler with distance, without switching to and fro', l.near === 0 && l.mid === 1 && l.back === 1 && l.in === 0 && l.far === 2 && l.hold === 2 && l.again === 1 && l.scoped === 0, JSON.stringify(l));
+  check('each version drawn from its own range', l.bad === 0 && l.drawn > 0 && l.right === l.drawn && l.wheel <= 250 && l.tris[1] < l.tris[0] * 0.6 && l.tris[2] < l.tris[1] * 0.6);
   const b = r.stand;
   check('stand-ins keep their wheels, glass and cabin in place', b.wheeled > 3 && b.glass > 3 && b.wheelsOff < 0.08 && b.glassOff < 0.01, JSON.stringify(b));
   const e = r.edge;

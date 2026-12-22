@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { partLevels } from './vehicle-lod.js';
 import { CONFIG, GROUP } from '../core/config.js';
 import { clamp, turnToward, angleDelta } from '../core/math.js';
 import { groups } from '../systems/physics.js';
@@ -45,7 +46,9 @@ const PROXY_NEAR2 = 25 * 25;
 // parked one), so that one at the boundary does not switch back and forth.
 const STAND_OUT2 = 29 * 29, LIVE_NEAR2 = 30 * 30, LIVE_OUT2 = 34 * 34;
 /** Running treads show up to here (the hull of a tank that has moved draws itself: its shader slides the cleats). */
-const TREAD2 = 90 * 90;
+const TREAD2 = 60 * 60;
+/** The inside of a closed cab shows through its windows up to here. */
+const CABIN2 = 60 * 60;
 /** Proxied parts are taken off every render pass by their layer mask (the game's own visibility toggles stay intact). */
 const LAYER_ON = 1, LAYER_OFF = 0;
 const _pi = new THREE.Matrix4();
@@ -91,6 +94,7 @@ function unhideBaked(vis) { if (vis._baked) for (const o of vis._baked) o.layers
  */
 function* bakeSteps(v) {
   const vis = v.visual, root = vis.root, sig = proxySig(v);
+  v._animateParts(true);
   if (vis.wheels) { const W = v._bakedWheels = new Float32Array(v.wheelDist.length + 1); W.set(v.wheelDist); W[v.wheelDist.length] = v.steerAngle; }
   if (!v.ctx.batches) unhideBaked(vis);          // (with batches they are back already, or drawn from the batch)
   root.updateMatrixWorld(true);
@@ -101,7 +105,7 @@ function* bakeSteps(v) {
   const plain = !!base && !!base.vertexColors && base.color.r === 1 && base.color.g === 1 && base.color.b === 1;
   const foldable = (m) => m === base || (plain && m.type === base.type && m.side === base.side && !!m.flatShading === !!base.flatShading
     && m.opacity === 1 && !m.emissiveMap && !m.lightMap && !m.aoMap && !m.envMap && !m.wireframe);
-  /** @type {Map<any, {mat: any, parts: any[], tint: any[], at: THREE.Matrix4[], nv: number, ni: number}>} */
+  /** @type {Map<any, {mat: any, parts: any[], tint: any[], at: THREE.Matrix4[], lods: import('./vehicle-lod.js').Levels[], nv: number, ni: number}>} */
   const groups = new Map(), baked = [], B = v.ctx.batches, cab = batchedCab(v);
   /** @type {any[]} with batches: parts drawn beside the baked model (glass, the closed cabin), shown or not */
   const beside = [];
@@ -116,11 +120,13 @@ function* bakeSteps(v) {
     if (!bakeable(o)) { live++; return; }
     const fold = foldable(o.material), mat = fold ? base : o.material;
     let G = groups.get(mat);
-    if (!G) groups.set(mat, G = { mat, parts: [], tint: [], at: [], nv: 0, ni: 0 });
-    const geo = o.geometry, inst = o.isInstancedMesh ? o.count : 1, pc = geo.attributes.position.count;
+    if (!G) groups.set(mat, G = { mat, parts: [], tint: [], at: [], lods: [], nv: 0, ni: 0 });
+    // (its simpler versions: a stand-in is only ever seen from 25 m on)
+    const L = partLevels(o, vis), geo = L.geo, inst = o.isInstancedMesh ? o.count : 1, pc = geo.attributes.position.count;
     // (a folded part's colour relative to the vehicle material's; its own vertex colours only if it uses them)
     G.parts.push(o); G.tint.push(fold && o.material !== base ? o.material : null);
-    G.nv += pc * inst; G.ni += (geo.index ? geo.index.count : pc) * inst;
+    G.lods.push(L);
+    G.nv += pc * inst; G.ni += (B ? (geo.index ? geo.index.count : pc) : L.ranges[0].count) * inst;
     // (the pose of this moment: the rest may take a few frames)
     for (let q = 0; q < inst; q++) { const M = new THREE.Matrix4(); if (o.isInstancedMesh) { o.getMatrixAt(q, M); M.premultiply(o.matrixWorld); } else M.copy(o.matrixWorld); G.at.push(M.premultiply(_pi)); }
     baked.push(o);
@@ -130,7 +136,7 @@ function* bakeSteps(v) {
   for (const c of P.children) c.geometry.dispose();
   P.clear();
   vis._proxyCasters = [];
-  /** @type {{geo: THREE.BufferGeometry, mat: any}[]} */
+  /** @type {{geo: THREE.BufferGeometry, ranges: {start: number, count: number}[], mat: any}[]} */
   const models = [];
   for (const G of groups.values()) {
     const vc = !!G.mat.vertexColors;
@@ -138,8 +144,10 @@ function* bakeSteps(v) {
     const pos = new Float32Array(G.nv * 3), nor = new Float32Array(G.nv * 3), col = vc ? new Uint8Array(G.nv * 3) : null;
     const idx = G.nv > 65535 ? new Uint32Array(G.ni) : new Uint16Array(G.ni);
     let vo = 0, io = 0;
+    /** Where the vertices of each copy of each part start. @type {number[]} */
+    const first = [];
     const put = (geo, M, from, to) => {
-      const e = M.elements, ps = geo.attributes.position, ns = geo.attributes.normal, cs = geo.attributes.color, ix = geo.index, n = ps.count;
+      const e = M.elements, ps = geo.attributes.position, ns = geo.attributes.normal, cs = geo.attributes.color, n = ps.count;
       // normal matrix of an affine M: its upper 3x3 inverse-transposed
       const a = e[0], b = e[4], c = e[8], d = e[1], f = e[5], g = e[9], h = e[2], i = e[6], j = e[10];
       const A = f * j - g * i, B = -(d * j - g * h), C = d * i - f * h, det = a * A + b * B + c * C, id = det ? 1 / det : 0;
@@ -164,23 +172,33 @@ function* bakeSteps(v) {
         }
       }
       if (to < n) return;
-      if (ix) { const ia = ix.array; for (let k = 0; k < ix.count; k++) idx[io++] = ia[k] + vo; }
-      else for (let k = 0; k < n; k++) idx[io++] = k + vo;
+      first.push(vo);
       vo += n;
     };
     for (let pi = 0, at = 0; pi < G.parts.length; pi++) {
       const o = G.parts[pi], t = G.tint[pi];
       if (t) { const bc = base.color; tr = t.color.r / (bc.r || 1); tg = t.color.g / (bc.g || 1); tb = t.color.b / (bc.b || 1); useCs = !!t.vertexColors; }
       else { tr = tg = tb = 1; useCs = true; }
-      const n = o.geometry.attributes.position.count;
-      for (let q = o.isInstancedMesh ? o.count : 1; q > 0; q--, at++) for (let k = 0; k < n; k += 4096) { put(o.geometry, G.at[at], k, Math.min(n, k + 4096)); yield; }
+      const from = G.lods[pi].geo, n = from.attributes.position.count;
+      for (let q = o.isInstancedMesh ? o.count : 1; q > 0; q--, at++) for (let k = 0; k < n; k += 4096) { put(from, G.at[at], k, Math.min(n, k + 4096)); yield; }
+    }
+    // (the finest version of every part, then the next one: each version of the whole model in one piece)
+    const ranges = [];
+    for (let lv = 0; lv < (B ? G.lods[0].ranges.length : 1); lv++) {
+      const start = io;
+      for (let pi = 0, at = 0; pi < G.parts.length; pi++) {
+        const o = G.parts[pi], r = G.lods[pi].ranges[lv], ix = G.lods[pi].geo.index;
+        for (let q = o.isInstancedMesh ? o.count : 1; q > 0; q--, at++) for (let k = r.start, e = r.start + r.count, b = first[at]; k < e; k++) idx[io++] = (ix ? ix.array[k] : k) + b;
+        yield;
+      }
+      ranges.push({ start, count: io - start });
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     if (col) geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
-    if (B) { models.push({ geo, mat: G.mat }); continue; }
+    if (B) { models.push({ geo, ranges, mat: G.mat }); continue; }
     geo.computeBoundingSphere();
     const m = new THREE.Mesh(geo, G.mat);
     m.matrixAutoUpdate = false; m.receiveShadow = true; m.castShadow = !!v._shadowOn;
@@ -1378,12 +1396,13 @@ export class Vehicle {
   holdDoors(t = 1.5) { if (this._doorT < t) this._doorT = t; }
 
   /** Moves hatch lids, doors and (when the interior is drawn) the controls. */
-  _animateParts() {
+  /** @param {boolean} [cab]  the controls in the cabin too, seen or not (for a stand-in) */
+  _animateParts(cab = false) {
     const vis = this.visual;
     // (a rotation set re-derives the node's quaternion even when unchanged: only what moved is set)
     for (const h of vis.hatches) { const a = -this.hatchOpen[h.seat] * 1.75; if (h.node.rotation.x !== a) h.node.rotation.x = a; }
     for (let i = 0; i < vis.doors.length; i++) moveDoor(vis.doors[i], this.doorOpen[i]);
-    if (!vis.interior.visible) return;
+    if (!vis.interior.visible && !cab) return;
     const c = this.controls;
     for (const ct of vis.controls) {
       const n = ct.node;
@@ -1400,7 +1419,7 @@ export class Vehicle {
   /** Per-frame cosmetic update (rotors, radars, LOD). @param {number} camDistSq */
   updateVisual(dt, camDistSq) {
     // running treads: near the camera, while it moves
-    if (this.visual.track && camDistSq < 8100 && this.body.isEnabled() && !this.body.isSleeping()) stepTrackAnim(this, dt);
+    if (this.visual.track && camDistSq < TREAD2 && this.body.isEnabled() && !this.body.isSleeping()) stepTrackAnim(this, dt);
     const vis = this.visual;
     // Convoy pennant: a small team-coloured flag on a whip aerial marks vehicles travelling as a planned convoy
     // (flown half-mast-low while it forms up), so a column reads differently from traffic that happens to bunch.
@@ -1417,8 +1436,8 @@ export class Vehicle {
     this._updateHatches(dt);
     // Glazed cabs and cockpits: the interior shows through the windows from outside when near.
     // Full quality at any range: no distance-based level of detail on vehicles.
-    // (a cabin's interior only through the tinted glass up close: past 90 m it is not to be made out)
-    vis.interior.visible = this.seatView || vis.ins.open || (!!vis.cabin && camDistSq < 8100);
+    // (a cabin's interior only through the tinted glass up close: past 60 m it is not to be made out)
+    vis.interior.visible = this.seatView || vis.ins.open || (!!vis.cabin && camDistSq < CABIN2);
     if (vis.doorGlass.length && vis.doorGlass[0].visible !== vis.interior.visible) for (const g of vis.doorGlass) g.visible = vis.interior.visible;
     if (vis.glass) vis.glass.visible = true;
     this._animateParts();
@@ -1500,6 +1519,7 @@ export class Vehicle {
     } else if (this._proxyOn) setProxy(this, false);
     if (this.def.static) vis.root.visible = this.alive || this.wreckTimer > 0;
     if (B) {
+      B.setDistance(this, Math.sqrt(camDistSq));
       // anything else past the near distance (crewed, moving, or settling before its stand-in shows): its own parts, batched
       const on = B.isLive(this), live = !this._proxyOn && !this.seatView && !this.ctx.noProxy && vis.root.visible && camDistSq > (on ? LIVE_NEAR2 : LIVE_OUT2);
       if (live && !on) { if (now - _lastBake > 6) { B.attachLive(this); _lastBake = performance.now(); } } else if (on && !live) B.detachLive(this);

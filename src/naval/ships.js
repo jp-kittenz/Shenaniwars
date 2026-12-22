@@ -5,6 +5,7 @@ import { merge, box } from '../entities/models/kit.js';
 import { BASES, baseToWorld, BASE } from '../world/layout.js';
 import { SHIP_DEFS, SHIP_PAINT, shipsOfTeam } from './ship-defs.js';
 import { buildShipModel, beam } from './ship-model.js';
+import { stack, compact, drawLevel, levelAt } from '../world/mesh-lod.js';
 import { resolveShipContacts } from './hull-contact.js';
 import { seaHeight } from '../systems/water.js';
 import { SHIPS } from './ship-hook.js';
@@ -142,6 +143,14 @@ export class Ship {
     this.pos.y = this.heave;
   }
 }
+
+/**
+ * Simpler ships with distance (to her side, m; nearer through a scope): each version stays within a third of a pixel of
+ * a 1080-line screen where it begins, and drops rails, wires and fittings thinner than that.
+ */
+const SHIP_FROM = [70, 180, 420, 1100], SHIP_LODS = [{ error: 0.03, small: 0.12 }, { error: 0.05, small: 0.4, thin: 0.08 }, { error: 0.12, small: 1, thin: 0.2 }, { error: 0.4, small: 2.5, thin: 0.5, mast: 6 }];
+/** Mooring lines (9 cm) are drawn up to here (m). */
+const LINES_TO = 260;
 
 export class ShipSystem {
   /** @param {any} game */
@@ -405,7 +414,7 @@ export class ShipSystem {
     this.doorMat = stylize(new THREE.MeshLambertMaterial({ color: 0x7c868c }));
     // a classified folder (manila, a red band, a white label), lying flat: the documents raiders hunt for
     this.docGeo = merge([box(0.31, 0.018, 0.24, 0, 0.009, 0, 0xc9a85c), box(0.312, 0.02, 0.05, 0, 0.0095, -0.06, 0xb0302a), box(0.12, 0.02, 0.05, 0.06, 0.0095, 0.06, 0xece8dc)], 0, false);
-    const geoCache = new Map();
+    const geoCache = new Map(), mountGeo = new Map();
     const geos = (def) => {
       const mk = def.model || def.key;
       let c = geoCache.get(mk);
@@ -414,9 +423,9 @@ export class ShipSystem {
       const prep = (list) => list.map((x) => { if (!x.attributes.normal) x.computeVertexNormals(); return x; });
       // (the generator's parts are cloned so a second build stays possible; merge() disposes what it eats)
       c = {
-        ext: merge(prep(m.ext.map((x) => x.clone())), 0, true),
-        int: m.int.length ? merge(prep(m.int.map((x) => x.clone())), 0, true) : new THREE.BufferGeometry(),
-        glass: m.glass.length ? merge(prep(m.glass.map((x) => x.clone())), 0, false) : null,
+        ext: stack(merge(prep(m.ext.map((x) => x.clone())), 0, true), SHIP_LODS),
+        int: m.int.length ? compact(merge(prep(m.int.map((x) => x.clone())), 0, true)) : new THREE.BufferGeometry(),
+        glass: m.glass.length ? stack(merge(prep(m.glass.map((x) => x.clone())), 0, false), SHIP_LODS) : null,
       };
       if (m.int.length) c.int.computeBoundingBox();
       geoCache.set(mk, c);
@@ -427,10 +436,12 @@ export class ShipSystem {
       const root = new THREE.Group();
       root.matrixAutoUpdate = false;
       const lighting = shipLighting(s, R, stylize);
-      const ext = new THREE.Mesh(G.ext, lighting.hull); ext.castShadow = true; ext.receiveShadow = true;
+      const ext = drawLevel(new THREE.Mesh(G.ext.geo, lighting.hull), G.ext.ranges); ext.castShadow = true; ext.receiveShadow = true;
       const int = new THREE.Mesh(G.int, lighting.inside); int.receiveShadow = true; int.visible = false;
       root.add(ext, int);
-      if (G.glass) { const gl = new THREE.Mesh(G.glass, lighting.glass); gl.renderOrder = 2; root.add(gl); }
+      /** Meshes drawn simpler with distance (render). */
+      const levels = [ext];
+      if (G.glass) { const gl = drawLevel(new THREE.Mesh(G.glass.geo, lighting.glass), G.glass.ranges); gl.renderOrder = 2; root.add(gl); levels.push(gl); }
       const nd = s.L.doors.length;
       const doors = new THREE.InstancedMesh(this.doorGeo, this.doorMat, Math.max(1, nd));
       doors.count = nd; doors.frustumCulled = false;
@@ -439,7 +450,9 @@ export class ShipSystem {
       const docs = new THREE.InstancedMesh(this.docGeo, this.material, Math.max(1, s.docs.length));
       docs.count = s.docs.length; docs.frustumCulled = false; docs.visible = false;
       root.add(docs);
-      s.visual = { root, ext, int, lighting, doors, docs, turrets: [], gate: null };
+      s.visual = { root, ext, int, lighting, doors, docs, turrets: [], gate: null, levels, level: 0, half: null };
+      if (!G.ext.geo.boundingBox) G.ext.geo.computeBoundingBox();
+      s.visual.half = G.ext.geo.boundingBox;
       if (s.L.gate) {
         const Gt = s.L.gate, node = new THREE.Object3D();
         node.position.set(0, Gt.y, Gt.z);
@@ -455,7 +468,12 @@ export class ShipSystem {
         yawN.position.set(mt.x, mt.y, mt.z); yawN.rotation.y = mt.face || 0;
         pitchN.position.fromArray(tg.trunnion);
         const prep = (list) => list.map((x) => { if (!x.attributes.normal) x.computeVertexNormals(); return x; });
-        const ym = new THREE.Mesh(merge(prep(tg.yaw), 0, true), this.material), pm = new THREE.Mesh(merge(prep(tg.pitch), 0, true), this.material);
+        // (one geometry for each kind of mount: before, every mount of every ship had its own)
+        const mk = `${mt.type}:${s.def.faction}`;
+        let mg = mountGeo.get(mk);
+        if (!mg) mountGeo.set(mk, mg = { yaw: stack(merge(prep(tg.yaw), 0, true), SHIP_LODS), pitch: stack(merge(prep(tg.pitch), 0, true), SHIP_LODS) });
+        const ym = drawLevel(new THREE.Mesh(mg.yaw.geo, this.material), mg.yaw.ranges), pm = drawLevel(new THREE.Mesh(mg.pitch.geo, this.material), mg.pitch.ranges);
+        levels.push(ym, pm);
         ym.castShadow = pm.castShadow = true;
         yawN.add(ym); pitchN.add(pm); yawN.add(pitchN); root.add(yawN);
         s.visual.turrets.push({ yaw: yawN, pitch: pitchN, barrel: tg.barrel, trunnion: tg.trunnion });
@@ -505,7 +523,7 @@ export class ShipSystem {
         for (let k = 0.2; k <= len; k += 1.5) P.push(box(0.05, 1.0, 0.05, sd * 0.68, 0.62, Math.min(len - 0.05, k), 0x9aa1a6));
       }
       P.push(box(1.5, 0.12, 0.6, 0, 0.06, len - 0.3, 0x2c2d2e), box(1.6, 0.05, 0.8, 0, 0.025, 0.4, 0xd8b23a));
-      const inner = new THREE.Mesh(merge(P, 0, false), this.material);
+      const brow = stack(merge(P, 0, false), SHIP_LODS.slice(0, 3)), inner = drawLevel(new THREE.Mesh(brow.geo, this.material), brow.ranges);
       inner.castShadow = true;
       inner.name = 'gangways';
       const hinge = new THREE.Group();
@@ -548,7 +566,7 @@ export class ShipSystem {
     // (raised a little mid-swing, clear of the bollards)
     gw.inner.rotation.x = -(gw.pitch * e + Math.sin(Math.PI * e) * 0.12);
     gw.deck.alive = gw.t > 0.98 && gw.ship.atBerth && !gw.ship.sunk;
-    gw.lines.visible = gw.ship.atBerth && !gw.ship.sunk;
+    gw.lines.visible = gw.ship.atBerth && !gw.ship.sunk && !gw.far;
   }
 
   _gangwayStep(dt) {
@@ -1216,11 +1234,21 @@ export class ShipSystem {
 
   /** Presentation (after the camera has moved). */
   render(dt, cam) {
+    // (through a scope a ship is as large as one that much nearer)
+    const R = this.game.render, zoom = Math.max(1, Math.tan(R.baseFov * Math.PI / 360) / Math.tan(R.camera.fov * Math.PI / 360));
+    for (const gw of this.gangways || []) {
+      const d = Math.hypot(gw.deck.x - cam.x, gw.deck.y0 - cam.y, gw.deck.z - cam.z) / zoom;
+      const far = d > LINES_TO * (gw.far ? 0.9 : 1), U = gw.inner.userData;
+      if (far !== !!gw.far) { gw.far = far; gw.lines.visible = !far && gw.ship.atBerth && !gw.ship.sunk; }
+      U.level = levelAt(d, SHIP_FROM, U.level);
+    }
     for (const s of this.list) {
       if (s.sunk) { if (s.visual.root.visible) s.visual.root.visible = false; continue; }
       this._syncVisual(s);
       if (s._doorDirty) this._syncDoors(s);
       s.toLocal(cam.x, cam.y, cam.z, _l);
+      const V = s.visual, h = V.half, level = levelAt(Math.hypot(Math.max(0, h.min.x - _l.x, _l.x - h.max.x), Math.max(0, h.min.y - _l.y, _l.y - h.max.y), Math.max(0, h.min.z - _l.z, _l.z - h.max.z)) / zoom, SHIP_FROM, V.level);
+      if (level !== V.level) { V.level = level; for (const m of V.levels) m.userData.level = level; V.doors.visible = level < 4; }
       // interior geometry near the camera only
       const box = s.visual.int.geometry.boundingBox, near = !!box && box.distanceToPoint(_l) < 40;
       if (s.visual.int.visible !== near) { s.visual.int.visible = near; s.visual.docs.visible = near; }

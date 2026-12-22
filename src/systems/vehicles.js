@@ -467,12 +467,20 @@ export class VehicleSystem {
     const puff = this._smoke <= 0;
     if (puff) this._smoke = 0.12;
     const atm = this.game.atmosphere, dusty = !atm || (atm.weather !== 'rain' && atm.weather !== 'fog');
+    // (what a scope is pointed at is drawn as from that much nearer: `aim2` = cosine squared of the half-angle of its picture)
+    const R = this.game.render, C = R.camera, m = C.matrixWorld.elements, h = Math.tan(C.fov * Math.PI / 360), zoom = Math.tan(R.baseFov * Math.PI / 360) / h;
+    const scoped = zoom > 1.3, near2 = 1 / (zoom * zoom), aim2 = 1 / (1 + h * h * (1 + C.aspect * C.aspect));
     for (let i = 0; i < this.list.length; i++) {
       const v = this.list[i];
       const dx = v.pos.x - cam.x, dz = v.pos.z - cam.z;
       if (v.tel === undefined) telState(v);
       if (v.tel) telUpdate(v, dt, this.game);
-      v.updateVisual(dt, dx * dx + dz * dz);
+      let d2 = dx * dx + dz * dz;
+      if (scoped) {
+        const dy = v.pos.y - cam.y, l2 = d2 + dy * dy, r = v.def.half[2] + 2, ahead = -(dx * m[8] + dy * m[9] + dz * m[10]) + r;
+        if (ahead > 0 && ahead * ahead > aim2 * l2) d2 *= near2;
+      }
+      v.updateVisual(dt, d2);
       if (v.alive) {
         // Damaged vehicles trail smoke: a readable "bail out now" cue.
         if (puff && v.health < v.def.health * 0.35) particles.smoke(v.pos.x, v.pos.y + 1, v.pos.z, 0.8, 0.5);

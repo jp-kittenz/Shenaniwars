@@ -47,6 +47,7 @@ import { RespawnStaging } from './respawn-staging.ts';
 import { InfantryOptics } from '../render/infantry-optics.ts';
 import { VehicleSystem } from './vehicles.js';
 import { ShipSystem } from '../naval/ships.js';
+import { lodReady } from '../world/mesh-lod.js';
 import { ShipCrew, musterNavalCrews } from '../naval/crew.js';
 import { NavalWeapons } from '../naval/naval-weapons.js';
 import { NavalAir, shipWingSpawns } from '../naval/naval-air.js';
@@ -150,6 +151,7 @@ export class Game {
     onProgress(0.05, 'Generating terrain…');
     await nextFrame();
     this.map = generateMap(CONFIG.seed);
+    await lodReady;                              // (the mesh simplifier: ships and vehicles build their distant versions with it)
 
     onProgress(0.25, 'Building physics world…');
     await nextFrame();
