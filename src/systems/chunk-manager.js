@@ -430,7 +430,12 @@ export class ChunkManager {
       this._queue.length = 0;
       let visible = 0;
       for (const c of this.chunks) {
-        const d = Math.hypot(c.x - cam.x, c.z - cam.z) - halfDiag;
+        const dx = c.x - cam.x, dz = c.z - cam.z;
+        // Most of the map lies far out of range with nothing built: such a chunk stays as it is (an axis test is
+        // enough to tell, before the distance itself).
+        const far = q.chunkDist + halfDiag;
+        if (c.want < 0 && c.lod < 0 && !c.built[0] && !c.built[1] && (Math.abs(dx) > far || Math.abs(dz) > far)) continue;
+        const d = Math.sqrt(dx * dx + dz * dz) - halfDiag;
         // Hysteresis on the hi->lo boundary avoids LOD flicker when strafing along it.
         const hi = d < q.hiLodDist + (c.lod === 0 ? 16 : 0);
         c.want = d > q.chunkDist ? -1 : hi ? 0 : 1;
