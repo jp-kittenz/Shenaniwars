@@ -10,13 +10,14 @@ import { startCrash, stepCrash } from './air-crash.js';
 import { setupTrackAnim, stepTrackAnim } from './track-anim.js';
 import { stepJet } from './aircraft.js';
 import { batchable, finish } from './vehicle-batch.js';
+import { stillWalk } from './still-walk.js';
 import { telLocked, telPitch } from './tel-launch.js';
 import { stockFor, fuelBurn, kitsFor } from '../ai/logistics.ts';
 
 const _q = new THREE.Quaternion();
 /** Shared pennant geometry / materials (one per team). */
 const PENNANT = { pole: null, flag: null, mats: [] };
-function makePennant(v) {
+export function pennantKit() {
   if (!PENNANT.pole) {
     PENNANT.pole = new THREE.CylinderGeometry(0.025, 0.035, 2.4, 4);
     PENNANT.pole.translate(0, 1.2, 0);
@@ -26,6 +27,10 @@ function makePennant(v) {
     PENNANT.mats = CONFIG.teams.map((t) => new THREE.MeshBasicMaterial({ color: t.color, side: THREE.DoubleSide }));
     PENNANT.poleMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
   }
+  return PENNANT;
+}
+function makePennant(v) {
+  pennantKit();
   const g = new THREE.Group();
   g.add(new THREE.Mesh(PENNANT.pole, PENNANT.poleMat));
   const f = new THREE.Mesh(PENNANT.flag, PENNANT.mats[v.spawn.team] || PENNANT.mats[0]);
@@ -464,7 +469,7 @@ export class Vehicle {
     setupTrackAnim(this);
     // (everything built so far under one node: the far proxy stands in for it; later additions — pennant, chute —
     // stay outside and show either way)
-    { const vr = this.visual.root, full = new THREE.Group(); while (vr.children.length) full.add(vr.children[0]); vr.add(full); if (this.visual.glass) vr.add(this.visual.glass); this.visual.full = full; this.visual.proxy = null; this._proxyOn = false; }
+    { const vr = this.visual.root, full = new THREE.Group(); while (vr.children.length) full.add(vr.children[0]); vr.add(full); if (this.visual.glass) vr.add(this.visual.glass); this.visual.full = full; this.visual.proxy = null; this._proxyOn = false; stillWalk(vr); }
     for (const h of this.visual.hatches) this._hasHatch[h.seat] = 1;
     this.doorOpen = new Float32Array(this.visual.doors.length);
     // Fields other systems keep on the vehicle, declared here so that every vehicle has the same shape (hidden class):
@@ -1306,16 +1311,17 @@ export class Vehicle {
 
   /** Blends the two most recent physics states for jitter-free rendering. */
   interpolate(alpha) {
-    this.pos.lerpVectors(this.prevPos, this.curPos, alpha);
-    this.quat.slerpQuaternions(this.prevQuat, this.curQuat, alpha);
+    // (one that stands where it stood at the last step, and is already shown there, has nothing to blend)
+    if (!(this.pos.equals(this.curPos) && this.prevPos.equals(this.curPos))) this.pos.lerpVectors(this.prevPos, this.curPos, alpha);
+    if (!(this.quat.equals(this.curQuat) && this.prevQuat.equals(this.curQuat))) this.quat.slerpQuaternions(this.prevQuat, this.curQuat, alpha);
     if (this.trailer) { const T = this.trailer; T.h.lerpVectors(T.prevH, T.curH, alpha); T.q.slerpQuaternions(T.prevQ, T.curQ, alpha); }
     this._syncVisual();
   }
 
   _syncVisual() {
     const vis = this.visual, def = this.def;
-    vis.root.position.copy(this.pos);
-    vis.root.quaternion.copy(this.quat);
+    if (!vis.root.position.equals(this.pos)) vis.root.position.copy(this.pos);
+    if (!vis.root.quaternion.equals(this.quat)) vis.root.quaternion.copy(this.quat);
     // The trailer node turns about the hitch by the trailer's attitude relative to the tractor.
     if (vis.trailer && this.trailer) vis.trailer.quaternion.copy(this.quat).invert().multiply(this.trailer.q);
     if (vis.wheels) {

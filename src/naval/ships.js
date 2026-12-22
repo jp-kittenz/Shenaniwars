@@ -11,6 +11,7 @@ import { seaHeight } from '../systems/water.js';
 import { SHIPS } from './ship-hook.js';
 import { berthFor, slipBerth, PIER, PIERS } from './harbour.js';
 import { shipLighting } from './ship-lighting.js';
+import { createFleetBatch } from './fleet-batch.js';
 import { shipMountParts } from './ship-mounts.js';
 import { deckY } from '../world/terrain.js';
 
@@ -34,6 +35,12 @@ import { deckY } from '../world/terrain.js';
 
 /** How far a dock ship rises when she deballasts alongside (her dock floor comes clear of the water). */
 const BALLAST_RISE = 3.0;
+/** How far a hull lying still may sway from its physics body before that is put right (m at the hull's ends). */
+const STILL_TOL = 0.01;
+/** A vehicle or aircraft on the move this near a ship has her body follow her every step (m). */
+const LOOSE_NEAR = 25;
+/** A vehicle or aircraft this near a ship under way (m, plus its way in 1.2 s) has all her boxes in place. */
+const NEAR = 60;
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _v = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
 const _l = new THREE.Vector3(), _q2 = new THREE.Quaternion(), _ls = new THREE.Vector3(), _lv = { x: 0, y: 0, z: 0 }, _zero = { x: 0, y: 0, z: 0 };
 const _dm = new THREE.Matrix4(), _dq = new THREE.Quaternion(), _dv = new THREE.Vector3(), _ds = new THREE.Vector3(), _dUp = new THREE.Vector3(0, 1, 0);
@@ -408,7 +415,7 @@ export class ShipSystem {
 
   _visuals() {
     const g = this.game, R = g.render;
-    const stylize = R.stylize ? (m) => R.stylize(R.setupMaterial(m), 0.26, 0.55) : R.setupMaterial;
+    const stylize = this._stylize = R.stylize ? (m) => R.stylize(R.setupMaterial(m), 0.26, 0.55) : R.setupMaterial;
     this.material = stylize(new THREE.MeshLambertMaterial({ vertexColors: true }));
     this.doorGeo = new THREE.BoxGeometry(1, 1, 1); this.doorGeo.translate(0.5, 0.5, 0);
     this.doorMat = stylize(new THREE.MeshLambertMaterial({ color: 0x7c868c }));
@@ -651,7 +658,7 @@ export class ShipSystem {
       im.setMatrixAt(i, _m);
     }
     im.instanceMatrix.needsUpdate = true;
-    s._doorDirty = false;
+    s._doorDirty = false; s._doorMoved = true;
   }
 
   // ------------------------------------------------------------------------------------------------ physics bodies
@@ -683,6 +690,28 @@ export class ShipSystem {
       ph.userData.set(s.gateCol.handle, { kind: 'ship', ref: s, part: null });
       s.colliders.push(s.gateCol);
     }
+    s.shell = null;
+  }
+
+  /**
+   * All her boxes as one collider (the same boxes in one compound, so a shell or a sight line meets the same ship), for a
+   * ship under way with nothing that could touch her anywhere near: a hundred-odd boxes moved every step, each looked up
+   * among the 46 000 colliders of the world, were half the physics step once the fleets had sailed. A vehicle, aircraft
+   * or boat on its way to her has her boxes back first (_near). The gate stays a collider of its own.
+   */
+  _shell(s, on) {
+    if (on === !!s.shelled) return;
+    const ph = this.game.physics, R = ph.R;
+    if (on && !s.shell) {
+      const C = s.L.colliders, still = { x: 0, y: 0, z: 0, w: 1 };
+      const desc = R.ColliderDesc.compound(C.map((c) => new R.Cuboid(Math.max(0.05, c.hx), Math.max(0.05, c.hy), Math.max(0.05, c.hz))), C.map((c) => ({ x: c.x, y: c.y, z: c.z })), C.map(() => still));
+      s.shell = ph.world.createCollider(desc.setCollisionGroups(groups(GROUP.WORLD, 0xffff)).setFriction(0.9), s.body);
+      ph.userData.set(s.shell.handle, { kind: 'ship', ref: s, part: null });
+    }
+    s.shelled = on;
+    if (s.shell) s.shell.setEnabled(on);
+    // (aboard her mother's dock none of them are on: craft-ops.js)
+    if (!s.stowedIn) for (const c of s.colliders) if (c !== s.gateCol) c.setEnabled(!on);
   }
 
   /** Sea room a ship needs for routing (m). */
@@ -1154,13 +1183,57 @@ export class ShipSystem {
         s._updateMatrix();
       }
       this._placeDecks(s);
-      if (s.body) {
-        s.body.setNextKinematicTranslation({ x: s.pos.x, y: s.heave, z: s.pos.z });
-        _q.setFromEuler(_e.set(s.pitch, s.yaw, s.roll, 'YXZ'));
-        s.body.setNextKinematicRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w });
-      }
+      if (s.body) this._placeBody(s);
     }
+    this._step = (this._step || 0) + 1;
     this._carryVehicles();
+  }
+
+  /**
+   * Her body for the physics step. Under way it follows her every step. Lying still (moored, stowed, holding) she only
+   * sways by a fraction of a millimetre a step, and while nothing is loose on or against her the body rests: it is put
+   * right when some corner of the hull has swayed more than STILL_TOL from it, and sleeps in between — a kinematic body
+   * is otherwise worked on every step with all its boxes, whether it gets a new pose or not.
+   * The boxes stay as they are: shells, sight lines and hulls meet the same ship.
+   */
+  _placeBody(s) {
+    const b = s.body, W = s._sent || (s._sent = { x: NaN, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0 });
+    if (s.id % 6 === (this._step || 0) % 6) {
+      this._looseBy(s);
+      // (one box list or the other for a while: changing over costs more than a step of either)
+      if (s._near || s.speed === 0 || !s.alive || s.stowedIn) { s._clearT = 0; if (s._near || s.stowedIn || !s.alive) this._shell(s, false); }
+      else if ((s._clearT = (s._clearT || 0) + 0.1) > 3) this._shell(s, true);
+    }
+    const lying = !s._loose && s.speed === 0 && s.sinking === 0 && !s.tug && Math.abs(s.yawRate) < 1e-3;
+    if (lying) {
+      const D = s.def, off = Math.abs(s.pos.x - W.x) + Math.abs(s.heave - W.y) + Math.abs(s.pos.z - W.z)
+        + (Math.abs(s.pitch - W.pitch) + Math.abs(s.yaw - W.yaw)) * D.L * 0.5 + Math.abs(s.roll - W.roll) * (D.D + D.T);
+      if (off < STILL_TOL) { if (!b.isSleeping()) b.sleep(); return; }
+    }
+    W.x = s.pos.x; W.y = s.heave; W.z = s.pos.z; W.pitch = s.pitch; W.yaw = s.yaw; W.roll = s.roll;
+    _q.setFromEuler(_e.set(s.pitch, s.yaw, s.roll, 'YXZ'));
+    const p = { x: s.pos.x, y: s.heave, z: s.pos.z }, q = { x: _q.x, y: _q.y, z: _q.z, w: _q.w };
+    // (put right without a velocity: a centimetre made good in one step would read as 0.6 m/s to whatever touches her)
+    if (lying) { b.setTranslation(p, false); b.setRotation(q, false); return; }
+    if (b.isSleeping()) b.wakeUp();
+    b.setNextKinematicTranslation(p); b.setNextKinematicRotation(q);
+  }
+
+  /**
+   * Vehicles, aircraft and boats neither lashed down nor asleep: on, over or right beside her (`_loose`), or so near and
+   * so fast that they could be within the next second (`_near`).
+   */
+  _looseBy(s) {
+    s._loose = s._near = false;
+    const list = this.game.vehicles ? this.game.vehicles.list : [], D = s.def, hx = s.radius - D.L / 2 + D.B, hz = D.L / 2;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i], dx = v.pos.x - s.pos.x, dz = v.pos.z - s.pos.z, m = NEAR + (v.airspeed || 0) * 1.2, r = s.radius + m;
+      if (dx > r || dx < -r || dz > r || dz < -r || v._lash || !v.body || !v.body.isEnabled() || v.body.isSleeping()) continue;
+      s.toLocal(v.pos.x, v.pos.y, v.pos.z, _l);
+      const ax = Math.abs(_l.x) - hx, az = Math.abs(_l.z) - hz, up = _l.y - D.D;
+      if (ax < m && az < m && up < 40 + m) s._near = true;
+      if (ax < LOOSE_NEAR && az < LOOSE_NEAR && up < 60) { s._loose = true; return; }
+    }
   }
 
   /** After the fixed steps, before the soldiers move: those aboard ride with the ship's motion over the frame. */
@@ -1254,7 +1327,11 @@ export class ShipSystem {
       if (s.visual.int.visible !== near) { s.visual.int.visible = near; s.visual.docs.visible = near; }
       this._fx(s, dt, cam);
     }
+    if (this.fleet) this.fleet.render();
   }
+
+  /** Behind the loading screen, when the crews' boats are aboard as well: all ships into shared batches (fleet-batch.js). */
+  batchParts() { this.fleet = createFleetBatch(this, this._stylize); }
 
   _control(s, dt) {
     // orders → throttle / rudder (the naval AI and moorings set s.order; a dead bridge or engine room limits them)
@@ -1459,6 +1536,8 @@ export class ShipSystem {
     s.sunk = true;
     s.visual.root.visible = false;
     const ph = this.game.physics;
+    if (s.shell) { s.colliders.push(s.shell); s.shell = null; }
+    s.shelled = false;
     for (const c of s.colliders) { ph.userData.delete(c.handle); ph.world.removeCollider(c, false); }
     s.colliders.length = 0;
     for (const d of s.decks) d.alive = false;

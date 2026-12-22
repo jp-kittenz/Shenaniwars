@@ -102,6 +102,7 @@ export class VoxelDestruction {
     this.group = scene ? new THREE.Group() : null;
     this.mat = scene ? new THREE.MeshLambertMaterial({ vertexColors: true }) : null;
     if (this.group) scene.add(this.group);
+    if (this.mat && game.render.sample) game.render.sample(new THREE.BufferGeometry(), this.mat);
     this.debris = new DebrisSystem(game);
     this.trees = new TreeDestruction(game);
     this.wrecks = new WreckRing(game);

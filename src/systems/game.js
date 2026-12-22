@@ -127,6 +127,7 @@ export class Game {
     // every parked vehicle's baked model and every shader of the world, behind the loading screen: neither
     // stalls a frame of the match
     game.vehicles.prebakeProxies();
+    game.ships.batchParts();
     game.render.warmShaders();
     return game;
   }
@@ -725,6 +726,9 @@ export class Game {
     // FPS readout (hud.js): frames presented over the last half second
     this._fpsN = (this._fpsN || 0) + 1;
     if (!(now - this._fpsT < 500)) { if (this._fpsT) this.fps = Math.round(this._fpsN * 1000 / (now - this._fpsT)); this._fpsN = 0; this._fpsT = now; }
+    // (from here, not from `now`: the callback often runs late — the browser waits for the screen or the GPU — and that
+    // wait is no work of the main thread)
+    const t0 = performance.now();
     try {
       // (set again by the player's camera when it is at a vehicle seat this frame)
       this.render.seatCamera = false;
@@ -734,7 +738,7 @@ export class Game {
       this.render.render(dt);
       this.renderStats.end();
       // (main-thread work of the frame: the resolution governor sheds pixels only when the GPU is what is slow)
-      const R = this.render, w = performance.now() - now;
+      const R = this.render, w = performance.now() - t0;
       R.cpuAvg += (Math.min(w, 100) - R.cpuAvg) * 0.05;
     } catch (err) {
       this.stop();

@@ -21,6 +21,11 @@ const HOP = 18;
 const NDX = [-1, 0, 1, -1, 1, -1, 0, 1], NDZ = [-1, -1, -1, 0, 0, 1, 1, 1];
 /** Searches longer than this (cells, Chebyshev) are routed through the region graph first. */
 const LONG = 48;
+/**
+ * The time a frame gives to path searches grows with the wait of the oldest request: by its base (CONFIG.ai.pathBudgetMs)
+ * for every PATH_WAIT seconds, up to PATH_RUSH times the base.
+ */
+const PATH_WAIT = 0.25, PATH_RUSH = 4;
 /** Props that infantry cannot walk through (others are stepped around by push-out alone). */
 const INFANTRY_BLOCK = new Set(['wall', 'container', 'silo', 'fueltank', 'tankwreck', 'truckwreck', 'crane', 'samsite', 'tractor', 'harvester', 'well', 'carwreck', 'car', 'radar']);
 /** Props that block neither layer. */
@@ -58,6 +63,8 @@ export class NavState {
     /** The path is one hop of a long route (navigation HOP): the next hop is asked for before its end. */
     this.hop = false;
     this.sx = 0; this.sz = 0; this.tx = 0; this.tz = 0;
+    /** When it was asked for (game time). */
+    this.asked = 0;
     this.vehicle = false;
     /** Dynamic-obstacle key of the vehicle this path is for (its own parked footprint is ignored), or -1. */
     this.ignore = -1;
@@ -113,6 +120,8 @@ export class NavigationSystem {
     this._cells = new Int32Array(4096);
     /** @type {NavState[]} */
     this._queue = [];
+    /** The request being searched, over several frames if need be (update). @type {any} */
+    this._run = { nav: null, job: null, again: 0, key: 0, own: null, tgt: null };
 
     const t = this.terrain, n = this.n;
     for (let cz = 0; cz < n; cz++) {
@@ -818,46 +827,104 @@ export class NavigationSystem {
     nav.sx = sx; nav.sz = sz; nav.tx = tx; nav.tz = tz; nav.vehicle = vehicle;
     if (!nav.pending) {
       nav.pending = true;
+      nav.asked = this.now;
       this._queue.push(nav);
     }
   }
 
-  /** Processes queued requests within a per-frame count and time budget. */
+  /**
+   * Works on the queued requests, a slice of time a frame. A long search stops when the slice is used up and goes on in
+   * the next frame where it left off (it used to run to its end: up to some tens of milliseconds in one frame); the
+   * route is the one it would have found, a few frames later. When requests have to wait the slice grows, so that the
+   * queue never falls behind the match.
+   */
   update() {
     let budget = CONFIG.ai.pathsPerFrame;
-    const deadline = performance.now() + CONFIG.ai.pathBudgetMs;
+    const t0 = performance.now(), ms = CONFIG.ai.pathBudgetMs, head = this._run.nav || this._queue[0];
+    const wait = head ? this.now - head.asked : 0;
+    const deadline = t0 + ms * Math.min(PATH_RUSH, 1 + Math.max(0, wait) / PATH_WAIT);
     let first = true;
-    while (budget-- > 0 && this._queue.length && (first || performance.now() < deadline)) {
+    while (budget-- > 0 && (this._run.nav || this._queue.length) && (first || performance.now() < deadline)) {
       first = false;
-      const nav = /** @type {NavState} */ (this._queue.shift());
-      nav.pending = false;
-      // A vehicle's own parked footprint is not an obstacle to its own route out.
-      const own = nav.vehicle && nav.ignore >= 0 ? this.dyn.get(nav.ignore) : null;
-      if (own) this._stampDyn(own.x, own.z, own.yaw, own.hx, own.hz, -1);
-      // Walking up to a parked vehicle (boarding, crewing, loading): its own hull is the goal, not an obstacle. Snapping
-      // the goal to the nearest free cell instead put it beside the hull — in a garage bay, through the side wall in
-      // the next bay — and the search flooded 40 000 cells for a route that does not exist (10–35 ms each time).
-      const tgt = !nav.vehicle && this.dynI[this.toCell(nav.tz) * this.n + this.toCell(nav.tx)] > 0 ? this._dynIAt(nav.tx, nav.tz) : null;
-      if (tgt) this._stampDynI(tgt, -1, true);
-      this._team = nav.team ?? -1;
-      this._logi = !!nav.logistics;
-      this._memD = !!nav.memDanger; this._memO = !!nav.memOpp;
+      const W = this._run, fresh = !W.nav;
+      if (fresh) this._open(/** @type {NavState} */ (this._queue.shift()));
+      const nav = /** @type {NavState} */ (W.nav);
+      this._enter(W, fresh);
+      let len = -1;
       // MM1 path cache: squadmates and convoys asking for the same route within 4 s share one search.
-      const key = this._cacheKey(nav);
-      const hit = this._cacheGet(key, nav.path);
-      if (hit >= 0) { nav.len = hit; this.stats.cacheHits = (this.stats.cacheHits || 0) + 1; budget++; }
-      else { nav.len = this.findPath(nav.sx, nav.sz, nav.tx, nav.tz, nav.vehicle, nav.path); this._cachePut(key, nav.path, nav.len, this._partial ? (this._hop ? 2 : 1) : 0); }
-      this._team = -1; this._logi = false; this._memD = false; this._memO = false;
-      if (own) this._stampDyn(own.x, own.z, own.yaw, own.hx, own.hz, 1);
-      if (tgt) this._stampDynI(tgt, 1, true);
+      if (fresh) {
+        W.key = this._cacheKey(W);
+        len = this._cacheGet(W.key, nav.path);
+        if (len >= 0) { this.stats.cacheHits = (this.stats.cacheHits || 0) + 1; budget++; }
+      }
+      const hit = len >= 0;
+      if (!hit) len = this._slice(W, nav.path, deadline);
+      this._leave(W, fresh);
+      if (len < 0) { this.stats.paused = (this.stats.paused || 0) + 1; return; }
+      if (!hit) this._cachePut(W.key, nav.path, len, this._partial ? (this._hop ? 2 : 1) : 0);
+      W.nav = null;
+      nav.len = len;
       nav.idx = 0;
       nav.failed = nav.len === 0;
       nav.partial = this._partial && nav.len > 0;
       nav.hop = this._hop && nav.len > 0;
+      nav.pending = false;
+      // (asked to go elsewhere while this one was being searched: that comes next)
+      if (Math.abs(nav.tx - W.tx) + Math.abs(nav.tz - W.tz) > this.cell || nav.vehicle !== W.vehicle) { nav.pending = true; nav.asked = this.now; this._queue.push(nav); }
+    }
+  }
+
+  /** A request becomes the search under way: what it asks for is noted, whatever its owner writes into it meanwhile. @param {NavState} nav */
+  _open(nav) {
+    const W = this._run;
+    W.nav = nav; W.job = null; W.again = 0;
+    W.sx = nav.sx; W.sz = nav.sz; W.tx = nav.tx; W.tz = nav.tz; W.vehicle = nav.vehicle;
+    W.ignore = nav.ignore; W.team = nav.team ?? -1; W.logi = !!nav.logistics;
+    W.memD = !!(/** @type {any} */ (nav).memDanger); W.memO = !!(/** @type {any} */ (nav).memOpp);
+  }
+
+  /** The grid as this search sees it, and whose it is. */
+  _enter(W, fresh) {
+    // A vehicle's own parked footprint is not an obstacle to its own route out.
+    const own = W.own = W.vehicle && W.ignore >= 0 ? this.dyn.get(W.ignore) || null : null;
+    if (own) this._stampDyn(own.x, own.z, own.yaw, own.hx, own.hz, -1, this.dynV, !fresh);
+    // Walking up to a parked vehicle (boarding, crewing, loading): its own hull is the goal, not an obstacle. Snapping
+    // the goal to the nearest free cell instead put it beside the hull — in a garage bay, through the side wall in
+    // the next bay — and the search flooded 40 000 cells for a route that does not exist (10–35 ms each time).
+    const tgt = W.tgt = !W.vehicle && this.dynI[this.toCell(W.tz) * this.n + this.toCell(W.tx)] > 0 ? this._dynIAt(W.tx, W.tz) : null;
+    if (tgt) this._stampDynI(tgt, -1, true);
+    this._team = W.team; this._logi = W.logi; this._memD = W.memD; this._memO = W.memO;
+  }
+
+  _leave(W, fresh) {
+    const own = W.own, tgt = W.tgt;
+    this._team = -1; this._logi = false; this._memD = false; this._memO = false;
+    if (own) this._stampDyn(own.x, own.z, own.yaw, own.hx, own.hz, 1, this.dynV, !fresh);
+    if (tgt) this._stampDynI(tgt, 1, true);
+  }
+
+  /** Goes on with the search under way until the deadline: the path's length, or -1 (not done yet). */
+  _slice(W, out, deadline) {
+    // (a search asked for at once by someone else has written over this one's work: from the start again; the second
+    // time in one go)
+    if (W.job && W.job.id !== this._search) { W.job = null; W.again++; }
+    if (!W.job) {
+      const J = this._begin(W.sx, W.sz, W.tx, W.tz, W.vehicle, out, false);
+      if (typeof J === 'number') return J;
+      W.job = J;
+    }
+    for (;;) {
+      if (!this._expand(W.job, W.again > 1 ? Infinity : deadline)) return -1;
+      const len = this._finish(W.job, out);
+      if (len >= 0) return len;
+      const J = this._begin(W.sx, W.sz, W.tx, W.tz, W.vehicle, out, true);
+      if (typeof J === 'number') return J;
+      W.job = J;
     }
   }
 
   /** Route cache key: 4 m start cell, 2 m goal cell, vehicle / team / logistics / memory flags. */
+  /** @param {{sx: number, sz: number, tx: number, tz: number, vehicle: boolean}} nav */
   _cacheKey(nav) {
     const n = this.n, inv = 1 / this.cell;
     const sx = Math.floor((nav.sx + this.half) * inv) >> 1, sz = Math.floor((nav.sz + this.half) * inv) >> 1;
@@ -925,7 +992,22 @@ export class NavigationSystem {
    * @param {Float32Array} out  receives x,z pairs
    * @returns {number} number of points written (0 = no path)
    */
-  findPath(sx, sz, tx, tz, vehicle, out, noCorr = false) {
+  findPath(sx, sz, tx, tz, vehicle, out) {
+    let J = this._begin(sx, sz, tx, tz, vehicle, out, false);
+    while (typeof J !== 'number') {
+      this._expand(J, Infinity);
+      const len = this._finish(J, out);
+      if (len >= 0) return len;
+      J = this._begin(sx, sz, tx, tz, vehicle, out, true);
+    }
+    return J;
+  }
+
+  /**
+   * First part of a search: where from and where to, the corridor of a long one. Returns the path's length when there
+   * is nothing to search, else the search's state for _expand and _finish (`noCorr`: without the corridor).
+   */
+  _begin(sx, sz, tx, tz, vehicle, out, noCorr) {
     const n = this.n;
     this._partial = false; this._hop = false;
     const start = this.nearestFree(sx, sz, vehicle);
@@ -961,8 +1043,23 @@ export class NavigationSystem {
     if (useCorr && this._hopNode >= 0) { const hc = this._nodeCell(this._hopNode, vehicle); if (hc >= 0) { goal = hc; this.stats.hops = (this.stats.hops || 0) + 1; } }
     this._hop = goal !== realGoal && !sealed;
     const hop = goal !== realGoal || sealed; // (either way the path's end is not the target)
-    const corr = this._corr, corrMark = this._corrMark, rn = this.rn;
-    const search = ++this._search, s2 = (search << 1) >>> 0, sc = s2 + 1;
+    const id = ++this._search, s2 = (id << 1) >>> 0;
+    this._heapLen = 0;
+    this._g[start] = 0; this._from[start] = 255; this._stamp[start] = s2;
+    this._push(start, 0);
+    return {
+      id, sx, sz, tx, tz, vehicle, start, goal, hop, useCorr, corrMark: this._corrMark, hopped: this._hop,
+      // Slightly greedy heuristic on long searches: near-optimal paths at a fraction of the expansions.
+      hw: long ? 1.15 : 0.75,
+      // (the corridor-free retry used to allow 140 000 expansions: 80+ ms spikes at 250 v 250)
+      budget: noCorr ? 60000 : 40000, expansions: 0, found: false, bestNode: start, bestH: 1e9,
+    };
+  }
+
+  /** Searches on from where it stopped; false when the deadline came first. */
+  _expand(J, deadline) {
+    const n = this.n, { vehicle, goal, useCorr, hw, budget } = J;
+    const corr = this._corr, corrMark = J.corrMark, rn = this.rn, s2 = (J.id << 1) >>> 0, sc = s2 + 1;
     const g = this._g, from = this._from, stamp = this._stamp;
     const cost = vehicle ? this.costV : this.cost, clr = this.clrV;
     const danger = vehicle && this._team >= 0 ? this.dangerV[this._team] : null;
@@ -972,20 +1069,13 @@ export class NavigationSystem {
     const dOff = mem && this._memD ? this._team * 2 * this._memSec : -1, oOff = mem && this._memO ? (this._team * 2 + 1) * this._memSec : -1;
     const mcol = this._memCol, msn = this._memN;
     const gx = goal % n, gz = (goal / n) | 0;
-    // Slightly greedy heuristic on long searches: near-optimal paths at a fraction of the expansions.
-    const hw = long ? 1.15 : 0.75;
-    this._heapLen = 0;
-    g[start] = 0; from[start] = 255; stamp[start] = s2;
-    this._push(start, 0);
-    let found = false, expansions = 0, bestNode = start, bestH = 1e9;
+    let { expansions, bestNode, bestH } = J, found = false, over = true;
     const heapCap = this._heap.length - 9;
-
-    // (the corridor-free retry used to allow 140 000 expansions: 80+ ms spikes at 250 v 250)
-    const budget = noCorr ? 60000 : 40000;
     // (blockedCell inlined: this loop is most of the AI's path-planning time)
     const wA = vehicle ? this.terrainV : this.terrainI, deck = this.deck, pA = vehicle ? this.propV : this.propI, dA = vehicle ? this.dynV : this.dynI, carve = this.carve;
     const blk = (i) => (wA[i] !== 0 && deck[i] === 0) || (pA[i] !== 0 && (vehicle || carve[i] === 0)) || dA[i] !== 0;
     while (this._heapLen > 0 && expansions++ < budget && this._heapLen < heapCap) {
+      if ((expansions & 255) === 0 && performance.now() >= deadline) { over = false; break; }
       const cur = this._pop();
       if (cur === goal) { found = true; break; }
       if (stamp[cur] === sc) continue;
@@ -1014,14 +1104,22 @@ export class NavigationSystem {
         this._push(ni, ng + (Math.max(hx, hz) + (SQRT2 - 1) * Math.min(hx, hz)) * hw);
       }
     }
+    J.expansions = expansions; J.bestNode = bestNode; J.bestH = bestH; J.found = found;
+    return over;
+  }
+
+  /** The path of a search that is over; -1: none inside its corridor, to be tried again without. */
+  _finish(J, out) {
+    const n = this.n, { sx, sz, tx, tz, vehicle, hop, found, bestNode } = J, from = this._from, clr = this.clrV, maxPts = out.length >> 1;
+    this._partial = false; this._hop = J.hopped;
     // Out of budget or cut off: walk as far as we got toward the goal; the agent re-plans from there.
-    let endCell = goal;
-    if (!found && expansions > budget) this.stats.exhausted = (this.stats.exhausted || 0) + 1;
+    let endCell = J.goal;
+    if (!found && J.expansions > J.budget) this.stats.exhausted = (this.stats.exhausted || 0) + 1;
     // The region graph can be wrong next to thin walls (a region straddling the base wall made the corridor go
     // through it, and vehicles parked behind the garages drove into the wall): retry once without the corridor.
-    if (!found && useCorr) { this.stats.corridorRetries = (this.stats.corridorRetries || 0) + 1; return this.findPath(sx, sz, tx, tz, vehicle, out, true); }
+    if (!found && J.useCorr) { this.stats.corridorRetries = (this.stats.corridorRetries || 0) + 1; return -1; }
     if (!found) {
-      if (bestNode === start) { this.stats.failed++; return 0; }
+      if (bestNode === J.start) { this.stats.failed++; return 0; }
       endCell = bestNode; this.stats.partial++; this._partial = true;
     } else if (hop) this._partial = true; // (the end of this hop is not the destination)
 

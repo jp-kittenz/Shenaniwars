@@ -8,6 +8,8 @@ import { SURF } from '../world/terrain.js';
 import { Grass } from '../world/grass.js';
 import { groundMaterial } from '../world/ground-material.js';
 import { cyl, box, merge } from '../world/geo.js';
+import { canBatch } from './batch-space.js';
+import { ChunkBatch } from './chunk-batch.js';
 
 /** Destructible prop types drawn as instanced meshes (hidden one by one when destroyed). */
 export const DESTRUCTIBLE_TYPES = ['barrier', 'crate', 'fence', 'streetlight'];
@@ -31,7 +33,7 @@ const UP = new THREE.Vector3(0, 1, 0);
  * @typedef {Object} Chunk
  * @property {number} x @property {number} z   centre
  * @property {import('../world/map-generator.js').Prop[]} props  static props owned by this chunk
- * @property {(THREE.Mesh|null)[]} terrain  per LOD
+ * @property {any[]} terrain  per LOD: a mesh, or the far one's place in the shared buffers (chunk-batch.js)
  * @property {(THREE.Mesh|null)[]} propMesh per LOD
  * @property {boolean[]} built
  * @property {number} lod  -1 hidden, 0 hi, 1 lo
@@ -73,6 +75,9 @@ export class ChunkManager {
       };
       m.customProgramCacheKey = () => (key ? key.call(m) : '') + '|lampEmit';
     }
+
+    /** The far chunks in shared buffers (null: a mesh each, where one call cannot draw many). */
+    this.farBatch = canBatch(render) ? new ChunkBatch(this.group, render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), 'chunks: far') : null;
 
     /** @type {Chunk[]} */
     this.chunks = [];
@@ -372,9 +377,10 @@ export class ChunkManager {
 
   /** @param {Chunk} c @param {0|1} lod */
   _build(c, lod) {
+    const batch = lod === 1 ? this.farBatch : null;
     if (!c.terrain[lod]) {
       c.terrain[lod] = this._buildTerrain(c, lod);
-      this.group.add(c.terrain[lod]);
+      if (!batch) this.group.add(c.terrain[lod]);
     }
     let geo = buildPropGeometry(c.props, lod);
     const bgeo = this._buildingGeometry(c, lod);
@@ -383,6 +389,7 @@ export class ChunkManager {
       const mesh = /** @type {THREE.Mesh} */ (c.terrain[1]);
       if (geo) mesh.geometry = this._fold(mesh.geometry, geo);
       if (bgeo) mesh.geometry = this._fold(mesh.geometry, bgeo);
+      if (batch) c.terrain[1] = batch.add(mesh.geometry);
       geo = null;
     } else if (bgeo) {
       // Near LOD: buildings share the prop batch (one draw call, one shadow caster per chunk).
@@ -443,6 +450,7 @@ export class ChunkManager {
   _dispose(c, lod, keepTerrain = false) {
     for (const mesh of [keepTerrain ? null : c.terrain[lod], c.propMesh[lod], c.bldMesh[lod]]) {
       if (!mesh) continue;
+      if (mesh.page) { this.farBatch.remove(mesh); continue; }
       this.group.remove(mesh);
       mesh.geometry.dispose();
     }
@@ -456,7 +464,8 @@ export class ChunkManager {
     this._markShown(c);
     for (let lod = 0; lod < 2; lod++) {
       const on = c.lod === lod;
-      if (c.terrain[lod]) c.terrain[lod].visible = on;
+      const t = c.terrain[lod];
+      if (t) { if (t.page) this.farBatch.show(t, on); else t.visible = on; }
       if (c.propMesh[lod]) c.propMesh[lod].visible = on;
       if (c.bldMesh[lod]) c.bldMesh[lod].visible = on;
     }

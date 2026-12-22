@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ownShadowMaterial } from '../systems/shadow-materials.js';
+import { BatchSpace, writeAt, forgetRanges, canBatch } from '../systems/batch-space.js';
 import { partLevels, loadedLevels, levelAt, VEHICLE_FROM } from './vehicle-lod.js';
 
 /**
@@ -19,8 +20,9 @@ import { partLevels, loadedLevels, levelAt, VEHICLE_FROM } from './vehicle-lod.j
  * texture, so each one saved counts on a phone. Everything the vehicles of the match can show is written behind the loading
  * screen into buffers of exactly that size, so nothing is uploaded when a vehicle is boarded or spawns. Only what
  * changes later (a thrown track, a stand-in baked in a new pose) needs a new slot; one no longer used is kept until its
- * room is needed, then written over. A full buffer is never grown — that would copy and upload all of it in the middle
- * of a match — a further small one is opened, and closed again when nothing uses it.
+ * room is needed, then written over, neighbours together where one is too small (batch-space.js). A full buffer is never
+ * grown — that would copy and upload all of it in the middle of a match — a further small one is opened, and closed
+ * again when nothing uses it.
  *
  * Needs WEBGL_multi_draw (one call per batch and pass). Without it three.js would draw each instance in turn, so no
  * batches are made and vehicles draw as they always did (createVehicleBatches returns null).
@@ -28,10 +30,12 @@ import { partLevels, loadedLevels, levelAt, VEHICLE_FROM } from './vehicle-lod.j
 
 const LAYER_ON = 1, LAYER_OFF = 0;
 const PLAIN_OBC = THREE.Material.prototype.onBeforeCompile;
-/** Triangle corners of a page opened during the match, the share of them that are vertices of their own, and the room left over in one filled while loading (share of it). */
-const PAGE_MORE = 1 << 17, OWN = 0.75, SPARE = 0.04;
+/** Triangle corners of a page opened during the match and of the first one of its kind, the share of them that are vertices of their own, and the room left over in one filled while loading (share of it). */
+const PAGE_MORE = 1 << 17, PAGE_FIRST = 1 << 13, OWN = 0.75, SPARE = 0.04;
 /** Corners worked on between two yields (some tenths of a millisecond). */
 const STEP = 4096;
+/** A slot whose content may be written over. */
+const UNUSED = (/** @type {any} */ s) => s.refs === 0;
 const _m = new THREE.Matrix4(), _s = new THREE.Matrix4(), _white = new THREE.Color(1, 1, 1);
 
 /** Material class: everything but the colour (that goes per instance). */
@@ -155,7 +159,8 @@ function toGeometry(p) {
 /** One BatchedMesh: fixed vertex and index buffers divided into slots, and the instances drawing them. */
 class Page {
   constructor(mgr, cls, verts, corners) {
-    this.cls = cls; this.cap = verts; this.used = 0; this.capN = corners; this.usedN = 0;
+    this.cls = cls; this.cap = verts; this.capN = corners;
+    this.space = new BatchSpace(verts, corners);
     /** @type {any[]} slots no instance uses (their content stays findable until written over) */
     this.free = [];
     this.live = 0; this.slots = 0; this.onGpu = false;
@@ -191,20 +196,28 @@ class Page {
       any._visibilityChanged = true;             // (the scene pass builds its own list)
     };
     // (an unseen instance: the page has its buffers and colour texture, so its shaders compile behind the loading screen)
-    this._put(pack(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3))
-      .setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3)), cls.vc, cls.hdr));
+    const unseen = pack(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3))
+      .setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3)), cls.vc, cls.hdr);
+    this.put(unseen, /** @type {any} */ (this.space.find(unseen.m, unseen.n)), { refs: 1 });
     M.setVisibleAt(this.instance(0, null), false);
     this.live = 0; M.visible = false;
     mgr.scene.add(M);
   }
 
-  _put(p) {
-    const g = toGeometry(p), gid = this.mesh.addGeometry(g);
-    this.used += p.m; this.usedN += p.n;
-    return gid;
+  /** Writes a packed geometry into a free piece of the buffers, for slot `s`. */
+  put(p, piece, s) {
+    s.piece = this.space.take(piece, p.m, p.n, s);
+    s.gid = writeAt(this.mesh, toGeometry(p), s.piece);
+    return s;
   }
 
-  fits(p) { return this.used + p.m <= this.cap && this.usedN + p.n <= this.capN; }
+  /** Clears a slot nobody uses: its room is free. */
+  clear(s) {
+    this.free.splice(this.free.indexOf(s), 1);
+    this.mesh.deleteGeometry(s.gid);
+    this.space.give(s.piece);
+    this.slots--;
+  }
 
   instance(gid, v) {
     const M = this.mesh, any = /** @type {any} */ (M);
@@ -252,23 +265,10 @@ class Page {
     for (let k = 0, o = i * 16; k < 15; k++) if (a[o + k] !== Math.fround(e[k])) { a.set(e, o); T.needsUpdate = true; return; }
   }
 
-  /**
-   * The buffers were just made on the GPU, whole. The ranges written until then are still noted as changes to send:
-   * dropped here, or the first slot written later would send all of them again (tens of megabytes in one frame).
-   */
   sent() {
     if (this.onGpu) return;
     this.onGpu = true;
-    const G = this.mesh.geometry;
-    for (const k in G.attributes) /** @type {THREE.BufferAttribute} */ (G.attributes[k]).clearUpdateRanges();
-    G.index.clearUpdateRanges();
-  }
-
-  /** Forgets every slot; the buffers stay, to be written again from the start. */
-  empty() {
-    for (const f of this.free) this.mesh.deleteGeometry(f.gid);
-    this.mesh.optimize();
-    this.free.length = 0; this.slots = 0; this.used = 1; this.usedN = 3;   // (the unseen instance's own)
+    forgetRanges(this.mesh);
   }
 
   close() { this.mesh.removeFromParent(); this.mesh.dispose(); }
@@ -289,12 +289,16 @@ export class VehicleBatches {
     this._keys = new WeakMap();
     /** @type {Set<any>} vehicles with instances in the batches */
     this.active = new Set();
+    /** Materials only seen once the match is on: material, receives shadows, in a stand-in (endLoading). @type {[THREE.Material, boolean, boolean][]} */
+    this.late = [];
     this._frame = -1;
     /** Stand-ins gathered while loading (endLoading sizes their buffer to fit). @type {any[]|null} */
     this._loading = null;
     /** Frames left in which every page is drawn, used or not (endLoading). */
     this._warm = 0;
-    this.stats = { slots: 0, items: 0, pagesOpened: 0, uploads: 0 };
+    this.stats = { slots: 0, items: 0, pagesOpened: 0, uploads: 0, reclaimed: 0 };
+    /** The vehicle whose parts are being taken in: what it holds stays. @type {any} */
+    this._taking = null;
   }
 
   /** @param {{cull?: boolean, sort?: boolean}} o  (tools/fps-bench.mjs compares the settings) */
@@ -347,26 +351,58 @@ export class VehicleBatches {
 
   _place(c, p) {
     this.stats.uploads++;
-    let page = c.pages.find((q) => q.fits(p)), s = null;
-    if (!page) {
-      // the closest-fitting slot nobody uses is written over
-      for (const q of c.pages) for (const f of q.free) if (f.cap >= p.m && f.capN >= p.n && (!s || f.cap < s.cap)) s = f;
-      if (s) {
-        s.page.free.splice(s.page.free.indexOf(s), 1);
-        c.slots.delete(s.key);
-        s.page.mesh.setGeometryAt(s.gid, toGeometry(p));
-        s.key = p.key; s.box = p.box; s.refs = 1; s.at = s.page.spans(s.gid, p.ranges);
-        c.slots.set(p.key, s);
-        return s;
+    let page = null, piece = null;
+    for (const q of c.pages) if ((piece = q.space.find(p.m, p.n))) { page = q; break; }
+    if (!piece) {
+      const over = this._over(c, p) || this._reclaim(c, p);
+      if (over) {
+        page = over.page;
+        for (const g of over.pieces) if (g.s !== null) { c.slots.delete(g.s.key); page.clear(g.s); this.stats.slots--; }
+      } else {
+        // (the first page of a kind that shows up during the match is small: a pennant, a lamp lens)
+        const n = c.pages.length ? PAGE_MORE : Math.max(PAGE_FIRST, p.n * 2);
+        page = this._open(c, Math.max(p.m + 1, n * OWN), Math.max(p.n + 3, n));
       }
-      page = this._open(c, Math.max(p.m + 1, PAGE_MORE * OWN), Math.max(p.n + 3, PAGE_MORE));
+      piece = page.space.find(p.m, p.n);
     }
+    const s = page.put(p, piece, { page, box: p.box, key: p.key, refs: 1, at: null, gid: -1, piece: null });
+    s.at = page.spans(s.gid, p.ranges);
     page.slots++;
-    const gid = page._put(p);
-    s = { page, gid, cap: p.m, capN: p.n, box: p.box, key: p.key, refs: 1, at: page.spans(gid, p.ranges) };
     this.stats.slots++;
     c.slots.set(p.key, s);
     return s;
+  }
+
+  /** Neighbouring slots nobody uses that make the room together, the least content lost. */
+  _over(c, p) {
+    let best = null;
+    for (const page of c.pages) { const r = page.space.run(p.m, p.n, UNUSED); if (r && (!best || r.lost < best.lost)) best = { page, ...r }; }
+    return best;
+  }
+
+  /**
+   * Before another page is opened: the stand-ins of vehicles that are not drawn as one now (crewed since, or moved) let
+   * go of their room, one after the other until there is enough. Such a vehicle is baked again when it has parked — in
+   * most cases in another pose, for which it would have been anyway. Without this every pose a vehicle was ever left in
+   * stayed until its next one, and a match went on opening pages.
+   */
+  _reclaim(c, p) {
+    for (const v of this.active) {
+      const R = v._vb;
+      if (R.proxyOn || v === this._taking || !R.items.some((it) => it.proxy && it.c === c)) continue;
+      this._drop(v, true);
+      v._proxyDirty = true;
+      this.stats.reclaimed++;
+      const over = this._over(c, p);
+      if (over) return over;
+    }
+    return null;
+  }
+
+  /** Makes the page of a material a match will need later, so that its shader is compiled while loading. */
+  prepare(mat, order, receive, baked = false) {
+    const c = this._class(mat, order, receive, baked);
+    if (!c.pages.length) this._open(c, PAGE_FIRST * OWN, PAGE_FIRST);
   }
 
   _open(c, verts, corners) {
@@ -383,10 +419,9 @@ export class VehicleBatches {
     // A further page nothing uses any more is emptied and kept for the next need; a second such page is closed. (The
     // first one, filled while loading, keeps its content.)
     if (page.free.length < page.slots || c.pages.indexOf(page) < 1) return;
-    for (const f of page.free) c.slots.delete(f.key);
     this.stats.slots -= page.free.length;
+    for (const f of page.free.slice()) { c.slots.delete(f.key); page.clear(f); }
     if (c.pages.some((q, i) => i > 0 && q !== page && q.slots === 0)) { c.pages.splice(c.pages.indexOf(page), 1); page.close(); }
-    else page.empty();
   }
 
   // ---------------------------------------------------------------- per frame
@@ -404,6 +439,14 @@ export class VehicleBatches {
     const R = v._vb, root = v.visual.root, full = v.visual.full;
     const shown = root.visible;
     if (!shown && !R.shown) return;
+    // A stand-in that has not moved, is as far, lit and coloured as it was, needs nothing (looked at in full four times
+    // a second all the same, for what is not listed here).
+    if (R.proxyOn && !R.live) {
+      const vis = v.visual, c = vis.material.color, L = R.last || (R.last = new Float64Array(9).fill(NaN)), still = (++R.tick & 15) !== 0;
+      const inside = (vis.interior && vis.interior.visible ? 1 : 0) + (vis.glass && vis.glass.visible ? 2 : 0) + (v._shadowOn ? 4 : 0) + (shown ? 8 : 0) + (full.visible ? 16 : 0);
+      if (still && L[0] === root._mwV && L[1] === R.level && L[2] === inside && L[3] === c.r && L[4] === c.g && L[5] === c.b && L[6] === R.items.length && L[7] === R.gen) return;
+      L[0] = root._mwV; L[1] = R.level; L[2] = inside; L[3] = c.r; L[4] = c.g; L[5] = c.b; L[6] = R.items.length; L[7] = R.gen;
+    } else if (R.last) R.last[0] = NaN;
     R.shown = shown;
     for (const it of R.items) {
       const M = it.page.mesh, o = it.part;
@@ -428,7 +471,7 @@ export class VehicleBatches {
   }
 
   _rec(v) {
-    if (!v._vb) v._vb = { live: false, proxyOn: false, stale: false, shown: true, hull: null, items: [], level: 0 };
+    if (!v._vb) v._vb = { live: false, proxyOn: false, stale: false, shown: true, hull: null, items: [], level: 0, gen: 0, tick: v.id | 0, last: null };
     return v._vb;
   }
 
@@ -438,7 +481,7 @@ export class VehicleBatches {
     page.at[inst] = slot.at;
     const it = { c, slot, page, box: slot.box, inst, part, sub, mat, proxy, self: false, on: false, /** @type {THREE.Matrix4|null} */ rel: null, cr: NaN, cg: NaN, cb: NaN };
     page.mesh.setVisibleAt(inst, false);                  // (shown by _sync once it has its matrix)
-    v._vb.items.push(it);
+    v._vb.items.push(it); v._vb.gen++;
     this.stats.items++;
     return it;
   }
@@ -463,6 +506,8 @@ export class VehicleBatches {
       this.stats.items--;
     }
     R.items = keep;
+    // (a part drawn beside the stand-in is, for a live vehicle, one of its own as well)
+    if (proxy && R.live) for (const it of keep) if (it.part && !it.self) it.part.layers.mask = LAYER_OFF;
     if (keep.length) this.active.add(v); else this.active.delete(v);
   }
 
@@ -484,8 +529,10 @@ export class VehicleBatches {
     // (from here in one go: the old stand-in out, the new one in; drawn from its parts it takes them back at once)
     this.detachLive(v);
     this._drop(v, true);
+    this._taking = v;
     for (const { c, mat, p } of packed) this._item(v, c, this._take(c, p.key) || this._place(c, p), null, -1, mat, true);
     for (const o of parts) this._part(v, o, true);
+    this._taking = null;
     if (R.items.length) this.active.add(v);
   }
 
@@ -541,6 +588,7 @@ export class VehicleBatches {
     // the frame of the match that first needs them)
     this._warm = 4;
     loadedLevels();
+    for (const [mat, receive, baked] of this.late) this.prepare(mat, 0, receive, baked);
     for (const M of this.meshes()) M.visible = true;
   }
 
@@ -553,11 +601,13 @@ export class VehicleBatches {
     const R = this._rec(v), parts = [];
     if (R.live) return;
     v.visual.root.traverse((/** @type {any} */ o) => { if (batchable(o)) parts.push(o); });
+    this._taking = v;
     for (const o of parts) {
       const it = this._part(v, o, false);
       if (o === v.visual.hull) R.hull = it;
       o.layers.mask = LAYER_OFF;
     }
+    this._taking = null;
     R.live = true; R.stale = false; R.shown = true;
     R.ver = v.visual.hull.geometry.attributes.position.version;
     this.active.add(v);
@@ -583,8 +633,8 @@ export class VehicleBatches {
   report() {
     let verts = 0, corners = 0, used = 0, idle = 0, bytes = 0, pages = 0;
     for (const c of this.classes.values()) for (const p of c.pages) {
-      pages++; verts += p.cap; corners += p.capN; used += p.used;
-      for (const f of p.free) idle += f.cap;
+      pages++; verts += p.cap; corners += p.capN; used += p.space.used;
+      for (const f of p.free) idle += f.piece.m;
       const A = p.mesh.geometry.attributes;
       for (const k of Object.keys(A)) bytes += A[k].array.byteLength;
       bytes += p.mesh.geometry.index.array.byteLength;
@@ -596,12 +646,9 @@ export class VehicleBatches {
 }
 
 /**
- * The vehicles' batches, or null where they would not help: no WEBGL_multi_draw, or no renderer (headless tests).
- * `?batch=0` in the address turns them off (to see the plain path on a device that has the extension).
+ * The vehicles' batches, or null where they would not help (batch-space.js canBatch).
  */
 export function createVehicleBatches(render, setup) {
-  const r = render && render.renderer;
-  if (!r || !r.extensions || !r.extensions.has('WEBGL_multi_draw')) return null;
-  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('batch') === '0') return null;
+  if (!canBatch(render)) return null;
   return new VehicleBatches(render.scene, setup);
 }

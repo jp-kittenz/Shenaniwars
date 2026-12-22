@@ -291,7 +291,7 @@ export function stack(geo, specs) {
  */
 export function drawLevel(mesh, ranges) {
   const U = mesh.userData, last = ranges.length - 1;
-  U.level = 0;
+  U.level = 0; U.ranges = ranges;
   const use = (geometry, level) => { const r = ranges[Math.min(level, last)]; geometry.drawRange.start = r.start; geometry.drawRange.count = r.count; };
   mesh.onBeforeRender = (_r, _s, _c, geometry) => use(geometry, U.level);
   mesh.onBeforeShadow = (_r, _o, _c, _sc, geometry) => use(geometry, Math.max(1, U.level));

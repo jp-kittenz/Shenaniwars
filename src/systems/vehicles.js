@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
-import { Vehicle, PROXY_STATS, prebakeProxy, stepBake } from '../entities/vehicle.js';
+import { Vehicle, PROXY_STATS, pennantKit, prebakeProxy, stepBake } from '../entities/vehicle.js';
+import { HEADLIGHT } from '../entities/vehicle-visual.js';
 import { createVehicleBatches } from '../entities/vehicle-batch.js';
 import { telState, telUpdate } from '../entities/tel-launch.js';
 import { VEHICLE_DEFS } from '../entities/vehicle-defs.js';
@@ -47,6 +48,10 @@ export class VehicleSystem {
     this.ctx = ctx;
     /** The shared draw calls of vehicles past the near distance (null without WEBGL_multi_draw). */
     this.batches = ctx.batches = createVehicleBatches(game.render, ctx.setupMaterial);
+    // (first seen in the match: a convoy's pennants, a headlight's lens in a stand-in baked after dark)
+    const P = pennantKit();
+    if (this.batches) this.batches.late.push([P.mats[0], false, false], [P.poleMat, false, false], [HEADLIGHT.lensOff, true, true], [HEADLIGHT.lensOn, false, false]);
+    if (game.render.sample) { game.render.sample(P.flag, P.mats[0]); game.render.sample(P.pole, P.poleMat); }
     /** @type {Vehicle[]} */
     // Faction vehicles first, then the static emplacements (turrets, AA guns, searchlights).
     // Milestone 3: a small pool of HMG emplacements per side, held in the HQ store until sappers / engineers raise

@@ -177,6 +177,8 @@ export class RenderSystem {
     this.cpuAvg = 8; this.cpuBound = false;
     /** Model lists culled whole (_cullHide); the game sets them. */
     this.cullLists = null; this._culled = [];
+    /** Shadow materials compiled already (warmShaders). */
+    this._warmDepth = new WeakSet();
     this._resTimer = 0;
     /** The governor's step on the way down from the full resolution, how long it has held it, and how long it waits to go back up (_govern). */
     this._rung = 0; this._held = 0; this._calm = 0; this._upWait = UP_WAIT; this._wentUp = false;
@@ -541,6 +543,12 @@ gl_FragColor.a = HEAT_A;`);
     if (Math.abs(scale - this.resScale) > 1e-4) { this.resScale = scale; this.resize(); }
   }
 
+  /** A material that first shows during a match (a thrown crate, a broken wall): never drawn from here, but its shader is compiled with the others. @param {THREE.BufferGeometry} geo @param {THREE.Material|THREE.Material[]} mat */
+  sample(geo, mat) {
+    if (!this._samples) { this._samples = new THREE.Group(); this._samples.name = 'shader samples'; this._samples.visible = false; this.scene.add(this._samples); }
+    this._samples.add(new THREE.Mesh(geo, mat));
+  }
+
   /**
    * Compiles the shader of every material in the world, hidden objects included (pooled effects, stowed parts, far
    * proxies, vehicles' interiors): a shader first compiled mid-match stalls that frame by tens of milliseconds on a
@@ -559,6 +567,19 @@ gl_FragColor.a = HEAT_A;`);
       go(this.scene, this.camera, p ? p.sceneRT : null);
       if (this.vmScene) go(this.vmScene, this.vmCamera, p ? p.sceneRT : null);
       if (p && this.fxScene) go(this.fxScene, this.camera, p.fxRT);
+      // (what casts its shadow with a material of its own: soldiers, instanced and batched models)
+      const sun = r.shadowMap.enabled ? (this.csm ? this.csm.lights[0] : this.sun) : null, map = sun && sun.shadow && sun.shadow.map;
+      if (map) this.scene.traverse((o) => {
+        const D = o.customDepthMaterial, M = o.material;
+        if (!D || !o.castShadow || this._warmDepth.has(D)) return;
+        this._warmDepth.add(D);
+        D.side = M.shadowSide ?? (M.side === THREE.FrontSide ? THREE.BackSide : M.side === THREE.BackSide ? THREE.FrontSide : THREE.DoubleSide);   // (as the shadow pass sets it)
+        o.material = D;
+        r.setRenderTarget(map);
+        // (the shadow pass knows no fog, and fog is part of a shader's variant)
+        const fog = this.scene.fog; this.scene.fog = null;
+        try { r.compile(o, this.camera, this.scene); } finally { o.material = M; this.scene.fog = fog; }
+      });
     } catch (e) { console.warn('shader warm-up skipped', e); } finally { for (const o of hid) o.visible = false; r.setRenderTarget(null); }
   }
 

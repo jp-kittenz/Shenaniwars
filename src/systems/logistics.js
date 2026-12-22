@@ -211,6 +211,7 @@ export class LogisticsSystem {
       this.throwPool.push({ mesh: m, busy: false });
     }
     this._ammoMats = new Map();
+    if (this.game.render.sample) this.game.render.sample(this._boxGeo, this._ammoMaterial('AMMO'));
   }
 
   _dressLocation(L) {
