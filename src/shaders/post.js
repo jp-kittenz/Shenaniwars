@@ -95,6 +95,7 @@ uniform float near;
 uniform float far;
 uniform float bloomStrength;
 uniform float aoStrength;
+uniform vec2 uRange;
 uniform float damage;
 // Organic Anatomy System: x the heart's closing vignette, y dazed (blur), z adrenaline (afterimage), w pain; uLens:
 // blood on the goggles / helmet camera (amount, age s, seed).
@@ -399,7 +400,8 @@ void main() {
   vec3 outc = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
   // fine film grain (stronger in the dark, where a real eye / sensor is noisy): breaks up banding in the sky gradients
   outc += (h21(gl_FragCoord.xy + fract(uTime * 13.7) * vec2(71.0, 113.0)) - 0.5) * (0.012 + 0.022 * uNight);
-  gl_FragColor = vec4(outc, 1.0);
+  // (how near it is, 1 to 0, for the smoothing and sharpening passes; always 1 on the way to the canvas)
+  gl_FragColor = vec4(outc, uRange.y > 0.0 ? 1.0 - smoothstep(uRange.x, uRange.y, linDepth(vUv)) : 1.0);
 }`;
 
 /**
@@ -411,6 +413,7 @@ export const FXAA_FRAG = /* glsl */ `
 precision highp float;
 uniform sampler2D tInput;
 uniform vec2 texel;
+uniform float uFar, uKeep;
 varying vec2 vUv;
 float lum(vec2 u) { return dot(textureLod(tInput, u, 0.0).rgb, vec3(0.299, 0.587, 0.114)); }
 void main() {
@@ -419,12 +422,14 @@ void main() {
   float n = lum(vUv + vec2(0.0, texel.y)), s = lum(vUv - vec2(0.0, texel.y)), e = lum(vUv + vec2(texel.x, 0.0)), w = lum(vUv - vec2(texel.x, 0.0));
   float hi = max(m, max(max(n, s), max(e, w))), lo = min(m, min(min(n, s), min(e, w))), range = hi - lo;
   // (most of the picture stops here; the film grain stays below the threshold)
-  if (range < max(0.05, hi * 0.1)) { gl_FragColor = here; return; }
+  float a0 = mix(1.0, here.a, uKeep);
+  if (range < max(0.05, hi * 0.1)) { gl_FragColor = vec4(here.rgb, a0); return; }
   float ne = lum(vUv + texel), sw = lum(vUv - texel), nw = lum(vUv + vec2(-texel.x, texel.y)), se = lum(vUv + vec2(texel.x, -texel.y));
-  // single bright or dark pixels (thin wires, far railings): blended with what is round them, not fully, to keep detail
+  // single bright or dark pixels (thin wires, far railings): blended with what is round them, not fully, to keep detail;
+  // more of it far away, where they are all noise
   float sub = clamp(abs((2.0 * (n + s + e + w) + ne + nw + se + sw) / 12.0 - m) / range, 0.0, 1.0);
   sub = sub * sub * (3.0 - 2.0 * sub);
-  sub = sub * sub * 0.6;
+  sub = sub * sub * mix(uFar, 0.6, here.a);
   // the edge's direction, and the side of the pixel it runs on
   float eh = abs(n + s - 2.0 * m) * 2.0 + abs(ne + se - 2.0 * e) + abs(nw + sw - 2.0 * w);
   float ev = abs(e + w - 2.0 * m) * 2.0 + abs(ne + nw - 2.0 * n) + abs(se + sw - 2.0 * s);
@@ -445,7 +450,7 @@ void main() {
   float near = min(da, db), side = da <= db ? la : lb;
   float k = (side >= 0.0) == (m >= mid) ? 0.0 : 0.5 - near / (da + db);
   k = max(k, sub);
-  gl_FragColor = textureLod(tInput, vUv + (hor ? vec2(0.0, px * k) : vec2(px * k, 0.0)), 0.0);
+  gl_FragColor = vec4(textureLod(tInput, vUv + (hor ? vec2(0.0, px * k) : vec2(px * k, 0.0)), 0.0).rgb, a0);
 }`;
 
 /**
@@ -453,16 +458,18 @@ void main() {
  * After Snapdragon Game Super Resolution 1 (Copyright (c) 2023, Qualcomm Innovation Center, Inc.; BSD-3-Clause, see
  * public/third-party-licenses.txt): flat areas are filtered bilinearly from four texels; where there is an edge the
  * green channel is rebuilt from twelve with weights that follow it, held between the darkest and brightest of the
- * four nearest texels, so no bright or dark fringe forms along the skyline. `uSharp` 0..1; `uSize` the picture's size.
+ * four nearest texels, so no bright or dark fringe forms along the skyline. `uSharp` 0..1; `uSize` the picture's size;
+ * `uFar` how much of the sharpening is left far away (the picture's alpha: 1 near, 0 far), where sharp edges only bring
+ * out the steps of details smaller than a pixel.
  */
 export const SHARPEN_FRAG = /* glsl */ `
 precision highp float;
 uniform sampler2D tInput;
 uniform vec2 uSize;
-uniform float uSharp;
+uniform float uSharp, uFar;
 varying vec2 vUv;
 ivec2 top;
-vec3 at(ivec2 p) { return texelFetch(tInput, clamp(p, ivec2(0), top), 0).rgb; }
+vec4 at(ivec2 p) { return texelFetch(tInput, clamp(p, ivec2(0), top), 0); }
 void tap(inout vec2 acc, vec2 d, float c, float k) {
   float x = dot(d, d) * 0.55 + clamp(abs(c) * k, 0.0, 1.0);
   float a = x - 4.0, w = (x * a - a) * a * a;
@@ -472,8 +479,8 @@ void main() {
   vec2 p = vUv * uSize - 0.5, f = floor(p), t = p - f;
   ivec2 o = ivec2(f);
   top = ivec2(uSize) - 1;
-  vec3 c00 = at(o), c10 = at(o + ivec2(1, 0)), c01 = at(o + ivec2(0, 1)), c11 = at(o + ivec2(1, 1));
-  vec3 col = mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
+  vec4 c00 = at(o), c10 = at(o + ivec2(1, 0)), c01 = at(o + ivec2(0, 1)), c11 = at(o + ivec2(1, 1));
+  vec3 col = mix(mix(c00.rgb, c10.rgb, t.x), mix(c01.rgb, c11.rgb, t.x), t.y);
   float lo = min(min(c00.g, c10.g), min(c01.g, c11.g)), hi = max(max(c00.g, c10.g), max(c01.g, c11.g));
   if (hi - lo > 8.0 / 255.0) {
     float mean = 0.25 * (c00.g + c10.g + c01.g + c11.g);
@@ -485,8 +492,10 @@ void main() {
     tap(acc, t, q.x, k); tap(acc, t - vec2(1.0, 0.0), q.y, k); tap(acc, t - vec2(0.0, 1.0), q.z, k); tap(acc, t - 1.0, q.w, k);
     tap(acc, t - vec2(0.0, -1.0), r.x, k); tap(acc, t - vec2(1.0, -1.0), r.y, k); tap(acc, t - vec2(0.0, 2.0), r.z, k); tap(acc, t - vec2(1.0, 2.0), r.w, k);
     tap(acc, t - vec2(-1.0, 0.0), u.x, k); tap(acc, t - vec2(2.0, 0.0), u.y, k); tap(acc, t - vec2(-1.0, 1.0), u.z, k); tap(acc, t - vec2(2.0, 1.0), u.w, k);
-    float g = clamp((1.0 + uSharp) * acc.y / acc.x + mean, lo, hi);
-    col += clamp(g - col.g, -0.09, 0.09) * sqrt(uSharp);
+    // (the nearest thing touched decides: a near outline against the sky stays sharp)
+    float amount = uSharp * mix(uFar, 1.0, max(max(c00.a, c10.a), max(c01.a, c11.a)));
+    float g = clamp((1.0 + amount) * acc.y / acc.x + mean, lo, hi);
+    col += clamp(g - col.g, -0.09, 0.09) * sqrt(amount);
   }
   gl_FragColor = vec4(col, 1.0);
 }`;

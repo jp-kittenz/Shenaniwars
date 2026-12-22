@@ -9,7 +9,11 @@ import { SKY_VERT, SKY_FRAG, cloudNoiseTexture } from '../shaders/sky.js';
 
 const _cloudC = new THREE.Color();
 /** Sharpness the upscale starts with (0..1), and the most canvas pixels per CSS pixel it writes. */
-export const SHARP_DEFAULT = 0.5;
+export const SHARP_DEFAULT = 0.35;
+/** From SHARP_NEAR to SHARP_GONE metres the sharpening falls to FAR_SHARP of itself, and FXAA takes out more of the lone pixels (0.6 near). */
+const SHARP_NEAR = 40, SHARP_GONE = 220, FAR_SHARP = 0.2, FAR_BLEND = 0.95;
+/** The sun's shadows follow it in steps of this many degrees. */
+const SUN_STEP = 0.6;
 /** Seconds of steady frames before the resolution governor goes a step back up. */
 const UP_WAIT = 45;
 const OUT_MAX = 3;
@@ -336,7 +340,7 @@ gl_FragColor.a = HEAT_A;`);
       compositeMat: mat(COMPOSITE_FRAG, {
         tScene: { value: sceneRT.texture }, tBloom: { value: null }, tDepth: { value: sceneRT.depthTexture || null }, tFx: { value: fxRT.texture },
         texel: { value: new THREE.Vector2() }, near: { value: 0.1 }, far: { value: 100 },
-        bloomStrength: { value: 0.42 }, aoStrength: { value: 0.85 }, damage: { value: 0 }, exposure: { value: 0.92 }, uTrauma: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector3() },
+        bloomStrength: { value: 0.42 }, aoStrength: { value: 0.85 }, uRange: { value: new THREE.Vector2() }, damage: { value: 0 }, exposure: { value: 0.92 }, uTrauma: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector3() },
         tMask: { value: null }, uVeil: { value: 0 }, uOptic: { value: new THREE.Vector4() }, uAspect: { value: 1 }, uTime: { value: 0 },
         uLink: { value: new THREE.Vector3() },
         uPane: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
@@ -386,8 +390,8 @@ gl_FragColor.a = HEAT_A;`);
     quad.frustumCulled = false;
     this.finish = {
       ldr, smooth, quad, camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
-      fxaaMat: mat(FXAA_FRAG, { tInput: { value: ldr.texture }, texel: { value: new THREE.Vector2() } }),
-      sharpMat: mat(SHARPEN_FRAG, { tInput: { value: null }, uSize: { value: new THREE.Vector2() }, uSharp: { value: 0 } }),
+      fxaaMat: mat(FXAA_FRAG, { tInput: { value: ldr.texture }, texel: { value: new THREE.Vector2() }, uFar: { value: FAR_BLEND }, uKeep: { value: 0 } }),
+      sharpMat: mat(SHARPEN_FRAG, { tInput: { value: null }, uSize: { value: new THREE.Vector2() }, uSharp: { value: 0 }, uFar: { value: FAR_SHARP } }),
     };
   }
 
@@ -396,7 +400,7 @@ gl_FragColor.a = HEAT_A;`);
     const F = this.finish, r = this.renderer, { fxaa, sharp } = this.picture;
     if (!F) return;
     const pass = (material, to) => { F.quad.material = material; r.setRenderTarget(to); r.render(F.quad, F.camera); };
-    if (fxaa) pass(F.fxaaMat, sharp > 0 ? F.smooth : null);
+    if (fxaa) { F.fxaaMat.uniforms.uKeep.value = sharp > 0 ? 1 : 0; pass(F.fxaaMat, sharp > 0 ? F.smooth : null); }
     if (sharp > 0) {
       const u = F.sharpMat.uniforms;
       u.tInput.value = fxaa ? F.smooth.texture : F.ldr.texture;
@@ -430,7 +434,8 @@ gl_FragColor.a = HEAT_A;`);
     // (rim: the sky's colour at the hemisphere's strength — bright edges by day, faint by night)
     this.rimColor.value.copy(L.hemiSky).multiplyScalar(Math.min(1, L.hemiIntensity / 1.15) * 0.9);
     if (this.csm) {
-      this.csm.lightDirection.copy(L.sunDir).negate();
+      // (in small steps: turned a little four times a second, as the hours pass, every shadow edge on the map crawls)
+      if (Math.PI - this.csm.lightDirection.angleTo(L.sunDir) > SUN_STEP * Math.PI / 180) this.csm.lightDirection.copy(L.sunDir).negate();
       for (const l of this.csm.lights) { l.color.copy(L.sunColor); l.intensity = L.sunIntensity; }
     } else if (this.sun) {
       this.sun.position.copy(L.sunDir).multiplyScalar(100);
@@ -733,6 +738,8 @@ gl_FragColor.a = HEAT_A;`);
     } else cu.uMotion.value = 0;
     p.prevVP.copy(_vp); p.prevCam.copy(cam.position); p.hasPrev = !this.seatCamera; p.frame++;
     cu.near.value = cam.near; cu.far.value = cam.far;
+    // (through a scope what is far is seen as near)
+    if (this.finish) cu.uRange.value.set(SHARP_NEAR, SHARP_GONE).multiplyScalar(this.baseFov / cam.fov); else cu.uRange.value.set(0, 0);
     cu.damage.value = this.damage;
     cu.uTrauma.value.copy(this.trauma); cu.uLens.value.copy(this.lens);
     if (L) cu.uLink.value.set(L.stat, L.noImage, L.analog || 0); else cu.uLink.value.set(0, 0, 0);

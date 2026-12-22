@@ -4,6 +4,7 @@ import { FPS_CAPS, Game } from './systems/game.js';
 import { FactionManifests, MapManifests } from './core/manifests.ts';
 import { canSelect } from './core/entitlements.ts';
 import { TIMES, WEATHERS, TIME_KEYS, WEATHER_KEYS } from './systems/atmosphere.js';
+import { SHARP_DEFAULT } from './systems/renderer.js';
 
 const RELAUNCH_KEY = 'shenaniwars.relaunch';
 
@@ -162,7 +163,7 @@ async function boot() {
   // Edge smoothing and sharpness of the finished picture: applied live, remembered (?aa=0|1, ?sharp=0..1 override).
   {
     const KEY = 'shenaniwars.picture', R = game.render, P = { ...R.picture };
-    try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); if (typeof s.fxaa === 'boolean') P.fxaa = s.fxaa; if (s.sharp >= 0 && s.sharp <= 1) P.sharp = s.sharp; } catch { /* storage unavailable */ }
+    try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); if (typeof s.fxaa === 'boolean') P.fxaa = s.fxaa; if (s.sharp >= 0 && s.sharp <= 1) P.sharp = s.sharp === 0.5 ? SHARP_DEFAULT : s.sharp; /* (MED was 0.5) */ } catch { /* storage unavailable */ }
     if (params.get('aa')) P.fxaa = params.get('aa') !== '0';
     if (params.get('sharp')) P.sharp = Math.min(1, Math.max(0, +(/** @type {string} */ (params.get('sharp'))) || 0));
     if (P.fxaa !== R.picture.fxaa || P.sharp !== R.picture.sharp) R.setPicture(P);
@@ -176,7 +177,7 @@ async function boot() {
       mark();
     };
     row('aa-row', 'fxaa', [['OFF', false], ['FXAA', true]]);
-    row('sharp-row', 'sharp', [['OFF', 0], ['LOW', 0.25], ['MED', 0.5], ['HIGH', 1]]);
+    row('sharp-row', 'sharp', [['OFF', 0], ['LOW', 0.25], ['MED', SHARP_DEFAULT], ['HIGH', 1]]);
   }
   envRow('time-row', TIME_KEYS, TIMES, 'time');
   envRow('weather-row', WEATHER_KEYS, WEATHERS, 'weather');
