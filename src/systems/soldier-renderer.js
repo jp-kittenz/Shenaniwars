@@ -7,10 +7,12 @@ import { CATS } from '../weapons/arsenal-data.js';
 import { BONE, BONE_COUNT, RIG, poseSoldier, limbMatrix, weaponBones } from '../entities/soldier-rig.js';
 import { TIER_CAP } from '../physics/biped-tier.ts';
 import { gaitReset } from '../entities/gait.ts';
-import { buildSoldierParts, mergeSkinned, crewParts } from '../entities/models/soldier-model.js';
+import { buildSoldierParts, mergeSkinned, crewParts, partShown } from '../entities/models/soldier-model.js';
 import { SKIN_COUNT } from '../ai/roles.ts';
 import { factionById } from '../core/manifests.ts';
 import { crewSkin } from '../entities/models/crew-uniforms.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { reduce, build, compact } from '../world/mesh-lod.js';
 import { DRONE_ITEMS } from '../entities/models/drone-models.js';
 
 const RAGDOLLS = 28;
@@ -22,6 +24,20 @@ const RAGDOLL_LIFE = 10;
 const KEPT = 384;
 const KEPT_DIST2 = 140 * 140;
 const LOD_DIST = 32;
+/**
+ * The bodies by distance (further through a scope): detailed inside LOD_DIST, then the plainer build with what is under
+ * half a pixel of a 1080-line screen there taken out, simpler again from MID_DIST, and from FAR_DIST a figure of a few
+ * boxes in the colours of the nearer body.
+ * A tenth of a distance lies between changing to a simpler body and changing back.
+ */
+const MID_DIST = 70, FAR_DIST = 180;
+const LODS = [
+  { build: 0, spec: null },
+  { build: 1, spec: { error: 0.012, small: 0.04 } },
+  { build: 1, spec: { error: 0.03, small: 0.1, thin: 0.03 } },
+  { build: 2, spec: { error: 0.03, small: 0.2, thin: 0.05 } },
+];
+const FAR = LODS.length - 1;
 /** At most this many soldiers use the detailed body at once (nearest first). */
 const HI_MAX = 20;
 const JOINTS = 15;
@@ -92,6 +108,56 @@ function roleRuns(geo) {
   return { src: array, runs, roles: 0, primary: 0, secondary: 0, launcher: 0 };
 }
 
+/**
+ * The parts of a body made simpler (mesh-lod.js): on each bone those worn together, by the same roles and with the same
+ * weapon, as one.
+ */
+function simpler(bones, spec) {
+  if (!spec) return bones;
+  return bones.map((list) => {
+    /** @type {Map<string, THREE.BufferGeometry[]>} */
+    const worn = new Map();
+    for (const g of list) {
+      const k = `${g.userData.roles}|${g.userData.wvar}`, W = worn.get(k);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'color') g.deleteAttribute(name);
+      if (W) W.push(g); else worn.set(k, [g]);
+    }
+    const out = [];
+    for (const W of worn.values()) {
+      const whole = W.length > 1 ? mergeGeometries(W, false) : W[0], g = compact(build(whole, reduce(whole, [spec])).geo, false);
+      if (!g.index || !g.index.count) continue;
+      g.userData = W[0].userData;
+      out.push(g);
+    }
+    return out;
+  });
+}
+
+/** Gives each part of a plain figure the mean colour of what a rifleman's nearer body shows inside it; `own` colours (team, skin) stay as they are. */
+function colourLike(plain, body, own) {
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), box = new THREE.Box3();
+  plain.forEach((list, bone) => { if (bone < BONE.RIFLE_A) for (const g of list) {
+    if (own.includes(g.userData.col)) continue;
+    const P = g.attributes.position, sum = [0, 0, 0];
+    let area = 0;
+    box.setFromBufferAttribute(P).expandByScalar(0.02);
+    for (const h of body[bone]) {
+      if (h.userData.wvar || own.includes(h.userData.col) || h.userData.roles !== undefined && !partShown(h.userData.roles, 0)) continue;
+      const H = h.attributes.position, C = h.attributes.color, ix = h.index;
+      for (let i = 0; i < ix.count; i += 3) {
+        const v = ix.getX(i);
+        a.fromBufferAttribute(H, v); b.fromBufferAttribute(H, ix.getX(i + 1)); c.fromBufferAttribute(H, ix.getX(i + 2));
+        if (!box.containsPoint(a) || !box.containsPoint(b) || !box.containsPoint(c)) continue;
+        const s = b.sub(a).cross(c.sub(a)).length();
+        area += s; sum[0] += C.getX(v) * s; sum[1] += C.getY(v) * s; sum[2] += C.getZ(v) * s;
+      }
+    }
+    if (area > 0) for (let i = 0; i < P.count; i++) g.attributes.color.setXYZ(i, sum[0] / area, sum[1] / area, sum[2] / area);
+  } });
+  return plain;
+}
+
 /** Rebuilds a batch's index from the runs some soldier in it shows. */
 function compactIndex(batch) {
   const kit = batch.kit;
@@ -133,11 +199,19 @@ function pushSkin(team, lod, skin, weapons, slot) {
   b.skins.array[b.count] = skin;
   b.weaps.array[b.count] = weapons;
   b.slots.array[b.count++] = slot;
-  if (lod < 2 && skin >> 17 & 3) {
+  if (lod < FAR && skin >> 17 & 3) {
     const rack = team.racks[lod];
     rack.skins.array[rack.count] = skin;
     rack.slots.array[rack.count++] = slot;
   }
+}
+
+/** The body for a squared distance; `was`: the one he had. */
+function lodOf(d2, lod2, was = 0) {
+  const at = [lod2, lod2 * (MID_DIST / LOD_DIST) ** 2, lod2 * (FAR_DIST / LOD_DIST) ** 2];
+  let k = 0;
+  while (k < FAR && d2 > at[k] * (k < was ? 0.81 : 1)) k++;
+  return k;
 }
 
 /** Everything the shader needs to dress a soldier, in one number: role bits, gear, optics, carried drones. */
@@ -372,25 +446,23 @@ export class SoldierRenderer {
         mesh.name = `soldiers LOD ${lod}`;
         mesh.customDepthMaterial = depth;
         mesh.frustumCulled = false;
-        // Far bodies only cast shadows on the high tier.
-        mesh.castShadow = lod === 0 || render.quality?.cascades >= 3;
+        // Bodies past the detailed ones only cast shadows on the high tier, the far ones (past every shadow map) never.
+        mesh.castShadow = lod === 0 || lod < FAR && render.quality?.cascades >= 3;
         mesh.receiveShadow = true;
         render.scene.add(mesh);
         return { mesh, geo, slots, skins, weaps, kit: roleRuns(geo), count: 0, verts: base.attributes.position.count };
       };
       // per LOD: the infantry, the men in working uniform (with the same weapons) and the drone racks of the infantry
       const lods = [], work = [], racks = [];
-      for (const lod of [0, 1, 2]) {
-        const parts = buildSoldierParts(cfg.faction, t, lod), crew = crewParts(t, lod);
+      for (const [lod, L] of LODS.entries()) {
+        const parts = lod < FAR ? simpler(buildSoldierParts(cfg.faction, t, L.build), L.spec) : colourLike(buildSoldierParts(cfg.faction, t, L.build), buildSoldierParts(cfg.faction, t, 1), [cfg.color, faction.uniform.skin[0]]), crew = simpler(crewParts(t, L.build), L.spec);
         for (let b = BONE.RIFLE_A; b <= BONE.ROCKET; b++) crew[b] = parts[b];
         work.push(batch(crew, lod));
-        if (lod < 2) {
-          // (weapon variants below 0 mark rack parts; -4 is the kit on the back the rack replaces, which stays with the body)
-          const onRack = (g) => g.userData.wvar < 0 && g.userData.wvar !== -4, rack = parts.map(() => []);
-          rack[BONE.TORSO] = parts[BONE.TORSO].filter(onRack);
-          parts[BONE.TORSO] = parts[BONE.TORSO].filter((g) => !onRack(g));
-          racks.push(batch(rack, lod));
-        }
+        // (weapon variants below 0 mark rack parts; -4 is the kit on the back the rack replaces, which stays with the body)
+        const onRack = (g) => g.userData.wvar < 0 && g.userData.wvar !== -4, rack = parts.map(() => []);
+        rack[BONE.TORSO] = parts[BONE.TORSO].filter(onRack);
+        parts[BONE.TORSO] = parts[BONE.TORSO].filter((g) => !onRack(g));
+        if (lod < FAR) racks.push(batch(rack, lod));
         lods.push(batch(parts, lod));
       }
       const kept = Array.from({ length: KEPT }, () => ({ on: false, x: 0, y: 0, z: 0, skin: 0, weap: 0, seat: false }));
@@ -819,8 +891,6 @@ export class SoldierRenderer {
     _pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_pv);
     const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
-    // (180 m, further through a scope: the simplest body beyond)
-    const far2 = (180 * (this.render.baseFov / camera.fov)) ** 2;
     const lod2 = (LOD_DIST * (this.render.baseFov / camera.fov)) ** 2;
     // Gather visible soldiers with their distance; the nearest few get the detailed body.
     const vis = this._visible;
@@ -854,7 +924,9 @@ export class SoldierRenderer {
     if (vis.length > HI_MAX) vis.sort(byDist);
     for (let i = 0; i < vis.length; i++) {
       const s = vis[i], team = this.teams[s.team];
-      const lod = i < HI_MAX && s.camDist2 < lod2 ? 0 : s.camDist2 > far2 && !s.parachute ? 2 : 1;
+      let lod = lodOf(s.camDist2, lod2, s._lod);
+      if (lod === 0 && i >= HI_MAX) lod = 1; else if (lod === FAR && s.parachute) lod = FAR - 1;
+      s._lod = lod;
       // Skeleton refresh: every frame within 60 m, 25 Hz to 200 m, 10 Hz beyond.
       const due = s.vehicle && Math.abs(s.vehicle.speed) > 1 || s.camDist2 < POSE_NEAR2 ? 0 : s.camDist2 < POSE_MID2 ? POSE_MID_DT : POSE_FAR_DT;
       const tk = this.bipeds ? this.bipeds.slot(s) : -1;
@@ -898,7 +970,7 @@ export class SoldierRenderer {
         // about to age out: the settled body stays (frozen) as a kept body
         if (T.corpse[k] < 0.3 && !s._kept) { s._kept = 1; this._keep(s.team, s.row, X[kp], X[kp + 1], X[kp + 2], skinOf(s), weapCode(s, team.faction)); }
         const d2 = (X[kp] - cx) ** 2 + (X[kp + 1] - cy) ** 2 + (X[kp + 2] - cz) ** 2;
-        pushSkin(team, d2 < lod2 ? 0 : d2 > far2 ? 2 : 1, skinOf(s), weapCode(s, team.faction), s.row);
+        pushSkin(team, lodOf(d2, lod2), skinOf(s), weapCode(s, team.faction), s.row);
       }
     }
     const pool = this.ragdolls;
@@ -916,7 +988,7 @@ export class SoldierRenderer {
       this._writeRagdoll(r, team.data, row * MAT_FLOATS);
       this._dirty(team, row);
       const d2 = (r.p[0] - cx) ** 2 + (r.p[1] - cy) ** 2 + (r.p[2] - cz) ** 2;
-      pushSkin(team, d2 < lod2 ? 0 : d2 > far2 ? 2 : 1, r.skin || 0, r.weap, row);
+      pushSkin(team, lodOf(d2, lod2), r.skin || 0, r.weap, row);
     }
     if (this.seated.length) this._placeSeated();
     // kept bodies (frozen poses): only culling
@@ -928,7 +1000,7 @@ export class SoldierRenderer {
         const d2 = (k.x - cx) ** 2 + (k.y - cy) ** 2 + (k.z - cz) ** 2;
         if (d2 > KEPT_DIST2 || d2 > this.fogCull2) continue;
         _sphere.center.set(k.x, k.y, k.z); _sphere.radius = 1.5;
-        if (_frustum.intersectsSphere(_sphere)) pushSkin(team, d2 < lod2 ? 0 : d2 > far2 ? 2 : 1, k.skin, k.weap, base + i);
+        if (_frustum.intersectsSphere(_sphere)) pushSkin(team, lodOf(d2, lod2), k.skin, k.weap, base + i);
       }
     }
     for (const team of this.teams) {
