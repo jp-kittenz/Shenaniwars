@@ -353,7 +353,7 @@ function furnishMil(b, P) {
     return true;
   };
   const ceiling = (f, nx, nz, len = 0.9) => {
-    const y = (f + 1) * fh - 0.08;
+    const y = (f + 1) * fh - 0.29;
     for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
       const x = -w / 2 + (w / nx) * (i + 0.5), z = -d / 2 + (d / nz) * (k + 0.5);
       lamp(x, y, z, 0.16, len);

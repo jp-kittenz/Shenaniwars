@@ -98,7 +98,7 @@ function fitRhib(Bd, def, col, H) {
     const z = i < nAft ? cz - 1.35 - i * 0.82 : cz + 1.25 + (i - nAft) * 0.82;
     for (const s of [1, -1]) {
       if (L.seats.length >= n) break;
-      const x = s * 0.5;
+      const x = s * 0.56;
       P.push(cyl(0.05, 0.06, 0.5, 6, x, deck + 0.25, z, STEEL), box(0.34, 0.2, 0.62, x, deck + 0.6, z, 0x1f2224));
       P.push(box(0.36, 0.08, 0.08, x, deck + 0.74, z + 0.27, STEEL), box(0.3, 0.3, 0.06, x, deck + 0.82, z - 0.28, 0x1f2224));
       L.seats.push({ x, y: deck, z, yaw: 0, sit: 0.62 });

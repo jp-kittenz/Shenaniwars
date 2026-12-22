@@ -49,13 +49,13 @@ export function dashboard(zF, yTop, w, driverX, o = {}) {
   const p = [
     box(w - 0.12, h, d, 0, yTop - h / 2, z, INT.DASH),
     box(w - 0.12, 0.05, d + 0.04, 0, yTop + 0.01, z - 0.02, INT.PLASTIC, 0.12), // padded top
-    box(0.6, 0.16, 0.2, driverX, yTop + 0.04, zF - d - 0.02, INT.DASH, -0.2), // cluster hood
+    box(0.56, 0.032, 0.08, driverX, yTop + 0.042, zF - d - 0.016, INT.DASH, -0.12), // cluster hood
     box(0.55, 0.2, 0.02, driverX, yTop - 0.06, zF - d - 0.005, INT.PLASTIC),
   ];
   // dials: speedo + tacho, four small gauges, warning lamps
   p.push(...gauge(driverX + 0.13, yTop - 0.05, zF - d - 0.02, 0.07), ...gauge(driverX - 0.13, yTop - 0.05, zF - d - 0.02, 0.07));
   for (let i = 0; i < 4; i++) p.push(...gauge(driverX - 0.3 + i * 0.2 + (i > 1 ? 0.2 : 0), yTop - 0.17, zF - d - 0.02, 0.035));
-  for (let i = 0; i < 5; i++) p.push(box(0.025, 0.02, 0.01, driverX - 0.1 + i * 0.05, yTop + 0.04, zF - d - 0.03, [INT.RED, INT.AMBER, INT.SCREEN, INT.AMBER, INT.RED][i]));
+  for (let i = 0; i < 5; i++) p.push(box(0.025, 0.02, 0.01, driverX - 0.1 + i * 0.05, yTop + 0.01, zF - d - 0.046, [INT.RED, INT.AMBER, INT.SCREEN, INT.AMBER, INT.RED][i]));
   // centre console: radio, a small screen, switch rows, vents
   const cx = o.consoleX ?? 0;
   p.push(box(0.42, h + 0.05, 0.12, cx, yTop - h / 2 - 0.03, zF - d - 0.05, INT.PLASTIC),
@@ -135,7 +135,7 @@ export function cabShell(o) {
   }
   // windscreen: cowl, header, pillar(s) and pane(s)
   const zW = zF - 0.02 - rake / 2, yW = (yBelt + yRoof) / 2;
-  hull.push(box(w, 0.07, fw + 0.12, 0, yBelt + 0.01, zF - (fw + 0.12) / 2, C));
+  hull.push(box(w, 0.07, fw + 0.035, 0, yBelt + 0.01, zF - (fw + 0.035) / 2, C));
   hull.push(box(w, 0.1, 0.16, 0, yRoof - 0.06, zF - rake - 0.06, C));
   // roof (slightly crowned)
   const crown = o.roofCrown ?? 0.05;

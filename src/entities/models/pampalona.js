@@ -57,7 +57,7 @@ function spokeWheel(r, w, n = 6) {
 /** Military wheel with a bead-lock ring, bolt circle and tyre-inflation hub (8×8s). */
 function milWheel(r, w) {
   const p = [tubeX(r * 0.94, w, 0, 0, 0, 18, RUBBER), tubeX(r * 0.6, w + 0.02, 0, 0, 0, 14, PAINT), tubeX(r * 0.25, w + 0.06, 0, 0, 0, 10, DARK)];
-  for (let i = 0; i < 18; i++) { const a = (i / 18) * Math.PI * 2; for (const s of [-1, 1]) p.push(box(w * 0.44, 0.05, r * 0.2, s * w * 0.25, Math.cos(a) * r * 0.96, Math.sin(a) * r * 0.96, RUBBER, a, 0, 0)); }
+  for (let i = 0; i < 5; i++) { const a = (i / 18) * Math.PI * 2; for (const s of [-1, 1]) p.push(box(w * 0.44, 0.05, r * 0.2, s * w * 0.25, Math.cos(a) * r * 0.96, Math.sin(a) * r * 0.96, RUBBER, a, 0, 0)); }
   for (const s of [-1, 1]) {
     p.push(tubeX(r * 0.62, 0.03, s * (w / 2 + 0.01), 0, 0, 16, DARK));
     for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2; p.push(box(0.05, 0.04, 0.04, s * (w / 2 + 0.02), Math.cos(a) * r * 0.5, Math.sin(a) * r * 0.5, STEEL)); }

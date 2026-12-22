@@ -87,7 +87,7 @@ const rho = (w, key, at, d = 300) => rhoPen(w, d, hull(key), at[0], at[1]);
   check('registry renames without touching sim ids', defs.pim1150.label === 'PiM728 ENGINEER' && defs.pim1150.key === 'pim1150' && defs.pim1150.type === 'cev');
   const P = new Set(PARITY.map((r) => r.pampalona)), T = new Set(PARITY.map((r) => r.torsa));
   check('34 parity rows, 34 distinct keys per side', PARITY.length === 34 && P.size === 34 && T.size === 34);
-  check('row 15 keeps the ZSU-23-4 Shilka', PARITY[14].torsa === 'spaag' && VehicleRegistry.spaag.name === 'ZSU-23-4 Shilka');
+  check('row 15 keeps the quad-gun SPAAG', PARITY[14].torsa === 'spaag' && VehicleRegistry.spaag.name === 'BSA-44U Tukana');
   let bad = [];
   for (const r of PARITY) for (const [k, f] of [[r.pampalona, 'pampalona'], [r.torsa, 'torsa']]) {
     const d = VEHICLE_DEFS[k];
