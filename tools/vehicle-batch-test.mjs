@@ -36,7 +36,8 @@ async function main() {
     g.freecam.toggle(true); R._govern = () => {}; R.motionBlur = false;
     const step = () => { S.stepBake(3); for (const v of S.list) v.updateVisual(0, (v.pos.x - c.position.x) ** 2 + (v.pos.z - c.position.z) ** 2); };
     const settle = (n) => { for (let i = 0; i < n; i++) { const t = performance.now(); step(); while (performance.now() - t < 7); } };
-    const look = (v, d, up) => { c.position.set(v.pos.x + d * 0.7071, v.pos.y + up, v.pos.z + d * 0.7071); c.lookAt(v.pos.x, v.pos.y, v.pos.z); c.updateMatrixWorld(); };
+    let from = Math.PI / 4;                                          // (the side the camera looks from)
+    const look = (v, d, up) => { c.position.set(v.pos.x + d * Math.sin(from), v.pos.y + up, v.pos.z + d * Math.cos(from)); c.lookAt(v.pos.x, v.pos.y, v.pos.z); c.updateMatrixWorld(); };
     const draw = () => { R._shadowFrame = 5; R.render(0); };   // (time stands still: the film grain is the same in every picture)
     const F = g.map.bases.find((b) => b.team === g.player.team).flagpole;
     const moving = S.list.filter((v) => v.alive && v.occupied && !v.def.static), armed = moving.filter((v) => v.def.kind === 'ground' && v.visual.mounts[0]);
@@ -48,8 +49,12 @@ async function main() {
     const count = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > 8 || Math.abs(a[i + 1] - b[i + 1]) > 8 || Math.abs(a[i + 2] - b[i + 2]) > 8) n++; return +(100 * n / (W * H)).toFixed(3); };
     // (the share of the picture the batches draw: compared where that is most, not at a tank behind a shed)
     const share = () => { const a = grab(), shown = [...B.meshes()].filter((M) => M.visible); for (const M of shown) M.visible = false; const n = count(a, grab()); for (const M of shown) M.visible = true; return n; };
-    let most = -1;
-    for (const v of armed.slice(0, 10)) { look(v, 40, 12); settle(6); const n = share(); if (n > most) { most = n; tank = v; } }
+    let most = -1, side = from;
+    for (let k = 0; k < 4 && most < 1; k++) for (const v of armed.slice(0, 10)) {
+      from = Math.PI * (0.25 + k / 2); look(v, 40, 12); settle(6);
+      const n = share(); if (n > most) { most = n; tank = v; side = from; }
+    }
+    from = side;
     look(tank, 40, 12); settle(150);
     out.report = B.report();
     // (compared with the shadows off as well: a mesh stand-in casts the shadow of every part of the model, the full scene graph only
