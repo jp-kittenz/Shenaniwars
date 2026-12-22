@@ -302,6 +302,8 @@ export function flightDeck(seats, o) {
 export function cabin(o) {
   const { z0, z1, floor, roof } = o, p = [];
   const hw = (z, y) => o.wallX(z, y);
+  // the stretch za..zb of side s lies across the door opening (`bothSides`: one on the right too)
+  const atDoor = (s, za, zb) => (s === 1 || o.bothSides) && o.door && za < o.door[1] && zb > o.door[0];
   p.push(box(hw((z0 + z1) / 2, floor + 0.1) * 2 - 0.05, 0.04, z1 - z0, 0, floor, (z0 + z1) / 2, FLOOR));
   for (const x of [-0.45, 0.45]) p.push(box(0.05, 0.02, z1 - z0 - 0.1, x, floor + 0.03, (z0 + z1) / 2, STEEL));
   for (let z = z0 + 0.4; z < z1 - 0.2; z += 0.55) for (const x of [-0.45, 0.45]) p.push(cyl(0.03, 0.03, 0.03, 6, x, floor + 0.04, z, DARK));
@@ -313,8 +315,8 @@ export function cabin(o) {
       const yq = floor + (roof - floor) * 0.33, yr = floor + (roof - floor) * 0.66;
       for (const [ya, yb] of [[floor + 0.05, yq], [yq, yr], [yr, roof - 0.15]]) {
         const w = Math.min(hw(z, ya), hw(z, yb), hw(z + (z1 - z0) / n, ya), hw(z + (z1 - z0) / n, yb)) - 0.05;
-        if (i < n) p.push(box(0.025, yb - ya, (z1 - z0) / n - 0.02, s * w, (ya + yb) / 2, z + (z1 - z0) / n / 2, i % 2 ? CABIN : CABIN2));
-        p.push(box(0.06, yb - ya, 0.06, s * (w - 0.02), (ya + yb) / 2, z, CABIN2));
+        if (!o.bareSkin && i < n && !atDoor(s, z, z + (z1 - z0) / n)) p.push(box(0.025, yb - ya, (z1 - z0) / n - 0.02, s * w, (ya + yb) / 2, z + (z1 - z0) / n / 2, i % 2 ? CABIN : CABIN2));
+        if (!atDoor(s, z - 0.03, z + 0.03)) p.push(box(0.06, yb - ya, 0.06, s * (w - 0.02), (ya + yb) / 2, z, CABIN2));
       }
     }
     p.push(box(hw(z, roof) * 2 - 0.1, 0.05, 0.06, 0, roof - 0.12, z, CABIN2));
@@ -325,12 +327,14 @@ export function cabin(o) {
   // troop seats along both walls
   if (o.seats !== false) for (const s of [-1, 1]) {
     for (let z = z0 + 0.45; z < z1 - 0.3; z += 0.55) {
+      if (atDoor(s, z - 0.23, z + 0.23)) continue;
       const w = hw(z, floor + 0.45) - 0.08, sx = s * (w - 0.22);
       p.push(box(0.42, 0.03, 0.44, sx, floor + 0.45, z, WEB), box(0.03, 0.5, 0.4, s * (w - 0.02), floor + 0.75, z, WEB),
         box(0.025, 0.45, 0.025, sx - s * 0.2, floor + 0.22, z - 0.2, STEEL), box(0.025, 0.45, 0.025, sx - s * 0.2, floor + 0.22, z + 0.2, STEEL),
         box(0.44, 0.025, 0.025, sx, floor + 0.45, z - 0.21, STEEL), box(0.44, 0.025, 0.025, sx, floor + 0.45, z + 0.21, STEEL));
     }
-    p.push(tubeZ(0.02, 0.02, z0 + 0.2, z1 - 0.2, s * (hw((z0 + z1) / 2, floor + 1.1) - 0.08), floor + 1.1, 6, STEEL)); // grab rail
+    const rails = s === 1 && o.door ? [[z0 + 0.2, o.door[0] - 0.04], [o.door[1] + 0.04, z1 - 0.2]] : [[z0 + 0.2, z1 - 0.2]];
+    for (const [za, zb] of rails) if (zb - za > 0.25) p.push(tubeZ(0.02, 0.02, za, zb, s * (hw((z0 + z1) / 2, floor + 1.1) - 0.08), floor + 1.1, 6, STEEL)); // grab rail
   }
   // front bulkhead: extinguisher, first-aid box
   p.push(cyl(0.07, 0.07, 0.42, 8, 0.4, floor + 0.55, z1 - 0.1, 0xb02a22), box(0.3, 0.22, 0.1, -0.4, floor + 0.9, z1 - 0.08, 0xd6d6cc), box(0.08, 0.08, 0.02, -0.4, floor + 0.9, z1 - 0.14, 0xb02a22));
@@ -355,6 +359,9 @@ export function shell(st, o) {
   for (let i = 1; i < nz; i++) uz.add(o.z0 + ((o.z1 - o.z0) * i) / nz);
   for (let j = 1; j < nv; j++) uv.add(o.v0 + ((o.v1 - o.v0) * j) / nv);
   for (const h of holes) { for (const z of [h.z0, h.z1]) if (z > o.z0 && z < o.z1) uz.add(z); for (const v of [h.v0, h.v1]) if (v > Math.min(o.v0, o.v1) && v < Math.max(o.v0, o.v1)) uv.add(v); }
+  // Round windows: the grid gets a middle line through each, and its square around the hole is bent into an ellipse.
+  const rounds = holes.filter((h) => h.round);
+  for (const h of rounds) { uz.add((h.z0 + h.z1) / 2); uv.add((h.v0 + h.v1) / 2); }
   const zs = [...uz].sort((a, b) => a - b), vs = [...uv].sort((a, b) => a - b);
   const sign = o.sign ?? 1;
   const pt = (z, v, inset) => {
@@ -362,11 +369,19 @@ export function shell(st, o) {
       const w = halfWidthAt(st, z, v, sq) - inset;
       return [sign * Math.max(0.02, w) + (o.x ?? 0), v, z];
     }
+    for (const h of rounds) {
+      if (z < h.z0 || z > h.z1 || v < h.v0 || v > h.v1) continue;
+      const u = (z - h.z0) / (h.z1 - h.z0) - 0.5, w = (v - h.v0) / (h.v1 - h.v0) - 0.5;
+      z = h.z0 + (0.5 + u * Math.sqrt(1 - 2 * w * w)) * (h.z1 - h.z0);
+      v = h.v0 + (0.5 + w * Math.sqrt(1 - 2 * u * u)) * (h.v1 - h.v0);
+      break;
+    }
     const s = stationAt(st, z), s2 = [z, s[1] - inset, s[2] + inset, s[3] - inset];
     let a = v;
     // (openBottom: where the section's belly rises above the floor line (an upswept tail over a ramp), the band
     // starts that far above the belly instead, leaving the underside open)
     if (o.mode === 'band') { const yF = o.openBottom !== undefined ? Math.max(o.yFloor, s[2] + o.openBottom) : o.yFloor; const aF = angleAt(st, z, yF, sq); a = aF + (Math.PI - 2 * aF) * v; }
+    if (o.mode === 'belly') { const aF = angleAt(st, z, o.yFloor, sq); a = Math.PI - aF + (Math.PI + 2 * aF) * v; }
     const [x, y] = sectionPoint(s2, a, sq, o.x ?? 0);
     return [x, y, z];
   };

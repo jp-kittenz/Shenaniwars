@@ -1,4 +1,4 @@
-import { PAINT, TEAM, DARK, STEEL, RUBBER, GLASS, LENS, box, cyl, tubeX, mirror, wheelGeo, merge } from './kit.js';
+import { PAINT, DARK, STEEL, RUBBER, GLASS, LENS, box, cyl, tubeX, mirror, merge, side } from './kit.js';
 
 /**
  * Glazed cabs and their interiors (trucks, cars, crew cabs), in ground coordinates (+Z forward, +X left, y = 0 on
@@ -28,6 +28,11 @@ export function seat(x, y, z, floor, o = {}) {
     ...[-1, 1].map((s) => box(0.07, 0.14, 0.46, x + s * (w / 2 - 0.02), y + 0.02, z, c)), // cushion bolsters
     ...[-1, 1].map((s) => box(0.07, back * 0.75, 0.13, x + s * (w / 2 - 0.02), y + back * 0.42, z - 0.27, c, -0.14)),
   ];
+  // quilted back rest
+  for (let i = 1; i <= 4; i++) {
+    const up = back * i / 5;
+    p.push(box(w * 0.7, back * 0.14, 0.018, x, y + up + 0.02, z - 0.22 - 0.14 * (up - back / 2), INT.FABRIC2, -0.14));
+  }
   if (o.headrest !== false) p.push(box(w * 0.55, 0.2, 0.1, x, y + back + 0.12, z - 0.36, c, -0.14), ...[-1, 1].map((s) => box(0.02, 0.1, 0.02, x + s * 0.08, y + back + 0.02, z - 0.35, INT.CHROME)));
   const base = y - 0.12 - floor;
   if (base > 0.04) p.push(box(w * 0.7, base, 0.38, x, floor + base / 2, z, INT.PLASTIC), box(w * 0.8, 0.03, 0.42, x, floor + 0.02, z, STEEL));
@@ -36,7 +41,13 @@ export function seat(x, y, z, floor, o = {}) {
 
 /** Gauge dial facing -Z (toward the driver) at (x, y, z). */
 function gauge(x, y, z, r, tilt = 0) {
-  return [cyl(r, r, 0.02, 12, x, y, z, INT.GAUGE, Math.PI / 2 + tilt), cyl(r * 1.15, r * 1.15, 0.015, 12, x, y, z + 0.008, INT.DASH, Math.PI / 2 + tilt),
+  // scale marks, the last one red
+  const marks = [];
+  for (let i = -4; i <= 4; i++) {
+    const a = i * 0.56;
+    marks.push(box(r * 0.09, r * 0.2, 0.004, x - Math.sin(a) * r * 0.8, y + Math.cos(a) * r * 0.8, z - 0.011, i === 4 ? INT.RED : INT.DASH, tilt, 0, a));
+  }
+  return [...marks, cyl(r, r, 0.02, 12, x, y, z, INT.GAUGE, Math.PI / 2 + tilt), cyl(r * 1.15, r * 1.15, 0.015, 12, x, y, z + 0.008, INT.DASH, Math.PI / 2 + tilt),
     box(r * 0.9, 0.012, 0.012, x + r * 0.3, y + r * 0.2, z - 0.015, INT.RED, 0, 0, 0.6)];
 }
 
@@ -54,7 +65,7 @@ export function dashboard(zF, yTop, w, driverX, o = {}) {
   ];
   // dials: speedo + tacho, four small gauges, warning lamps
   p.push(...gauge(driverX + 0.13, yTop - 0.05, zF - d - 0.02, 0.07), ...gauge(driverX - 0.13, yTop - 0.05, zF - d - 0.02, 0.07));
-  for (let i = 0; i < 4; i++) p.push(...gauge(driverX - 0.3 + i * 0.2 + (i > 1 ? 0.2 : 0), yTop - 0.17, zF - d - 0.02, 0.035));
+  for (let i = 0; i < 4; i++) p.push(...gauge(driverX - 0.21 + (i * 0.14), yTop - 0.17, zF - d - 0.02, 0.035));
   for (let i = 0; i < 5; i++) p.push(box(0.025, 0.02, 0.01, driverX - 0.1 + i * 0.05, yTop + 0.01, zF - d - 0.046, [INT.RED, INT.AMBER, INT.SCREEN, INT.AMBER, INT.RED][i]));
   // centre console: radio, a small screen, switch rows, vents
   const cx = o.consoleX ?? 0;
@@ -63,6 +74,12 @@ export function dashboard(zF, yTop, w, driverX, o = {}) {
     ...[0, 1, 2, 3, 4].map((i) => box(0.03, 0.04, 0.02, cx - 0.12 + i * 0.06, yTop - 0.26, zF - d - 0.115, i === 2 ? INT.RED : INT.GAUGE)),
     ...[-1, 1].map((s) => box(0.14, 0.06, 0.02, cx + s * 0.13, yTop - 0.02, zF - d - 0.115, LENS)),
     ...[-1, 1].map((s) => box(0.12, 0.07, 0.02, s * (w / 2 - 0.2), yTop - 0.06, zF - d - 0.005, LENS))); // side vents
+  // a bar display, and air vents either side
+  for (let i = 0; i < 7; i++) {
+    const h = 0.009 + 0.003 * i;
+    p.push(box(0.014, h, 0.004, cx - 0.075 + i * 0.024, yTop - 0.136 + h / 2, zF - d - 0.131, INT.LAMP));
+  }
+  for (const s of [-1, 1]) for (const dy of [-0.014, 0, 0.014]) p.push(box(0.124, 0.006, 0.012, cx + s * 0.13, yTop - 0.02 + dy, zF - d - 0.126, STEEL, -0.3));
   // glovebox on the passenger side
   p.push(box(0.4, 0.18, 0.02, -driverX, yTop - 0.18, zF - d - 0.005, INT.PLASTIC), box(0.08, 0.02, 0.02, -driverX, yTop - 0.1, zF - d - 0.02, INT.CHROME));
   return p;
@@ -78,8 +95,9 @@ export function driverControls(wheel, floor, seatX, seatZ, o = {}) {
   const p = [cyl(0.045, 0.06, L, 8, x, y + dy * L / 2, z + dz * L / 2, INT.PLASTIC, tilt + Math.PI / 2),
     box(0.16, 0.08, 0.1, x, y + dy * 0.12, z + dz * 0.12, INT.PLASTIC, tilt)]; // column shroud + stalks
   p.push(box(0.2, 0.012, 0.012, x, y + dy * 0.1 + 0.02, z + dz * 0.1, INT.PLASTIC));
+  const zPedal = Math.min(seatZ + 0.82, o.firewall ?? Infinity);
   // pedals: clutch, brake, accelerator
-  for (const [dx, wd] of [[0.17, 0.08], [0.02, 0.09], [-0.15, 0.06]]) p.push(box(wd, 0.12, 0.03, seatX + dx, floor + 0.14, seatZ + 0.75, RUBBER, -0.6), box(0.02, 0.2, 0.02, seatX + dx, floor + 0.24, seatZ + 0.82, STEEL, -0.3));
+  for (const [dx, wd] of [[0.17, 0.08], [0.02, 0.09], [-0.15, 0.06]]) p.push(box(wd, 0.12, 0.03, seatX + dx, floor + 0.14, zPedal - 0.07, RUBBER, -0.6), box(0.02, 0.2, 0.02, seatX + dx, floor + 0.24, zPedal, STEEL, -0.3));
   // gear lever (inboard of the driver) and handbrake
   const gx = seatX - Math.sign(seatX || 1) * (o.gearOff ?? 0.4), gy = o.gearFloor ?? floor;
   p.push(box(0.16, 0.06, 0.16, gx, gy + 0.03, seatZ + 0.35, RUBBER), cyl(0.012, 0.015, 0.5, 5, gx, gy + 0.28, seatZ + 0.37, INT.CHROME, -0.2),
@@ -102,7 +120,7 @@ export function cabShell(o) {
   const [d0, d1] = o.door ?? [zB + 0.15, zF - 0.25];
   const hull = [], glass = [], inner = [], doors = [];
   // base below the floor, front wall (behind the grille) up to the window line, back wall
-  hull.push(box(w, yF - yB, zF - zB, 0, (yB + yF) / 2, (zB + zF) / 2, C));
+  hull.push(box(o.well ? w * 0.641 : w, yF - yB, zF - zB, 0, (yB + yF) / 2, (zB + zF) / 2, C));
   hull.push(box(w, yBelt - yF + 0.02, fw, 0, (yF + yBelt) / 2, zF - fw / 2, C));
   if (o.rearWin) {
     const ww = Math.min(1.1, w * 0.45), wy0 = yBelt + 0.12, wy1 = yRoof - 0.18;
@@ -112,8 +130,13 @@ export function cabShell(o) {
   } else hull.push(box(w, yRoof - yF, t, 0, (yF + yRoof) / 2, zB + t / 2, C));
   for (const s of [-1, 1]) {
     const xs = s * (hw - t / 2);
+    if (o.well) {
+      // wheel arch cut into the side: [centre z, radius]
+      const [zw, rw] = o.well, yw = rw * 2 + 0.104;
+      hull.push(side([[zB, yB], [zw - rw - 0.107, yB], [zw - 0.61 * rw, yw], [zw + 0.61 * rw, yw], [zw + rw + 0.109, yB], [d0, yB], [d0, yBelt], [zB, yBelt]], t, C, xs),
+        box(0.101, yw - yB, 2 * rw + 0.26, s * hw * 0.62, (yw + yB) / 2, zw, DARK), box(hw * 0.423, 0.062, 2 * rw + 0.217, s * hw * 0.796, yw, zw, DARK));
+    } else if (d0 - zB > 0.02) hull.push(box(t, yBelt - yF, d0 - zB, xs, (yF + yBelt) / 2, (zB + d0) / 2, C));
     // side walls floor→belt outside the door opening
-    if (d0 - zB > 0.02) hull.push(box(t, yBelt - yF, d0 - zB, xs, (yF + yBelt) / 2, (zB + d0) / 2, C));
     if (zF - fw - d1 > 0.02) hull.push(box(t, yBelt - yB, zF - fw - d1, xs, (yB + yBelt) / 2, (d1 + zF - fw) / 2, C));
     // A pillar (raked), B pillar at the door's rear edge, C pillar at the back corner
     hull.push(box(pil, lenW, pil, s * (hw - pil / 2), (yBelt + yRoof) / 2, zF - 0.02 - rake / 2, C, -aRake));
@@ -122,14 +145,35 @@ export function cabShell(o) {
     // quarter window (or a closed panel) between the door and the back of the cab
     const ql = d0 - zB - pil * 1.5;
     if (ql > -0.05) {
-      if (o.quarter && ql > 0.15) {
+      if (o.panes) {
+        // rear side windows [z0, z1] framed by the sill, the cap and a post between each
+        const y0 = yBelt + o.sill, y1 = yRoof - o.cap;
+        let z = zB + pil * 0.82;
+        for (const [z0, z1] of o.panes) {
+          hull.push(box(t, hWin, z0 - z, xs, (yRoof + yBelt) / 2, (z0 + z) / 2, U));
+          glass.push(box(0.014, y1 - y0 + 0.027, z1 - z0 + 0.031, xs, (y1 + y0) / 2, (z1 + z0) / 2, GLASS));
+          z = z1;
+        }
+        hull.push(box(t, hWin, d0 - z, xs, (yRoof + yBelt) / 2, (d0 + z) / 2, U), box(0.049, o.sill, d0 - zB, xs, (y0 + yBelt) / 2, (d0 + zB) / 2, C),
+          box(0.049, o.cap, d0 - zB, xs, (y1 + yRoof) / 2, (d0 + zB) / 2, U));
+      } else if (o.quarter && ql > 0.15) {
         glass.push(box(0.02, hWin - 0.06, ql + 0.02, s * (hw - 0.03), (yBelt + yRoof) / 2, (zB + d0) / 2 + pil * 0.25, GLASS));
         hull.push(box(t, 0.05, ql, s * (hw - t / 2), yBelt + 0.02, (zB + d0) / 2, C), box(t, 0.06, ql, s * (hw - t / 2), yRoof - 0.04, (zB + d0) / 2, U));
       } else hull.push(box(t, hWin, Math.max(0.05, d0 - zB), s * (hw - t / 2), (yBelt + yRoof) / 2, (zB + d0) / 2, U));
     }
+    if (zF - d1 > 0.1) {
+      // the pane follows the raked windscreen pillar; where that leans back past the door edge it ends in a point
+      const zAt = (y) => zF - 0.02 - rake * ((y - yBelt) / hWin) - pil * 0.25;
+      const y0 = yBelt + 0.035, y1 = yRoof - 0.066, z0 = zAt(y0), z1 = zAt(y1);
+      if (Math.max(z0, z1) > d1 + 0.025) {
+        const pts = [[d1, y0], [z0, y0], [z1, y1], [d1, y1]];
+        if (z1 <= d1) pts.splice(2, 2, [d1, y0 + (y1 - y0) * (z0 - d1) / (z0 - z1)]);
+        if (z0 <= d1) pts.splice(0, 2, [d1, y0 + (y1 - y0) * (d1 - z0) / (z1 - z0)]);
+        glass.push(side(pts, 0.016, GLASS, xs));
+        for (const [z, y] of [[z0, yBelt + 0.021], [z1, yRoof - 0.045]]) if (z > d1) hull.push(box(0.048, 0.078, z - d1, xs, y, (z + d1) / 2, U));
+      }
+    }
     // fixed panel / window between the A pillar and the door's front edge
-    const fz0 = d1, fz1 = zF - 0.02 - rake * 0.15;
-    if (fz1 - fz0 > 0.1) glass.push(box(0.02, hWin * 0.85, fz1 - fz0, s * (hw - 0.03), yBelt + hWin * 0.43, (fz0 + fz1) / 2, GLASS));
     // rain gutter
     hull.push(box(0.04, 0.04, zF - rake - zB, s * (hw + 0.01), yRoof - 0.03, (zF - rake + zB) / 2, DARK));
   }
@@ -140,7 +184,11 @@ export function cabShell(o) {
   // roof (slightly crowned)
   const crown = o.roofCrown ?? 0.05;
   hull.push(box(w + 0.03, 0.07, zF - rake - zB + 0.06, 0, yRoof, (zF - rake + zB) / 2, U), box(w - 0.4, crown, zF - rake - zB - 0.2, 0, yRoof + 0.035 + crown / 2, (zF - rake + zB) / 2, U));
-  if (o.split) {
+  if (o.split === 3) {
+    const pane = (w - pil * 2) / 3;
+    for (const s of [-1, 1]) hull.push(box(0.088, lenW, 0.071, s * pane / 2, yW, zW, C, -aRake));
+    for (const k of [-1, 0, 1]) glass.push(box(pane - 0.039, lenW - 0.085, 0.021, k * pane, yW, zW - 0.013, GLASS, -aRake));
+  } else if (o.split) {
     hull.push(box(0.08, lenW, 0.06, 0, yW, zW, C, -aRake));
     for (const s of [-1, 1]) glass.push(box(hw - pil - 0.06, lenW - 0.1, 0.02, s * (hw - pil + 0.04) / 2, yW, zW - 0.01, GLASS, -aRake));
   } else glass.push(box(w - pil * 2 + 0.04, lenW - 0.1, 0.02, 0, yW, zW - 0.01, GLASS, -aRake));
@@ -149,8 +197,9 @@ export function cabShell(o) {
 
   // interior skin: inner door-line panels, back wall, roof liner
   inner.push(box(w - 0.12, 0.03, zF - rake - zB - 0.1, 0, yRoof - 0.06, (zF - rake + zB) / 2, INT.LINER));
-  inner.push(box(w - 0.12, yRoof - yF - 0.1, 0.03, 0, (yF + yRoof) / 2, zB + t + 0.02, INT.INNER));
-  inner.push(box(w - 0.1, 0.02, zF - fw - zB - 0.08, 0, yF + 0.012, (zF - fw + zB) / 2, INT.FLOOR));
+  const yLining = o.rearWin && (o.well || o.windowBorder) ? yBelt : yRoof; // (the rear wall's lining stays under its window)
+  inner.push(box(w - 0.12, yLining - yF - 0.1, 0.03, 0, (yF + yLining) / 2, zB + t + 0.02, INT.INNER));
+  inner.push(box(o.well ? w * 0.64 : w - 0.1, 0.02, zF - fw - zB - 0.08, 0, yF + 0.012, (zF - fw + zB) / 2, INT.FLOOR));
   for (const s of [-1, 1]) if (d0 - zB > 0.12) inner.push(box(0.03, yBelt - yF - 0.05, d0 - zB - 0.08, s * (hw - t - 0.02), (yF + yBelt) / 2, (zB + d0) / 2, INT.INNER));
 
   // doors (hinged at the front edge); window frame and inner card are part of the door, the pane is its own glass
@@ -177,8 +226,14 @@ export function cabShell(o) {
       box(0.08, 0.05, L * 0.45, -s * 0.07, yIn + (hLow - yIn) * 0.55, -L * 0.45, INT.PLASTIC),
       box(0.03, 0.04, 0.12, -s * 0.06, yIn + (hLow - yIn) * 0.8, -L * 0.25, INT.CHROME),
       cyl(0.05, 0.05, 0.02, 8, -s * 0.06, yIn + (hLow - yIn) * 0.38, -L * 0.6, INT.PLASTIC, 0, 0, Math.PI / 2));
-    dg.push(box(0.02, hWin - 0.12, L - 0.13, 0, hLow + hWin / 2 - 0.02, -L / 2, GLASS));
-    doors.push({ side: s, x: s * (hw + 0.006), y: yDb, z: d1, geo: g, glass: dg });
+    const border = o.windowBorder ?? 0.07, sill = o.windowSill ?? 0.035, cap = o.windowCap ?? 0.085;
+    g.push(box(0.048, sill + 0.012, L - 0.076, 0, hLow + sill / 2 - 0.006, -L / 2, C));
+    if (o.windowBorder) {
+      for (const z of [-L + border / 2, -border / 2]) g.push(box(0.049, hWin - 0.055, border, 0, hLow + hWin / 2, z, U));
+      g.push(box(0.048, cap, L - 0.085, 0, hLow + hWin - cap / 2 - 0.015, -L / 2, U));
+    }
+    dg.push(box(0.014, hWin - sill - cap + 0.03, L - 2 * border + 0.04, -s * 0.008, hLow + (hWin + sill - cap) / 2, -L / 2, GLASS));
+    doors.push({ side: s, x: s * (hw - 0.021), y: yDb, z: d1, geo: g, glass: dg });
   }
   return { hull, glass, doors, inner };
 }
@@ -194,9 +249,13 @@ export function cabInterior(o, seats, wheel, extra = {}) {
   const fw = o.frontWall ?? 0.14, zIn = zF - fw;
   const drv = seats.find((s) => s.driver) || seats[0];
   const yDash = Math.min(yBelt + 0.02, drv.y + 0.62);
-  p.push(...dashboard(zIn, yDash, w, drv.x, { depth: extra.dashDepth ?? 0.4, height: Math.min(0.5, yDash - yF - 0.05) }));
-  for (const s of seats) p.push(...seat(s.x, s.y, s.z, yF, { w: s.w ?? 0.5 }));
-  if (wheel) p.push(...driverControls(wheel, yF, drv.x, drv.z, { gearFloor: extra.hump ? yF + extra.hump : yF }));
+  const depth = Math.max(0.055, Math.min(extra.dashDepth ?? 0.4, zIn - drv.z - 0.72));
+  p.push(...dashboard(zIn, yDash, w, drv.x, { depth, height: Math.min(0.5, yDash - yF - 0.05) }));
+  for (const s of seats) p.push(...seat(s.x, s.y, s.z, yF, { w: s.w ?? 0.5, back: Math.min(0.62, yRoof - s.y - 0.28) }));
+  if (wheel) {
+    const column = Math.min(0.6, Math.max(0.1, (zIn - wheel.z) / Math.cos(wheel.tilt)));
+    p.push(...driverControls(wheel, yF, drv.x, drv.z, { column, firewall: zIn, gearFloor: extra.hump ? yF + extra.hump : yF }));
+  }
   if (extra.hump) p.push(box(0.55, extra.hump, 0.9, 0, yF + extra.hump / 2, zIn - 0.55, INT.PLASTIC), box(0.5, 0.02, 0.85, 0, yF + extra.hump + 0.01, zIn - 0.55, INT.FLOOR));
   if (extra.sleeper) p.push(box(w - 0.15, 0.12, 0.6, 0, drv.y + 0.05, zB + 0.38, INT.FABRIC), box(w - 0.15, 0.04, 0.6, 0, drv.y - 0.03, zB + 0.38, INT.PLASTIC));
   const rake = o.rake ?? 0.25;
@@ -212,43 +271,6 @@ export function mirrors(hw, y, z, reach = 0.32) {
     box(0.06, 0.42, 0.22, hw + reach, y - 0.02, z - 0.04, DARK), box(0.015, 0.36, 0.17, hw + reach - 0.035, y - 0.02, z - 0.06, INT.CHROME),
     box(0.06, 0.16, 0.16, hw + reach, y - 0.34, z - 0.04, DARK)]);
 }
-
-/**
- * KamAZ "Mustang" (4350 / 5350 / 6350 / 63501) cab-over front: plastic fascia with a black grille of three slats
- * and a nameplate band, recessed lamp clusters in a heavy steel bumper, tow hooks, corner indicators, two-step
- * ladder under each door, sun visor, roof marker lamps, big mirrors.
- */
-export function kamazFront(o) {
-  const { zF, yB, yBelt, w } = o, hw = w / 2;
-  const p = [];
-  const gy = yBelt - 0.38;
-  p.push(box(w - 0.5, 0.46, 0.04, 0, gy, zF + 0.01, DARK));
-  for (let i = 0; i < 3; i++) p.push(box(w - 0.6, 0.05, 0.05, 0, gy - 0.14 + i * 0.14, zF + 0.035, i === 1 ? INT.CHROME : STEEL));
-  p.push(box(0.9, 0.08, 0.02, 0, gy + 0.3, zF + 0.015, INT.GAUGE)); // nameplate
-  p.push(box(w + 0.02, 0.05, 0.05, 0, yBelt - 0.05, zF + 0.01, DARK)); // crease under the windscreen
-  // bumper with lamp clusters, fog lamps, number plate, tow hooks
-  const by = o.bumperY ?? yB + 0.05;
-  p.push(box(w + 0.12, 0.42, 0.32, 0, by, zF + 0.1, C(o)), box(w + 0.1, 0.06, 0.3, 0, by + 0.23, zF + 0.1, DARK));
-  for (const s of [-1, 1]) {
-    p.push(box(0.5, 0.22, 0.04, s * (hw - 0.38), by + 0.05, zF + 0.265, DARK), box(0.2, 0.15, 0.02, s * (hw - 0.27), by + 0.05, zF + 0.285, INT.LAMP), box(0.16, 0.13, 0.02, s * (hw - 0.49), by + 0.05, zF + 0.285, INT.LAMP),
-      cyl(0.06, 0.06, 0.03, 10, s * (hw - 0.75), by - 0.08, zF + 0.27, INT.LAMP, Math.PI / 2), box(0.1, 0.06, 0.02, s * (hw - 0.12), by + 0.12, zF + 0.285, INT.AMBER),
-      box(0.08, 0.16, 0.12, s * 0.42, by - 0.22, zF + 0.28, DARK), box(0.14, 0.12, 0.06, s * (hw + 0.01), yBelt - 0.3, zF - 0.03, INT.AMBER));
-  }
-  p.push(box(0.52, 0.12, 0.02, 0, by + 0.06, zF + 0.27, INT.GAUGE));
-  // steps under the doors
-  const sz = o.stepZ ?? (o.door ? (o.door[0] + o.door[1]) / 2 : zF - 0.7);
-  for (const s of [-1, 1]) {
-    for (const [yy, k] of [[yB - 0.32, 0.95], [yB + 0.08, 0.85]]) p.push(box(0.32, 0.05, 0.42 * k, s * (hw - 0.14), yy, sz, STEEL), box(0.3, 0.02, 0.4 * k, s * (hw - 0.14), yy + 0.03, sz, DARK));
-    p.push(box(0.04, 0.5, 0.04, s * (hw - 0.01), yB - 0.1, sz + 0.2, DARK), box(0.04, 0.5, 0.04, s * (hw - 0.01), yB - 0.1, sz - 0.2, DARK));
-  }
-  // sun visor, roof marker lamps, horn and antenna
-  const rake = o.rake ?? 0.25;
-  p.push(box(w - 0.1, 0.05, 0.34, 0, o.yRoof + 0.02, zF - rake + 0.12, C(o), -0.18));
-  for (const x of [-0.4, 0, 0.4]) p.push(box(0.12, 0.06, 0.06, x, o.yRoof + 0.09, zF - rake - 0.06, INT.AMBER));
-  p.push(...mirrors(hw, yBelt + 0.35, zF - 0.12));
-  return p;
-}
-const C = (o) => o.color ?? PAINT;
 
 /** Military truck tyre: chunky directional lugs, deep rim with hub and central-tyre-inflation valve. */
 export function truckTyre(r, w, o = {}) {
@@ -273,45 +295,24 @@ export function fitCab(def, o, extra = {}) {
   const ride = def.ride, skip = extra.skip || [];
   const seats = def.seats.map((s, i) => ({ i, x: s.pos[0], y: s.pos[1] + ride, z: s.pos[2], role: s.role, driver: i === 0 }))
     .filter((s) => s.z > o.zB - 0.05 && s.z < o.zF && s.role !== 'rider' && !skip.includes(s.i) && (extra.only ? extra.only.includes(s.i) : true));
+  // How each occupant fits (soldier-rig.js): seats sink towards the floor under a low roof, then the figure shrinks.
+  const fit = [];
+  for (const s of seats) {
+    const drop = Math.max(0, Math.min(s.y - o.yF - 0.27, s.y + 1.16 - o.yRoof));
+    s.y -= drop;
+    fit[s.i] = { drop, scale: Math.min(1, (o.yRoof - s.y - 0.055) / 1.19), legRoom: s.y - o.yF };
+  }
   const drv = seats.find((s) => s.driver) || seats[0];
   const wheel = { x: drv.x, y: drv.y + (extra.wheelUp ?? 0.5), z: drv.z + (extra.wheelFwd ?? 0.44), tilt: extra.tilt ?? 0.9, r: extra.wheelR ?? 0.23 };
-  const sh = cabShell(o);
+  // A short cab gets a small, upright wheel, kept clear of the dashboard.
+  const room = o.zF - (o.frontWall ?? 0.14) - drv.z;
+  if (room < 0.72) { wheel.tilt = Math.min(wheel.tilt, 0.36); wheel.r = Math.min(wheel.r, 0.17); }
+  wheel.z = Math.min(wheel.z, drv.z + Math.max(0.26, Math.min(room - 0.055, 0.72) - 0.09 - wheel.r * Math.sin(wheel.tilt)));
+  if (!extra.noWheel) fit[drv.i].rim = { up: wheel.y - drv.y, forward: wheel.z - drv.z, r: wheel.r, tilt: wheel.tilt };
+  const sh = extra.shell ?? cabShell(o);
   const inside = cabInterior(o, seats, extra.noWheel ? null : wheel, extra);
   const doors = sh.doors.map((d) => ({ ...d, seats: seats.filter((s) => Math.sign(s.x || 1) === d.side || extra.anyDoor).map((s) => s.i) }));
-  return { hull: [...sh.hull, ...sh.inner, ...inside], glass: sh.glass, cabin: { zB: o.zB, zF: o.zF, seats: seats.map((q) => q.i), wheel: extra.noWheel ? null : wheel, doors: extra.noDoors ? [] : doors },
+  return { hull: [...sh.hull, ...sh.inner, ...inside], glass: sh.glass,
+    cabin: { fit, roof: o.yRoof - ride, zB: o.zB, zF: o.zF, seats: seats.map((q) => q.i), wheel: extra.noWheel ? null : wheel, doors: extra.noDoors ? [] : doors },
     doorsAsHull: extra.noDoors ? sh.doors.flatMap((d) => d.geo.map((g) => g.translate(d.x, d.y, d.z))) : [], doorGlass: extra.noDoors ? sh.doors.flatMap((d) => d.glass.map((g) => g.translate(d.x, d.y, d.z))) : [] };
 }
-
-/** Moves a fitCab result sideways (twin cabs either side of an engine). */
-export function shiftCab(cab, dx) {
-  for (const g of [...cab.hull, ...cab.glass]) g.translate(dx, 0, 0);
-  if (cab.cabin.wheel) cab.cabin.wheel = { ...cab.cabin.wheel, x: cab.cabin.wheel.x + dx };
-  cab.cabin.doors = cab.cabin.doors.map((d) => ({ ...d, x: d.x + dx }));
-  return cab;
-}
-
-/**
- * MZKT-7930 style wide cab-over front: flat front panel with a horizontal-bar grille in the middle, square lamp
- * bezels with paired round lamps in the bumper, brush guards, roof marker lamps, big mirrors.
- */
-export function mzktFront(o) {
-  const { zF, yB, yBelt, w } = o, hw = w / 2, p = [];
-  const gy = (yB + yBelt) / 2 + 0.05;
-  p.push(box(1.3, 0.5, 0.04, 0, gy, zF + 0.01, DARK), ...[0, 1, 2, 3].map((i) => box(1.2, 0.05, 0.05, 0, gy - 0.18 + i * 0.12, zF + 0.035, STEEL)));
-  const by = o.bumperY ?? yB + 0.05;
-  p.push(box(w + 0.1, 0.4, 0.34, 0, by, zF + 0.12, DARK), box(w + 0.12, 0.05, 0.36, 0, by + 0.22, zF + 0.12, STEEL));
-  for (const s of [-1, 1]) {
-    p.push(box(0.55, 0.26, 0.05, s * (hw - 0.45), gy - 0.05, zF + 0.02, DARK),
-      cyl(0.09, 0.09, 0.03, 12, s * (hw - 0.6), gy - 0.05, zF + 0.05, INT.LAMP, Math.PI / 2), cyl(0.09, 0.09, 0.03, 12, s * (hw - 0.32), gy - 0.05, zF + 0.05, INT.LAMP, Math.PI / 2),
-      box(0.12, 0.08, 0.03, s * (hw - 0.12), gy + 0.15, zF + 0.04, INT.AMBER),
-      box(0.1, 0.2, 0.14, s * 0.5, by - 0.26, zF + 0.25, DARK), // tow hooks
-      box(0.06, 0.6, 0.06, s * (hw - 0.2), by + 0.45, zF + 0.3, STEEL)); // brush guard uprights
-    for (const [yy] of [[yB - 0.32], [yB + 0.06]]) p.push(box(0.3, 0.05, 0.4, s * (hw - 0.14), yy, o.stepZ ?? zF - 0.9, STEEL));
-  }
-  p.push(box(w - 0.3, 0.05, 0.05, 0, by + 0.75, zF + 0.3, STEEL));
-  for (const x of [-0.6, -0.2, 0.2, 0.6]) p.push(box(0.1, 0.06, 0.06, x, o.yRoof + 0.08, zF - (o.rake ?? 0.25) - 0.05, INT.AMBER));
-  p.push(...mirrors(hw, yBelt + 0.35, zF - 0.15, 0.36));
-  return p;
-}
-
-export { TEAM, wheelGeo };

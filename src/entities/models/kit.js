@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js';
 import { noise2 } from '../../core/math.js';
 
 /**
@@ -314,6 +315,13 @@ export function finish(geo, scheme) {
     } else if (near(_keys.paint2, r, g, b)) _k.copy(belly).multiplyScalar(jitter);
     else if (near(_keys.team, r, g, b)) _k.copy(team);
     else { _k.setRGB(r, g, b); _k.multiplyScalar(0.97 + (jitter - 0.95) * 0.6); }
+    // Painted faces: lighter from above, darker below (ships bring their own shading as `ao`).
+    if (!geo.attributes.ao && (near(_keys.paint, r, g, b) || near(_keys.paint2, r, g, b))) {
+      const down = Math.max(0, -ny), up = Math.max(0, ny);
+      _k.r *= 1 + 0.13 * up - 0.28 * down;
+      _k.g *= 1 + 0.11 * up - 0.24 * down;
+      _k.b *= 1 + 0.08 * up - 0.16 * down;
+    }
     for (let k = 0; k < 9; k += 3) { col[i + k] = _k.r; col[i + k + 1] = _k.g; col[i + k + 2] = _k.b; }
   }
   // Baked ambient occlusion and panel shading (imported models carry it per vertex).
@@ -325,8 +333,15 @@ export function finish(geo, scheme) {
 
 /** A road wheel / tyre centred on the origin, rotating about X. */
 export function wheelGeo(r, w, seg, tyre, hub, hubR = 0.55) {
+  const tread = [];
+  for (let i = 0; i < seg; i++) {
+    const a = i * 2 * Math.PI / seg;
+    tread.push(box(w * 0.96, r * 0.08, r * 2.9 / seg, 0, r * 0.944 * Math.cos(a), r * 0.944 * Math.sin(a), tyre, a, i % 2 ? 0.09 : -0.09));
+  }
   return merge([
-    tubeX(r, w, 0, 0, 0, seg, tyre),
+    ...tread,
+    tubeX(r * 0.945, w, 0, 0, 0, seg, tyre),
+    tubeX(r * (hubR + 0.09), w + 0.014, 0, 0, 0, seg, DARK),
     tubeX(r * hubR, w + 0.03, 0, 0, 0, Math.max(6, seg - 4), hub),
     tubeX(r * 0.18, w + 0.08, 0, 0, 0, 6, STEEL),
   ]);
@@ -430,6 +445,27 @@ export function rotorGeo(blades, r, chord, color, hubColor = STEEL, droop = 0.03
 }
 
 // ------------------------------------------------------------------ MM1: no floating parts
+
+let _paintDetail = false;
+/** Splits large painted faces so the camouflage shows on them (tessellatePaint); on for the high tier only, set before any vehicle is built. */
+export function setPaintDetail(on) { _paintDetail = on; }
+
+/**
+ * Splits the main-paint parts whose faces are larger than `maxEdge` into smaller triangles: camouflage colours whole
+ * triangles, so a big flat plate would otherwise come out in one colour. Edits and returns `geos`.
+ */
+export function tessellatePaint(geos, maxEdge) {
+  if (!_paintDetail) return geos;
+  const split = new TessellateModifier(maxEdge, 6);
+  for (let i = 0; i < geos.length; i++) {
+    const g = geos[i], c = g.attributes.color;
+    if (!near(_keys.paint, c.getX(0), c.getY(0), c.getZ(0))) continue;
+    g.computeBoundingBox();
+    const size = g.boundingBox.getSize(_p);
+    if (Math.max(size.x * size.y, size.y * size.z, size.x * size.z) >= maxEdge * maxEdge * 1.5) geos[i] = split.modify(g);
+  }
+  return geos;
+}
 
 /**
  * Brackets that tie every detached piece of a model to its body (MM1 "zero floating parts"). Pieces are boxed

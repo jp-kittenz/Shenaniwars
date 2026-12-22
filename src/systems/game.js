@@ -90,6 +90,7 @@ import { Hospital, NCU_STAFF } from './hospital.js';
 import { TraumaFx } from './trauma-fx.js';
 import { ConditionHud } from '../ui/condition-hud.js';
 import { Downed } from './downed.js';
+import { setPaintDetail } from '../entities/models/kit.js';
 
 const _v = new THREE.Vector3();
 const _qi = new THREE.Quaternion();
@@ -169,6 +170,7 @@ export class Game {
     onProgress(0.55, 'Starting renderer…');
     await nextFrame();
     this.render = new RenderSystem(canvas, quality);
+    setPaintDetail(!!this.render.quality.ssao); // (the finer camouflage costs vertices: high tier only, never on phones' tiers)
     this.chunks = new ChunkManager(this.render, this.map);
     /** The sea: swells, depth colour, surf and foam (water.js). */
     this.water = new Water(this.render, this.map.terrain);

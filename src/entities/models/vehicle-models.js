@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import {
-  PAINT, TEAM, DARK, STEEL, RUBBER, TRACK, GLASS, LENS, WOOD, CANVAS,
-  box, cyl, tubeZ, tubeX, sphere, cone, side, top, front, ngon, mirror, place, fuselage, rotorGeo, runningGear, wheelGeo, star,
+  PAINT, TEAM, DARK, STEEL, RUBBER, GLASS, LENS, WOOD, box, cyl, tubeZ, tubeX, sphere, side, top, front, mirror, place, runningGear, wheelGeo,
 } from './kit.js';
 import { EXPANSION_MODELS, jetGear } from './torsa-expansion.js';
 import { TRUCK_MODELS } from './trucks.js';
@@ -9,6 +8,7 @@ import { AIRCRAFT_MODELS } from './aircraft-models.js';
 import { ARMOUR_MODELS } from './armour.js';
 import { PAMPALONA_MODELS } from './pampalona.js';
 import { PAMPALONA_AIR_MODELS } from './pampalona-air.js';
+import { dressVehicle } from './vehicle-dress.js';
 
 /**
  * Vehicle model builders. Torsa vehicles are authored in ground coordinates
@@ -480,11 +480,11 @@ for (const [k, build] of Object.entries(EXPANSION_MODELS)) {
   };
 }
 
-// Aircraft rebuilt on the aircraft kit (aircraft-models.js) replace the earlier builds; jets get retractable gear.
+// Aircraft rebuilt on the aircraft kit (aircraft-models.js) replace the earlier builds; jets without gear of their own get the common one.
 for (const [k, build] of Object.entries(AIRCRAFT_MODELS)) {
   MODELS[k] = (def) => {
     const spec = build(def);
-    if (def.kind === 'jet' && def.wheels.length) spec.gear = jetGear(def, spec.hull);
+    if (def.kind === 'jet' && def.wheels.length && !spec.gear) spec.gear = jetGear(def, spec.hull);
     return spec;
   };
 }
@@ -498,7 +498,13 @@ for (const [k, build] of Object.entries(PAMPALONA_MODELS)) MODELS[k] = build;
 for (const [k, build] of Object.entries(PAMPALONA_AIR_MODELS)) {
   MODELS[k] = (def) => {
     const spec = build(def);
-    if (def.kind === 'jet' && def.wheels.length) spec.gear = jetGear(def, spec.hull);
+    if (def.kind === 'jet' && def.wheels.length && !spec.gear) spec.gear = jetGear(def, spec.hull);
     return spec;
   };
+}
+
+// The scout car, battle tank and light tank have no hand-built v14 model: they are dressed from their definitions.
+for (const k of ['jeep', 'tank', 'lt']) {
+  const build = MODELS[k];
+  MODELS[k] = (def, teamHex) => dressVehicle(def, teamHex, build);
 }

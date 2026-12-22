@@ -67,7 +67,11 @@ function panel(p, dz, dy, w, screens, color = PANEL) {
   const out = [box(w, 0.26, 0.12, p[0], y, z, color, -0.35)];
   for (let i = 0; i < screens; i++) {
     const x = p[0] + (i - (screens - 1) / 2) * (w / screens);
-    out.push(box(w / screens * 0.7, 0.13, 0.02, x, y + 0.02, z - 0.07, i % 2 ? AMBER : SCREEN, -0.35));
+    // bezel, screen, three lines of text
+    const pitch = w / screens;
+    out.push(box(pitch * 0.82, 0.157, 0.018, x, y + 0.02, z - 0.064, RUBBER, -0.35),
+      box(pitch * 0.7, 0.13, 0.02, x, y + 0.02, z - 0.07, i % 2 ? AMBER : SCREEN, -0.35));
+    for (let j = -1; j <= 1; j++) out.push(box(pitch * (j ? 0.23 : 0.51), 0.005, 0.004, x, y + 0.016 + j * 0.032, z - 0.082 - j * 0.0115, LAMP, -0.35));
   }
   out.push(box(0.03, 0.03, 0.02, p[0] - w * 0.42, y + 0.1, z - 0.06, LAMP), box(0.03, 0.03, 0.02, p[0] + w * 0.42, y + 0.1, z - 0.06, 0xd04030));
   return out;
@@ -116,7 +120,7 @@ function build(def, cabin = null, modelDoors = null) {
   const seats = def.seats, n = seats.length;
   const eyes = new Float32Array(n * 3);
   /** @type {InteriorSpec} */
-  const out = { shell: null, controls: [], hatches: [], doors: [], eyes, open: !!def.openSeats };
+  const out = { shell: null, controls: [], hatches: [], doors: [], eyes, fit: cabin?.fit, open: !!def.openSeats };
   if (def.static) {
     for (let i = 0; i < n; i++) { const p = seats[i].pos; eyes.set([p[0], p[1] + 0.9, p[2]], i * 3); }
     return out;
@@ -134,9 +138,11 @@ function build(def, cabin = null, modelDoors = null) {
     if (s.role === 'passenger' && !(cabin && (cabin.seats ? cabin.seats.includes(i) : p[2] > (cabin.zB ?? 1e9) - 0.1))) cargo.push(i);
     else { crewMinZ = Math.min(crewMinZ, p[2]); crewMaxZ = Math.max(crewMaxZ, p[2]); crewMinY = Math.min(crewMinY, p[1]); }
     eyes.set([p[0], p[1] + 0.78, p[2] + 0.04], i * 3);
+    const fit = cabin?.fit?.[i];
+    if (fit) eyes[i * 3 + 1] = Math.min(cabin.roof - 0.16, p[1] - fit.drop + 0.9 * fit.scale);
     // A gunner on an exposed mount looks over his weapon, not from inside it.
     const own = def.seatMounts[i];
-    if (i > 0 && own && own.length) {
+    if (!fit && i > 0 && own && own.length) {
       const m = def.mounts[own[0]];
       if (m.pos && Math.hypot(m.pos[0] - p[0], m.pos[2] - p[2]) < 1.2) eyes.set([m.pos[0], Math.max(p[1] + 0.78, m.pos[1] + 0.24), m.pos[2] - 0.6], i * 3);
     }
@@ -194,11 +200,12 @@ function build(def, cabin = null, modelDoors = null) {
   }
   // Model-built bays (helicopter cabins, cargo holds): drawn with the interior, in place of the generic benches.
   if (cabin && cabin.parts) for (const g of cabin.parts) parts.push(g.translate(0, -def.ride, 0));
-  if (cargo.length && !(cabin && cabin.ownBay)) {
+  // (open vehicles: plain seats, no bed)
+  if (cargo.length && !def.openSeats && !(cabin && cabin.ownBay)) {
     let minZ = 1e9, maxZ = -1e9, y = 0;
     for (const i of cargo) { const p = seats[i].pos; minZ = Math.min(minZ, p[2]); maxZ = Math.max(maxZ, p[2]); y = p[1]; }
     const sidesX = new Set(cargo.map((i) => Math.sign(seats[i].pos[0]) || 1));
-    const truckBed = soft && def.kind === 'ground' && !def.openSeats; // (open vehicles: plain seats, no bed)
+    const truckBed = soft && def.kind === 'ground';
     for (const sd of sidesX) {
       const x = cargo.map((i) => seats[i].pos[0]).filter((v) => Math.sign(v) === sd)[0] ?? sd * 0.5;
       const L = maxZ - minZ + 0.6, zc = (minZ + maxZ) / 2;
@@ -228,7 +235,7 @@ function build(def, cabin = null, modelDoors = null) {
     if (def.kind === 'heli') parts.push(...innerBox(cw + 0.1, ch, cd + 0.4, 0, cy, cz, INNER_AIR, 'l'));
     else if (soft) { if (!cabin && !def.openSeats) parts.push(...innerBox(cw, ch + 0.2, cd, 0, cy + 0.1, cz, CANVAS, 'bf')); }
     else {
-      parts.push(...innerBox(cw, ch, cd, 0, cy, cz, INNER));
+      parts.push(...innerBox(cw, ch, cd, 0, cy, cz, INNER, modelDoors?.some((d) => d.ramp) ? 'b' : ''));
       // Vision blocks / firing ports along the walls.
       for (const sd of [1, -1]) for (let z = minZ; z <= maxZ + 0.01; z += 1.1) parts.push(box(0.03, 0.1, 0.18, sd * (cw / 2 - 0.03), y + 0.62, z, LENS));
       // Rear doors of the troop compartment (BMP / BTR style pair), unless the model fits its own.

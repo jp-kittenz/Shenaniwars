@@ -83,7 +83,7 @@ const pax = (rows) => rows.map((pos) => ({ role: /** @type {'passenger'} */ ('pa
 const riders = (rows) => rows.map(([x, y, z, face, pose]) => ({ role: /** @type {'rider'} */ ('rider'), pos: [x, y, z], exterior: true, face, pose }));
 const L = Math.PI / 2, R = -Math.PI / 2, B = Math.PI;
 /** BM-21: 40 tubes, 4 rows of 10. */
-const GRAD_MUZZLES = [[-0.62, -0.12, 0], [-0.48, -0.12, 0], [-0.34, -0.12, 0], [-0.21, -0.12, 0], [-0.07, -0.12, 0], [0.07, -0.12, 0], [0.21, -0.12, 0], [0.35, -0.12, 0], [0.48, -0.12, 0], [0.62, -0.12, 0], [-0.62, 0.08, 0], [-0.48, 0.08, 0], [-0.34, 0.08, 0], [-0.21, 0.08, 0], [-0.07, 0.08, 0], [0.07, 0.08, 0], [0.21, 0.08, 0], [0.35, 0.08, 0], [0.48, 0.08, 0], [0.62, 0.08, 0], [-0.62, 0.28, 0], [-0.48, 0.28, 0], [-0.34, 0.28, 0], [-0.21, 0.28, 0], [-0.07, 0.28, 0], [0.07, 0.28, 0], [0.21, 0.28, 0], [0.35, 0.28, 0], [0.48, 0.28, 0], [0.62, 0.28, 0], [-0.62, 0.48, 0], [-0.48, 0.48, 0], [-0.34, 0.48, 0], [-0.21, 0.48, 0], [-0.07, 0.48, 0], [0.07, 0.48, 0], [0.21, 0.48, 0], [0.35, 0.48, 0], [0.48, 0.48, 0], [0.62, 0.48, 0]];
+const RACK_40 = [-0.12, 0.025, 0.17, 0.315].flatMap((y) => Array.from({ length: 10 }, (_, i) => [(i - 4.5) * 0.145, y, 0]));
 
 const GROUND = { suspDamp: 0.6, rolling: 0.7, reverseSpeed: 6, grip: 1.3, lateralGrip: 0.6, turnRate: 0, maxSteer: 0.5, crashDamage: 4 };
 const TRACKED = { suspDamp: 0.7, rolling: 0.9, reverseSpeed: 5, grip: 1.7, lateralGrip: 0.8, maxSteer: 0, crashDamage: 2 };
@@ -226,14 +226,14 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     mounts: [], camDist: 13, camHeight: 4.6, crashDamage: 5,
   },
   supply: {
-    ...GROUND, type: 'supply', faction: 'torsa', kind: 'ground', label: 'CST KAMAZ-63501', armor: 'soft', role: 'supply', supplyUses: 20,
-    mass: 9500, health: 620, half: [1.25, 0.85, 4.8], ride: 1.65,
-    wheels: axles(1.0, [3.39, 1.45, -1.9, -3.22], 2), wheelRadius: 0.62, suspRest: 0.5, suspSag: 0.16,
+    ...GROUND, type: 'supply', faction: 'torsa', kind: 'ground', label: 'Takolav 5570', armor: 'soft', role: 'supply', supplyUses: 20,
+    mass: 9500, health: 620, half: [1.25, 0.85, 3.6], ride: 1.6,
+    wheels: axles(1.0, [2.31, -1.76], 1), wheelRadius: 0.6, suspRest: 0.5, suspSag: 0.16,
     engineForce: 30000, brakeForce: 62000, maxSpeed: 20, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.56, maxSteer: 0.45,
-    seats: [{ role: 'driver', pos: [0.55, 2.15, 4.0] }, { role: 'gunner', pos: [-0.681, 1.95, 2.56] }, { role: 'passenger', pos: [-0.55, 2.15, 4.15] },
+    seats: [{ role: 'driver', pos: [0.681, 1.95, 2.56] }, { role: 'gunner', pos: [-0.681, 1.95, 2.56] }, { role: 'passenger', pos: [0, 1.95, 2.56] },
       // Rear cargo bed: the supplier at the tailgate, troop benches along the sides.
-      { role: 'supplier', pos: [0, 2.05, -3.9], face: Math.PI }, ...pax([[0.85, 2.05, -0.4], [-0.85, 2.05, -0.4], [0.85, 2.05, -1.5], [-0.85, 2.05, -1.5]])],
-    mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'kord', pos: [-0.5, 3.45, 3.5], trunnion: [0, 0.15, 0.05], barrel: 1.45, turnRate: 2.0, pitchMin: -0.25, pitchMax: 1.0 }],
+      { role: 'supplier', pos: [0, 1.87, 0.55], face: Math.PI }, ...pax([[0.81, 1.87, 0.18], [-0.81, 1.87, 0.18], [0.81, 1.87, -0.81], [-0.81, 1.87, -0.81]])],
+    mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'ac30', pos: [0, 2.57, -2.729], trunnion: [0, 0.26, 0], barrel: 1.596, turnRate: 2.0, pitchMin: -0.12, pitchMax: 1.0 }],
     camDist: 15, camHeight: 5, crashDamage: 5,
   },
   mlrs: {
@@ -243,9 +243,9 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     engineForce: 32000, brakeForce: 70000, maxSpeed: 17, reverseSpeed: 6, grip: 1.2, lateralGrip: 0.55, maxSteer: 0.45,
     seats: [{ role: 'driver', pos: [0.6, 2.3, 5.2] }, { role: 'gunner', pos: [-0.6, 2.3, 5.2] }],
     mounts: [{
-      seat: 1, fallbackSeat: 0, weapon: 'mlrs', pos: [0, 2.75, -5.3], trunnion: [0, 0, 0], barrel: 7.5, turnRate: 0.4,
+      seat: 1, fallbackSeat: 0, weapon: 'mlrs', pos: [0, 2.39, -4.91], trunnion: [0, 0, 0], barrel: 5.68, turnRate: 0.4,
       yawMin: -0.8, yawMax: 0.8, pitchMin: 0.2, pitchMax: 1.0,
-      muzzles: [0.95, 0.4, -0.4, -0.95].flatMap((x) => [0.28, 0.72].map((y) => [x, y, 0])).concat([[0.95, 1.05, 0], [0.4, 1.05, 0], [-0.4, 1.05, 0], [-0.95, 1.05, 0]]),
+      muzzles: [1.2, 0.87, 0.54, -0.54, -0.87, -1.2].flatMap((x) => [0.32, 0.665].map((y) => [x, y, 0])),
     }],
     camDist: 18, camHeight: 6.5, crashDamage: 4,
   },
@@ -365,11 +365,11 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     camDist: 13, camHeight: 4.8,
   },
   atcst: {
-    ...GROUND, type: 'atcst', faction: 'torsa', kind: 'ground', label: 'AT-CST KAMAZ-44108', armor: 'soft', role: 'supply', supplyUses: 20,
-    mass: 7000, health: 560, half: [1.25, 0.85, 3.6], ride: 1.6,
-    wheels: axles(1.0, [2.55, -1.75], 1), wheelRadius: 0.6, suspRest: 0.5, suspSag: 0.16,
+    ...GROUND, type: 'atcst', faction: 'torsa', kind: 'ground', label: 'Takoma 5580', armor: 'soft', role: 'supply', supplyUses: 20,
+    mass: 7000, health: 560, half: [1.25, 0.85, 4.8], ride: 1.65,
+    wheels: axles(1.0, [3.39, 1.45, -1.9, -3.22], 2), wheelRadius: 0.62, suspRest: 0.5, suspSag: 0.16,
     engineForce: 24000, brakeForce: 50000, maxSpeed: 21, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.58, maxSteer: 0.55,
-    seats: [{ role: 'driver', pos: [0.55, 2.05, 2.9] }, { role: 'gunner', pos: [-0.55, 2.09, 3.87] },
+    seats: [{ role: 'driver', pos: [0.55, 2.09, 3.87] }, { role: 'gunner', pos: [-0.55, 2.09, 3.87] },
       { role: 'supplier', pos: [0, 1.95, -0.59], face: Math.PI }, ...pax([[0.85, 1.95, 0.6], [-0.85, 1.95, 0.6]])],
     mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'atgm', pos: [0, 2.56, -3.42], trunnion: [0, 0.25, 0.05], barrel: 1.25, turnRate: 1.2, pitchMin: -0.15, pitchMax: 0.5,
       muzzles: [[0.42, 0.12, 0], [-0.42, 0.12, 0], [0.42, -0.12, 0], [-0.42, -0.12, 0]] }],
@@ -451,7 +451,7 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     seats: [{ role: 'driver', pos: [0.634, 2.0, 1.32] }, { role: 'gunner', pos: [-0.634, 2.0, 1.32] }, { role: 'commander', pos: [0, 2.0, 1.32] }],
     mounts: [{
       seat: 1, fallbackSeat: 0, weapon: 'grad', pos: [0, 1.95, -2.4], trunnion: [0, 0.3, -0.75], barrel: 3.0, turnRate: 0.5,
-      yawMin: -1.6, yawMax: 1.6, pitchMin: 0.15, pitchMax: 0.95, muzzles: GRAD_MUZZLES,
+      yawMin: -1.6, yawMax: 1.6, pitchMin: 0.15, pitchMax: 0.95, muzzles: RACK_40,
     }],
     camDist: 14, camHeight: 5.4, crashDamage: 4,
   },
@@ -462,9 +462,9 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     engineForce: 38000, brakeForce: 80000, maxSpeed: 16, reverseSpeed: 6, grip: 1.2, lateralGrip: 0.55, maxSteer: 0.42,
     seats: [{ role: 'driver', pos: [1.0, 2.2, 4.8] }, { role: 'gunner', pos: [-1.0, 2.2, 4.8] }, { role: 'commander', pos: [1.0, 2.2, 3.9] }, { role: 'passenger', pos: [-1.0, 2.2, 3.9] }],
     mounts: [{
-      seat: 1, fallbackSeat: 0, weapon: 'smerch', pos: [0, 2.05, -5.9], trunnion: [0, 0, 0], barrel: 8.6, turnRate: 0.35,
+      seat: 1, fallbackSeat: 0, weapon: 'smerch', pos: [0, 2.05, -5.9], trunnion: [0, 0, 0], barrel: 7.23, turnRate: 0.35,
       yawMin: -0.55, yawMax: 0.55, pitchMin: 0.12, pitchMax: 0.95,
-      muzzles: [-0.9, -0.3, 0.3, 0.9].flatMap((x) => [0.35, 0.85, 1.3].map((y) => [x, y, 0])),
+      muzzles: [-1, -0.6, 0.6, 1].flatMap((x) => [0.312, 0.713].map((y) => [x, y, 0])).concat([-0.6, -0.2, 0.2, 0.6].map((x) => [x, 1.114, 0])),
     }],
     camDist: 19, camHeight: 6.8, crashDamage: 4,
   },
@@ -489,7 +489,7 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     ...NO_DRIVE, type: 'gunship', faction: 'torsa', kind: 'heli', label: 'Mali 24', armor: 'heli', role: 'heli',
     mass: 6000, health: 1300, half: [1.4, 1.35, 8.0], ride: 1.36, maxSpeed: 44, turnRate: 1.05, padRadius: 12,
     seats: [
-      { role: 'driver', pos: [0, 2.181, 6.943] }, { role: 'gunner', pos: [-0.5, 2.2, 8.2] }, { role: 'gunner', pos: [1.002, 1.491, 4.863] },
+      { role: 'driver', pos: [0, 2.181, 6.943] }, { role: 'gunner', pos: [0, 1.606, 8.373] }, { role: 'gunner', pos: [1.002, 1.491, 4.863] },
       ...pax([5.495, 4.217, 3.205, 2.184, 1.138].flatMap((z) => [[0.685, 1.4, z], [-0.685, 1.4, z]])),
     ],
     mounts: [
@@ -532,13 +532,14 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     camDist: 15, camHeight: 4, crashDamage: 30,
   },
   transportplane: {
-    ...NO_DRIVE, type: 'transportplane', faction: 'torsa', kind: 'jet', label: 'IL-212 TRANSPORT', armor: 'jet', role: 'airlift', cargoVehicles: 1, accessZ: -7.4,
+    ...NO_DRIVE, type: 'transportplane', faction: 'torsa', kind: 'jet', label: 'Ki 212', armor: 'jet', role: 'airlift', cargoVehicles: 1, accessZ: -7.4,
     // Il-212 (Milestone 4): twin-jet successor of the IL-112V, higher cruise and climb (scaled with the 75 % airframes).
     mass: 15000, health: 1100, half: [1.65, 1.5, 12.0], ride: 2.85, maxSpeed: 105, turnRate: 0.35, padRadius: 14, wingHalf: 11,
     // Hollow hold: belly under the floor, walls, roof, flight deck and tail; the hold and the opening under the
     // tail stay clear so troops walk and a light vehicle drives up the ramp (the ramp and floor are deck surfaces,
     // see VehicleSystem.updateDecks).
-    colliders: [[-1.75, 1.75, 0.95, 1.43, -3.6, 9.4], [-1.6, 1.6, 1.3, 4.45, 9.4, 12.5], [1.5, 1.8, 1.43, 4.5, -6.6, 9.4], [-1.8, -1.5, 1.43, 4.5, -6.6, 9.4],
+    colliders: [[-1.75, 1.75, 0.95, 1.43, -3.6, 9.4], [-1.6, 1.6, 1.3, 4.45, 9.4, 12.5], [1.5, 1.8, 1.43, 4.5, -6.6, -3.49],
+      [1.5, 1.8, 3.35, 4.5, -3.49, -2.61], [1.5, 1.8, 1.43, 4.5, -2.61, 9.4], [-1.8, -1.5, 1.43, 4.5, -6.6, 9.4],
       [-1.8, 1.8, 4.15, 4.6, -7.4, 9.4], [-1.3, 1.3, 3.35, 4.6, -12.4, -7.4]],
     rampDeck: { hinge: -3.6, floor: 1.45, length: 3.6, front: 8.6, hw: 1.35 },
     // Main gear just behind the centre of mass (it sat ahead of it and the aircraft rocked back onto its tail).
@@ -560,7 +561,7 @@ export const VEHICLE_DEFS = /** @type {any} */ ({
     seats: [{ role: 'driver', pos: [0, 3.1, 6.5] }],
     mounts: [
       { seat: 0, weapon: 'gsh30', pos: [1.0, 2.6, 4.5], barrel: 0.6, turnRate: 0 },
-      { seat: 0, weapon: 'aam', pos: [0, 2.2, 0], barrel: 1.4, turnRate: 0, muzzles: [[7.4, 0.25, -4.8], [-7.4, 0.25, -4.8], [3.9, -0.1, -2.4], [-3.9, -0.1, -2.4]] },
+      { seat: 0, weapon: 'aam', pos: [0, 2.2, 0], barrel: 1.4, turnRate: 0, muzzles: [[0.91, -0.61, -0.5], [-0.91, -0.61, -0.5], [0.91, -0.61, -4.68], [-0.91, -0.61, -4.68]] },
     ],
     camDist: 22, camHeight: 5, crashDamage: 30,
   },
@@ -760,9 +761,9 @@ const PAMPALONA_DEFS = {
     mass: 9800, health: 640, half: [1.22, 0.9, 5.05], ride: 1.68,
     wheels: axles(1.0, [3.207, 1.673, -2.202, -3.741], 2), wheelRadius: 0.652, suspRest: 0.5, suspSag: 0.16,
     engineForce: 32000, brakeForce: 65000, maxSpeed: 21, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.56, maxSteer: 0.45,
-    seats: [{ role: 'driver', pos: [0.5, 2.1, 4.15] }, { role: 'gunner', pos: [-0.5, 2.1, 4.15] }, { role: 'passenger', pos: [-0.5, 2.1, 4.3] },
+    seats: [{ role: 'driver', pos: [0.5, 2.1, 4.15] }, { role: 'gunner', pos: [-0.5, 2.1, 4.15] }, { role: 'passenger', pos: [0.8, 2.05, -1.38] },
       { role: 'supplier', pos: [0, 2.05, -4.55], face: Math.PI }, ...pax([[0.8, 2.05, 0.6], [-0.8, 2.05, 0.6], [0.8, 2.05, -0.5], [-0.8, 2.05, -0.5]])],
-    mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'm2hb', pos: [-0.45, 3.55, 3.75], trunnion: [0, 0.12, 0.08], barrel: 1.35, turnRate: 2.0, pitchMin: -0.25, pitchMax: 1.0 }],
+    mounts: [{ seat: 1, fallbackSeat: 0, weapon: 'mk44', pos: [0, 2.58, -2.85], trunnion: [0, 0.19, 0.46], barrel: 2.1, turnRate: 2.0, pitchMin: -0.25, pitchMax: 1.0 }],
     camDist: 15, camHeight: 5, crashDamage: 5,
   },
   pim1087: {
@@ -854,7 +855,7 @@ const PAMPALONA_DEFS = {
     engineForce: 44000, brakeForce: 85000, maxSpeed: 13, turnRate: 0.85,
     seats: [{ role: 'driver', pos: [0.6, 1.55, 2.55] }, { role: 'gunner', pos: [0, 1.55, 2.55] }, { role: 'commander', pos: [-0.6, 1.55, 2.55] }],
     mounts: [{
-      seat: 1, fallbackSeat: 0, weapon: 'm26', pos: [0, 1.5, -3.15], trunnion: [0, 0, 0], barrel: 4.6, turnRate: 0.45,
+      seat: 1, fallbackSeat: 0, weapon: 'm26', pos: [0, 1.5, -1.62], trunnion: [0, 0, -1.53], barrel: 4.6, turnRate: 0.45,
       yawMin: -1.6, yawMax: 1.6, pitchMin: 0.18, pitchMax: 1.0,
       muzzles: [0.95, 0.65, 0.35, -0.35, -0.65, -0.95].flatMap((x) => [0.42, 0.78].map((y) => [x, y, 0])),
     }],
@@ -868,7 +869,7 @@ const PAMPALONA_DEFS = {
     engineForce: 48000, brakeForce: 88000, maxSpeed: 14, turnRate: 0.85,
     seats: [{ role: 'driver', pos: [0.6, 1.55, 2.55] }, { role: 'gunner', pos: [0, 1.55, 2.55] }, { role: 'commander', pos: [-0.6, 1.55, 2.55] }],
     mounts: [{
-      seat: 1, fallbackSeat: 0, weapon: 'gmlrs', pos: [0, 1.5, -3.15], trunnion: [0, 0, 0], barrel: 4.6, turnRate: 0.5,
+      seat: 1, fallbackSeat: 0, weapon: 'gmlrs', pos: [0, 1.5, -1.62], trunnion: [0, 0, -1.53], barrel: 4.6, turnRate: 0.5,
       yawMin: -1.6, yawMax: 1.6, pitchMin: 0.15, pitchMax: 1.0,
       muzzles: [0.95, 0.65, 0.35, -0.35, -0.65, -0.95].flatMap((x) => [0.42, 0.78].map((y) => [x, y, 0])),
     }],
@@ -908,7 +909,7 @@ const PAMPALONA_DEFS = {
     engineForce: 30000, brakeForce: 62000, maxSpeed: 22, reverseSpeed: 7, grip: 1.25, lateralGrip: 0.56, maxSteer: 0.5,
     seats: [{ role: 'driver', pos: [0.62, 2.2, 2.4] }, { role: 'gunner', pos: [-0.62, 2.2, 2.4] }, { role: 'commander', pos: [0, 2.2, 2.4] }],
     mounts: [{
-      seat: 1, fallbackSeat: 0, weapon: 'gmlrs6', pos: [0, 1.72, -3.0], trunnion: [0, 0, 0], barrel: 4.15, turnRate: 0.5,
+      seat: 1, fallbackSeat: 0, weapon: 'gmlrs6', pos: [0, 1.72, -1.74], trunnion: [0, 0, -1.26], barrel: 4.15, turnRate: 0.5,
       yawMin: -1.6, yawMax: 1.6, pitchMin: 0.12, pitchMax: 1.0,
       muzzles: [0.33, 0, -0.33].flatMap((x) => [0.32, 0.66].map((y) => [x, y, 0])),
     }],
@@ -950,7 +951,8 @@ const PAMPALONA_DEFS = {
     mounts: [], camDist: 16, camHeight: 5, crashDamage: 22,
   },
   pht53k: {
-    ...NO_DRIVE, type: 'heavyheli', faction: 'pampalona', kind: 'heli', label: 'PHT-53K GRAND MONARCH', armor: 'heli', role: 'airlift',
+    ...NO_DRIVE, type: 'heavyheli', faction: 'pampalona', kind: 'heli', label: 'PHT-53K GRAND MONARCH', armor: 'heli', role: 'airlift', accessZ: -9.1,
+    rampDeck: { hinge: -5, floor: 0.95, length: 3.7, front: 5.9, hw: 1.3 },
     mass: 14000, health: 1800, half: [1.75, 2.0, 10.5], ride: 2.02, maxSpeed: 40, turnRate: 0.75, padRadius: 14,
     seats: [
       { role: 'driver', pos: [0.65, 2.05, 8.05] }, { role: 'passenger', pos: [-0.65, 2.05, 8.05] },
@@ -1151,5 +1153,5 @@ function normalize(def) {
 // (behaviour: archetypes, crews, logistics, special operations), so a Pampalona MBT is driven exactly like a T-90.
 // MM1 parity row 28: the Torsa Mi-8 recon / SOF insertion helicopter (pairs PHAREC-6) — the Mi-8 airframe and its
 // armour on the recon class (rooftop drops, fast rope). Display names come from src/data/naming-registry.ts.
-VEHICLE_DEFS.mi8r = { ...VEHICLE_DEFS.transportheli, type: 'reconheli', label: 'MI-8 RECON/SOF HELO', observer: true, model: 'transportheli' };
+VEHICLE_DEFS.mi8r = { ...VEHICLE_DEFS.transportheli, type: 'reconheli', label: 'Mali 17', observer: true };
 for (const k in VEHICLE_DEFS) { VEHICLE_DEFS[k].key = k; normalize(VEHICLE_DEFS[k]); }
