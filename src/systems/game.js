@@ -707,6 +707,8 @@ export class Game {
     this._fpsN = (this._fpsN || 0) + 1;
     if (!(now - this._fpsT < 500)) { if (this._fpsT) this.fps = Math.round(this._fpsN * 1000 / (now - this._fpsT)); this._fpsN = 0; this._fpsT = now; }
     try {
+      // (set again by the player's camera when it is at a vehicle seat this frame)
+      this.render.seatCamera = false;
       if (this.mode === 'replay') this.theater.view(dt);
       else if (this.mode === 'playing' || this.mode === 'menu') this._simulate(dt);
       else if (this.mode === 'over') this._simulate(dt * 0.25); // slow-motion epilogue

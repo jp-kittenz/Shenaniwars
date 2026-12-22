@@ -1174,6 +1174,7 @@ export class PlayerController {
   /** Positions the camera; call after vehicles are interpolated and soldiers moved. */
   updateCamera(dt) {
     const g = this.game, s = this.s, cam = g.render.camera, terrain = g.map.terrain;
+    g.render.seatCamera = false;
     this.recoil = damp(this.recoil, 0, 9, dt);
     this.kick = damp(this.kick, 0, 16, dt);
     this.shake = damp(this.shake, 0, 5, dt);
@@ -1223,6 +1224,7 @@ export class PlayerController {
       }
     } else if (this.seatViewOn && s.vehicle === this._viewVeh) {
       // Seat view: from the occupant's eyes (turned out of the hatch for armour crews), easing between seats.
+      g.render.seatCamera = true;
       const v = s.vehicle, def = v.def;
       this._deathCam.copy(v.pos);
       v.seatEye(s.seat, _pos);
@@ -1287,11 +1289,14 @@ export class PlayerController {
       if (!jetAim) fov -= 34 * this.adsT;
       else if (hudK > 0) fov += (Math.min(fov, hudFov) - fov) * hudK;
     }
+    // Roll the view keeps: a pilot at the controls banks with the airframe (the horizon tilts, the cockpit does not);
+    // every other view is level. Shake is added to it.
+    const bank = g.render.seatCamera && s.seat === 0 && s.vehicle.def.kind !== 'ground' ? cam.rotation.z : 0;
     if (this.shake > 0.01) {
       cam.rotation.x += (Math.random() - 0.5) * 0.035 * this.shake;
       cam.rotation.y += (Math.random() - 0.5) * 0.035 * this.shake;
-      cam.rotation.z = (Math.random() - 0.5) * 0.03 * this.shake;
-    } else cam.rotation.z = 0;
+      cam.rotation.z = bank + (Math.random() - 0.5) * 0.03 * this.shake;
+    } else cam.rotation.z = bank;
     // M2-4 HELMET_CAM: the view from the right-side helmet rail, canted for point-shooting.
     if (g.optics && g.optics.view === 2 && s.alive && !s.vehicle) {
       cam.position.x -= Math.cos(s.yaw) * 0.19; cam.position.z += Math.sin(s.yaw) * 0.19; cam.position.y += 0.12;

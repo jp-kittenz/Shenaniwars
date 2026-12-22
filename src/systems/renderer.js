@@ -102,6 +102,8 @@ export class RenderSystem {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
     this.baseFov = 72;
+    /** The camera is at an occupant's eyes inside a vehicle this frame (player.js; reset each frame by game.js). */
+    this.seatCamera = false;
 
     this.hemi = new THREE.HemisphereLight(0xcfe4ff, 0x6b6248, 1.15);
     /** Rim colour shared by every stylised material (stylize); follows the sky in setLighting. */
@@ -586,13 +588,16 @@ gl_FragColor.a = HEAT_A;`);
     else cu.uRayColor.value.copy(rc).multiplyScalar(rays);
     cu.uNight.value = this.night || 0;
     // Camera motion blur: this frame's clip space back into the last frame's (no blur across a cut or a teleport).
+    // None from a seat inside a vehicle: the cockpit moves with the camera, and reprojecting the whole frame by the
+    // camera's motion smears the instruments and the frame of the canopy, which are still on screen. (Nor on the
+    // first frame after leaving the seat: the last seat-view frame is not reprojected from.)
     _vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     const jump = p.prevCam.distanceToSquared(cam.position) > 25;
-    if (p.hasPrev && !jump && !this.link && this.motionBlur !== false) {
+    if (!this.seatCamera && p.hasPrev && !jump && !this.link && this.motionBlur !== false) {
       cu.uReproj.value.multiplyMatrices(p.prevVP, _ivp.copy(_vp).invert());
       cu.uMotion.value = 0.5;
     } else cu.uMotion.value = 0;
-    p.prevVP.copy(_vp); p.prevCam.copy(cam.position); p.hasPrev = true; p.frame++;
+    p.prevVP.copy(_vp); p.prevCam.copy(cam.position); p.hasPrev = !this.seatCamera; p.frame++;
     cu.near.value = cam.near; cu.far.value = cam.far;
     cu.damage.value = this.damage;
     cu.uTrauma.value.copy(this.trauma); cu.uLens.value.copy(this.lens);
