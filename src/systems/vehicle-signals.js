@@ -46,15 +46,14 @@ export class VehicleSignals {
       if (brake) this.stats.brake++; if (hazard) this.stats.hazard++; else if (left || right) this.stats.turn++;
       const hw = v.def.half[0] - 0.12, z = -v.def.half[2] - 0.02, y = -v.def.half[1] * 0.2;
       _q.copy(v.quat);
-      const put = (lx, col, on, off) => {
-        _p.set(lx, y, z).applyQuaternion(_q).add(v.pos);
+      for (let k = 0; k < LAMPS; k++) {
+        _p.set(k === 0 ? hw : k === 1 ? -hw : k === 2 ? hw - 0.3 : 0.3 - hw, y, z).applyQuaternion(_q).add(v.pos);
         _m.compose(_p, _q, _s);
-        M.setMatrixAt(n, _m); M.setColorAt(n, on ? col : off); n++;
-      };
-      put(hw, RED_ON, brake, RED_OFF); put(-hw, RED_ON, brake, RED_OFF);
-      put(hw - 0.3, AMB_ON, left, AMB_OFF); put(-hw + 0.3, AMB_ON, right, AMB_OFF);
+        M.setMatrixAt(n, _m);
+        M.setColorAt(n++, k < 2 ? (brake ? RED_ON : RED_OFF) : (k === 2 ? left : right) ? AMB_ON : AMB_OFF);
+      }
     }
-    M.count = n;
+    M.count = n; M.visible = n > 0;
     M.instanceMatrix.needsUpdate = true;
     if (M.instanceColor) M.instanceColor.needsUpdate = true;
     void dt;

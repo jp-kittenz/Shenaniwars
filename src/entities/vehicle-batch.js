@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ownShadowMaterial } from '../systems/shadow-materials.js';
 import { partLevels, loadedLevels, levelAt, VEHICLE_FROM } from './vehicle-lod.js';
 
 /**
@@ -160,6 +161,7 @@ class Page {
     this.live = 0; this.slots = 0; this.onGpu = false;
     const M = this.mesh = new THREE.BatchedMesh(64, verts, corners, cls.mat);
     M.name = 'vehicles: batches';
+    ownShadowMaterial(M);
     M.frustumCulled = false;                     // (instances are culled one by one, per pass)
     M.boundingSphere = new THREE.Sphere();       // (never measured: only read to order the scene's draws)
     M.perObjectFrustumCulled = mgr.cull;

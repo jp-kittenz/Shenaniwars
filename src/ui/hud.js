@@ -389,7 +389,7 @@ export class Hud {
     const S = g.renderStats, R = g.render, now = performance.now();
     if (now - (this._gpuAt || -1e9) > 2000) { this._gpuAt = now; S.begin(); }   // (summed up after this frame's render)
     const s = S.last, k = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${(n / 1000).toFixed(0)}k`);
-    const head = `${g.fps || this._fps.toFixed(0)} fps${g._lock30 ? ' (locked to 30)' : ''}  ${R.qualityName}${R.mobile ? ' mobile' : ' desktop'}  multi_draw ${S.device.multiDraw ? 'YES' : 'NO'}${g.vehicles.batches ? '' : ' (vehicles unbatched)'}\n`
+    const head = `${g.fps || this._fps.toFixed(0)} fps${g.fpsCap ? ` (cap ${g.fpsCap})` : g._lock30 ? ' (locked to 30)' : ''}  ${R.qualityName}${R.mobile ? ' mobile' : ' desktop'}  multi_draw ${S.device.multiDraw ? 'YES' : 'NO'}${g.vehicles.batches ? '' : ' (vehicles unbatched)'}\n`
       + ((this._ft && this._ft.line) || 'frame ms: sampling…\n');
     if (!s) return `${head}sampling…`;
     const P = s.passes, L = s.lights;

@@ -1,6 +1,6 @@
 import './ui/styles.css';
 import { CONFIG, QUALITY, detectQuality } from './core/config.js';
-import { Game } from './systems/game.js';
+import { FPS_CAPS, Game } from './systems/game.js';
 import { FactionManifests, MapManifests } from './core/manifests.ts';
 import { canSelect } from './core/entitlements.ts';
 import { TIMES, WEATHERS, TIME_KEYS, WEATHER_KEYS } from './systems/atmosphere.js';
@@ -145,6 +145,19 @@ async function boot() {
       row.appendChild(b); return b;
     });
     btns.forEach((x, j) => x.classList.toggle('sel', j === grass.level));
+  }
+  // Frame rate cap: automatic (60, or a steady 30 where the device cannot hold it) or fixed; remembered (?fps=0|30|40|60 overrides).
+  {
+    const KEY = 'shenaniwars.fpscap', set = (/** @type {number} */ n) => { game.fpsCap = FPS_CAPS.includes(n) ? n : 0; };
+    try { set(+(localStorage.getItem(KEY) || 0)); } catch { /* storage off */ }
+    if (params.get('fps')) set(+(/** @type {string} */ (params.get('fps'))));
+    const btns = FPS_CAPS.map((n) => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = n ? `${n}` : 'AUTO';
+      b.addEventListener('click', () => { set(n); try { localStorage.setItem(KEY, `${n}`); } catch { /* ignore */ } mark(); });
+      $('fps-row').appendChild(b); return b;
+    });
+    const mark = () => btns.forEach((b, i) => b.classList.toggle('sel', FPS_CAPS[i] === game.fpsCap));
+    mark();
   }
   // Edge smoothing and sharpness of the finished picture: applied live, remembered (?aa=0|1, ?sharp=0..1 override).
   {

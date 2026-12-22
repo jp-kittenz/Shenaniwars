@@ -15,6 +15,14 @@ const SWIM_DEPTH = 1.45, SWIM_SINK = 0.3;
 const SWIM_K = 0.32;
 const _seat = new THREE.Vector3();
 
+/** Whether (x, z) is still in the parked aircraft's hold whose deck `d0` the player stands on, or off the lip of its ramp. */
+function inHold(terrain, d0, x, z) {
+  const d1 = terrain.deckAt(x, z);
+  if (d1 && d1.group === d0.group) return true;
+  const lz = (x - d0.x) * d0.s + (z - d0.z) * d0.c, lx = (x - d0.x) * d0.c - (z - d0.z) * d0.s;
+  return d0.kind === 'ramp' && lz < -d0.hl + 0.5 && Math.abs(lx) < d0.hw + 0.3;
+}
+
 let _onStructure = false;
 /** The ship whose deck won in the last groundAt (null if none). */
 let _onShip = null;
@@ -166,7 +174,7 @@ export class Soldier {
     this._muzzle = undefined; this.kit = undefined; this.boostT = 0; this.painT = 0; this.thermal = false;
     this._avFor = undefined; this._avT = 0; this._readyT = 0; this._kept = 0; this.wading = 0; this.dragT = 0; this._bcT = 0;
     // (soldier-renderer.js: distance to the camera, pose bookkeeping; never rendered yet)
-    this.camDist2 = Infinity; this._postKey = -1; this.poseT = -1; this.poseRow = -1; this._fade = -1;
+    this.camDist2 = Infinity; this._lod = 0; this._postKey = -1; this.poseT = -1; this.poseRow = -1; this._fade = -1;
     this._wLoad = null; this._wCode = 0; this._gShip = null; this._gMat = null;
     this.nextUtil = 0; this.mortarTarget = undefined; this.signalUntil = 0; this.signalYaw = 0; this.lootT = 0;
     this.exitSlot = 0; this.bodyYaw = undefined; this._knockHit = false; this._flew = false; this.bailT = undefined;
@@ -337,14 +345,8 @@ export class Soldier {
     if (this.isPlayer && step > 1e-5 && terrain.deckAt) {
       const d0 = terrain.deckAt(pos.x, pos.z);
       if (d0 && !d0.ship && d0.group !== undefined && pos.y > d0.y0 - 0.5) {
-        const ok = (x, z) => {
-          const d1 = terrain.deckAt(x, z);
-          if (d1 && d1.group === d0.group) return true;
-          const lz = (x - d0.x) * d0.s + (z - d0.z) * d0.c, lx = (x - d0.x) * d0.c - (z - d0.z) * d0.s;
-          return d0.kind === 'ramp' && lz < -d0.hl + 0.5 && Math.abs(lx) < d0.hw + 0.3;
-        };
         // (blocked: slide along the wall)
-        if (!ok(nx, nz)) { if (ok(nx, pos.z)) nz = pos.z; else if (ok(pos.x, nz)) nx = pos.x; else { nx = pos.x; nz = pos.z; } }
+        if (!inHold(terrain, d0, nx, nz)) { if (inHold(terrain, d0, nx, pos.z)) nz = pos.z; else if (inHold(terrain, d0, pos.x, nz)) nx = pos.x; else { nx = pos.x; nz = pos.z; } }
       }
     }
     const lim = terrain.seaHalf - 8;

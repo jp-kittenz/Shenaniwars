@@ -5,6 +5,13 @@ import { createVehicleBatches } from '../entities/vehicle-batch.js';
 import { telState, telUpdate } from '../entities/tel-launch.js';
 import { VEHICLE_DEFS } from '../entities/vehicle-defs.js';
 
+/** Lays deck `d` (hold floor or ramp) of the parked aircraft `v`: middle `zc` ahead of its own, half length `hl`, heights at the ends. */
+function layDeck(d, v, s, c, zc, hl, y0, y1) {
+  const hw = v.def.rampDeck.hw, x = v.pos.x + s * zc, z = v.pos.z + c * zc, r = Math.hypot(hl, hw) + 0.5;
+  d.x = x; d.z = z; d.c = c; d.s = s; d.hw = hw; d.hl = hl; d.y0 = y0; d.y1 = y1; d.alive = true;
+  d.minX = x - r; d.maxX = x + r; d.minZ = z - r; d.maxZ = z + r;
+}
+
 /**
  * Owns every vehicle: fixed-step simulation, render interpolation, wreck
  * clean-up and respawning at the home pad.
@@ -410,15 +417,11 @@ export class VehicleSystem {
       v.rampDown = on;
       if (!parked) { v._decks[0].alive = v._decks[1].alive = false; continue; }
       const s = Math.sin(v.yaw), c = Math.cos(v.yaw), gy = v.pos.y - v.def.ride, floor = gy + R.floor;
-      const lay = (d, zc, hl, y0, y1) => {
-        const x = v.pos.x + s * zc, z = v.pos.z + c * zc, r = Math.hypot(hl, R.hw) + 0.5;
-        Object.assign(d, { x, z, c, s, hw: R.hw, hl, y0, y1, alive: true, minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r });
-      };
       // Ramp: from the hinge at floor height down to where its lip meets the ground.
       const run = Math.sqrt(Math.max(0.1, R.length * R.length - R.floor * R.floor));
       const fz = R.hinge - run, fx = v.pos.x + s * fz, fzw = v.pos.z + c * fz;
-      if (on) lay(v._decks[0], R.hinge - run / 2, run / 2, T.baseHeight(fx, fzw), floor); else v._decks[0].alive = false;
-      lay(v._decks[1], (R.hinge + R.front) / 2, (R.front - R.hinge) / 2, floor, floor);
+      if (on) layDeck(v._decks[0], v, s, c, R.hinge - run / 2, run / 2, T.baseHeight(fx, fzw), floor); else v._decks[0].alive = false;
+      layDeck(v._decks[1], v, s, c, (R.hinge + R.front) / 2, (R.front - R.hinge) / 2, floor, floor);
       // Someone (the player) on the ramp or in the hold, or walking up to the ramp: it stays down / comes down.
       const p = this.game.player;
       if (p && p.alive && !p.vehicle && (p.team === v.team || !v.occupied)) {

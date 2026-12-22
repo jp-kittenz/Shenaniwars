@@ -657,6 +657,14 @@ export class VoxelDestruction {
  * Tier 2: settled chunks become static instances in four shared ring buffers (concrete / brick, timber, steel,
  * sandbags / earth), 1,000 / 2,000 / 3,000 in all; off-screen impacts write straight into tier 2.
  */
+/** Puts instance `i` of a pool in place: only its own 64 bytes are sent, and the pool draws no further than its last one. */
+function show(im: THREE.InstancedMesh, i: number, m: THREE.Matrix4): void {
+  im.setMatrixAt(i, m);
+  im.instanceMatrix.addUpdateRange(i * 16, 16); im.instanceMatrix.needsUpdate = true;
+  if (i >= im.count) im.count = i + 1;
+  im.visible = true;
+}
+
 export class DebrisSystem {
   game: any;
   readonly cap: number;
@@ -683,13 +691,13 @@ export class DebrisSystem {
     if (scene) {
       const geo = new THREE.BoxGeometry(1, 0.7, 0.85);
       this.dyn = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0x8a8378 }), this.cap);
-      this.dyn.count = this.cap; this.dyn.frustumCulled = false;
+      this.dyn.count = 0; this.dyn.visible = false; this.dyn.frustumCulled = false;
       for (let i = 0; i < this.cap; i++) this.dyn.setMatrixAt(i, this.m.makeScale(0, 0, 0));
       scene.add(this.dyn);
       const colors = [0x8d877c, 0x6b5136, 0x5c6066, 0x7a6a4a];
       for (let k = 0; k < 4; k++) {
         const im = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: colors[k] }), this.settledCap);
-        im.count = this.settledCap; im.frustumCulled = false;
+        im.count = 0; im.visible = false; im.frustumCulled = false;
         for (let i = 0; i < this.settledCap; i++) im.setMatrixAt(i, this.m.makeScale(0, 0, 0));
         scene.add(im);
         this.settled.push(im);
@@ -723,16 +731,16 @@ export class DebrisSystem {
     const y = this.game.map.terrain.height(x, z);
     this.e.set(Math.random() * 0.6, Math.random() * 6.28, Math.random() * 0.6);
     this.m.compose(this.p.set(x, y + sc * 0.25, z), this.q.setFromEuler(this.e), this.s.set(sc, sc, sc));
-    im.setMatrixAt(i, this.m); im.instanceMatrix.needsUpdate = true;
+    show(im, i, this.m);
   }
 
   update(dt: number): void {
     if (!this.dyn) return;
     const T = this.game.map.terrain;
-    let any = false;
+    let any = false, n = 0;
     for (let i = 0; i < this.cap; i++) {
       if (this.life[i] <= 0) continue;
-      any = true;
+      any = true; n = i + 1;
       this.life[i] -= dt;
       this.vy[i] -= 9.8 * dt;
       this.px[i] += this.vx[i] * dt; this.py[i] += this.vy[i] * dt; this.pz[i] += this.vz[i] * dt;
@@ -745,6 +753,7 @@ export class DebrisSystem {
       this.dyn.setMatrixAt(i, this.m);
     }
     if (any) this.dyn.instanceMatrix.needsUpdate = true;
+    if (this.dyn.count !== n) { this.dyn.count = n; this.dyn.visible = n > 0; }
   }
 
   rebuild(): void {
@@ -778,7 +787,7 @@ export class TreeDestruction {
     if (scene) {
       const geo = new THREE.CylinderGeometry(0.28, 0.34, 1, 6).rotateZ(Math.PI / 2);
       this.logs = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0x4a3622 }), this.cap);
-      this.logs.count = this.cap; this.logs.frustumCulled = false;
+      this.logs.count = 0; this.logs.visible = false; this.logs.frustumCulled = false;
       for (let i = 0; i < this.cap; i++) this.logs.setMatrixAt(i, this.m.makeScale(0, 0, 0));
       scene.add(this.logs);
     } else this.logs = null;
@@ -812,7 +821,7 @@ export class TreeDestruction {
       const cx = p.x + Math.sin(yaw) * len * 0.5, cz = p.z + Math.cos(yaw) * len * 0.5;
       this.e.set(0, yaw + Math.PI / 2, 0);
       this.m.compose(this.p.set(cx, y + 0.3 * sc, cz), this.q.setFromEuler(this.e), this.s.set(len, sc, sc));
-      this.logs.setMatrixAt(i, this.m); this.logs.instanceMatrix.needsUpdate = true;
+      show(this.logs, i, this.m);
     }
     this.felledList.push(p);
     // No crown overhead any more; a log to lie behind.
@@ -893,7 +902,7 @@ export class WreckRing {
     const scene = game.render && game.render.scene;
     if (scene) {
       this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshLambertMaterial({ color: 0x1d1b19 }), this.cap);
-      this.mesh.count = this.cap; this.mesh.frustumCulled = false;
+      this.mesh.count = 0; this.mesh.visible = false; this.mesh.frustumCulled = false;
       for (let i = 0; i < this.cap; i++) this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
       scene.add(this.mesh);
     } else this.mesh = null;
@@ -950,11 +959,20 @@ export class WreckRing {
 
   private place(i: number): void {
     if (!this.mesh) return;
-    if (this.hulk[i]) { this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0)); this.mesh.instanceMatrix.needsUpdate = true; return; }
+    if (this.hulk[i]) { this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0)); this.mesh.instanceMatrix.needsUpdate = true; this.trim(); return; }
     const y = this.game.map.terrain.height(this.x[i], this.z[i]);
     this.e.set(0, this.yaw[i], 0);
     this.m.compose(this.p.set(this.x[i], y + this.hy[i], this.z[i]), this.q.setFromEuler(this.e), this.s.set(this.hx[i] * 0.9, this.hy[i], this.hz[i] * 0.9));
     this.mesh.setMatrixAt(i, this.m); this.mesh.instanceMatrix.needsUpdate = true;
+    this.trim();
+  }
+
+  /** Draws up to the last plain box, and nothing when every hulk has its real model. */
+  private trim(): void {
+    if (!this.mesh) return;
+    let n = this.cap;
+    while (n > 0 && !(this.alive[n - 1] && !this.hulk[n - 1])) n--;
+    this.mesh.count = n; this.mesh.visible = n > 0;
   }
 
   remove(i: number): void {
@@ -965,7 +983,7 @@ export class WreckRing {
     const ph = this.game.physics, col = this.colliders[i];
     if (ph && col) { ph.userData.delete(col.handle); ph.world.removeCollider(col, false); }
     this.colliders[i] = null;
-    if (this.mesh) { this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0)); this.mesh.instanceMatrix.needsUpdate = true; }
+    if (this.mesh) { this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0)); this.mesh.instanceMatrix.needsUpdate = true; this.trim(); }
     if (this.game.coverGrid) this.game.coverGrid.wreck(this.x[i], this.z[i], Math.max(this.hx[i], this.hz[i]), -1);
   }
 

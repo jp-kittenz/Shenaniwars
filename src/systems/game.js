@@ -104,6 +104,8 @@ const MIN_FRAME_MS = 1000 / 72;
 const IDLE_FRAME_MS = 1000 / 32;
 /** The steady 30 FPS lock of a device that cannot hold 60 (Game._pace; a hair under 33.3 ms for rAF jitter). */
 const LOCK30_MS = 1000 / 31;
+/** What the FPS cap can be set to (0: automatic). */
+export const FPS_CAPS = [0, 30, 40, 60];
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
 
 /**
@@ -140,6 +142,8 @@ export class Game {
     this._frame = this._frame.bind(this);
     /** Frames presented a second (FPS readout), measured over half-second windows. */
     this.fps = 0;
+    /** The frame rate chosen in the menu (FPS_CAPS; 0 automatic), and when the next frame of it is due. */
+    this.fpsCap = 0; this._due = 0;
   }
 
   async _init(canvas, touchLayer, quality, onProgress) {
@@ -707,7 +711,14 @@ export class Game {
     // Menus and pause screens need far less: 30 FPS there keeps the device cool for the match itself.
     const live = this.mode === 'playing' || this.mode === 'over' || this.mode === 'replay';
     const minMs = live ? (this._lock30 ? LOCK30_MS : MIN_FRAME_MS) : IDLE_FRAME_MS;
-    if (now - this._last < minMs) return;
+    this.render.governs = live;
+    if (live && this.fpsCap) {
+      // The chosen cap, by due times rather than a least gap: 40 on a 60 Hz screen is then one and two refreshes in turn
+      // (a least gap of 25 ms would make it 30), and every third refresh on a 120 Hz one.
+      const P = 1000 / this.fpsCap, late = now - this._due;
+      if (late < -2) return;
+      this._due = late < 1.5 ? now + P : Math.max(this._due + P, now + P * 0.3);
+    } else if (now - this._last < minMs) return;
     if (live) this._pace(now - this._last, now);
     const dt = Math.min(CONFIG.maxFrameDt, Math.max(0.0005, (now - this._last) / 1000));
     this._last = now;
@@ -741,6 +752,7 @@ export class Game {
    */
   _pace(ms, now) {
     const a = this._paceAvg = (this._paceAvg || 16.7) + (Math.min(ms, 100) - (this._paceAvg || 16.7)) * 0.05;
+    if (this.fpsCap) { this._lock30 = false; this._slowT = this._probing = 0; this.render.frameTarget = 1000 / this.fpsCap; return; }
     const r = this.render, atFloor = r.resScale <= r._resMin + 1e-3 || r.cpuBound;
     if (!this._lock30) {
       if (a > 26.3 && atFloor) { if (!this._slowT) this._slowT = now; else if (now - this._slowT > 10000) { this._lock30 = true; this._slowT = 0; this._probeT = now + 45000; } }

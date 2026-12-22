@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SharedLights } from './shared-lights.js';
+import { ownShadowMaterial } from './shadow-materials.js';
 import { CSM } from 'three/addons/csm/CSM.js';
 import { isMobileDevice, qualityProfile } from '../core/config.js';
 import { clamp } from '../core/math.js';
@@ -9,6 +10,8 @@ import { SKY_VERT, SKY_FRAG, cloudNoiseTexture } from '../shaders/sky.js';
 const _cloudC = new THREE.Color();
 /** Sharpness the upscale starts with (0..1), and the most canvas pixels per CSS pixel it writes. */
 export const SHARP_DEFAULT = 0.5;
+/** Seconds of steady frames before the resolution governor goes a step back up. */
+const UP_WAIT = 45;
 const OUT_MAX = 3;
 
 // Hidden subtrees are not walked by the per-frame world-matrix update (three walks all ~5600 objects every frame,
@@ -171,6 +174,10 @@ export class RenderSystem {
     /** Model lists culled whole (_cullHide); the game sets them. */
     this.cullLists = null; this._culled = [];
     this._resTimer = 0;
+    /** The governor's step on the way down from the full resolution, how long it has held it, and how long it waits to go back up (_govern). */
+    this._rung = 0; this._held = 0; this._calm = 0; this._upWait = UP_WAIT; this._wentUp = false;
+    /** Off in menus and pauses, which run at half rate on purpose (Game._frame). */
+    this.governs = true;
     this.width = 1; this.height = 1;
     this.damage = 0;
     /** Organic Anatomy System screen effects (condition-hud.js): heart vignette, daze, adrenaline, pain; blood on the lens. */
@@ -493,26 +500,40 @@ gl_FragColor.a = HEAT_A;`);
   get minScale() { return Math.min(1, this.quality.minPixelRatio / this.devicePixelRatio); }
 
   /**
-   * Frame-time driven resolution governor: sheds pixels when the device
-   * cannot hold ~60 FPS and claws them back when there is headroom.
+   * Frame-time driven resolution governor: sheds pixels when the device cannot hold the frame rate it runs at and takes
+   * them back when there is headroom. Every change reallocates a dozen targets, so there are few and large steps
+   * (about a third of the pixels each, two or three from the ceiling to the floor), each held for a while; a step up
+   * that has to be taken back makes the next one wait three times as long (a warm phone does not go up and down).
    */
   _govern(dt) {
+    const min = this._resMin = this.minScale;
+    if (!this.governs) { this._frameAvg = this.frameTarget || 16.7; return; }
     this._frameAvg += (dt * 1000 - this._frameAvg) * 0.05;
+    this._held += dt;
     this._resTimer += dt;
     if (this._resTimer < 2) return;
     this._resTimer = 0;
-    const min = this.minScale, prev = this.resScale;
-    this._resMin = min;
-    // Frames are capped near 60 FPS, so the average can never drop far below 16.7 ms: "headroom" is holding the
-    // cap steadily (three windows in a row, ~6 s) rather than beating it. Shed fast, recover slowly, no ping-pong.
-    const ft = this.frameTarget || 16.7;
+    const steps = min < 0.99 ? Math.max(1, Math.round(Math.log(min) / Math.log(0.8))) : 0, was = this._rung;
+    // The frame rate is capped, so the average can never drop far below its target: "headroom" is holding the cap
+    // steadily rather than beating it.
+    const ft = this.frameTarget || 16.7, avg = this._frameAvg;
     // (a frame the main thread alone fills is not sped up by fewer pixels: keep the picture sharp then)
     this.cpuBound = this.cpuAvg > ft * 0.85;
-    if (this._frameAvg > ft * 1.17 && !this.cpuBound) { this.resScale = clamp(this.resScale - 0.1, min, 1); this._calm = 0; }
-    else if (this._frameAvg < ft * 1.055) {
-      if ((this._calm = (this._calm || 0) + 1) >= 3) { this._calm = 1; this.resScale = clamp(this.resScale + 0.05, min, 1); }
+    if (avg > ft * 1.17 && !this.cpuBound) {
+      this._calm = 0;
+      if (this._rung < steps && this._held >= (avg > ft * 1.6 ? 4 : 8)) {
+        if (this._wentUp && this._held < 60) this._upWait = Math.min(600, this._upWait * 3);
+        this._rung++;
+      }
+    } else if (avg < ft * 1.055) {
+      this._calm += 2;
+      if (this._wentUp && this._held > 120) this._upWait = UP_WAIT;
+      if (this._rung > 0 && this._calm >= this._upWait && this._held >= this._upWait) this._rung--;
     } else this._calm = 0;
-    if (this.resScale !== prev) this.resize();
+    if (this._rung > steps) this._rung = steps;
+    const scale = steps ? Math.pow(min, this._rung / steps) : 1;
+    if (this._rung !== was) { this._wentUp = this._rung < was; this._held = 0; this._calm = 0; }
+    if (Math.abs(scale - this.resScale) > 1e-4) { this.resScale = scale; this.resize(); }
   }
 
   /**
@@ -522,6 +543,7 @@ gl_FragColor.a = HEAT_A;`);
    */
   warmShaders() {
     const hid = [], r = this.renderer;
+    if (this.scene) this.scene.traverse(ownShadowMaterial);
     const show = (root) => { if (root) root.traverse((o) => { if (!o.visible) { hid.push(o); o.visible = true; } }); };
     show(this.scene); show(this.fxScene); show(this.vmScene);
     try {
