@@ -22,7 +22,7 @@ for (const r of R.tactics) {
 jobs.sort((a, b) => a.e.run.localeCompare(b.e.run));
 // Twenty seconds for what a squad or a gun does; a ride, a breach, a barrage and the whole side's shapes get their own time, to a minute or so.
 const span = (k, len) => (k < 6 && k !== 4 || k === 6 || k === 17 ? 20 : Math.max(20, Math.min(k === 8 ? 90 : 60, len)));
-const clips = jobs.map((j) => ({ ...clip(tr(j.e.run), j.r.k, { ...j.e, end: j.e.t + span(j.r.k, j.e.end - j.e.t) }, { ok: j.e.ok, why: j.e.why }, j.r.bucket), claimed: j.claimed, what: j.what, rule: j.r.rule, tag: j.tag, rate: j.r.k < 18 && j.r.windows ? `${j.r.pass} of ${j.r.windows} claimed stretches pass` : '' })).sort((a, b) => a.k - b.k || a.tag.localeCompare(b.tag));
+const clips = jobs.map((j) => ({ ...clip(tr(j.e.run), j.r.k, { ...j.e, end: j.e.t + span(j.r.k, j.e.end - j.e.t) }, { ok: j.e.ok, why: j.e.why, ...(j.r.title ? { name: j.r.title } : {}) }, j.r.bucket), claimed: j.claimed, what: j.what, rule: j.r.rule, tag: j.tag, rate: j.r.k < 18 && j.r.windows ? `${j.r.pass} of ${j.r.windows} claimed stretches pass` : '' })).sort((a, b) => a.k - b.k || a.tag.localeCompare(b.tag));
 mkdirSync(`${out}/sheets`, { recursive: true });
 const draw = readFileSync(resolve(here, 'draw.js'), 'utf8'), browser = await chromium.launch();
 try {

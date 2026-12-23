@@ -990,6 +990,7 @@ export class PerceptionAndUtilityEngine {
     }
     // --- MM1 Destructive Capability Assessment (Q1 + Q5, ai/capability.ts): ρ_pen = P(d) / T_eff of the face he sees.
     MODULE_AIM[o] = 0;
+    let tank = false;                                          // armour he must get away from, or can kill
     if (t !== null && t.kind === 'vehicle' && !(t as VehicleLike).isAircraft && (visible || time - a.lastSeenTime < 6)) {
       const tv = t as VehicleLike;
       const rr = rhoPen(rifle.def.id, tdist, tv, s.pos.x, s.pos.z);
@@ -1004,6 +1005,7 @@ export class PerceptionAndUtilityEngine {
         // Designate it for the assets that can (ReconIntelReport + a CAS / anti-armour call), once per 20 s.
         if (visible && time >= DESIGNATE_AT[o]) { DESIGNATE_AT[o] = time + 20; this.designate(s, tv, time); }
         const closing = aspect < 1.2 && tdist < 160; // its front toward us, inside its killing range
+        if (closing && tdist < 110) tank = true;
         if (closing && tdist < 110) { const was = st.smokeReadyAt[o]; this.maybeSmoke(o, true, tv.pos.x, tv.pos.z); if (st.smokeReadyAt[o] !== was) capabilityStats.smoked++; }
         if (closing && tdist < 90) { sc[Action.RETREAT] = Math.max(sc[Action.RETREAT], 0.72); if (fresh) capabilityStats.peeled++; }  // break contact (Centre Peel)
         else { sc[Action.TAKE_COVER] = Math.max(sc[Action.TAKE_COVER], 0.58); if (fresh) capabilityStats.ambush++; }               // hold the ambush, concealed
@@ -1011,15 +1013,16 @@ export class PerceptionAndUtilityEngine {
         // Marginal: running gear, rear deck, optics, ERA plates — not the frontal plate. The AT gunner waits for a
         // flank or rear shot unless it is about to roll over him.
         MODULE_AIM[o] = 1;
+        if (launcherReady && visible) tank = true;
         if (s.cls === SoldierClass.AT && launcherReady && aspect < 0.7 && tdist > 40 && visible) sc[Action.AMBUSH] = Math.max(sc[Action.AMBUSH], 0.8);
-      } else if (rl >= RHO_DECISIVE && visible) sc[Action.ENGAGE] = Math.max(sc[Action.ENGAGE], 0.62);              // decisive: high Q3
+      } else if (rl >= RHO_DECISIVE && visible) { sc[Action.ENGAGE] = Math.max(sc[Action.ENGAGE], 0.62); tank = true; }              // decisive: high Q3
     }
     // Committed to a drill with his squad (squad-play.ts): he does his part of it instead of weighing again, unless
     // something will not wait: a seat, a strike coming in, a casualty in his hands, a shot for his launcher, no ammunition,
-    // or an enemy right on top of him. Panic takes a man out of an attack, not out of a withdrawal: falling back by turns
+    // an enemy right on top of him, or a tank: one coming at him, or one he has a rocket for. Panic takes a man out of an attack, not out of a withdrawal: falling back by turns
     // with somebody covering him is what the frightened need.
     const PL = this.plays;
-    if (PL !== null && q !== null && q.play !== Play.NONE && PL.parts.el[o] >= 0 && !ticket && danger < 0 && !crew && !(visible && tdist < 14) && ammo > 0.04 &&
+    if (PL !== null && q !== null && q.play !== Play.NONE && PL.parts.el[o] >= 0 && !tank && !ticket && danger < 0 && !crew && !(visible && tdist < 14) && ammo > 0.04 &&
       !(q.play !== Play.PEEL && FO && FO.panicking(o)) && sc[Action.AMBUSH] === 0 && sc[Action.DRAG] === 0 && sc[Action.HEAL] < 0.8 && sc[Action.DUTY] < 0.7 && sc[Action.MORTAR] === 0 &&
       !(q.play !== Play.PEEL && hp < 0.22)) {
       this.playPart(o, q, a, s, PL.parts, visible, time);

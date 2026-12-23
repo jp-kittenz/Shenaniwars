@@ -29,6 +29,8 @@ export const PLAY = {
   turnMin: 2.5, turnMax: 6,
   /** Pause after a play that was broken off, before the next one (s). */
   cool: 6,
+  /** No attack is played out with enemy armour nearer than this (m). */
+  armour: 100,
 } as const;
 
 /** Per soldier: his element in the squad's play (0 or 1; -1 not in it), his lane across the axis (m), his turn's spot and whether he is there. */
@@ -53,6 +55,8 @@ export class SquadPlays {
   private ex = 0; private ez = 0; private ed = 1e9; private eAge = 1e9; private mx = 0; private mz = 0;
   /** How many of them it knows of. */
   private en = 0;
+  /** The nearest armour it knows of. */
+  private ad = 1e9;
 
   constructor(game: any, st: AgentStateBuffers) { this.game = game; this.st = st; this.parts = new PlayParts(st.n); }
 
@@ -109,13 +113,14 @@ export class SquadPlays {
    * each man gets himself out of sight, as before.
    */
   private nearest(q: SquadBlackboard, time: number): void {
-    this.ed = 1e9; this.eAge = 1e9; this.en = 0; let sx = 0, sz = 0, sw = 0;
+    this.ed = 1e9; this.eAge = 1e9; this.en = 0; this.ad = 1e9; let sx = 0, sz = 0, sw = 0;
     const S = this.game.soldiers, V = this.game.vehicles.list;
     for (let i = 0; i < q.cTarget.length; i++) {
       const t = q.cTarget[i]; if (t < 0) continue;
       const age = time - q.cT[i]; if (age > 8) continue;
       const v = t < S.length ? S[t].vehicle : V[t - S.length];
-      if (v && (v.isAircraft || v.def.armor !== 'soft')) continue;
+      if (v && v.isAircraft) continue;
+      if (v && v.def.armor !== 'soft') { if (v.alive && age < 5) this.ad = Math.min(this.ad, Math.hypot(q.cX[i] - this.fx, q.cZ[i] - this.fz)); continue; }
       const d = Math.hypot(q.cX[i] - this.fx, q.cZ[i] - this.fz), w = 1 / (20 + d);
       sx += q.cX[i] * w; sz += q.cZ[i] * w; sw += w;
       this.en++;
@@ -136,6 +141,7 @@ export class SquadPlays {
       if (q.suppressionAvg > 0.8) return 'pinned';
       if (q.order === Order.HOLD || q.order === Order.DEFEND || q.order === Order.SUPPORT) return 'ordered to hold';
       if (this.ed > 1e8) return 'contact lost';
+      if (this.ad < PLAY.armour) return 'armour close';
       if (this.ed < 16) return 'enemy on top of us';
       if (q.objective && q.objective.owner !== q.team && (q.objective.x - this.fx) ** 2 + (q.objective.z - this.fz) ** 2 < 11 * 11) return 'on the objective';
     } else if (ran > 10 && this.eAge > 5) return 'done';
@@ -169,7 +175,7 @@ export class SquadPlays {
     // (from further off than 150 m they simply go; and one withdrawal is not followed straight away by another)
     if (this.eAge < 4 && this.ed < 150 && time > q.playPeelT + 25 && this.wantsOut(q, time)) return Play.PEEL;
     if (time < q.playCool || q.order === Order.HOLD || q.order === Order.DEFEND || q.order === Order.SUPPORT) return Play.NONE;
-    if (this.ed < 20 || this.eAge > 5 || q.suppressionAvg > 0.6 || q.ammoAvg < 0.15) return Play.NONE;
+    if (this.ad < PLAY.armour + 20 || this.ed < 20 || this.eAge > 5 || q.suppressionAvg > 0.6 || q.ammoAvg < 0.15) return Play.NONE;
     // Marching fire: the enemy is close and stands between them and the flag, not off to a side, and the squad is not under much fire;
     // most of them are going for it already, or they have the numbers (more men than the enemies they know of).
     const f = q.objective;
