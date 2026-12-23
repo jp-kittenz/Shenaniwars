@@ -1,3 +1,4 @@
+import { CONFIG, MAX_SUBSTEPS } from '../core/config.js';
 import * as THREE from 'three';
 import { WeaponState, ballisticPitch } from '../entities/weapons.js';
 
@@ -358,14 +359,16 @@ export class NavalWeapons {
       }
     }
     const rpm = def.rpm || 60;
+    // (due between two frames: the next one is counted from when it was due, not from the frame it left in)
+    const due = this.time - m.next < CONFIG.fixedDt * MAX_SUBSTEPS ? m.next : this.time;
     if (m.kind === 'ciws') {
       // bursts: 1.5 s on, 1 s off (20 rounds a second drawn)
       m.burst += 0.05;
-      m.next = this.time + (m.burst > 1.5 ? (m.burst = 0, 1.0) : 0.05);
+      m.next = due + (m.burst > 1.5 ? (m.burst = 0, 1.0) : 0.05);
     } else if (m.kind === 'hmg') {
       m.burst += 0.1;
-      m.next = this.time + (m.burst > 2 ? (m.burst = 0, 1.2) : 0.1);
-    } else m.next = this.time + 60 / rpm * (0.9 + Math.random() * 0.2);
+      m.next = due + (m.burst > 2 ? (m.burst = 0, 1.2) : 0.1);
+    } else m.next = due + 60 / rpm * (0.9 + Math.random() * 0.2);
   }
 
   // ------------------------------------------------------------------------------------------- missile defence

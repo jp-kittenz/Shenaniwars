@@ -642,7 +642,7 @@ export class AIAgent {
               this.sidestep = 0.7; this.sideX = -_dir.z * side * sp; this.sideZ = _dir.x * side * sp;
             }
             if (g.combat.stats) g.combat.stats.ffHolds++;
-          } else if (g.combat.fire(s, s.weapon, _eye, _dir, (def.type === 'projectile' ? 2 : spread) * spreadMul, air ? (_airOpts.air = t, _airOpts) : undefined) && --this.burstLeft <= 0) {
+          } else if (g.combat.fire(s, s.weapon, _eye, _dir, (def.type === 'projectile' ? 2 : spread) * spreadMul, air ? (_airOpts.air = t, _airOpts) : undefined) && (this.burstLeft -= s.weapon.volley) <= 0) {
             const r = (s.id * 0.618 + g.time * 1.7) % 1;
             this.burstPause = 0.3 + r * 0.75;
             this.burstLeft = 3 + ((r * 5) | 0);
@@ -661,7 +661,7 @@ export class AIAgent {
         else {
           const inv = 1 / Math.max(1e-3, dist);
           _dir.set(dx * inv, dy * inv, dz * inv);
-          if (!this._allyInLine(_dir, dist) && g.combat.fire(s, s.weapon, _eye, _dir, 6) && --this.burstLeft <= 0) { this.burstPause = 0.6; this.burstLeft = 3; }
+          if (!this._allyInLine(_dir, dist) && g.combat.fire(s, s.weapon, _eye, _dir, 6) && (this.burstLeft -= s.weapon.volley) <= 0) { this.burstPause = 0.6; this.burstLeft = 3; }
         }
       }
     } else if (this.siegeUntil > g.time && s.launcher && s.launcher.ammo + s.launcher.reserve > 0 && !s.vehicle) {

@@ -137,9 +137,10 @@ export class ActiveRagdoll {
   /** Advances every awake soldier at fixed substeps. `cx, cz` the camera (LOD), `squad` the player's squad. */
   step(dt: number, cx: number, cz: number, squad: any): void {
     const t0 = performance.now();
-    this.acc = Math.min(this.acc + dt, RAG_H * MAX_SUB);
+    this.acc += dt;
     let sub = 0;
-    while (this.acc >= RAG_H) { this.acc -= RAG_H; sub++; }
+    while (this.acc >= RAG_H && sub < MAX_SUB) { this.acc -= RAG_H; sub++; }
+    if (this.acc >= RAG_H) this.acc %= RAG_H;   // (only whole steps past the limit are dropped)
     this.stats.substeps = sub;
     const soldiers = this.game.soldiers, P = this.game.ai && this.game.ai.physical, n = Math.min(soldiers.length, N);
     const full2 = RAG_FULL_DIST * RAG_FULL_DIST, pose: Float32Array | null = this.game.pose ? this.game.pose.ragdollBoneQuats : null;

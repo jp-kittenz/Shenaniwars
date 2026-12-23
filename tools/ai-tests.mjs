@@ -505,6 +505,11 @@ function fakeVehicle(id, type, seats, team = 0) {
   for (let i = 0; i < 31; i++) { w.cooldown = 0; w.consume(); }
   const frac = w.stockFrac; w.restock(1);
   check('vehicles: a 125 mm gun runs dry and is restocked in full by a resupply', Math.abs(frac - 9 / 40) < 1e-6 && w.ammo === 40 && w.stockFrac === 1);
+  // Rate of fire: a round due between two frames does not wait at the next one's expense (trigger held for 20 s).
+  const rate = (id, ms, idle = 0) => { const q = new WeaponState(id); let n = 0; for (let t = 0; t < 20 + idle; t += ms / 1000) { q.ammo = 99; if (t >= idle) while (q.canFire()) { q.consume(); n++; } q.update(ms / 1000); } return n * 3 / q.def.rpm; };
+  const rates = ['ak47', 'pkt', 'm134'].flatMap((id) => [16.7, 30, 33.3, 50, 66.6].map((ms) => rate(id, ms)));
+  check('weapons: the rate of fire is the gun\'s at any frame rate', rates.every((r) => Math.abs(r - 1) < 0.02), rates.map((r) => r.toFixed(3)).join(' '));
+  check('weapons: a gun that was not fired owes no rounds', [16.7, 33.3, 50].every((ms) => Math.abs(rate('ak47', ms, 5) - 1) < 0.02));
 }
 
 // ---------------------------------------------------------------- Milestone 4: bonds, attribution, recon reports

@@ -276,7 +276,7 @@ export function operateMount(a, v, dt) {
     if (armoured && cycle >= 2.5) { setCrewState(bb, CrewState.HULL_DOWN_REVERSE, time, Math.min(cycle * 0.5, 3.2)); bb.reverses++; }
     else bb.state = CrewState.NONE;
   }
-  if (shot && def.auto && --a.burstLeft <= 0) {
+  if (shot && def.auto && (a.burstLeft -= weapon.volley) <= 0) {
     const r = (a.s.id * 0.618 + a.game.time * 1.7) % 1;
     a.burstPause = (def.artillery ? 0.1 : 0.45) + r * 0.8;
     a.burstLeft = def.artillery ? 12 : 5 + ((r * 7) | 0);

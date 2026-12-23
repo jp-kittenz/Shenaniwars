@@ -120,7 +120,8 @@ export class CombatSystem {
   }
 
   /**
-   * Fires one round if the weapon is ready.
+   * Fires if the weapon is ready: one round, or, of an automatic gun faster than the frames, every round that has come
+   * due since the last frame (`weapon.volley` says how many).
    * @param {import('../entities/soldier.js').Soldier} shooter
    * @param {import('../entities/weapons.js').WeaponState} weapon
    * @param {THREE.Vector3} origin @param {THREE.Vector3} dir  unit aim direction
@@ -129,6 +130,14 @@ export class CombatSystem {
    * @returns {boolean} whether a round left the barrel
    */
   fire(shooter, weapon, origin, dir, spreadMul = 1, opts) {
+    if (!this._fireOne(shooter, weapon, origin, dir, spreadMul, opts, false)) return false;
+    weapon.volley = 1;
+    while (weapon.def.auto && weapon.cooldown <= 0 && this._fireOne(shooter, weapon, origin, dir, spreadMul, opts, true)) weapon.volley++;
+    return true;
+  }
+
+  /** One round. `more`: a further one of the same frame (one report is heard for them all). */
+  _fireOne(shooter, weapon, origin, dir, spreadMul, opts, more) {
     if (weapon.def.type === 'light' || !weapon.canFire()) return false;
     // (a swimmer has both arms in the water and every gun slung)
     if (shooter && shooter.swimming && !shooter.vehicle) return false;
@@ -180,7 +189,7 @@ export class CombatSystem {
     const exclude = vehicle ? vehicle.body : undefined;
     shooter.spotted = 2.5;
     shooter.muzzleFlash = 0.05; shooter.lastShotT = g.time;
-    g.bus.emit('sound', def.sound, origin.x, origin.y, origin.z);
+    if (!more) g.bus.emit('sound', def.sound, origin.x, origin.y, origin.z);
     if (shooter.isPlayer && !vehicle && def.type === 'hitscan') g.bus.emit('sound', 'casing', origin.x, shooter.pos.y, origin.z);
     g.bus.emit('noise', origin.x, origin.z, (def.type === 'hitscan' ? CONFIG.ai.hearRange : CONFIG.ai.hearRange * 1.6) * (def.quiet || 1), shooter.team, shooter.id);
     const big = def.type === 'projectile' ? (def.size || 1) * 2.2 : def.splash ? 1.6 : 1;

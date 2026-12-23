@@ -352,7 +352,10 @@ export class WeaponState {
     if (!this.def) throw new Error(`Unknown weapon "${id}"`);
     this.ammo = this.def.mag;
     this.reserve = this.def.reserve;
+    /** Time to the next round (s); below zero by as much as the round is overdue (update). */
     this.cooldown = 0;
+    /** Rounds that left at the last pull (combat.js: above 1 for a gun faster than the frames). */
+    this.volley = 0;
     this.reloadTimer = 0;
     /** Duration of the reload in progress (drives the animation timeline). */
     this.reloadDuration = 1;
@@ -410,7 +413,9 @@ export class WeaponState {
   }
   /** Advances timers; returns true on the frame a reload completes. */
   update(dt) {
-    if (this.cooldown > 0) this.cooldown -= dt;
+    // (due between two frames: how late it is counts toward the round after it, if this one leaves in the coming frame;
+    // a gun that is not fired then owes nothing)
+    if (this.cooldown > 0) this.cooldown -= dt; else this.cooldown = 0;
     if (this.reloadTimer > 0) {
       this.reloadTimer -= dt;
       if (this.reloadTimer <= 0) {
@@ -428,6 +433,6 @@ export class WeaponState {
   consume() {
     this.ammo--;
     this.shot++;
-    this.cooldown = 60 / this.def.rpm;
+    this.cooldown += 60 / this.def.rpm;
   }
 }

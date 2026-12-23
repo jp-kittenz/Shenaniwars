@@ -40,7 +40,6 @@ export const QUALITY = {
 export const CONFIG = {
   seed: 20261,
   fixedDt: 1 / 60,
-  maxFrameDt: 0.1,
   world: {
     size: 5000,       // metres, square, centred on origin: the terrain / navigation grid (the 8 km² island, NOVEMBER, PAPA)
     /** The sea (metres, square, centred on origin): 20 km² of water round the islands (8.8 km² of land). Beyond the grid the seabed
@@ -110,9 +109,9 @@ const MOBILE_QUALITY = {
 };
 
 /**
- * How many fixed physics steps a slow frame may catch up with. 4 by default: a frame longer than that slows the vehicles
- * alone, as it always has. `?substeps=N` (1..4) to compare on a device: the whole game's clock is then held to N steps a
- * frame, so below 60 / N frames a second everything runs in slow motion together, and every frame has less to do.
+ * How many fixed physics steps a slow frame may catch up with: 4 by default, `?substeps=N` (1..4) to compare on a device.
+ * The whole game's clock is held to it: below 60 / N frames a second (15 by default) everything, men, vehicles, ships and
+ * timers, runs in slow motion together, and every frame has less to do.
  */
 export const MAX_SUBSTEPS = 4;
 /** @returns {number} 0: not asked for */

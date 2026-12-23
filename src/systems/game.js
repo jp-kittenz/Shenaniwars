@@ -138,7 +138,7 @@ export class Game {
     this.mode = 'menu';
     this.time = 0;
     this._acc = 0;
-    /** `?substeps=N` (core/config.js); 0: the usual limit, on physics alone. */
+    /** `?substeps=N` (core/config.js); 0: the usual limit. */
     this.substeps = chosenSubsteps();
     /** For the debug readout: seconds of play by the clock on the wall and by the game's, physics steps, frames. */
     this.clock = { real: 0, sim: 0, steps: 0, frames: 0 };
@@ -730,8 +730,8 @@ export class Game {
     } else if (now - this._last < minMs) return;
     if (live) this._pace(now - this._last, now);
     const passed = (now - this._last) / 1000;
-    let dt = Math.min(CONFIG.maxFrameDt, Math.max(0.0005, passed));
-    if (this.substeps) dt = Math.min(dt, CONFIG.fixedDt * this.substeps);
+    // (one clock for everything: what the physics may not catch up with, no other part of the game plays either)
+    const dt = Math.min(CONFIG.fixedDt * (this.substeps || MAX_SUBSTEPS), Math.max(0.0005, passed));
     // (a longer gap is the game put aside, not a slow frame)
     if (this.mode === 'playing' && passed < 1.5) { this.clock.real += passed; this.clock.sim += dt; this.clock.frames++; }
     this._last = now;
@@ -802,7 +802,9 @@ export class Game {
 
     // 2) Fixed-step rigid-body simulation, interpolated for rendering.
     const h = CONFIG.fixedDt;
-    this._acc = Math.min(this._acc + dt, h * (this.substeps || MAX_SUBSTEPS));
+    // (what is left of a step waits for the next frame. Cut off at the limit instead, a frame of 1.8 steps after one of
+    // 1.8 lost 0.6 of a step, and vehicles and ships fell behind the soldiers. `dt` is held to the limit, _frame.)
+    this._acc += dt;
     this.ships.update(dt);
     this.shipCrew.update(dt);
     this.navalWeapons.update(dt);
