@@ -27,3 +27,9 @@ The same seed gives the same battle, bit for bit (`run ...` at the end of each l
 "Same shape unclaimed" is how often the shape turns up when nobody claims it: what a pass is worth. The seven strategies are
 judged by one figure each, a side holding the strategy for a whole match against the same side holding the others.
 Arena men do not respawn; ships, the hospital and coastal guns are switched off there, and left on in the full matches.
+
+## Later additions
+
+- `tank-drill.mjs`: drives a tank at a squad in the middle of its drill. `--brief`: the tank comes unarmed for 10 s and goes; do the men, the rocket men above all, come back to the squad? `sheets.mjs --out DIR` then draws the scene chosen with `--trial`.
+- `drone-audit.mjs`: AI drones over a full match (`--seed N`), or drones and top attack against a tank with and without a cage (`--bench`).
+- Reports: `batch1.md` (before and after SquadPlay Batch 1), `boarding.md` (why part-empty loads leave; tables in `loads.md`), `drones.md`.
