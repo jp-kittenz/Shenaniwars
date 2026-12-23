@@ -1,4 +1,5 @@
 import { SUPPRESSION } from '../systems/ballistics.ts';
+import { Play, type PlayParts, type SquadPlays } from './squad-play.ts';
 import { Cap as CapClass, RHO_DECISIVE, RHO_INEFFECTIVE, rhoPen, classify, capabilityStats, FUTILE_UNTIL, MODULE_AIM } from './capability.ts';
 import { THERMAL_TYPES } from './smoke.ts';
 // @ts-ignore -- plain JS module
@@ -166,7 +167,7 @@ export class PerceptionAndUtilityEngine {
   private readonly delib = new Deliberation(Domain.SOLDIER);
   /** Last deliberation per soldier: up to 4 (action, failed question) pairs, 0xff = end. For the debug overlay. */
   readonly traceBuf = new Uint8Array(4096 * 4);
-  readonly stats = { rays: 0, raysQueued: 0, perceptions: 0, tactical: 0, cohesionWaits: 0, circleHolds: 0, aheadWaits: 0, dropRegrouped: 0, upperMoves: 0, gateHeld: 0, feintSmoke: 0, fireLaneSteps: 0, roofAssaults: 0, concealedSkips: 0, crateUses: 0, repairs: 0, panicSmoke: 0, fragPrep: 0, predictions: 0, cautionChecks: 0, cautionBounds: 0, threatAiming: 0, reportsDeduped: 0, reconReports: 0, coneSweeps: 0, centerPeel: 0, scavenged: 0 };
+  readonly stats = { rays: 0, raysQueued: 0, perceptions: 0, tactical: 0, cohesionWaits: 0, circleHolds: 0, aheadWaits: 0, dropRegrouped: 0, upperMoves: 0, gateHeld: 0, feintSmoke: 0, fireLaneSteps: 0, roofAssaults: 0, concealedSkips: 0, crateUses: 0, repairs: 0, panicSmoke: 0, fragPrep: 0, predictions: 0, cautionChecks: 0, cautionBounds: 0, threatAiming: 0, reportsDeduped: 0, reconReports: 0, coneSweeps: 0, scavenged: 0 };
   /** Sensory backbone (intel.ts): built-up / ruin field with per-side cleared cells, side-wide observations. */
   urban: UrbanField | null = null;
   board: ObservationBoard | null = null;
@@ -186,6 +187,8 @@ export class PerceptionAndUtilityEngine {
   /** Who is resting (set by the director), and what rouses a resting soldier. */
   calm: { tier: Uint8Array } | null = null;
   onWake: (o: number) => void = () => {};
+  /** The squads' drills and each man's part in them (set by the director). */
+  plays: SquadPlays | null = null;
   /** Manned aircraft, in the order of the vehicles' list, as of `airT`. */
   private readonly air: any[] = [];
   private airT = -1;
@@ -914,7 +917,7 @@ export class PerceptionAndUtilityEngine {
     if (threatened) {
       sc[Action.TAKE_COVER] = (0.35 + 0.45 * sup + 0.3 * (1 - hp) + (s.weapon.reloading ? 0.25 : 0)) * (1 - Math.max(0, protection)) * (1.2 - 0.4 * bold);
     }
-    if ((hp < 0.35 && threatened) || morale < 0.12 + 0.16 * (1 - bold)) sc[Action.RETREAT] = 0.75 + Math.max(0, 0.35 - hp);
+    if ((hp < 0.35 && threatened) || morale < 0.12 + 0.16 * (1 - bold)) { sc[Action.RETREAT] = 0.75 + Math.max(0, 0.35 - hp); st.wantOut[o] = time + 1.5; }
     if (ammo < 0.2) sc[Action.RESUPPLY] = 0.6 + (0.2 - ammo);
     if (ticket) sc[Action.BOARD] = 0.92;
     // A noise: free squads go and look; soldiers holding a post (defend / hold / support) only for one right by
@@ -1010,6 +1013,18 @@ export class PerceptionAndUtilityEngine {
         MODULE_AIM[o] = 1;
         if (s.cls === SoldierClass.AT && launcherReady && aspect < 0.7 && tdist > 40 && visible) sc[Action.AMBUSH] = Math.max(sc[Action.AMBUSH], 0.8);
       } else if (rl >= RHO_DECISIVE && visible) sc[Action.ENGAGE] = Math.max(sc[Action.ENGAGE], 0.62);              // decisive: high Q3
+    }
+    // Committed to a drill with his squad (squad-play.ts): he does his part of it instead of weighing again, unless
+    // something will not wait: a seat, a strike coming in, a casualty in his hands, a shot for his launcher, no ammunition,
+    // or an enemy right on top of him. Panic takes a man out of an attack, not out of a withdrawal: falling back by turns
+    // with somebody covering him is what the frightened need.
+    const PL = this.plays;
+    if (PL !== null && q !== null && q.play !== Play.NONE && PL.parts.el[o] >= 0 && !ticket && danger < 0 && !crew && !(visible && tdist < 14) && ammo > 0.04 &&
+      !(q.play !== Play.PEEL && FO && FO.panicking(o)) && sc[Action.AMBUSH] === 0 && sc[Action.DRAG] === 0 && sc[Action.HEAL] < 0.8 && sc[Action.DUTY] < 0.7 && sc[Action.MORTAR] === 0 &&
+      !(q.play !== Play.PEEL && hp < 0.22)) {
+      this.playPart(o, q, a, s, PL.parts, visible, time);
+      if (FUTILE_UNTIL[o] > time && a.weaponPref === 0) a.fireMode = 0;
+      return;
     }
     // Screening armour is for squads on the move or attacking, never for a garrison holding its positions.
     const mobile = !q || q.order === Order.NONE || q.order === Order.ATTACK || q.order === Order.MOVE;
@@ -1303,14 +1318,7 @@ export class PerceptionAndUtilityEngine {
         break;
       case Action.RETREAT: {
         this.fallback(o, C2);
-        // Center Peel (Milestone 5): when three or more of the squad break contact under fire, the two fire teams
-        // alternate every 3 s — one turns and fires while the other runs back past it.
-        const peel = q !== null && hasThreat && this.squadDoing(q, o, Action.RETREAT) >= 2;
-        if (peel && ((((time / 3) | 0) + st.fireteam[o]) & 1) === 0) {
-          a.hasGoal = false; a.fireMode = visible ? 1 : 2; stance = Stance.CROUCH;
-          (q as any).peelUntil = time + 3; this.stats.centerPeel++;
-          break;
-        }
+        // (Several of a squad breaking off together withdraw as one, by turns: Center Peel, squad-play.ts. This is one man.)
         this.go(a, C2[0], C2[1], true);
         a.fireMode = visible && tdist < 30 ? 1 : 0;
         if (st.suppression[o] > 0.5) this.maybeSmoke(o, hasThreat, tcx, tcz);
@@ -1435,7 +1443,7 @@ export class PerceptionAndUtilityEngine {
           break;
         }
         const l = q && q.leader >= 0 ? g.soldiers[q.leader] : null;
-        if (l) this.formationSlot(o, l.pos.x, l.pos.z, q ? q.heading : 0, C2), this.go(a, C2[0], C2[1], Math.hypot(l.pos.x - s.pos.x, l.pos.z - s.pos.z) > 40);
+        if (l) this.formationSlot(o, l.pos.x, l.pos.z, q ? q.heading : 0, C2), this.keepSlot(o, a, l, C2), this.go(a, C2[0], C2[1], Math.hypot(l.pos.x - s.pos.x, l.pos.z - s.pos.z) > 40);
         a.fireMode = visible ? 1 : 0;
         break;
       }
@@ -1566,6 +1574,7 @@ export class PerceptionAndUtilityEngine {
           } else {
             // Members keep their own corridor off the leader's path instead of a single-file line.
             this.corridorSlot(o, leader.pos.x, leader.pos.z, q ? q.heading : 0, C2);
+            this.keepSlot(o, a, leader, C2);
             gx = C2[0]; gz = C2[1];
           }
           if (this.radio.inDangerZone(s.team, gx, gz, 15, time) >= 0) { a.hasGoal = false; break; }
@@ -1625,6 +1634,90 @@ export class PerceptionAndUtilityEngine {
     // Holding still and shooting from a crouch: most take a knee (steadier), unless low cover needs the crouch.
     if (!moving && stance === Stance.CROUCH && a.fireMode === 1 && (o % 3) !== 0) stance = Stance.KNEEL;
     s.stance = moving && (stance === Stance.PRONE || stance === Stance.KNEEL) ? Stance.CROUCH : stance;
+  }
+
+  // ---------------------------------------------------------------- squad plays
+
+  /** One man's part in his squad's play: his turn to move, or to lie still and fire so that the others can. */
+  private playPart(o: number, q: SquadBlackboard, a: AgentLike, s: SoldierLike, P: PlayParts, visible: boolean, time: number): void {
+    const st = this.st, sup = st.suppression[o], march = q.play === Play.MARCH, back = q.play === Play.PEEL, moves = march || P.el[o] === (q.playTurn & 1);
+    (a as any).walkTo = null; a.weaponPref = 0; a.lookYaw = Math.atan2(q.playEX - s.pos.x, q.playEZ - s.pos.z);
+    let act: number, stance: number = Stance.STAND;
+    if (moves && P.turn[o] !== q.playTurn) { P.turn[o] = q.playTurn; P.there[o] = this.playSpot(o, q, s, P, march, back, time) ? 0 : 1; }
+    if (march && !P.there[o] && this.arrivedAt(s, P.x[o], P.z[o], 9) && !this.playSpot(o, q, s, P, march, back, time)) P.there[o] = 1;
+    // (a mover the fire has caught in the open goes to ground where he is)
+    if (moves && !march && !P.there[o] && (this.arrivedAt(s, P.x[o], P.z[o], 1.5) || sup > 0.85)) P.there[o] = 1;
+    if (moves && !P.there[o]) {
+      act = march ? Action.ADVANCE : back ? Action.RETREAT : Action.BOUND;
+      this.go(a, P.x[o], P.z[o], !march);
+      a.fireMode = 0;
+      if (march) this.playFire(o, q, a, s, P, visible, time);
+      else if (back && sup > 0.5) this.maybeSmoke(o, true, q.playEX, q.playEZ);
+    } else {
+      act = visible ? Action.ENGAGE : Action.SUPPRESS;
+      a.hasGoal = false; a.sprint = false;
+      stance = sup > 0.7 ? Stance.PRONE : (o % 3) !== 0 ? Stance.KNEEL : Stance.CROUCH;
+      this.playFire(o, q, a, s, P, visible, time);
+      // Nothing to be hit from here (a wall or a bank in the way): a few steps to the side of his lane.
+      if (time < a.noLineUntil && sup < 0.7) {
+        const k = (o & 1 ? 1 : -1) * 4, x = s.pos.x + q.playAZ * k + q.playAX * 2, z = s.pos.z - q.playAX * k + q.playAZ * 2;
+        if (!this.game.nav.blocked(x, z)) { this.go(a, x, z, false); stance = Stance.STAND; a.noLineUntil = time; }
+      }
+    }
+    if (st.action[o] !== act) { st.action[o] = act; st.actionStart[o] = time; }
+    st.commitUntil[o] = time + 0.8; st.actionScore[o] = 0.9;
+    a.state = ACTION_NAMES[act];
+    s.stance = stance;
+  }
+
+  /** Fire as part of a play: at whoever he sees, at where he last saw them, else at the squad's known contact if his line there is open. */
+  private playFire(o: number, q: SquadBlackboard, a: AgentLike, s: SoldierLike, P: PlayParts, visible: boolean, time: number): void {
+    if (visible) { a.fireMode = 1; return; }
+    if (a.target && a.know >= 3 && time - a.lastSeenTime < 8 && time >= a.noLineUntil) { a.fireMode = 2; return; }
+    a.fireMode = 0;
+    const dx = q.playEX - s.pos.x, dz = q.playEZ - s.pos.z, d = Math.hypot(dx, dz);
+    if (d > 200 || d < 8) return;
+    const y = this.game.map.terrain.height(q.playEX, q.playEZ) + 1;
+    if (time - P.lineT[o] > 1) {
+      // (as for any suppressive fire: the first stretch must be clear, or the rounds go into the bank in front of him)
+      const e = s.pos.y + (s.stance === Stance.STAND ? 1.55 : 1.05), k = Math.min(1, 14 / d);
+      P.lineT[o] = time; P.line[o] = (this.game as any).physics.losClear(s.pos.x, e, s.pos.z, s.pos.x + dx * k, e + (y - e) * k, s.pos.z + dz * k) ? 1 : 0;
+    }
+    if (P.line[o]) { a.reconX = q.playEX; a.reconY = y; a.reconZ = q.playEZ; a.reconUntil = time + 0.4; }
+  }
+
+  /** Where this turn takes him: past the men who cover him, in his own lane, behind something if there is anything. False: nowhere to go. */
+  private playSpot(o: number, q: SquadBlackboard, s: SoldierLike, P: PlayParts, march: boolean, back: boolean, time: number): boolean {
+    const ax = q.playAX, az = q.playAZ, S = this.game.soldiers, nav = this.game.nav, along = (x: number, z: number) => (x - q.playCX) * ax + (z - q.playCZ) * az;
+    const me = along(s.pos.x, s.pos.z), side = (s.pos.x - q.playCX) * az - (s.pos.z - q.playCZ) * ax;
+    let far: number;
+    if (march) {
+      const f = q.objective; far = f ? Math.min(22, Math.max(0, along(f.x, f.z) - me)) : 22;
+      if (far < 4) return false;
+    } else {
+      let front = back ? 1e9 : -1e9;
+      for (let i = 0; i < q.count; i++) { const m = q.members[i]; if (P.el[m] < 0 || P.el[m] === P.el[o]) continue; const k = along(S[m].pos.x, S[m].pos.z); front = back ? Math.min(front, k) : Math.max(front, k); }
+      if (Math.abs(front) > 1e8) front = me;
+      far = back ? -clamp(me - front + 9, 12, 22) : Math.min(clamp(front + 9 - me, 9, 19), Math.hypot(q.playEX - s.pos.x, q.playEZ - s.pos.z) - 22);
+      if (!back && far < 5) return false;
+    }
+    const lane = clamp(P.lane[o] - side, -6, 6);
+    for (let i = 0; i < 6; i++) {
+      const k = far * (i < 3 ? 1 : 0.6), w = i % 3 === 0 ? lane : lane + (i % 3 === 1 ? 5 : -5), x = s.pos.x + ax * k + az * w, z = s.pos.z + az * k - ax * w;
+      if (nav.blocked(x, z)) continue;
+      P.x[o] = x; P.z[o] = z;
+      if (!march) {
+        let best = -1, bs = 0.15; const n = Math.min(24, this.cover.grid.query(x, z, 6, IDS));
+        for (let j = 0; j < n; j++) {
+          const c = IDS[j]; if (this.cover.floor[c] || !this.cover.valid(c) || !this.cover.available(c, o, time)) continue;
+          const v = this.cover.protection(c, this.threats) - Math.hypot(this.cover.x[c] - x, this.cover.z[c] - z) / 15; if (v > bs) { bs = v; best = c; }
+        }
+        this.cover.release(this.st.coverNode[o], o); this.st.coverNode[o] = best;
+        if (best >= 0) { this.cover.reserve(best, o, time + 10); P.x[o] = this.cover.x[best]; P.z[o] = this.cover.z[best]; }
+      }
+      return true;
+    }
+    return false;
   }
 
   // ---------------------------------------------------------------- helpers
@@ -1747,6 +1840,16 @@ export class PerceptionAndUtilityEngine {
     let x = lx + cs * lat - sn * back, z = lz - sn * lat - cs * back;
     if (this.game.nav.blocked(x, z)) { x = lx + cs * lat * 0.3 - sn * back; z = lz - sn * lat * 0.3 - cs * back; }
     out[0] = x; out[1] = z;
+  }
+
+  /**
+   * A slot beside a leader who is standing still stays where it is: the squad's heading and middle shift a little all the
+   * time, and the slots with them. Less than 3 m is no reason to get up and go.
+   */
+  private keepSlot(o: number, a: AgentLike, leader: SoldierLike, out: Float32Array): void {
+    const act = this.st.action[o];
+    if (!a.hasGoal || (act !== Action.ADVANCE && act !== Action.REGROUP) || leader.speed > 0.6 || (a.upB ?? -1) >= 0) return;
+    if ((a.goalX - out[0]) ** 2 + (a.goalZ - out[1]) ** 2 < 9) { out[0] = a.goalX; out[1] = a.goalZ; }
   }
 
   /**

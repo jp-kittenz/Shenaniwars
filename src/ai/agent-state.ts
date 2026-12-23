@@ -36,6 +36,8 @@ export class AgentStateBuffers {
   readonly healTarget: Int32Array;
   /** 1 while in the final assault on a flag (marching fire). */
   readonly rushing: Uint8Array;
+  /** Until when he wants out of the fight (badly hurt or broken): several of them make the squad withdraw as one (squad-play.ts). */
+  readonly wantOut: Float32Array;
   /** Formation slot within the squad. */
   readonly slot: Uint8Array;
   readonly rng: Uint32Array;
@@ -66,6 +68,7 @@ export class AgentStateBuffers {
     this.healTarget = new Int32Array(n).fill(-1);
     this.slot = new Uint8Array(n);
     this.rushing = new Uint8Array(n);
+    this.wantOut = new Float32Array(n);
     this.rng = new Uint32Array(n);
     for (let i = 0; i < n; i++) this.rng[i] = (seed * 2654435761 + i * 40503) >>> 0;
   }

@@ -190,7 +190,7 @@ export class AIDirector {
     this.radio = new TacticalRadioBus(64, S);
     this.squads = new SquadAndConvoyManager(game, this.st, this.radio, this.cover, this.foliage);
     this.engine = new PerceptionAndUtilityEngine(game, this.st, this.grid, this.cover, this.foliage, this.smoke, this.radio);
-    this.engine.enemyGrids = this.teamGrids;
+    this.engine.enemyGrids = this.teamGrids; this.engine.plays = this.squads.plays;
     this.calm = new CalmTiers(game, this.S, this.engine);
     this.engine.calm = this.calm;
     // (his next move is due now, not when a resting one would have been)

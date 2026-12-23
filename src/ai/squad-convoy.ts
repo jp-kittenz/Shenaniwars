@@ -3,6 +3,7 @@ import { inCaptureVolume } from '../world/flag-volume.js';
 import { ASSAULT_RING, GateCandidate, GateContext, GateResult, evaluatePurposeGate } from './purpose-gate.ts';
 import { Deliberation, Domain } from './deliberation.ts';
 import { AgentStateBuffers } from './agent-state.ts';
+import { SquadPlays } from './squad-play.ts';
 import { TacticalRadioBus } from './radio-bus.ts';
 import { CoverField, FoliageField } from './terrain-analysis.ts';
 import { PosMode, PositionPlan, planSquadPositions } from './positions.ts';
@@ -58,6 +59,12 @@ export class SquadBlackboard {
   readonly cThreat = new Float32Array(MAX_CONTACTS);
   // Bounding overwatch / flanking.
   boundTeam = 0; boundUntil = 0;
+  /**
+   * The drill the squad is committed to (squad-play.ts Play): since when, with how many men, whose turn it is and since when,
+   * no new one before; the way to the enemy, the middle of the men in it, the nearest known enemy; why the last one ended.
+   */
+  play = 0; playT0 = 0; playMen = 0; playTurn = 0; playTurnT = 0; playCool = 0; playPeelT = -1e3;
+  playAX = 0; playAZ = 1; playCX = 0; playCZ = 0; playEX = 0; playEZ = 0; playWhy = '';
   flankTeam = 1; flankX = 0; flankZ = 0; flankUntil = 0;
   /** Vehicle id the squad is mounted in / boarding (-1 none). */
   vehicle = -1;
@@ -180,7 +187,7 @@ export class SquadBlackboard {
 
   clearTransient(): void {
     this.cTarget.fill(-1);
-    this.posture = Posture.ASSAULT; this.vehicle = -1; this.objective = null; this.objectiveTime = -100;
+    this.posture = Posture.ASSAULT; this.vehicle = -1; this.objective = null; this.objectiveTime = -100; this.play = 0; this.playCool = 0; this.playPeelT = -1e3;
     this.opId = -1; this.order = Order.NONE; this.garrison = -1; this.axisDone = true; this.planTime = -100; this.planMode = -1;
     this.recoverUntil = 0; this.lastOpTarget = -1; this.lastOpEnd = -1e3; this.stagedFor = -1; this.noRideV = -1; this.noRideUntil = 0; this.garrisonT = -1e3; this.navFailT = -1e3; this.transportFailT = -1e3; this.noLiftUntil = 0;
     this.transport = -1; this.transportState = 'none'; this.transportWhy = ''; this.extractState = 'none'; this.extractMsg = null;
@@ -348,6 +355,8 @@ export class SquadAndConvoyManager {
   private readonly gateOut = new GateResult();
   private readonly delib = new Deliberation(Domain.SQUAD);
   hooks: ConvoyHooks | null = null;
+  /** Bounding overwatch, center peel and marching fire as drills of the whole squad. */
+  readonly plays: SquadPlays;
   private readonly game: GameLike;
   private readonly st: AgentStateBuffers;
   private readonly radio: TacticalRadioBus;
@@ -368,6 +377,7 @@ export class SquadAndConvoyManager {
 
   constructor(game: GameLike, st: AgentStateBuffers, radio: TacticalRadioBus, cover: CoverField, foliage: FoliageField) {
     this.game = game; this.st = st; this.radio = radio; this.cover = cover; this.foliage = foliage;
+    this.plays = new SquadPlays(game, st);
     this.objectiveBias = [new Float32Array(game.capture.flags.length), new Float32Array(game.capture.flags.length)];
     this.convoyOf = new Int32Array(game.vehicles.list.length).fill(-1);
     this.tripX = new Float32Array(game.vehicles.list.length).fill(1e6);
@@ -472,7 +482,7 @@ export class SquadAndConvoyManager {
     q.ammoAvg = alive ? ammo / alive : 1;
     if (dismounted) { q.cx = sx / dismounted; q.cz = sz / dismounted; }
     if (!leaderValid) q.leader = this.electLeader(q);
-    if (alive === 0) return;
+    if (alive === 0) { this.plays.end(q, time, 'too few men'); return; }
     if (q.vehicle >= 0) {
       const v = g.vehicles.list[q.vehicle];
       let aboard = 0;
@@ -568,6 +578,7 @@ export class SquadAndConvoyManager {
       if (ob && ob.owner !== q.team && (ob.x - q.cx) ** 2 + (ob.z - q.cz) ** 2 < 90 * 90) q.axisDone = true;
     }
     if (q.order !== Order.NONE) q.heading = Math.atan2(q.destX - q.cx, q.destZ - q.cz);
+    this.plays.tick(q, time);
     this.planPositions(q, contacts, time);
     this.raiseRequests(q, contacts, time);
     this.updateCapture(q, time);

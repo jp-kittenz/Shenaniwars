@@ -8,9 +8,11 @@
  *      Q1–Q6 utility every 60 s and leans the commander's operation utilities (×0.85–1.2); creeping barrages walk a
  *      fire mission ahead of an assaulting squad; SOSRA breaches suppress, obscure and reduce a known minefield in the
  *      way of an assault (the barrage clears the lane by sympathetic detonation).
- * Center Peel and Reconnaissance by Fire live in the soldier's own utility (perception-utility.ts).
+ * Bounding overwatch, center peel and marching fire are drills the whole squad commits to (squad-play.ts); reconnaissance
+ * by fire lives in the soldier's own utility (perception-utility.ts).
  */
 import { Deliberation, Domain } from './deliberation.ts';
+import { Play } from './squad-play.ts';
 
 export const Tactic = {
   // 9 squad / vehicle micro-tactics
@@ -60,7 +62,7 @@ export class WarTactics {
   private readonly barrageAt = new Float32Array(64).fill(-1e9);
   private readonly sosraAt = new Float32Array(64).fill(-1e9);
   private readonly delib = new Deliberation(Domain.COMMANDER);
-  readonly stats = { ticks: 0, strategySwitches: 0, barrages: 0, sosra: 0, centerPeel: 0, opBiased: 0 };
+  readonly stats = { ticks: 0, strategySwitches: 0, barrages: 0, sosra: 0, opBiased: 0 };
 
   constructor(game: any) { this.game = game; }
 
@@ -102,19 +104,21 @@ export class WarTactics {
     const g = this.game, ai = g.ai, st = ai.st, squads = ai.squads.squads, time = g.time, FO = g.fieldOps;
     for (const q of squads) {
       if (!q.alive || q.kind !== 0) continue;
-      let rush = 0, retreat = 0, recon = 0, alive = 0;
+      const parts = ai.squads.plays.parts;
+      let rush = 0, recon = 0, alive = 0;
       for (let i = 0; i < q.count; i++) {
         const s = g.soldiers[q.members[i]];
         if (!s.alive || s.vehicle) continue;
         alive++;
         if (st.rushing[s.id]) rush++;
-        if (st.action[s.id] === 7) retreat++;
-        if (s.ai && s.ai.reconUntil > time) recon++;
+        // (fire at the squad's known contact as part of a play is no reconnaissance)
+        if (s.ai && s.ai.reconUntil > time && !(q.play && parts.el[s.id] >= 0)) recon++;
       }
       if (alive === 0) continue;
-      if (q.posture === 2) this.mark(q.team, Tactic.BOUNDING_OVERWATCH);
-      if (rush >= 2) this.mark(q.team, Tactic.MARCHING_FIRE);
-      if (retreat >= 3 && q.peelUntil > time) this.mark(q.team, Tactic.CENTER_PEEL);
+      // These three are what the squad is doing, not a guess at it: the drill it is committed to (squad-play.ts).
+      if (q.play === Play.BOUND) this.mark(q.team, Tactic.BOUNDING_OVERWATCH);
+      if (q.play === Play.MARCH) this.mark(q.team, Tactic.MARCHING_FIRE);
+      if (q.play === Play.PEEL) this.mark(q.team, Tactic.CENTER_PEEL);
       if (recon > 0) this.mark(q.team, Tactic.RECON_BY_FIRE);
       // Trench raid: an attacking squad inside 35 m of an enemy trench line.
       if (FO && FO.sites && (q.order === 1 || rush > 0)) {

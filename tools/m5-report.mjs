@@ -58,7 +58,7 @@ const r = await page.evaluate(() => {
     mlpM5: (() => { const M = g.learning && g.learning.mlp; if (!M || !M.inputM5) return null; const sum = new Array(9).fill(0), mx = new Array(9).fill(0); let n = 0;
       for (const s of g.soldiers) { if (!s.alive) continue; n++; for (let k = 0; k < 9; k++) { const v = M.inputM5[s.id * 9 + k]; sum[k] += v; mx[k] = Math.max(mx[k], v); } }
       return { mean: sum.map((v) => +(v / Math.max(1, n)).toFixed(3)), max: mx.map((v) => +v.toFixed(2)) }; })(),
-    perception: { coneSweeps: g.ai.engine.stats.coneSweeps, centerPeel: g.ai.engine.stats.centerPeel },
+    perception: { coneSweeps: g.ai.engine.stats.coneSweeps, centerPeel: g.ai.squads.plays.stats.begun[2] },
     kills: window.__kills, tickets: g.capture.tickets,
   };
 });

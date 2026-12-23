@@ -100,6 +100,8 @@ export class AIAgent {
     /** Endgame siege: point on an exposed enemy HQ to hit with explosives while no enemy is in sight. */
     this.siegeX = 0; this.siegeY = 0; this.siegeZ = 0; this.siegeUntil = 0;
     /** Milestone 5 reconnaissance by fire (a suspected position, no target in sight). */
+    /** When his route was last planned, and when bending it is next worth trying. */
+    this._planT = -1e9; this._shiftT = 0;
     this.reconX = 0; this.reconY = 0; this.reconZ = 0; this.reconUntil = 0;
     // Low-level driving / walking state.
     this.stuck = 0; this.stuckTotal = 0; this.reverseTimer = 0; this.repath = 0; this.progressX = 0; this.progressZ = 0;
@@ -293,13 +295,14 @@ export class AIAgent {
       }
       this.repath -= dt;
       const direct = this._distTo(gx, gz);
-      const stale = Math.hypot(nav.tx - gx, nav.tz - gz) > 3.5 || nav.vehicle;
+      const stale = (Math.hypot(nav.tx - gx, nav.tz - gz) > 3.5 || nav.vehicle) && !this._shiftRoute(gx, gz, direct);
       // (one hop of a long route: the next hop is asked for 45 m before this one ends, so the walk never stops)
       const hopEnd = nav.hop && !nav.done && nav.len > 0 && Math.hypot(nav.path[nav.len * 2 - 2] - s.pos.x, nav.path[nav.len * 2 - 1] - s.pos.z) < 45;
       if ((stale || (nav.done && direct > 6) || hopEnd) && !nav.pending && this.repath <= 0) {
         nav.team = s.team; // (its side's minefields cost extra on the route)
         if (g.learning) g.learning.pathFlags(s, gx, gz, nav); // learned danger / opportunity memory per sector
         g.nav.request(nav, s.pos.x, s.pos.z, gx, gz, false);
+        this._planT = g.time;
         // Deterministic jitter keeps repaths from synchronising across bots.
         this.repath = 0.7 + ((s.id * 0.37 + g.time) % 1) * 0.5;
       }
@@ -365,6 +368,36 @@ export class AIAgent {
     s.moveX = mx; s.moveZ = mz;
     s.sprinting = this.sprint && stance === 0 && this.fireMode === 0;
     s.alert = this.target !== null || this.fireMode !== 0 || stance !== 0;
+  }
+
+  /**
+   * The goal has moved a few metres (a formation slot behind a walking leader, a post picked again): the route he has is bent
+   * to it instead of asking for a new one, which slots used to do about once a second for every man. With a clear line he
+   * simply steers for it; else the end of the route is moved, or one leg added, where that leg is clear to walk. A goal that
+   * cannot be had that way is asked for, but after a short move no sooner than 3 s after the last time. Every 12 s a route
+   * walked this way is planned afresh. True: the route stands as it is now.
+   */
+  _shiftRoute(gx, gz, direct) {
+    const nav = this.nav, g = this.game, s = this.s, P = nav.path;
+    if (nav.vehicle || nav.pending || this.recover > 0) return false;
+    const st = g.ai && g.ai.st; if (st && st.action[s.id] === 9) return false; // (boarding keeps its own rules)
+    const moved = Math.hypot(nav.tx - gx, nav.tz - gz);
+    if (moved > 12 && direct > 25) return false;
+    if (direct < 25 && this._directOk(gx, gz)) {
+      P[0] = gx; P[1] = gz; nav.len = 1; nav.idx = 0; nav.tx = gx; nav.tz = gz; nav.hop = false; nav.partial = false; nav.failed = false;
+      return true;
+    }
+    if (moved > 12 || nav.done || nav.len === 0) return false;
+    if (g.time < this._shiftT) return true;
+    this._shiftT = g.time + 0.4;
+    // (one hop of a long route: its end is not the goal, and the next hop is asked for with the goal as it is then)
+    if (nav.hop) { nav.tx = gx; nav.tz = gz; return true; }
+    const k = nav.len - 1, ex = P[k * 2], ez = P[k * 2 + 1];
+    if (g.time - this._planT < 12 && !nav.partial && Math.hypot(ex - nav.tx, ez - nav.tz) < 2.5) {
+      if (k > nav.idx && g.nav.lineClear(P[k * 2 - 2], P[k * 2 - 1], gx, gz, false)) { P[k * 2] = gx; P[k * 2 + 1] = gz; nav.tx = gx; nav.tz = gz; return true; }
+      if ((k + 2) * 2 <= P.length && g.nav.lineClear(ex, ez, gx, gz, false)) { P[k * 2 + 2] = gx; P[k * 2 + 3] = gz; nav.len++; nav.tx = gx; nav.tz = gz; return true; }
+    }
+    return g.time - this._planT < 3;
   }
 
   /**

@@ -66,12 +66,14 @@ for (const r of R) {
     r.rate = r.windows ? r.pass / r.windows : 0; r.freeRate = r.free ? r.freePass / r.free : null;
     r.bucket = !r.seconds ? 'Never Fire' : r.rate >= 0.5 ? 'Real' : 'Ghost Label';
     r.list.sort((p, q) => q.ok - p.ok || q.score - p.score || (q.fit || 0) - (p.fit || 0)); /* (of equals the fullest squad) */ r.best = r.list[0] || null;
+    // The typical claim, pass or fail: the middle one of all the claimed stretches in that order.
+    r.median = r.list[r.list.length >> 1] || null;
     // The usual case, for the picture of a ghost: the middle one of the claimed stretches.
     const f = r.list.filter((e) => !e.ok); r.usual = f[f.length >> 1] || null; const h = {}; for (const e of f) { const w = e.why.replace(/-?\d+(\.\d+)?/g, '#'); (h[w] || (h[w] = [])).push(e.why); } r.fails = Object.values(h).sort((p, q) => q.length - p.length).slice(0, 3).map((L) => `${L.length}× e.g. ${L[L.length >> 1]}`);
   }
 }
 const pc = (v) => `${Math.round(v * 100)} %`, share = (c) => (c.req ? pc(c.again / c.req) : '–'), rate = (c) => (c.men ? (c.req / c.men).toFixed(1) : '–');
-let md = `# Tactic audit, baseline\n\nRuns: ${runs.join(', ')}.\n\n| # | Tactic | Claimed (s) | Stretches judged | Pass | Same shape unclaimed | Path requests / man-min | asked again < 3 s | Bucket |\n|---|---|---|---|---|---|---|---|---|\n`;
+let md = `# ${args.includes('--title') ? args[args.indexOf('--title') + 1] : 'Tactic audit'}\n\nRuns: ${runs.join(', ')}.\n\n| # | Tactic | Claimed (s) | Stretches judged | Pass | Same shape unclaimed | Path requests / man-min | asked again < 3 s | Bucket |\n|---|---|---|---|---|---|---|---|---|\n`;
 for (const r of R) md += `| ${r.k} | ${r.name} | ${r.seconds} | ${r.windows || '–'} | ${r.k < 18 ? (r.windows ? `${r.pass} (${pc(r.rate)})` : '–') : r.seconds ? `×${r.ratio.toFixed(2)}` : '–'} | ${r.k < 18 && r.free ? pc(r.freeRate) : '–'} | ${rate(r.churn)} | ${share(r.churn)} | **${r.bucket}** |\n`;
 md += `\nPath requests: ${churnAll.req} in ${churnAll.men.toFixed(0)} man-minutes (${rate(churnAll)} / man-min), ${share(churnAll)} asked again within 3 s because the goal had moved; no squad tactic claimed: ${rate(none)} / man-min, ${share(none)}. By reason: first ${churnAll.why[0]}, goal moved ${churnAll.why[1]}, walked but not there ${churnAll.why[2]}, next leg ${churnAll.why[3]}. By leaders ${churnAll.leader}.\n\n`;
 for (const r of R) { md += `- **${r.k} ${r.name}** — ${r.rule}.`; if (r.k < 18 && r.windows) md += ` By arena (judged/passed): ${Object.entries(r.where).map(([a, w]) => `${a} ${w[0]}/${w[1]}`).join(', ')}. Best: ${r.best.run} t=${r.best.t} side ${r.best.team} ${r.best.kind}${r.best.ref}: ${r.best.why}.${r.note ? ` ${r.note}.` : ''}${r.fails.length ? ` Misses: ${r.fails.join('; ')}.` : ''}`; else if (r.why) md += ` ${r.why}.`; md += '\n'; }

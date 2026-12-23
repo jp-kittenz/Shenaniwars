@@ -15,7 +15,9 @@ for (const r of R.tactics) {
   if (only && !only.includes(r.k)) continue;
   const never = r.bucket === 'Never Fire', best = never ? r.freeBest : r.best;
   if (best) jobs.push({ r, e: best, what: never ? 'nearest thing to it found' : r.k >= 18 ? 'its strongest minute' : best.ok ? 'best claimed stretch' : 'best claimed stretch, still not it', claimed: !never, tag: 'a' });
-  if (r.bucket === 'Ghost Label' && r.usual && r.usual !== best) jobs.push({ r, e: r.usual, what: 'usual claimed stretch', claimed: true, tag: 'b' });
+  // (--median: also the middle one of all the claimed stretches, pass or fail; for before and after)
+  if (args.includes('--median') && r.median) jobs.push({ r, e: r.median, what: 'median claimed stretch', claimed: true, tag: 'm' });
+  else if (r.bucket === 'Ghost Label' && r.usual && r.usual !== best) jobs.push({ r, e: r.usual, what: 'usual claimed stretch', claimed: true, tag: 'b' });
 }
 jobs.sort((a, b) => a.e.run.localeCompare(b.e.run));
 // Twenty seconds for what a squad or a gun does; a ride, a breach, a barrage and the whole side's shapes get their own time, to a minute or so.
