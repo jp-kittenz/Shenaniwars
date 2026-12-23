@@ -7,7 +7,7 @@ import { SquadPlays } from './squad-play.ts';
 import { TacticalRadioBus } from './radio-bus.ts';
 import { CoverField, FoliageField } from './terrain-analysis.ts';
 import { PosMode, PositionPlan, planSquadPositions } from './positions.ts';
-import {
+import { Action,
   AI_TUNING, Archetype, ARCHETYPE_OF, Formation, Logistics, MsgState, ORDER_NAMES, Order, Posture, RadioType, SoldierClass, clamp01, hash01,
 } from './types.ts';
 import type { AgentLike, FlagLike, GameLike, SoldierLike, VehicleLike } from './types.ts';
@@ -294,7 +294,7 @@ export function squadGoal(q: SquadBlackboard, out: Float32Array): number {
   out[0] = q.destX; out[1] = q.destZ; return q.destR;
 }
 
-const CLS = new Uint8Array(MAX_MEMBERS);
+const CLS = new Uint8Array(MAX_MEMBERS), BX = new Float32Array(MAX_MEMBERS), BZ = new Float32Array(MAX_MEMBERS);
 const MX = new Float32Array(MAX_MEMBERS), MZ = new Float32Array(MAX_MEMBERS);
 
 /** Hooks into the vehicle orchestrator used by convoy drills (avoids an import cycle). */
@@ -453,7 +453,7 @@ export class SquadAndConvoyManager {
       }
     }
     this.mergeTimer -= dt;
-    if (this.mergeTimer <= 0) { this.mergeTimer = 1; this.mergeBroken(time); }
+    if (this.mergeTimer <= 0) { this.mergeTimer = 1; this.mergeBroken(time); this.foldStrays(time); }
     this.convoyTimer -= dt;
     if (this.convoyTimer <= 0) { this.convoyTimer = 1 / AI_TUNING.convoyHz; this.formConvoys(agents, time); }
     this.convoyTickTimer -= dt;
@@ -475,19 +475,38 @@ export class SquadAndConvoyManager {
       ammo += (w.ammo + w.reserve) / (w.def.mag + w.def.reserve);
       if (s.vehicle) continue;
       dismounted++; sx += s.pos.x; sz += s.pos.z;
+      BX[dismounted - 1] = s.pos.x; BZ[dismounted - 1] = s.pos.z;
       if (s.id === q.leader && !s.isPlayer) leaderValid = true;
     }
     q.alive = alive; q.dismounted = dismounted;
     q.suppressionAvg = alive ? sup / alive : 0;
     q.ammoAvg = alive ? ammo / alive : 1;
     if (dismounted) { q.cx = sx / dismounted; q.cz = sz / dismounted; }
+    if (dismounted > 2) {
+      // The squad is where its main body is: one man left behind two kilometres off must not drag its middle, and with
+      // it every distance the commander, the transports and the posts are judged by, into empty ground.
+      let best = 0, bn = -1, far = false;
+      for (let i = 0; i < dismounted; i++) {
+        let n = 0;
+        for (let j = 0; j < dismounted; j++) { const d2 = (BX[i] - BX[j]) ** 2 + (BZ[i] - BZ[j]) ** 2; if (d2 < 60 * 60) n++; else if (d2 > 120 * 120) far = true; }
+        if (n > bn) { bn = n; best = i; }
+      }
+      if (far && bn > 1) {
+        let n = 0, x = 0, z = 0;
+        for (let j = 0; j < dismounted; j++) if ((BX[best] - BX[j]) ** 2 + (BZ[best] - BZ[j]) ** 2 < 120 * 120) { n++; x += BX[j]; z += BZ[j]; }
+        q.cx = x / n; q.cz = z / n;
+        // (nor does it turn round for a leader who is not with it)
+        if (leaderValid) { const l = soldiers[q.leader]; if ((l.pos.x - q.cx) ** 2 + (l.pos.z - q.cz) ** 2 > 250 * 250) leaderValid = false; }
+      }
+    }
     if (!leaderValid) q.leader = this.electLeader(q);
     if (alive === 0) { this.plays.end(q, time, 'too few men'); return; }
     if (q.vehicle >= 0) {
       const v = g.vehicles.list[q.vehicle];
+      // (any member with a seat booked keeps the ride: the leader may be the one too far off to come along)
       let aboard = 0;
-      for (let i = 0; i < q.count; i++) if (soldiers[q.members[i]].vehicle === v) aboard++;
-      if (!v.alive || (aboard === 0 && this.st.ticket[q.leader] < 0)) q.vehicle = -1;
+      for (let i = 0; i < q.count; i++) { const m = q.members[i]; if (soldiers[m].vehicle === v || (soldiers[m].alive && this.st.ticket[m] >= 0)) aboard++; }
+      if (!v.alive || aboard === 0) q.vehicle = -1;
     }
     // Objective.
     const o = q.objective;
@@ -643,6 +662,13 @@ export class SquadAndConvoyManager {
 
   private electLeader(q: SquadBlackboard): number {
     const soldiers = this.game.soldiers;
+    // (first of those with the main body)
+    for (let c = 0; c < CLASS_LEAD_ORDER.length; c++) {
+      for (let i = 0; i < q.count; i++) {
+        const s = soldiers[q.members[i]];
+        if (s.alive && !s.isPlayer && !s.vehicle && s.cls === CLASS_LEAD_ORDER[c] && (s.pos.x - q.cx) ** 2 + (s.pos.z - q.cz) ** 2 < 250 * 250) return s.id;
+      }
+    }
     for (let c = 0; c < CLASS_LEAD_ORDER.length; c++) {
       for (let i = 0; i < q.count; i++) {
         const s = soldiers[q.members[i]];
@@ -1028,6 +1054,40 @@ export class SquadAndConvoyManager {
       best.objectiveTime = Math.min(best.objectiveTime, time);
     }
   }
+
+  /**
+   * A man cut off from his squad (400 m or more from its main body for a minute, no seat booked, no work of his own in
+   * hand) falls in with the nearest squad of his side that has room, instead of crossing the map alone or standing where
+   * the lift left him for the rest of the battle.
+   */
+  private foldStrays(time: number): void {
+    const soldiers = this.game.soldiers;
+    if (!this.strayT.length) this.strayT = new Float32Array(soldiers.length);
+    for (const q of this.squads) {
+      if (q.kind !== SquadKind.INFANTRY || q.dismounted < 1 || q.alive < 2 || (q as any).sfName || (q as any).held) continue;
+      const ride = q.vehicle >= 0 && q.dismounted * 2 <= q.alive ? this.game.vehicles.list[q.vehicle] : null;
+      const mx = ride ? ride.pos.x : q.cx, mz = ride ? ride.pos.z : q.cz;
+      let player = false;
+      for (let i = 0; i < q.count; i++) if (soldiers[q.members[i]].isPlayer) player = true;
+      for (let i = q.count - 1; i >= 0; i--) {
+        const s = soldiers[q.members[i]] as any, act = this.st.action[s.id];
+        const cut = s.alive && !s.vehicle && !player && !s.downed && !s.pow && !s.reserve && !(s.pmc >= 0) && s.grounded !== false && this.st.ticket[s.id] < 0 &&
+          (s.pos.x - mx) ** 2 + (s.pos.z - mz) ** 2 > 400 * 400 && act < Action.REPAIR;
+        if (!cut) { this.strayT[s.id] = 0; continue; }
+        if (this.strayT[s.id] === 0) { this.strayT[s.id] = time; continue; }
+        if (time - this.strayT[s.id] < 60) continue;
+        let best: SquadBlackboard | null = null, bd = 150 * 150;
+        for (const o of this.squads) {
+          if (o === q || o.team !== q.team || o.kind !== SquadKind.INFANTRY || o.dismounted < 2 || o.count >= 7 || (o as any).sfName || (o as any).held || o.order === Order.AIRLIFT) continue;
+          const d = (o.cx - s.pos.x) ** 2 + (o.cz - s.pos.z) ** 2;
+          if (d < bd) { bd = d; best = o; }
+        }
+        if (best && this.join(s, best)) { this.strayT[s.id] = 0; this.folded++; }
+      }
+    }
+  }
+  private strayT = new Float32Array(0);
+  folded = 0;
 
   // ------------------------------------------------------------------ convoys
 

@@ -8,7 +8,17 @@ const part = (...a) => a.reduce((s, v) => s + Math.min(1, Math.max(0, v)), 0) / 
 const res = (ok, score, why, squads) => ({ ok, score: Math.round(Math.min(ok ? 1 : 0.95, score) * 100) / 100, why, ...(squads ? { squads } : {}) });   // (squads: who the picture is about)
 const none = (why) => res(false, 0, why);
 /** The squad's fit men at second t. */
-const of = (T, q, t) => T.foot(t).filter((m) => m.squad === q);
+const of = (T, q, t) => body(T.foot(t).filter((m) => m.squad === q));
+/**
+ * With AUDIT_BODY=1 a squad is judged by its main body: a man more than 150 m from the largest group of his mates is left
+ * out, so that one left behind two kilometres off does not decide where the squad stands. Off by default (as in batch 1).
+ */
+const BODY = typeof process !== 'undefined' && process.env.AUDIT_BODY === '1';
+function body(L) {
+  if (!BODY || L.length < 3) return L;
+  let c = L[0], n = 0; for (const a of L) { const k = L.reduce((s, m) => s + (Math.hypot(m.x - a.x, m.z - a.z) < 60 ? 1 : 0), 0); if (k > n) { n = k; c = a; } }
+  return L.filter((m) => Math.hypot(m.x - c.x, m.z - c.z) < 150);
+}
 /** Where the enemy is, seen from p: the middle of the men of the other side within r of him (weighted to the nearest). */
 function enemyFrom(T, p, team, t, r = 300) {
   let x = 0, z = 0, w = 0, near = 1e9; for (const m of T.foot(t)) if (m.t !== team) { const d = Math.hypot(m.x - p[0], m.z - p[1]); if (d < r) { const k = 1 / (20 + d); x += m.x * k; z += m.z * k; w += k; near = Math.min(near, d); } }
@@ -26,7 +36,7 @@ function same(T, q, a, b) {
 /** Squads of a side at t: middle, number of men, rounds this second. */
 function groups(T, team, t) {
   const by = new Map(); for (const m of T.foot(t)) if (m.t === team && m.squad >= 0) { if (!by.has(m.squad)) by.set(m.squad, []); by.get(m.squad).push(m); }
-  const o = []; for (const [q, L] of by) if (L.length >= 2) { const c = mid(L); o.push({ q, x: c[0], z: c[1], n: L.length, fire: L.reduce((s, m) => s + m.n, 0) }); } return o;
+  const o = []; for (const [q, M] of by) { const L = body(M); if (L.length < 2) continue; const c = mid(L); o.push({ q, x: c[0], z: c[1], n: L.length, fire: L.reduce((s, m) => s + m.n, 0) }); } return o;
 }
 /** What each squad of a side did over [a, b]: where from, where to, seconds with fire. */
 function moves(T, team, a, b) {

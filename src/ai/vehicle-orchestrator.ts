@@ -99,8 +99,17 @@ export class VehicleManifest {
   waitUntil = 0;
   /** After a drop the vehicle stands still until then, so the passengers get clear of it. */
   unloadUntil = 0;
-  /** Passenger squad being carried / boarding (-1 none). */
-  squadId = -1;
+  /**
+   * The squad this vehicle was sent for (-1 none), and the squads that filled its spare seats on the way to the same
+   * place. Seats are shared; only a special-forces lift is `exclusive`.
+   */
+  private sent = -1;
+  readonly pool: number[] = [];
+  exclusive = false;
+  get squadId(): number { return this.sent; }
+  set squadId(id: number) { if (id !== this.sent) { this.pool.length = 0; this.exclusive = false; this.holdSince = -1; } this.sent = id; }
+  /** Driving over to pick a squad up; heavy transport holding for a second squad since (-1 not); landing spots given up. */
+  comingFor = false; holdSince = -1; lzTries = 0; lzBad: number[] = [];
   reserved = 0;
   objective: FlagLike | null = null;
   objectiveTime = -100;
@@ -160,7 +169,10 @@ export class VehicleManifest {
    */
   supports = -1; supportState = 'none'; supportWhy = ''; supportT = 0; waitX = 0; waitZ = 0; extracting = false;
   /** Riders on a tank's deck: their squad, how long the tank waits for them, time spent stopped while carrying them. */
-  riderSquad = -1; riderWaitUntil = 0; riderStill = 0; riderT = 0;
+  readonly riderSquads: number[] = [];
+  get riderSquad(): number { return this.riderSquads.length ? this.riderSquads[0] : -1; }
+  set riderSquad(id: number) { this.riderSquads.length = 0; if (id >= 0) this.riderSquads.push(id); }
+  riderWaitUntil = 0; riderStill = 0; riderT = 0;
   /** Next crew ↔ infantry contact talk-on. */
   talkAt = 0;
   /** Tank desant mechanic (soldier id, -1 none) and until when the tank waits while he repairs it. */
@@ -245,6 +257,14 @@ CARGO[SeatRole.PASSENGER] = 1; CARGO[SeatRole.RIDER] = 1;
 /** Armour that takes riders on its deck while driving where it is going anyway. */
 const RIDE_ON = new Uint8Array(18);
 RIDE_ON[A.MBT] = 1; RIDE_ON[A.HT] = 1; RIDE_ON[A.LT] = 1;
+/** How far a man walks to a parked carrier, and to one that came for his squad (m). */
+const BOOK_R = 180, PICKUP_R = 150;
+/** Squads share a ride when their destinations are this close (m). */
+const SAME_WAY = 300;
+/** Seats a carrier must have free for n men: one short is put up with, two for a squad bigger than any truck (they come after on the next ride). */
+const needSeats = (n: number): number => (n >= 7 ? n - 2 : n > 2 ? n - 1 : n);
+/** A transport with this many passenger seats is heavy: it does not fly with less than HEAVY_FILL of them taken. */
+const HEAVY_SEATS = 14, HEAVY_FILL = 0.35;
 /** Stand-off from the objective flag (m) by archetype. */
 /** Vehicle assignment kinds (VehicleManifest.taskKind). */
 export const TASK_NAMES = ['idle', 'operation', 'carrying squad', 'supporting squad', 'radio request', 'repairs', 'going home', 'own initiative'];
@@ -262,6 +282,7 @@ const ARMOR_K: Record<string, number> = { heavy: 1.6, light: 1.1, soft: 0.7, hel
 
 const IDS = new Int32Array(128);
 const T2 = new Float32Array(2);
+const P4 = new Float32Array(3), P5 = new Float32Array(3);
 const P3V = { x: 0, y: 0, z: 0, set(x: number, y: number, z: number) { this.x = x; this.y = y; this.z = z; return this; } } as any;
 const P2 = new Float32Array(2);
 /** Recovery: a stuck (0) or immobilised (1) hull's call for a tow, and the helpers sent (vehicle ids). */
@@ -295,9 +316,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     /** Milestone 5: crews out on an ammunition cook-off or a flooding hull; 81 mm smoke on paint / mobility kill. */
     bailCookoff: 0, armDark: 0, armRuns: 0, armShots: 0, smokePainted: 0, smokeMkill: 0, radarMasked: 0, opticsBlind: 0, towJobs: 0, towAttached: 0, towDelivered: 0, towAborted: 0, recovReq: 0, recovStuck: 0, recovMkill: 0, recovHelpers: 0, recovUnder: 0, recovCancelled: 0, recovFreed: 0, recovFailed: 0, recovRehook: 0, recovNoHelper: 0, recovSpare: 0, runwayDiverts: 0, runwayFills: 0, fillJobs: 0, digJobs: 0, digOnSite: 0, digSwitch: 0, talkOns: 0, talkOnContacts: 0, digEnd: {} as Record<string, number>, liftOffers: 0, selfFires: 0, selfCas: 0, idleProbes: 0, groundTows: 0, pushbacks: 0, casChained: 0, graphTaxiIns: 0, rtbOrdnance: 0, flightsFormed: 0, flightsSplit: 0, wingStrikes: 0, wingEngages: 0, planeForwardDrops: 0, holdBailouts: 0, holdParaDrops: 0,
     cargoLinks: 0, cargoLinked: 0, noe: 0, mayday: 0, maydayFixedWing: 0, ejections: 0, csarBeacons: 0, maydayLanded: 0, csarPickups: 0, heliConvoys: 0, heliEscorts: 0, hoverSupply: 0, hoverCrates: 0, truckHoverSupply: 0, truckHoverCrates: 0, quickLandings: 0, hoverJumps: 0, rooftopDrops: 0, idleStandby: 0, forwardRefits: 0, preflightWaits: 0,
-    reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
+    strays: 0, reserved: 0, boarded: 0, expired: 0, expiredPassenger: 0, expiredTimeout: 0, unreachableSeats: 0, bailouts: 0, dismounts: 0,
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
-    trips: 0, delivered: 0, blockedDrops: 0, interrupted: 0, retasked: 0, partialHops: 0, boardFailed: 0, splitAvoided: 0, notches: 0, flybys: 0, flybyShock: 0, waveOffs: 0, fieldPickups: 0, hoists: 0, declinedJobs: 0, forwardLandings: 0, shadowMoves: 0, planeAborts: 0, planeTaxiHome: 0, driveAboard: 0, winched: 0, urgentDismounts: 0, calmDismounts: 0, smokeOnLock: 0, fireRepositions: 0, lzMarks: 0, craters: 0, assaultVectors: 0, reboards: 0, planeLifts: 0, planeSupplyRuns: 0, planeAirdrops: 0, planeVehicleDrops: 0, planeCargoLoads: 0, planeLandings: 0, atAwareDrops: 0, holdStable: 0, hullDown: 0, angleFront: 0, smokeExtract: 0,
+    trips: 0, delivered: 0, blockedDrops: 0, interrupted: 0, retasked: 0, partialHops: 0, boardFailed: 0, splitAvoided: 0, pooled: 0, heavyHolds: 0, heavyOff: 0, pickupsOff: 0, lzRetries: 0, pullOuts: 0, notches: 0, flybys: 0, flybyShock: 0, waveOffs: 0, fieldPickups: 0, hoists: 0, declinedJobs: 0, forwardLandings: 0, shadowMoves: 0, planeAborts: 0, planeTaxiHome: 0, driveAboard: 0, winched: 0, urgentDismounts: 0, calmDismounts: 0, smokeOnLock: 0, fireRepositions: 0, lzMarks: 0, craters: 0, assaultVectors: 0, reboards: 0, planeLifts: 0, planeSupplyRuns: 0, planeAirdrops: 0, planeVehicleDrops: 0, planeCargoLoads: 0, planeLandings: 0, atAwareDrops: 0, holdStable: 0, hullDown: 0, angleFront: 0, smokeExtract: 0,
     /** Milestone 3 logistics: resupply runs taken / declined, OST runs, deliveries, escorts, CST crate drops. */
     rearmRuns: 0, rearmDeclined: 0, ostRuns: 0, ostDeclined: 0, ostDeliveries: 0, escortsAssigned: 0, armourEscorts: 0, noDestination: 0, tookWheel: 0, loadAbandoned: 0, standbyLifted: 0, taxiAborts: 0, escortSquads: 0, crateDrops: 0, lures: 0, lureDeclined: 0,
     /** Tank riders: trips, and why they got off. */
@@ -378,14 +399,14 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (!on) return;
     const man = this.manifests[v.id];
     for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0) this.releaseTicket(man.ticket[i]);
-    if (man.squadId >= 0) { const q = this.squads.squads[man.squadId]; if (q.vehicle === v.id) { q.vehicle = -1; q.posture = Posture.ASSAULT; } }
+    for (const q of this.chalks(man)) if (q.vehicle === v.id) { q.vehicle = -1; q.posture = Posture.ASSAULT; }
     man.squadId = -1; man.mode = VMode.PARKED;
   }
 
   reset(): void {
     for (let i = 0; i < this.tickets.length; i++) if (this.tickets[i].state !== TicketState.FREE) this.releaseTicket(i);
     for (const m of this.manifests) {
-      m.mode = VMode.PARKED; m.squadId = -1; m.msg = null; m.objective = null; m.radarOn = false; m.missions = 0;
+      m.mode = VMode.PARKED; m.squadId = -1; m.insertSquad = -1; m.fieldPickup = false; m.comingFor = false; m.lzTries = 0; m.lzBad.length = 0; (this.game.vehicles.list[m.vehicleId] as any).loadSpot = null; m.msg = null; m.objective = null; m.radarOn = false; m.missions = 0;
       m.riderSquad = -1; m.mech = -1; m.mechHoldUntil = 0; m.digSite = null; m.digSquad = -1; m.servicing = false; m.svcAt = -100; m.supports = -1; m.supportState = 'none'; m.extracting = false;
     }
   }
@@ -405,7 +426,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     t.id = this.nextTicketId++; t.vehicleId = v.id; t.seat = seat; t.role = man.seatRole[seat];
     t.soldierId = s.id; t.squadId = squadId; t.state = TicketState.RESERVED;
     const d = Math.hypot(v.pos.x - s.pos.x, v.pos.z - s.pos.z);
-    t.expires = time + AI_TUNING.ticketTtlMin + d / 4;
+    t.expires = time + AI_TUNING.ticketTtlMin + d / 3;
+    // (a goal given up on earlier says nothing about the way to this seat)
+    if (s.ai && s.ai.navStatus === 'unreachable') s.ai.navStatus = 'idle';
     man.ticket[seat] = idx;
     this.st.ticket[s.id] = idx;
     this.engine?.onWake(s.id);
@@ -441,8 +464,10 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (idx < 0) return false;
     const t = this.tickets[idx], v = this.game.vehicles.list[t.vehicleId];
     if (!v.alive || (v.isAircraft && v.altitude > 2.5)) { this.releaseTicket(idx); return false; }
-    // nobody climbs into a moving vehicle (the aircraft still taxiing out); on a ship's deck, moving over the deck
-    const na = (this.game as any).navalAir, sp = (v as any).navShip && na ? na.deckSpeed(v) : Math.abs(v.speed);
+    // nobody climbs into a moving vehicle (the aircraft still taxiing out); on its own ship's deck, moving over the deck.
+    // (Measured against the ship wherever it stood, a ship's helicopter waiting ashore was "moving" for as long as the ship
+    // sailed, and turned every man away.)
+    const na = (this.game as any).navalAir, sp = (v as any).navShip && na && na.onOwnDeck(v) ? na.deckSpeed(v) : Math.abs(v.speed);
     if (sp > 1.5) return false;
     let seat = t.seat;
     if (v.seats[seat]) {
@@ -505,6 +530,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       const s = this.game.soldiers[t.soldierId], v = this.game.vehicles.list[t.vehicleId];
       // (a stick waiting by a ramp aircraft's ramp, or walking up it, keeps its seats while the aircraft loads)
       if (s.alive && !s.vehicle && v.alive && (v as any).def.rampDeck && t.expires - time < 5 && (s.pos.x - v.pos.x) ** 2 + (s.pos.z - v.pos.z) ** 2 < 30 * 30) t.expires = time + 5;
+      // The clock runs only while there is something to board: not while the carrier still drives, taxis or flies up.
+      if (s.alive && !s.vehicle && v.alive && CARGO[t.role] && !this.readyToLoad(v)) t.expires = Math.max(t.expires, time + AI_TUNING.ticketTtlMin + Math.hypot(s.pos.x - v.pos.x, s.pos.z - v.pos.z) / 3);
       if (time > t.expires || !s.alive || s.vehicle || !v.alive) {
         if (CARGO[t.role]) this.stats.expiredPassenger++;
         // Could not get there in time: do not send this soldier back to the same vehicle for a while.
@@ -512,6 +539,196 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         this.releaseTicket(i); this.stats.expired++;
       }
     }
+  }
+
+  /** Standing still with its doors reachable (a transport aircraft: at its loading point, ramp down)? */
+  private readyToLoad(v: VehicleLike): boolean {
+    const man = this.manifests[v.id];
+    // (nobody to drive it out of its bay, or on his way to: the men are not kept waiting for it)
+    if ((v as any).loadSpot && !v.seats[0] && man.ticket[0] < 0) (v as any).loadSpot = null;
+    if ((v as any).loadSpot || Math.abs(v.speed) > 1.5) return false;
+    return !(man.archetype === A.TRANSPORT_PLANE && man.mode === VMode.BOARDING && !man.loadReady);
+  }
+
+  // ================================================================= shared seats
+
+  /** Everyone's squads on this vehicle: the one it was sent for, then those that filled its spare seats. */
+  chalks(man: VehicleManifest): SquadBlackboard[] {
+    const out: SquadBlackboard[] = [];
+    if (man.squadId >= 0) out.push(this.squads.squads[man.squadId]);
+    for (const id of man.pool) out.push(this.squads.squads[id]);
+    return out;
+  }
+
+  /** Where most of a squad on foot stands (the man with the most mates within 50 m): the mean can be empty ground. */
+  private gatherPoint(q: SquadBlackboard, out: Float32Array): number {
+    let best = -1;
+    out[0] = q.cx; out[1] = q.cz;
+    for (let i = 0; i < q.count; i++) {
+      const s = this.game.soldiers[q.members[i]];
+      if (!s.alive || s.vehicle) continue;
+      const n = this.menWithin(q, s.pos.x, s.pos.z, 50) + (s.id === q.leader ? 0.5 : 0);
+      if (n > best) { best = n; out[0] = s.pos.x; out[1] = s.pos.z; }
+    }
+    return Math.max(0, best | 0);
+  }
+
+  /** Men of a squad on foot, free to ride, within r of (x, z). */
+  private menWithin(q: SquadBlackboard, x: number, z: number, r: number): number {
+    let n = 0;
+    for (let i = 0; i < q.count; i++) {
+      const s = this.game.soldiers[q.members[i]];
+      if (!s.alive || s.vehicle || s.isPlayer || !s.ai || s.cls === SoldierClass.CREWMAN || s.cls === SoldierClass.PILOT) continue;
+      if ((s.pos.x - x) ** 2 + (s.pos.z - z) ** 2 < r * r) n++;
+    }
+    return n;
+  }
+
+  /** Books seats for the men of `q` standing within r of (x, z), the leader first, then the nearest. */
+  private bookSeats(v: VehicleLike, man: VehicleManifest, q: SquadBlackboard, x: number, z: number, r: number, time: number): number {
+    const before = man.reserved, near: { s: SoldierLike; d: number }[] = [];
+    for (let i = 0; i < q.count; i++) {
+      const s = this.game.soldiers[q.members[i]], d = Math.hypot(s.pos.x - x, s.pos.z - z);
+      if (d < r) near.push({ s, d: s.id === q.leader ? -1 : d });
+    }
+    near.sort((a, b) => a.d - b.d);
+    for (const m of near) this.reservePassenger(m.s, v, man, q, time);
+    return man.reserved - before;
+  }
+
+  /** Is `q` going to the same place as the squad this vehicle was sent for? */
+  private sameWay(man: VehicleManifest, q: SquadBlackboard): boolean {
+    if (man.exclusive || man.squadId < 0 || (q as any).sfName) return false;
+    const p = this.squads.squads[man.squadId];
+    if (p === q || man.pool.includes(q.id)) return false;
+    if (squadGoal(p, P4) < 0 || squadGoal(q, P5) < 0) return false;
+    return (p.objective !== null && p.objective === q.objective && p.order === q.order) || Math.hypot(P4[0] - P5[0], P4[1] - P5[1]) < SAME_WAY;
+  }
+
+  /** Another squad shares the ride. */
+  private addChalk(v: VehicleLike, man: VehicleManifest, q: SquadBlackboard): void {
+    man.pool.push(q.id);
+    q.vehicle = v.id; q.posture = Posture.MOUNTED;
+    this.stats.pooled++;
+  }
+
+  /** Seats for passengers on a vehicle (taken or not). */
+  seatsOf(v: VehicleLike): number {
+    const man = this.manifests[v.id];
+    let n = 0;
+    for (let i = 0; i < v.seats.length; i++) if (man.seatRole[i] === SeatRole.PASSENGER) n++;
+    return n;
+  }
+
+  /** Fewest men worth flying in it (0: no minimum). */
+  minLoad(v: VehicleLike): number { const n = this.seatsOf(v); return n >= HEAVY_SEATS ? Math.ceil(n * HEAVY_FILL) : 0; }
+
+  /** A heavy transport about to leave nearly empty: 0 go, 1 hold for another squad, 2 not worth the flight. */
+  private loadGate(v: VehicleLike, man: VehicleManifest, aboard: number, time: number): number {
+    if (man.exclusive || aboard === 0 || aboard >= this.minLoad(v)) return 0;
+    if (man.holdSince < 0) { man.holdSince = time; man.waitUntil = Math.max(man.waitUntil, time + 45); this.stats.heavyHolds++; }
+    if (time - man.holdSince < 45) return 1;
+    this.stats.heavyOff++;
+    man.lastTrip = `lift called off: ${aboard} aboard an aircraft for ${this.seatsOf(v)}`;
+    return 2;
+  }
+
+  /** Room left on a lift that has not taken off, for one more squad going the same way (the theater commander asks). */
+  liftRoom(heli: number): number {
+    const man = heli >= 0 ? this.manifests[heli] : null;
+    if (!man || man.insertSquad < 0 || man.exclusive || !(man.mode === VMode.BOARDING || (man.mode === VMode.EGRESS && man.fieldPickup))) return 0;
+    const v = this.game.vehicles.list[heli];
+    let n = this.freePassengerSeats(v, man);
+    if (man.fieldPickup) for (const q of this.chalks(man)) n -= q.dismounted;
+    return Math.max(0, n);
+  }
+
+  /** One more squad for a booked lift: at the pad when it loads there, at the landing zone when it comes out. */
+  joinInsertion(heli: number, q: SquadBlackboard, time: number): boolean {
+    if (this.liftRoom(heli) < 1 || (q as any).sfName) return false;
+    const v = this.game.vehicles.list[heli], man = this.manifests[heli];
+    if (man.pool.includes(q.id) || man.squadId === q.id) return false;
+    if (man.fieldPickup) {
+      if (this.menWithin(q, man.dismountX, man.dismountZ, 180) < 1) return false;
+      q.destX = man.dismountX; q.destZ = man.dismountZ; q.destR = 12;
+    } else {
+      if (this.bookSeats(v, man, q, v.pos.x, v.pos.z, 350, time) < 1) return false;
+      q.destX = v.pos.x; q.destZ = v.pos.z; q.destR = 10;
+      man.waitUntil = Math.max(man.waitUntil, time + this.padWait(v, man));
+    }
+    this.addChalk(v, man, q);
+    q.order = Order.AIRLIFT;
+    return true;
+  }
+
+  /** Boarding window for an aircraft on its pad: the furthest booked man's walk. */
+  private padWait(v: VehicleLike, man: VehicleManifest): number {
+    let far = 0;
+    for (let i = 0; i < man.ticket.length; i++) {
+      const s = man.ticket[i] >= 0 ? this.game.soldiers[this.tickets[man.ticket[i]].soldierId] : null;
+      if (s && s.alive) far = Math.max(far, Math.hypot(s.pos.x - v.pos.x, s.pos.z - v.pos.z));
+    }
+    return Math.min(130, 25 + far / 3);
+  }
+
+  /** The aircraft could not get down at the squad: the lift is off and everyone is free again. */
+  private abortPickup(v: VehicleLike, man: VehicleManifest, time: number): void {
+    for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0 && CARGO[man.seatRole[i]]) this.releaseTicket(man.ticket[i]);
+    for (const q of this.chalks(man)) if (q.vehicle === v.id) q.vehicle = -1;
+    if (man.insertSquad >= 0) { const q = this.squads.squads[man.insertSquad]; if (q.vehicle === v.id) q.vehicle = -1; }
+    if (man.msg && this.radio.holds(man.msg, v.id, man.msgId)) {
+      this.radio.release(man.msg, 'nowhere to land');
+      // (what one helicopter could not do there the next cannot either: vehicles on the ground have the first call on it now)
+      if (this.groundRide(man.msg)) { (man.msg as any).noLzId = man.msg.id; (man.msg as any).noLzT = time; man.msg.expires = Math.max(man.msg.expires, time + 35); }
+    }
+    man.msg = null; man.insertSquad = -1; man.squadId = -1; man.fieldPickup = false; man.lzTries = 0; man.lzBad.length = 0;
+    man.lastTrip = 'no place to land at the squad'; man.idleSince = time;
+    this.stats.pickupsOff++;
+    man.setMode(VMode.RETURN, time);
+  }
+
+  /** Is there a crewed, empty ground carrier with nothing to do near enough to answer this request? */
+  private groundRide(m: RadioMessage): boolean {
+    const nav: any = this.game.nav;
+    for (const v of this.game.vehicles.list) {
+      const V = v as any, x = this.manifests[v.id];
+      if (!v.alive || v.isAircraft || V.def.naval || V.dockShip || v.team !== m.team || !v.seats[0] || !v.def.passengers || x.squadId >= 0 || x.supports >= 0 || x.opPhase >= 0 || x.servicing) continue;
+      if ((v.pos.x - m.x) ** 2 + (v.pos.z - m.z) ** 2 < 500 * 500 && (!nav.sameLandmass || nav.sameLandmass(v.pos.x, v.pos.z, m.x, m.z))) return true;
+    }
+    return false;
+  }
+
+  /**
+   * A carrier in a garage bay has its troop door against the back wall: it pulls out until the door is clear of the
+   * building and loads there (`loadSpot`, driven to by ctlCarrier; the men wait beside it, perception-utility.ts).
+   */
+  private setLoadSpot(v: VehicleLike): void {
+    const V = v as any;
+    V.loadSpot = null;
+    if (v.isAircraft || !V.def.rearAccess || !V.accessPoint) return;
+    let seat = -1;
+    for (let i = 1; i < v.seats.length && seat < 0; i++) if (V.def.seats[i].role === 'passenger' && !V.def.seats[i].front) seat = i;
+    if (seat < 0) return;
+    V.accessPoint(seat, P3V);
+    const ax = P3V.x, az = P3V.z, fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
+    if (!this.indoors(ax, az, 0)) return;
+    for (let d = 3; d <= 40; d += 1.5) {
+      if (this.indoors(ax + fx * d, az + fz * d, 2.5)) continue;
+      const x = v.pos.x + fx * d, z = v.pos.z + fz * d;
+      if (!(this.game.nav as any).rayClear || (this.game.nav as any).rayClear(v.pos.x, v.pos.z, x, z)) { V.loadSpot = { x, z, t: -1 }; this.stats.pullOuts++; }
+      return;
+    }
+  }
+
+  /** Inside a building's footprint grown by m? */
+  private indoors(x: number, z: number, m: number): boolean {
+    for (const b of (this.game.map as any).buildings as any[]) {
+      const dx = x - b.x, dz = z - b.z;
+      if (dx * dx + dz * dz > (b.w + b.d + m) ** 2 || b.state >= 2 || b.deck) continue;
+      const c = Math.cos(b.rot), n = Math.sin(b.rot);
+      if (Math.abs(dx * c - dz * n) < b.w / 2 + m && Math.abs(dx * n + dz * c) < b.d / 2 + m) return true;
+    }
+    return false;
   }
 
   /** A seat taken directly (the player) voids any reservation on it. */
@@ -529,6 +746,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0) this.releaseTicket(man.ticket[i]);
     if (man.msg && this.radio.holds(man.msg, v.id, man.msgId)) this.radio.release(man.msg, `${v.def.label.toLowerCase()} destroyed`);
     if (man.insertSquad >= 0) { const q = this.squads.squads[man.insertSquad]; if (q.vehicle === v.id) q.vehicle = -1; }
+    for (const q of this.chalks(man)) if (q.vehicle === v.id) q.vehicle = -1;
+    (v as any).loadSpot = null; man.fieldPickup = false; man.lzTries = 0; man.lzBad.length = 0; man.comingFor = false;
     man.digSite = null; man.digSquad = -1;
     if (man.supports >= 0) {
       const q = this.squads.squads[man.supports];
@@ -542,7 +761,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       this.stats.rel.lost = (this.stats.rel.lost || 0) + 1;
       man.supports = -1; man.supportState = 'lost'; man.extracting = false;
     }
-    if (man.riderSquad >= 0) { const q = this.squads.squads[man.riderSquad]; if (q.vehicle === v.id) { q.vehicle = -1; q.posture = Posture.ASSAULT; } }
+    for (const id of man.riderSquads) { const q = this.squads.squads[id]; if (q.vehicle === v.id) { q.vehicle = -1; q.posture = Posture.ASSAULT; } }
     man.msg = null; man.squadId = -1; man.mode = VMode.PARKED; man.insertSquad = -1; man.riderSquad = -1; man.servicing = false;
     v.ropes = false;
   }
@@ -553,16 +772,26 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   idleTransport(team: number, ashore = false, onShip: any = null): number {
     const list = this.game.vehicles.list;
     for (let i = 0; i < list.length; i++) {
-      const v = list[i], man = this.manifests[i];
-      if (man.archetype !== A.TRANSPORT_HELI || !v.alive || this.locked[i] || (v.occupied ? v.team : v.spawn.team) !== team) continue;
+      const v = list[i];
+      if (!this.isIdleTransport(i, team)) continue;
       // (ashore: not one of a ship's air group; onShip: only one of that ship's)
       if ((ashore && (v as any).navShip) || (onShip && (v as any).navShip !== onShip)) continue;
-      const p = v.seats[0];
-      if (!p || !p.ai || man.mode !== VMode.PARKED || man.squadId >= 0 || man.insertSquad >= 0 || man.msg) continue;
-      if (v.altitude > 2.5 || v.health < v.def.health * 0.5) continue;
       return i;
     }
     return -1;
+  }
+
+  /** Every transport helicopter of a side that idleTransport would accept. */
+  idleTransports(team: number): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < this.manifests.length; i++) if (this.manifests[i].archetype === A.TRANSPORT_HELI && this.isIdleTransport(i, team)) out.push(i);
+    return out;
+  }
+
+  private isIdleTransport(i: number, team: number): boolean {
+    const v = this.game.vehicles.list[i], man = this.manifests[i], p = v.seats[0];
+    return man.archetype === A.TRANSPORT_HELI && v.alive && !this.locked[i] && (v.occupied ? v.team : v.spawn.team) === team &&
+      !!p && !!p.ai && man.mode === VMode.PARKED && man.squadId < 0 && man.insertSquad < 0 && !man.msg && v.altitude <= 2.5 && v.health >= v.def.health * 0.5;
   }
 
   /**
@@ -638,26 +867,27 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
 
   /** Commander request: board squad `q` on helicopter `heli` and insert it at (x, z) by `method` (Insert.*). */
   requestInsertion(heli: number, q: SquadBlackboard, x: number, z: number, method: number, time: number): boolean {
-    const v = this.game.vehicles.list[heli], man = this.manifests[heli], soldiers = this.game.soldiers;
-    man.squadId = q.id; man.reserved = 0;
-    if (q.leader >= 0) this.reservePassenger(soldiers[q.leader], v, man, q, time);
-    for (let i = 0; i < q.count; i++) this.reservePassenger(soldiers[q.members[i]], v, man, q, time);
-    if (man.reserved === 0) { man.squadId = -1; return false; }
+    const v = this.game.vehicles.list[heli], man = this.manifests[heli];
+    this.gatherPoint(q, P4);
+    const gx = P4[0], gz = P4[1];
+    man.squadId = q.id; man.reserved = 0; man.exclusive = !!(q as any).sfName; man.lzTries = 0; man.lzBad.length = 0; man.holdSince = -1;
+    const far = Math.hypot(gx - v.pos.x, gz - v.pos.z);
+    // (in the field: seats are booked when the helicopter is down beside them)
+    const field = (far > 300 || !!(v as any).navShip) && v.isAircraft && man.archetype === A.TRANSPORT_HELI;
+    if (field ? this.menWithin(q, gx, gz, 150) < Math.max(1, this.menWithin(q, gx, gz, 450) * 0.6) || this.freePassengerSeats(v, man) === 0 : this.bookSeats(v, man, q, v.pos.x, v.pos.z, Math.max(350, far + 60), time) === 0) { man.squadId = -1; return false; }
     man.insertSquad = q.id; man.insertMethod = method; man.dropX = x; man.dropZ = z;
     { const atc = (this.game as any).atc; if (atc) atc.assigned(v, `${method === Insert.PARA ? 'paradrop' : method === Insert.ROPE ? 'fast-rope insertion' : 'air assault'} near ${this.squads.flagName(x, z)}, squad ${q.id}`); }
     q.vehicle = heli; q.posture = Posture.MOUNTED;
     q.order = Order.AIRLIFT;
-    const far = Math.hypot(q.cx - v.pos.x, q.cz - v.pos.z);
     // (a ship's helicopter always goes to fetch it: a squad cannot walk out onto her flight deck)
-    if ((far > 300 || (v as any).navShip) && v.isAircraft && man.archetype === A.TRANSPORT_HELI) {
+    if (field) {
       // Squad out in the field: the helicopter flies to it, lands beside it and picks it up there (the squad waits
       // where it is; its seats are reserved when the helicopter is down).
-      for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0) this.releaseTicket(man.ticket[i]);
       man.reserved = 1; man.fieldPickup = true;
       // (the landing spot: open ground near the squad — not the roof of the barracks it is standing beside)
-      this.heliLz(q.cx, q.cz, P2);
+      this.heliLz(gx, gz, P2);
       man.dismountX = P2[0]; man.dismountZ = P2[1]; man.lzMarked = false;
-      q.destX = q.cx; q.destZ = q.cz; q.destR = 12;
+      q.destX = gx; q.destZ = gz; q.destR = 12;
       man.setMode(VMode.EGRESS, time);
       this.stats.fieldPickups++;
       return true;
@@ -666,7 +896,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     // The squad's goal is the pad until it is airborne, then the drop zone (canopies steer there).
     q.destX = v.pos.x; q.destZ = v.pos.z; q.destR = 10;
     // Boarding window sized to the walk to the pad.
-    man.waitUntil = time + 25 + far / 3.5;
+    man.waitUntil = time + this.padWait(v, man);
     man.setMode(VMode.BOARDING, time);
     return true;
   }
@@ -734,26 +964,33 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (time < man.evadeUntil) this.flares(v, time);
   }
 
-  insertionPending(heli: number, squadId: number): boolean { return heli >= 0 && this.manifests[heli].insertSquad === squadId; }
+  insertionPending(heli: number, squadId: number): boolean {
+    if (heli < 0) return false;
+    const man = this.manifests[heli];
+    return man.insertSquad === squadId || (man.insertSquad >= 0 && man.pool.includes(squadId));
+  }
 
   /** Operation cancelled before take-off: free the seats and the helicopter (airborne insertions finish on their own). */
   cancelInsertion(heli: number, squadId: number): void {
     if (heli < 0) return;
     const man = this.manifests[heli];
-    if (man.insertSquad !== squadId || man.mode !== VMode.BOARDING) return;
-    for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0) this.releaseTicket(man.ticket[i]);
-    const q = this.squads.squads[squadId];
-    if (q.vehicle === heli) q.vehicle = -1;
     const v = this.game.vehicles.list[heli];
+    // (still on its way out to the squad, nobody aboard: it turns round)
+    if (man.insertSquad === squadId && man.fieldPickup && (man.mode === VMode.EGRESS || man.mode === VMode.LAND)) { this.abortPickup(v, man, this.game.time); return; }
+    if (man.insertSquad !== squadId || man.mode !== VMode.BOARDING) return;
+    (v as any).stickAt = null;
+    for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0 && CARGO[man.seatRole[i]]) this.releaseTicket(man.ticket[i]);
+    for (const q of this.chalks(man)) if (q.vehicle === heli) q.vehicle = -1;
     if (this.passengersAboard(v, man) > 0) this.dismountPassengers(v);
     man.insertSquad = -1; man.squadId = -1; man.setMode(VMode.PARKED, this.game.time); man.idleSince = this.game.time;
   }
 
   /** One passenger out of the door: on a fast-rope (rappel) or by parachute (high pass). */
   private dropOne(v: VehicleLike, man: VehicleManifest, rope: boolean): boolean {
-    const carried = man.squadId >= 0 ? this.squads.squads[man.squadId] : null;
+    const chalks = this.chalks(man);
     for (let i = 1; i < v.seats.length; i++) {
       const o = v.seats[i];
+      const carried = o ? chalks.find((q) => q === o.squad) || (chalks.length ? chalks[0] : null) : null;
       if (!o || !o.ai || (man.seatRole[i] !== SeatRole.PASSENGER && !(carried && o.squad === carried))) continue;
       const side = (i & 1) ? 1 : -1;
       if (carried) { carried.destX = man.dropX; carried.destZ = man.dropZ; carried.destR = 14; }
@@ -772,12 +1009,19 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
 
   /** A building under (or just behind) the aircraft, where a vehicle dropped now would come down. */
   /** Open ground for a helicopter to set down near (x, z): clear of buildings, trees and water, within ~90 m. */
-  private heliLz(x: number, z: number, out: number[] | Float32Array): void {
+  private heliLz(x: number, z: number, out: number[] | Float32Array, bad: number[] = []): void {
     const T = this.game.map.terrain, B = (this.game.map as any).buildings as any[];
     const clear = (px: number, pz: number) => {
       if (!T.inBounds(px, pz, 30) || T.height(px, pz) < 0.5 || this.foliage.at(px, pz) > 0.25) return false;
       if (Math.abs(T.height(px + 6, pz) - T.height(px - 6, pz)) + Math.abs(T.height(px, pz + 6) - T.height(px, pz - 6)) > 3) return false;
       for (const b of B) { const r = Math.max(b.w || 0, b.d || 0) / 2 + 12; if (Math.abs(b.x - px) < r && Math.abs(b.z - pz) < r) return false; }
+      for (let k = 0; k < bad.length; k += 2) if (Math.hypot(bad[k] - px, bad[k + 1] - pz) < 24) return false;
+      // Nothing standing under the rotor disc (lamp posts, masts, tents, parked vehicles): it came to rest on top of
+      // them, metres up, and never got its skids down.
+      for (let k = 0; k < 9; k++) {
+        const r = k ? 6.5 : 0, qx = px + Math.cos(k * Math.PI / 4) * r, qz = pz + Math.sin(k * Math.PI / 4) * r, gy = Math.max(0, T.height(qx, qz));
+        if ((this.game as any).physics.obstacleAlong(qx, gy + 30, qz, 0, -1, 0, 40) < 28.6) return false;
+      }
       return true;
     };
     for (let r = 0; r <= 90; r += 15) {
@@ -799,8 +1043,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   }
 
   private finishInsertion(v: VehicleLike, man: VehicleManifest, time: number): void {
-    const q = man.insertSquad >= 0 ? this.squads.squads[man.insertSquad] : null;
-    if (q) {
+    if (man.insertSquad >= 0) for (const q of man.squadId >= 0 ? this.chalks(man) : [this.squads.squads[man.insertSquad]]) {
       q.vehicle = -1; q.posture = Posture.ASSAULT; q.objectiveTime = time;
       // Post-touchdown assault vector: straight at the objective's capture ring (no attack waypoint, no regroup
       // walk), and the capture decision (final assault / suppress-and-bound / pinned) is taken at once.
@@ -911,7 +1154,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         // Only a squad holding this position mans its gun (one member; the rest keep defending).
         if (q.kind !== SquadKind.INFANTRY || (q.order !== Order.DEFEND && q.order !== Order.HOLD && q.garrison < 0) || q.vehicle >= 0) continue;
         if ((q.destX - v.pos.x) ** 2 + (q.destZ - v.pos.z) ** 2 > 70 * 70) continue;
-      } else if (q.kind === SquadKind.INFANTRY && man.squadId !== q.id) continue; // fire teams only crew the carrier they board; crews mount anything
+      } else if (q.kind === SquadKind.INFANTRY && man.squadId !== q.id && !man.pool.includes(q.id)) continue; // fire teams only crew the carrier they board; crews mount anything
       for (let i = 0; i < q.count; i++) {
         const s = soldiers[q.members[i]];
         if (!s.alive || s.isPlayer || !s.ai || s.vehicle || this.st.ticket[s.id] >= 0) continue;
@@ -958,10 +1201,10 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
    * first and the driver waits for them (T_wait or 75 % aboard).
    */
   private squadSyncBoarding(time: number): void {
-    const list = this.game.vehicles.list, soldiers = this.game.soldiers;
+    const list = this.game.vehicles.list;
     for (let qi = 0; qi < this.squads.squads.length; qi++) {
       const q = this.squads.squads[qi];
-      if (q.kind !== SquadKind.INFANTRY || q.vehicle >= 0 || q.dismounted < 2 || q.order === Order.AIRLIFT) continue;
+      if (q.kind !== SquadKind.INFANTRY || q.vehicle >= 0 || q.dismounted < 1 || q.order === Order.AIRLIFT) continue;
       // Purpose gate (REBOARD_TRANSPORT): mount up again only when the next objective is far, the squad is not
       // pinned, an intact carrier with room is within 120 m and the ride actually gets it there.
       if (squadGoal(q, P2) < 0) continue;
@@ -972,7 +1215,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       G.footFavoured = !(this.game.nav as any).sameLandmass(q.cx, q.cz, P2[0], P2[1]);
       G.carrierOk = true; G.carrierDist = 0;
       if (!evaluatePurposeGate(G, GateCandidate.REBOARD_TRANSPORT, this.gateOut).ok) continue;
-      let best: VehicleLike | null = null, bd = 120 * 120;
+      let best: VehicleLike | null = null, bs = 1e9, share = false;
       for (let vi = 0; vi < list.length; vi++) {
         const v = list[vi], man = this.manifests[vi];
         // Its own transport waiting nearby (standby / escort / overwatch) takes it back aboard.
@@ -981,28 +1224,41 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         if (man.archetype === A.TRANSPORT_HELI && this.tasking[q.team]) continue;
         // Not the carrier it just failed to board; and no lift at all toward an objective where transport failed before.
         if ((vi === q.noRideV && time < q.noRideUntil) || time < q.noLiftUntil) continue;
-        if (!v.alive || this.locked[vi] || v.health < v.def.health * 0.4 || !CARRIER[man.archetype] || man.squadId >= 0 || (v.occupied ? v.team : v.spawn.team) !== q.team) continue;
+        if (!v.alive || this.locked[vi] || v.health < v.def.health * 0.4 || !CARRIER[man.archetype] || (v.occupied ? v.team : v.spawn.team) !== q.team) continue;
         if (!(v.seats[0] || man.ticket[0] >= 0) || (v.seats[0] && v.seats[0].isPlayer)) continue;
+        // Loading for another squad that goes the same way: its spare seats are free for the asking.
+        const shared = man.squadId >= 0;
+        if (shared ? man.mode !== VMode.BOARDING || man.extracting || man.comingFor || !this.sameWay(man, q) : q.dismounted < 2) continue;
         const idleMode = man.mode === VMode.PARKED || man.mode === VMode.BOARDING || man.mode === VMode.RETURN ||
           ((man.mode === VMode.OVERWATCH || man.mode === VMode.HOLD || man.mode === VMode.SUPPORT) && man.opPhase < 0 && (own || man.supports < 0));
         if (!idleMode) continue;
         if (v.isAircraft && v.altitude > 2.5) continue;
-        // Room for the whole squad (one may be left to walk): a carrier that takes only part of a squad splits it
-        // in two, and the riders then end up walking back to the ones left behind.
-        if (this.freePassengerSeats(v, man) < Math.max(Math.min(2, q.dismounted), q.dismounted - 1)) continue;
-        const d = (v.pos.x - q.cx) ** 2 + (v.pos.z - q.cz) ** 2;
-        if (d < bd) { bd = d; best = v; }
+        const d = Math.hypot(v.pos.x - q.cx, v.pos.z - q.cz);
+        if (d > 400) continue;
+        // Counted man by man: three in four of those hereabouts are within reach of it, and there is room for (nearly) all of them:
+        // a carrier that takes only part of a squad splits it in two. (Men half the map away are apart already;
+        // strayRides looks after them.)
+        const n = this.menWithin(q, v.pos.x, v.pos.z, BOOK_R);
+        if (n < Math.max(shared ? 1 : 2, Math.ceil(this.menWithin(q, v.pos.x, v.pos.z, 450) * 0.75))) continue;
+        if (this.freePassengerSeats(v, man) < needSeats(n)) continue;
+        // The nearest, but a shared seat before a second engine started.
+        const sc = d + (shared ? -60 : 0) + (own ? -30 : 0);
+        if (sc < bs) { bs = sc; best = v; share = shared; }
       }
       if (!best) continue;
-      this.stats.reboards += q.transportState === 'standby' || q.transportState === 'escort' || q.transportState === 'released' ? 1 : 0;
       const man = this.manifests[best.id];
-      man.squadId = q.id; man.reserved = 0;
-      // Leader claims first, then squadmates.
-      this.reservePassenger(soldiers[q.leader], best, man, q, time);
-      for (let i = 0; i < q.count; i++) this.reservePassenger(soldiers[q.members[i]], best, man, q, time);
-      if (man.reserved === 0) { man.squadId = -1; continue; }
+      if (share) {
+        if (this.bookSeats(best, man, q, best.pos.x, best.pos.z, BOOK_R, time) === 0) continue;
+        this.addChalk(best, man, q);
+        man.waitUntil = Math.max(man.waitUntil, Math.min(time + this.boardingWait(best, man), man.modeTime + 90));
+        continue;
+      }
+      this.stats.reboards += q.transportState === 'standby' || q.transportState === 'escort' || q.transportState === 'released' ? 1 : 0;
+      man.squadId = q.id; man.reserved = 0; man.comingFor = false;
+      if (this.bookSeats(best, man, q, best.pos.x, best.pos.z, BOOK_R, time) === 0) { man.squadId = -1; continue; }
       q.vehicle = best.id;
       q.posture = Posture.MOUNTED;
+      this.setLoadSpot(best);
       // Long enough for the furthest member to walk over (a fixed 15 s was shorter than the walk from 90 m, so
       // carriers left part-loaded), bounded at 45 s.
       man.waitUntil = time + this.boardingWait(best, man);
@@ -1010,6 +1266,46 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       this.relate(best, man, q, 'boarding', 'squad has a long way to go');
     }
   }
+
+  /**
+   * Men cut off from their squad (left behind by a full lift, back from the base after a wound): a free seat on any
+   * carrier that is loading near them and goes to where their squad goes is theirs.
+   */
+  private strayRides(time: number): void {
+    const list = this.game.vehicles.list;
+    this.loading.length = 0;
+    for (let vi = 0; vi < list.length; vi++) {
+      const v = list[vi], man = this.manifests[vi];
+      if (v.alive && v.team >= 0 && man.mode === VMode.BOARDING && man.squadId >= 0 && !man.exclusive && !man.extracting && !man.comingFor && !this.locked[vi] && this.freePassengerSeats(v, man) > 0) this.loading.push(vi);
+    }
+    if (!this.loading.length) return;
+    for (const q of this.squads.squads) {
+      if (q.kind !== SquadKind.INFANTRY || q.alive < 2 || (q as any).sfName || q.dismounted === 0) continue;
+      const ride = q.vehicle >= 0 && q.dismounted * 2 <= q.alive ? list[q.vehicle] : null;
+      if (ride) { P4[0] = ride.pos.x; P4[1] = ride.pos.z; } else this.gatherPoint(q, P4);
+      const mx = P4[0], mz = P4[1];
+      for (let i = 0; i < q.count; i++) {
+        const s = this.game.soldiers[q.members[i]];
+        if (!s.alive || s.vehicle || s.isPlayer || !s.ai || this.st.ticket[s.id] >= 0 || (s.pos.x - mx) ** 2 + (s.pos.z - mz) ** 2 < 300 * 300) continue;
+        if (s.cls === SoldierClass.CREWMAN || s.cls === SoldierClass.PILOT) continue;
+        for (const vi of this.loading) {
+          const v = list[vi], man = this.manifests[vi];
+          if (v.team !== q.team || (s.pos.x - v.pos.x) ** 2 + (s.pos.z - v.pos.z) ** 2 > BOOK_R * BOOK_R || this.freePassengerSeats(v, man) === 0) continue;
+          const lead = man.insertSquad >= 0 ? null : this.squads.squads[man.squadId], tx = lead ? (squadGoal(lead, P5) >= 0 ? P5[0] : NaN) : man.dropX, tz = lead ? P5[1] : man.dropZ;
+          // (nearer to his squad, or to where it is bound, by more than half the way)
+          if (Number.isNaN(tx) || lead === q) continue;
+          const own = squadGoal(q, P4) >= 0 ? Math.hypot(P4[0] - tx, P4[1] - tz) : 1e9;
+          if (Math.min(own, Math.hypot(mx - tx, mz - tz)) > Math.max(SAME_WAY, Math.hypot(mx - s.pos.x, mz - s.pos.z) * 0.4)) continue;
+          this.reservePassenger(s, v, man, q, time);
+          if (this.st.ticket[s.id] < 0) continue;
+          this.stats.strays++;
+          man.waitUntil = Math.max(man.waitUntil, Math.min(time + this.boardingWait(v, man), man.modeTime + 90));
+          break;
+        }
+      }
+    }
+  }
+  private readonly loading: number[] = [];
 
   private reservePassenger(s: SoldierLike | undefined, v: VehicleLike, man: VehicleManifest, q: SquadBlackboard, time: number): void {
     if (!s || !s.alive || s.isPlayer || !s.ai || s.vehicle || this.st.ticket[s.id] >= 0) return;
@@ -1049,7 +1345,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       const s = this.game.soldiers[this.tickets[k].soldierId];
       if (s && s.alive) far = Math.max(far, Math.hypot(s.pos.x - v.pos.x, s.pos.z - v.pos.z));
     }
-    return Math.min(45, Math.max(AI_TUNING.transportWait, far / 3 + 6));
+    return Math.min(70, Math.max(AI_TUNING.transportWait, far / 3 + 8));
   }
 
   /**
@@ -1058,9 +1354,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
    */
   private missingNear(v: VehicleLike, man: VehicleManifest, r: number): number {
     if (man.squadId < 0) return 0;
-    const q = this.squads.squads[man.squadId];
     let n = 0;
-    for (let i = 0; i < q.count; i++) {
+    for (const q of this.chalks(man)) for (let i = 0; i < q.count; i++) {
       const s = this.game.soldiers[q.members[i]];
       if (!s.alive || s.vehicle || s.isPlayer) continue;
       const d2 = (s.pos.x - v.pos.x) ** 2 + (s.pos.z - v.pos.z) ** 2, k = this.st.ticket[s.id];
@@ -1089,9 +1384,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   /** Members of the carried squad sitting in gunner seats (they ride along and dismount with it). */
   private carriedGunners(v: VehicleLike, man: VehicleManifest): number {
     if (man.squadId < 0) return 0;
-    const q = this.squads.squads[man.squadId];
+    const Q = this.chalks(man);
     let n = 0;
-    for (let i = 1; i < v.seats.length; i++) if (man.seatRole[i] !== SeatRole.PASSENGER && v.seats[i] && v.seats[i]!.squad === q) n++;
+    for (let i = 1; i < v.seats.length; i++) if (man.seatRole[i] !== SeatRole.PASSENGER && v.seats[i] && Q.includes(v.seats[i]!.squad as any)) n++;
     return n;
   }
 
@@ -1126,7 +1421,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       this.radio.capacityKnown = true;
     }
     this.assignTimer -= dt;
-    if (this.assignTimer <= 0) { this.assignTimer = 1; this.assignCrews(time); this.squadSyncBoarding(time); this.riderBoarding(time); this.mechanicDesant(time); this.cevAttach(time); }
+    if (this.assignTimer <= 0) { this.assignTimer = 1; this.assignCrews(time); this.squadSyncBoarding(time); this.strayRides(time); this.riderBoarding(time); this.mechanicDesant(time); this.cevAttach(time); }
     // Air: radar-lock warnings and low fly-by shock, four times a second.
     this.airTimer -= dt;
     if (this.airTimer <= 0) { this.airTimer = 0.25; this.scanLocks(time); this.flybyShock(); }
@@ -1161,6 +1456,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (!m) return null;
     // M1 radio SUPPLY (AIR): an airdrop request is left to the transport aircraft for 40 s before trucks take it over.
     if ((m as any).preferAir && !v.isAircraft && time - m.time < 40) { this.radio.release(m, 'airdrop requested'); return null; }
+    if (v.isAircraft && (m as any).noLzId === m.id && time - (m as any).noLzT < 30) { this.radio.release(m, 'no landing zone there: left to ground transport'); man.declineUntil = time + 8; return null; }
     const hp = v.health / v.def.health;
     const D = this.delib.begin(v.id, time, hash01(v.id, 13), clamp(1 - hp, 0, 1));
     D.propose(type, 1); D.next();
@@ -1171,9 +1467,14 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     let r: number;
     if (type === RadioType.EXTRACT_REQUEST) {
       const air = v.isAircraft;
+      // Most of the squad already sits in something else: nobody to pick up.
+      if (q && q.kind === SquadKind.INFANTRY && this.beingCarried(q)) { D.none(); this.radio.callOff(m, 'already picked up', time); return null; }
       // A landing zone already overrun is no pick-up: a helicopter (or truck) lost there helps nobody.
+      // (Nobody with room for all of them came in 12 s: then whoever takes half. Nine men waited in vain for a light
+      // helicopter of six seats; the rest ask again once the first lift is away.)
+      const men = q && q.kind === SquadKind.INFANTRY ? q.dismounted : 1, room = time - m.time > 12 ? Math.min(needSeats(men), Math.ceil(men / 2)) : needSeats(men);
       r = D.check(true, !q || (q.alive > 0 && q.dismounted > 0), hot < (air ? 4 : 3) ? 1 : 0.2, !q || q.alive > 0,
-        hp > (air ? 0.45 : 0.35) && this.freePassengerSeats(v, man) > 0);
+        hp > (air ? 0.45 : 0.35) && this.freePassengerSeats(v, man) >= Math.max(1, room));
     } else if (type === RadioType.FIRE_MISSION) {
       // MM1 ordnance proportionality (ai/capability.ts): the warhead's tntEquivalentKg and the asset's rarity against
       // the value of what is known to be there — no TBM / Hurricane / heavy rocket on a lone scout (Q3 benefit).
@@ -1263,7 +1564,10 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if ((v as any).craftDrive) return;
     // An aircraft boxed in on the ground for 45 s (taxi blocked both ways): the insertion it was loading for is
     // called off and the squad gets out, instead of sitting aboard indefinitely.
-    if (v.isAircraft && (a as any).gBlockT > 45 && man.insertSquad >= 0 && man.mode === VMode.BOARDING) {
+    // (waiting for the runway, or standing with its ramp down for the stick, is not being boxed in)
+    if (v.isAircraft && man.mode === VMode.BOARDING && (a.jetHold || man.loadReady) && (a as any).gBlockT > 0) (a as any).gBlockT = 0;
+    const by = (a as any).gBlockBy, queue = by && by.isAircraft && by.driver && this.manifests[by.id].mode !== VMode.PARKED; // (traffic ahead moves on)
+    if (v.isAircraft && (a as any).gBlockT > (queue ? 120 : 45) && man.insertSquad >= 0 && man.mode === VMode.BOARDING) {
       this.cancelInsertion(v.id, man.insertSquad); (a as any).gBlockT = 0; this.stats.taxiAborts++;
     }
     if (man.archetype === A.TURRET) { this.ctlTurret(v, a, time); return; }
@@ -1471,7 +1775,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     // The squad needs to go far again: its transport comes to get it.
     if (q.vehicle < 0 && q.dismounted >= 2 && time >= q.noLiftUntil && q.contactCentroid(time, 8, P2) === 0 && squadGoal(q, P2) >= 0 &&
       Math.hypot(P2[0] - q.cx, P2[1] - q.cz) > 220 && (q.cx - v.pos.x) ** 2 + (q.cz - v.pos.z) ** 2 < 900 * 900 &&
-      this.freePassengerSeats(v, man) >= Math.max(Math.min(2, q.dismounted), q.dismounted - 1)) {
+      this.freePassengerSeats(v, man) >= Math.max(2, needSeats(this.gatherPoint(q, P4))) && this.menWithin(q, P4[0], P4[1], PICKUP_R) >= this.menWithin(q, P4[0], P4[1], 450) * 0.75) {
       this.stats.ownPickups++;
       this.startPickup(v, man, q, time, 'squad has a long way to go');
     }
@@ -1479,15 +1783,18 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
 
   /** Drives to the squad and boards it (seats reserved now; the carrier waits longer while it is still driving up). */
   private startPickup(v: VehicleLike, man: VehicleManifest, q: SquadBlackboard, time: number, why: string): void {
-    const soldiers = this.game.soldiers;
-    man.squadId = q.id; man.reserved = 0;
-    this.reservePassenger(soldiers[q.leader], v, man, q, time);
-    for (let i = 0; i < q.count; i++) this.reservePassenger(soldiers[q.members[i]], v, man, q, time);
+    this.gatherPoint(q, P4);
+    man.squadId = q.id; man.reserved = 0; man.comingFor = true; (v as any).loadSpot = null;
+    this.bookSeats(v, man, q, P4[0], P4[1], PICKUP_R, time);
     q.vehicle = v.id;
-    man.waitUntil = time + 60;
+    // (its drive over; the boarding window starts when it is there)
+    man.waitUntil = time + 40 + Math.hypot(P4[0] - v.pos.x, P4[1] - v.pos.z) / 4;
     man.setMode(VMode.BOARDING, time);
     this.relate(v, man, q, 'pickup', why);
   }
+
+  /** More of the squad in vehicles than on foot, or its ride is already loading? */
+  private beingCarried(q: SquadBlackboard): boolean { return q.alive > 0 && (q.dismounted * 2 < q.alive || q.vehicle >= 0); }
 
   /** After the drop: what the transport does for its squad depends on its kind and the squad's task. */
   private afterDrop(v: VehicleLike, man: VehicleManifest, q: SquadBlackboard, time: number): void {
@@ -1543,7 +1850,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       let best = -1, bd = 70 * 70;
       for (let vi = 0; vi < list.length; vi++) {
         const v = list[vi], man = this.manifests[vi];
-        if (!RIDE_ON[man.archetype] || !v.alive || v.team !== q.team || !v.occupied || man.riderSquad >= 0 || this.locked[vi]) continue;
+        if (!RIDE_ON[man.archetype] || !v.alive || v.team !== q.team || !v.occupied || this.locked[vi]) continue;
+        // (a second squad climbs on only while the tank still stands for the first)
+        if (man.riderSquad >= 0 && (time > man.riderWaitUntil || Math.abs(v.speed) > 1)) continue;
         const d = v.driver;
         if (!d || d.isPlayer || !d.ai || man.servicing || this.squads.convoyOf[vi] >= 0 || v.health < v.def.health * 0.5) continue;
         if (vi === q.noRideV && time < q.noRideUntil) continue;
@@ -1569,7 +1878,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         }
       }
       if (n === 0) continue;
-      man.riderSquad = q.id; man.riderWaitUntil = time + 14; man.riderStill = 0; man.riderT = time;
+      if (man.riderSquad >= 0) { man.riderSquads.push(q.id); this.stats.pooled++; } else man.riderSquad = q.id;
+      man.riderWaitUntil = time + 14; man.riderStill = 0; man.riderT = time;
       q.vehicle = best; q.posture = Posture.MOUNTED;
       this.stats.riderTrips++;
     }
@@ -1640,9 +1950,13 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   }
 
   private tickRiders(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
-    const q = this.squads.squads[man.riderSquad];
     const dt = Math.min(1, time - man.riderT);
     man.riderT = time;
+    man.riderStill = Math.abs(v.speed) < 1 ? man.riderStill + dt : 0;
+    for (const id of man.riderSquads.slice()) this.tickRiderSquad(v, man, a, this.squads.squads[id], time);
+  }
+
+  private tickRiderSquad(v: VehicleLike, man: VehicleManifest, a: AgentLike, q: SquadBlackboard, time: number): void {
     let aboard = 0, pending = 0;
     for (let i = 0; i < v.seats.length; i++) {
       if (man.seatRole[i] !== SeatRole.RIDER) continue;
@@ -1653,13 +1967,13 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     // Climbing on: the tank waits (briefly) for its riders.
     if (pending > 0) {
       if (time < man.riderWaitUntil) { a.holdVehicle = true; return; }
-      for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0 && man.seatRole[i] === SeatRole.RIDER) this.releaseTicket(man.ticket[i]);
+      for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0 && man.seatRole[i] === SeatRole.RIDER && this.tickets[man.ticket[i]].squadId === q.id) this.releaseTicket(man.ticket[i]);
       if (aboard > 0 && aboard < q.alive) { this.dropRiders(v, man, q, -1); return; }   // never split a squad
     }
     if (aboard === 0) {
       if (q.vehicle === v.id) q.vehicle = -1;
       q.noRideV = v.id; q.noRideUntil = time + 60;
-      man.riderSquad = -1; return;
+      man.riderSquads.splice(man.riderSquads.indexOf(q.id), 1); return;
     }
     let why = -1;
     const goalR = squadGoal(q, P2);
@@ -1669,8 +1983,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     else if (this.crewThreat(v, P3) > 0 || q.contactCentroid(time, 4, P3) > 0 || man.damageRate > v.def.health * 0.01) why = 1;
     else if (Math.hypot(a.driveX - P2[0], a.driveZ - P2[1]) > dGoal - 20 && Math.hypot(a.driveX - v.pos.x, a.driveZ - v.pos.z) > 20) why = 2;
     else {
-      man.riderStill = Math.abs(v.speed) < 1 ? man.riderStill + dt : 0;
-      if (man.riderStill > 10) why = 3;
+      if (man.riderStill > 10 && time > man.riderWaitUntil) why = 3;
     }
     if (why >= 0) this.dropRiders(v, man, q, why);
   }
@@ -1681,9 +1994,10 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       const o = v.seats[i];
       if (o && o.ai && man.seatRole[i] === SeatRole.RIDER && o.squad === q) v.exit(o);
     }
-    for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0 && man.seatRole[i] === SeatRole.RIDER) this.releaseTicket(man.ticket[i]);
+    for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0 && man.seatRole[i] === SeatRole.RIDER && this.tickets[man.ticket[i]].squadId === q.id) this.releaseTicket(man.ticket[i]);
     if (q.vehicle === v.id) { q.vehicle = -1; q.posture = Posture.ASSAULT; q.rallyX = v.pos.x; q.rallyZ = v.pos.z; }
-    man.riderSquad = -1;
+    const at = man.riderSquads.indexOf(q.id);
+    if (at >= 0) man.riderSquads.splice(at, 1);
     const st = this.stats;
     if (why === 0) st.riderArrived++; else if (why === 1) st.riderContact++; else if (why === 2) st.riderDiverted++;
     else if (why === 3) st.riderStopped++; else if (why === 4) st.riderHit++; else st.riderAborted++;
@@ -1987,17 +2301,24 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
    * walks to it through the normal ticket path. Returns the seats booked.
    */
   boardSquad(v: VehicleLike, q: SquadBlackboard): number {
-    const man = this.manifests[v.id], time = this.game.time, before = man.reserved;
-    if (!man || !v.alive) return 0;
-    if (q.leader >= 0) this.reservePassenger(this.game.soldiers[q.leader], v, man, q, time);
-    for (let i = 0; i < q.count; i++) this.reservePassenger(this.game.soldiers[q.members[i]], v, man, q, time);
-    if (man.reserved > before) man.squadId = q.id;
-    return man.reserved - before;
+    const man = this.manifests[v.id], time = this.game.time;
+    if (!man || !v.alive || man.exclusive) return 0;
+    const n = this.bookSeats(v, man, q, v.pos.x, v.pos.z, 200, time);
+    if (n > 0) {
+      // A second squad joins the first: it does not take its place.
+      if (man.squadId < 0) { man.squadId = q.id; q.vehicle = v.id; q.posture = Posture.MOUNTED; }
+      else if (man.squadId !== q.id && !man.pool.includes(q.id)) this.addChalk(v, man, q);
+    }
+    return n;
   }
 
-  dismountPassengers(v: VehicleLike): number {
+  /** Free passenger places on a vehicle (seats and deck). */
+  freeSeats(v: VehicleLike): number { return this.freePassengerSeats(v, this.manifests[v.id]); }
+
+  /** Everyone riding as a passenger gets out; with `only`, just that squad (the others stay for their own stop). */
+  dismountPassengers(v: VehicleLike, only: SquadBlackboard | null = null): number {
     const man = this.manifests[v.id];
-    const carried = man.squadId >= 0 ? this.squads.squads[man.squadId] : null;
+    const chalks = only ? [only] : this.chalks(man);
     // Where the threat is, read from the crew and passengers before they get out.
     const threat = this.crewThreat(v, T2) > 0;
     // How they get out (situational): under fire, the vehicle hit / burning, or contact close by, everyone out at
@@ -2009,14 +2330,13 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     for (let i = 1; i < v.seats.length; i++) {
       const o = v.seats[i];
       // Passengers, plus the carried squad's own gunner, dismount; vehicle crews stay.
-      if (o && o.ai && (CARGO[man.seatRole[i]] || (carried !== null && o.squad === carried))) out.push(o);
+      if (o && o.ai && ((CARGO[man.seatRole[i]] && !only) || chalks.includes(o.squad as any))) out.push(o);
     }
     const n = out.length;
     const VV = v as any;
     const dur = n ? (VV.dismount ? VV.dismount(out, urgent) : (out.forEach((o) => v.exit(o)), 3.5)) : 0;
     if (n) { if (urgent) this.stats.urgentDismounts++; else this.stats.calmDismounts++; }
-    if (man.squadId >= 0) {
-      const q = this.squads.squads[man.squadId];
+    for (const q of chalks) {
       q.vehicle = -1; q.posture = Posture.ASSAULT; q.rallyX = v.pos.x; q.rallyZ = v.pos.z; q.objectiveTime = this.game.time;
       // Rally beside the vehicle, on the side away from the threat (or toward the squad's goal), clear of its path.
       const sx = Math.cos(v.yaw), sz = -Math.sin(v.yaw);
@@ -2028,8 +2348,10 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       q.dropT = this.game.time; q.dropX = rx; q.dropZ = rz; q.dropV = v.id; q.dropGathered = false;
     }
     if (n) man.unloadUntil = this.game.time + Math.max(3.5, dur);
-    for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0 && CARGO[man.seatRole[i]]) this.releaseTicket(man.ticket[i]);
-    man.squadId = -1;
+    for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0 && CARGO[man.seatRole[i]] && (!only || this.tickets[man.ticket[i]].squadId === only.id)) this.releaseTicket(man.ticket[i]);
+    if (!only) man.squadId = -1;
+    else if (man.pool.includes(only.id)) man.pool.splice(man.pool.indexOf(only.id), 1);
+    else if (man.squadId === only.id) { const rest = man.pool.slice(); man.squadId = rest.length ? rest.shift()! : -1; man.pool.push(...rest); }
     if (n) this.stats.dismounts++;
     return n;
   }
@@ -2054,7 +2376,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       for (let i = 0; i < q.count; i++) { const m: any = this.game.soldiers[q.members[i]]; if (m && m.alive && m.role === Role.MORTAR) mortar++; }
       if (left < (mortar >= 2 ? 250 : 350) || d > 600 || d > left) continue;
       if (nav.sameLandmass && !nav.sameLandmass(v.pos.x, v.pos.z, q.cx, q.cz)) continue;
-      if (this.manifests.some((m: VehicleManifest) => m.squadId === q.id)) continue;
+      if (this.manifests.some((m: VehicleManifest) => m.squadId === q.id || m.pool.includes(q.id))) continue;
+      // Room for the men who stand together (three seats are no lift for a squad of eight).
+      if (this.freePassengerSeats(v, this.manifests[v.id]) < Math.max(2, needSeats(this.gatherPoint(q, P4)))) continue;
       const sc = left - d * 0.5 + (mortar >= 2 ? 400 : 0);
       if (sc > bs) { bs = sc; best = q; }
     }
@@ -2949,33 +3273,48 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         return;
       case VMode.BOARDING: {
         a.holdVehicle = true;
-        if (man.supportState === 'pickup' && man.squadId >= 0) {
+        if (man.comingFor && man.squadId >= 0) {
           const q = this.squads.squads[man.squadId];
-          if (q.alive > 0 && (q.cx - v.pos.x) ** 2 + (q.cz - v.pos.z) ** 2 > 22 * 22 && time < man.waitUntil) {
-            this.drive(a, q.cx, q.cz); a.holdVehicle = false;
+          // To where most of them stand (the middle of a scattered squad can be empty ground).
+          this.gatherPoint(q, P4);
+          if (q.alive > 0 && q.dismounted > 0 && (P4[0] - v.pos.x) ** 2 + (P4[1] - v.pos.z) ** 2 > 22 * 22 && time < man.waitUntil) {
+            this.drive(a, P4[0], P4[1]); a.holdVehicle = false;
             return;
           }
+          // There: seats for whoever is near now, and the time it takes them to climb in.
+          man.comingFor = false;
+          this.bookSeats(v, man, q, v.pos.x, v.pos.z, PICKUP_R, time);
+          man.modeTime = time; man.waitUntil = time + this.boardingWait(v, man);
+        }
+        const spot = (v as any).loadSpot as { x: number; z: number; t: number } | null;
+        if (spot) {
+          // Out of the garage bay first, until the troop door is clear of the building.
+          const left = Math.hypot(spot.x - v.pos.x, spot.z - v.pos.z);
+          if (spot.t < 0) spot.t = time;
+          if (left > 2.5 && time - spot.t < 30) { this.drive(a, spot.x, spot.z); a.arriveR = 1.5; a.holdVehicle = false; a.speedCap = 5; return; }
+          (v as any).loadSpot = null;
+          man.modeTime = time; man.waitUntil = time + this.boardingWait(v, man);
         }
         v.holdDoors();
         const pending = this.pendingPassengerTickets(man);
         // Everyone who reserved a seat gets aboard; the carrier leaves short only once those still missing are far
         // off or it has waited a while (and never past waitUntil).
-        const missing = this.missingNear(v, man, 150);
-        const full = man.reserved > 0 && (aboard >= man.reserved ||
-          (aboard >= Math.ceil(man.reserved * AI_TUNING.boardFraction) && (time - man.modeTime > 20 || this.pendingFar(v, man, 60))));
+        const missing = this.missingNear(v, man, 150), want = aboard + pending;
+        const full = aboard > 0 && ((pending === 0 && this.freePassengerSeats(v, man) === 0) ||
+          (pending > 0 && aboard >= Math.ceil(want * AI_TUNING.boardFraction) && (time - man.modeTime > 45 || this.pendingFar(v, man, BOOK_R))));
         if ((full || time > man.waitUntil || (pending === 0 && aboard > 0 && missing <= 1)) && !f) {
           // Loaded with nowhere to go (the squad has no objective any more): they get out and walk with their squad
           // instead of sitting in the vehicle at the pickup point indefinitely.
           if (aboard > 0) this.dismountPassengers(v);
           for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0 && CARGO[man.seatRole[i]]) this.releaseTicket(man.ticket[i]);
-          if (man.squadId >= 0) { const q = this.squads.squads[man.squadId]; if (q.vehicle === v.id) q.vehicle = -1; this.relate(v, man, q, 'released', 'no destination for the ride'); }
+          for (const q of this.chalks(man)) if (q.vehicle === v.id) q.vehicle = -1;
+          if (man.squadId >= 0) this.relate(v, man, this.squads.squads[man.squadId], 'released', 'no destination for the ride');
           this.stats.noDestination++;
           man.squadId = -1; man.setMode(VMode.PARKED, time); man.idleSince = time;
           return;
         }
         if ((full || time > man.waitUntil || (pending === 0 && aboard > 0 && missing <= 1)) && f) {
-          const cq = man.squadId >= 0 ? this.squads.squads[man.squadId] : null;
-          const leaderAboard = cq !== null && cq.leader >= 0 && this.game.soldiers[cq.leader].vehicle === v;
+          const leaderAboard = this.chalks(man).some((cq) => cq.leader >= 0 && this.game.soldiers[cq.leader].vehicle === v);
           if (aboard > 0 && missing > aboard && !leaderAboard) {
             // Most of the squad nearby is still on foot and the leader with them: no driving off with a few of them
             // (they would walk back to the leader after the drop); they get out again and the squad walks together.
@@ -2995,7 +3334,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
             if (man.squadId >= 0) {
               const q = this.squads.squads[man.squadId];
               q.noRideV = v.id; q.noRideUntil = time + 90;
-              if (q.vehicle === v.id) q.vehicle = -1;
+              for (const c of this.chalks(man)) if (c.vehicle === v.id) c.vehicle = -1;
               this.relate(v, man, q, 'released', 'squad never made it aboard');
             }
             if (man.extracting && man.msg && this.radio.holds(man.msg, v.id, man.msgId)) this.radio.release(man.msg, 'squad never made it aboard');
@@ -3886,6 +4225,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
    * extracts immediately back to the pad.
    */
   private ctlTransportHeli(v: VehicleLike, man: VehicleManifest, a: AgentLike, time: number): void {
+    // On its way to a squad that asked to be pulled out, or taking it aboard: say so. The claim was never renewed, so any
+    // pick-up over 50 s was taken for a crew gone silent and the squad was told nobody was coming, with the helicopter there.
+    if (man.msg && man.msg.type === RadioType.EXTRACT_REQUEST && this.radio.holds(man.msg, v.id, man.msgId)) this.radio.extend(man.msg, time, 240, man.mode === VMode.EGRESS ? 'helicopter inbound' : 'helicopter picking them up');
     const aboard = this.passengersAboard(v, man) + this.carriedGunners(v, man);
     a.heliLand = false; a.heliHover = false;
     if (man.mode !== VMode.ROPE && man.mode !== VMode.HOIST) v.ropes = false;
@@ -3900,8 +4242,11 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         // the first of them got in (the boarding window caps the whole wait).
         if (man.mode === VMode.BOARDING && aboard > 0 && man.boardFirstT <= 0) man.boardFirstT = time;
         if (man.mode !== VMode.BOARDING) man.boardFirstT = 0;
-        const ready = man.reserved > 0 && aboard > 0 && (this.pendingPassengerTickets(man) === 0 || time - man.boardFirstT > 12);
-        if (man.mode === VMode.BOARDING && (ready || time > man.waitUntil) && (aboard === 0 || (this.preflight(v, man, time) && this.rollCall(v, man, time)))) {
+        // (12 s was shorter than the walk of men already in sight of it: those within 150 m are waited for)
+        const ready = man.reserved > 0 && aboard > 0 && (this.pendingPassengerTickets(man) === 0 || (time - man.boardFirstT > 12 && this.pendingFar(v, man, 150)) || time - man.boardFirstT > 45);
+        const gate = man.mode === VMode.BOARDING && (ready || time > man.waitUntil) ? this.loadGate(v, man, aboard, time) : 0;
+        if (gate === 2 && man.insertSquad >= 0) { this.cancelInsertion(v.id, man.insertSquad); return; }
+        if (gate === 0 && man.mode === VMode.BOARDING && (ready || time > man.waitUntil) && (aboard === 0 || (this.preflight(v, man, time) && this.rollCall(v, man, time)))) {
           man.boardFirstT = 0; man.waved = false; man.roll = null;
           for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0 && CARGO[man.seatRole[i]]) this.releaseTicket(man.ticket[i]);
           if (aboard > 0) {
@@ -3914,11 +4259,21 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
               man.dismountX = v.spawn.x + 30; man.dismountZ = v.spawn.z + 30;
             } else if (f) this.computeDismount(v, man, f.x, f.z, 70, time);
             man.setMode(VMode.TRANSIT, time);
-          } else { man.squadId = -1; man.insertSquad = -1; man.setMode(VMode.PARKED, time); man.idleSince = time; }
+          } else {
+            // Nobody came: the request goes back on the net for someone else, and a helicopter out in the field flies home.
+            if (man.msg && this.radio.holds(man.msg, v.id, man.msgId)) this.radio.release(man.msg, 'squad never made it aboard');
+            man.msg = null; man.squadId = -1; man.insertSquad = -1; man.fieldPickup = false; man.idleSince = time;
+            const na = (this.game as any).navalAir, home = (v as any).navShip && na ? na.onOwnDeck(v) : Math.hypot(v.pos.x - v.spawn.x, v.pos.z - v.spawn.z) < 60;
+            man.setMode(home ? VMode.PARKED : VMode.RETURN, time);
+          }
         }
         if (man.mode === VMode.PARKED && man.insertSquad < 0 && time - man.idleSince > 20) {
           man.msg = this.take(v, man, RadioType.EXTRACT_REQUEST, 1800, time);
-          if (man.msg) { man.msgId = man.msg.id; man.dismountX = man.msg.x; man.dismountZ = man.msg.z; man.setMode(VMode.EGRESS, time); }
+          if (man.msg) {
+            // (a checked landing zone within the men's reach, not the very spot they stand on: that can be the foot of a cliff)
+            this.heliLz(man.msg.x, man.msg.z, P2);
+            man.msgId = man.msg.id; man.dismountX = P2[0]; man.dismountZ = P2[1]; man.lzTries = 0; man.lzBad.length = 0; man.setMode(VMode.EGRESS, time);
+          }
           else if (this.takeHoverSupply(v, man, time)) man.setMode(VMode.HOVER_SUPPLY, time);
           else if (this.takeTruckSupply(v, man, time)) man.setMode(VMode.HOVER_SUPPLY, time);
         }
@@ -3933,7 +4288,16 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         a.heliAlt = 25; a.heliTransit = true;
         this.drive(a, man.dismountX, man.dismountZ);
         if (!man.lzMarked && Math.hypot(man.dismountX - v.pos.x, man.dismountZ - v.pos.z) < 320) { man.lzMarked = true; this.markLz(man.dismountX, man.dismountZ, time); }
-        if (Math.hypot(man.dismountX - v.pos.x, man.dismountZ - v.pos.z) < 40) { man.setMode(VMode.LAND, time); man.tx = 1; }
+        // The squad it answers was picked up by somebody else meanwhile: home again.
+        if (man.msg && !man.fieldPickup && man.msg.senderSquad >= 0) {
+          const q = this.squads.squads[man.msg.senderSquad];
+          if (q.kind === SquadKind.INFANTRY && this.beingCarried(q)) { if (this.radio.holds(man.msg, v.id, man.msgId)) this.radio.callOff(man.msg, 'already picked up', time); man.msg = null; man.setMode(VMode.RETURN, time); return; }
+          // They have moved on since they called: down where they are now, not where they were.
+          if (q.alive > 0 && q.dismounted > 0 && Math.hypot(q.cx - man.msg.x, q.cz - man.msg.z) > 120) {
+            man.msg.x = q.cx; man.msg.z = q.cz; this.heliLz(q.cx, q.cz, P2, man.lzBad); man.dismountX = P2[0]; man.dismountZ = P2[1]; man.lzMarked = false;
+          }
+        }
+        if (Math.hypot(man.dismountX - v.pos.x, man.dismountZ - v.pos.z) < 40) { man.setMode(VMode.LAND, time); man.tx = 1; man.bestD = 1e9; man.bestAt = time; }
         return;
       }
       case VMode.TRANSIT: {
@@ -3977,7 +4341,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
           man.tx = man.dismountX + dx * 320; man.tz = man.dismountZ + dz * 320;
           man.nextDrop = time; man.setMode(VMode.PARA, time);
         } else if (man.insertSquad >= 0 && (man.insertMethod === Insert.ROPE || man.insertMethod === Insert.HOVER_JUMP || man.insertMethod === Insert.ROOFTOP) && d < 45) { man.nextDrop = time + 1.5; man.setMode(VMode.ROPE, time); }
-        else if (!para && d < 40) { man.setMode(VMode.LAND, time); man.tx = 0; }
+        else if (!para && d < 40) { man.setMode(VMode.LAND, time); man.tx = 0; man.bestD = 1e9; man.bestAt = time; }
         return;
       }
       case VMode.ROPE: {
@@ -4020,18 +4384,35 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
           if (man.tx === 1 && (man.msg || man.fieldPickup)) {
             // Extraction (the requesting squad) or a field pick-up for an air assault (the inserting squad): board it.
             const q = this.squads.squads[man.msg ? man.msg.senderSquad : man.insertSquad];
-            man.fieldPickup = false;
+            man.fieldPickup = false; man.lzTries = 0; man.lzBad.length = 0;
             if (q && q.alive > 0) {
-              man.squadId = q.id; man.reserved = 0;
-              for (let i = 0; i < q.count; i++) this.reservePassenger(this.game.soldiers[q.members[i]], v, man, q, time);
-              q.vehicle = v.id; q.posture = Posture.MOUNTED;
+              if (man.squadId !== q.id) man.squadId = q.id;
+              man.reserved = 0;
+              for (const c of this.chalks(man)) {
+                this.bookSeats(v, man, c, v.pos.x, v.pos.z, 200, time);
+                c.vehicle = v.id; c.posture = Posture.MOUNTED;
+              }
             }
-            // Wait long enough for the squad to cover the distance to the LZ (12 s was shorter than the walk).
-            const walk = q ? Math.hypot(q.cx - v.pos.x, q.cz - v.pos.z) / 3.5 : 0;
-            man.waitUntil = time + Math.min(45, 12 + walk);
+            // Wait long enough for the men to cover the distance to the LZ (12 s was shorter than the walk).
+            man.waitUntil = time + Math.min(75, this.padWait(v, man));
             man.setMode(VMode.BOARDING, time);
           } else man.setMode(VMode.UNLOAD, time);
-        } else if (time - man.modeTime > 25) man.setMode(VMode.RETURN, time);
+        } else {
+          // Not getting any lower (resting on something, or blown off): another spot, twice; then the pickup is off,
+          // and men with a drop still to make go down the ropes. It used to fly home and stay booked for good.
+          if (v.altitude < man.bestD - 0.5) { man.bestD = v.altitude; man.bestAt = time; }
+          if (time - man.modeTime < 30 && (time - man.bestAt < 5 || v.altitude > 24)) return;
+          man.lzBad.push(v.pos.x, v.pos.z); man.lzTries++; this.stats.lzRetries++;
+          const pickup = man.tx === 1 && (man.msg !== null || man.fieldPickup);
+          if (man.lzTries <= 2) {
+            this.heliLz(man.dismountX, man.dismountZ, P2, man.lzBad);
+            man.dismountX = P2[0]; man.dismountZ = P2[1]; man.lzMarked = false;
+            if (!pickup && man.insertSquad >= 0) { man.dropX = P2[0]; man.dropZ = P2[1]; }
+            man.setMode(pickup ? VMode.EGRESS : VMode.TRANSIT, time);
+          } else if (pickup) this.abortPickup(v, man, time);
+          else if (man.insertSquad >= 0 && aboard > 0) { man.insertMethod = Insert.ROPE; man.nextDrop = time + 1.5; man.lzTries = 0; man.setMode(VMode.ROPE, time); }
+          else { man.lzTries = 0; man.setMode(VMode.RETURN, time); }
+        }
         return;
       case VMode.UNLOAD: {
         a.heliLand = true;
@@ -4131,13 +4512,16 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
             if (pick >= 0 && q) {
               const o = list[pick], om = this.manifests[pick];
               // A driver from the stick (not the leader): his seat in the aircraft is given up for the wheel.
+              // (one who can take the wheel is found first; nobody else's seat is touched)
               let drv: SoldierLike | null = o.seats[0] && o.seats[0].ai ? o.seats[0] : null;
-              if (!drv) for (let k = q.count - 1; k >= 0 && !drv; k--) {
+              if (!drv && om.ticket[0] < 0) for (let k = q.count - 1; k >= 0 && !drv; k--) {
                 const s2 = this.game.soldiers[q.members[k]];
                 if (!s2.alive || s2.vehicle || s2.isPlayer || q.members[k] === q.leader) continue;
+                if (Math.hypot(s2.pos.x - o.pos.x, s2.pos.z - o.pos.z) > 400 || s2.cls === SoldierClass.AT) continue;
                 const ti = this.st.ticket[s2.id];
                 if (ti >= 0) this.releaseTicket(ti);
-                if (this.reserve(s2, o, 0, q.id, time) >= 0) drv = s2;
+                drv = s2;
+                if (this.reserve(s2, o, 0, q.id, time) < 0) { drv = null; this.reservePassenger(s2, v, man, q, time); break; }
               }
               if (drv) { om.loadInto = v.id; om.loadSince = time; man.cargoV = pick; this.stats.planeCargoLoads++; }
             }
@@ -4148,6 +4532,15 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
             if (!man.loadQ) man.loadQ = this.loadingRoute(v);
             const tq = man.loadQ;
             if (tq && tq.length && (v as any).grounded > 0) {
+              const rwL = this.homeRunway(v);
+              if (rwL) {
+                const al = (x: number, z: number) => (x - rwL.x0) * rwL.dx + (z - rwL.z0) * rwL.dz, la = (x: number, z: number) => (x - rwL.x0) * -rwL.dz + (z - rwL.z0) * rwL.dx;
+                // Rolled past a point of the route while going round something, already on the strip: on to the next.
+                while (tq.length > 1 && !(tq[0] as any).lineUp && Math.abs(la(v.pos.x, v.pos.z)) < 14 && al(v.pos.x, v.pos.z) < al((tq[0] as any).x, (tq[0] as any).z) - 6) { tq.shift(); a.landed = false; }
+                // The stick waits beside the loading point, not round the wheels of an aircraft that is taxiing.
+                const e = tq[tq.length - 1] as any, sg = la(v.spawn.x, v.spawn.z) >= 0 ? 1 : -1;
+                if (!(v as any).stickAt) (v as any).stickAt = { x: e.x - rwL.dx * 14 - rwL.dz * sg * 19, z: e.z - rwL.dz * 14 + rwL.dx * sg * 19 };
+              }
               // The loading point is on the runway: the tower clears it onto the strip first (it then keeps the
               // runway until it rolls), so nothing backtracks into it or lands over it while the ramp is down.
               // It taxis out to the hold-short point without the runway; the clearance is needed only to enter it.
@@ -4176,12 +4569,12 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
               man.waitUntil = Math.max(man.waitUntil, time + 60);
               return;
             }
-            man.loadReady = true; a.landRw = null; a.landPhase = ''; a.landed = false; (a as any).lineUp = null; (a as any).depart = null;
+            man.loadReady = true; (v as any).stickAt = null; a.landRw = null; a.landPhase = ''; a.landed = false; (a as any).lineUp = null; (a as any).depart = null;
             this.crewCall(v, 'rampdown', man.cargoV >= 0 ? 'on the loading spot, ramp coming down. Vehicle first, then the stick.' : 'on the loading spot, ramp coming down. Stick, board up.', 60);
             man.waitUntil = Math.max(man.waitUntil, time + 75);
             // The stick is called to the ramp.
             const q = man.insertSquad >= 0 ? this.squads.squads[man.insertSquad] : null;
-            if (q) { (this.game.vehicles as any).rampFoot(v, P3V); q.destX = P3V.x; q.destZ = P3V.z; q.destR = 8; }
+            if (q) { (this.game.vehicles as any).rampFoot(v, P3V); for (const c of this.chalks(man)) { c.destX = P3V.x; c.destZ = P3V.z; c.destR = 8; } }
           }
           // The stick waits beside the ramp until its vehicle is aboard (vehicle first, then the troops).
           (v as any).cargoPending = man.cargoV >= 0 && !list[man.cargoV].cargoOf;
@@ -4194,11 +4587,13 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
           // (the stick goes in after its vehicle: the wait for stragglers counts from when the vehicle is in)
           if (cargoIn && !man.cargoInT) man.cargoInT = time;
           if (!cargoIn) man.cargoInT = 0;
-          const ready = man.reserved > 0 && aboard > 0 && (this.pendingPassengerTickets(man) === 0 || time - Math.max(man.boardFirstT, man.cargoInT) > 25) && cargoIn;
-          if ((ready || (time > man.waitUntil && cargoIn) || time > man.waitUntil + 60) && (aboard === 0 || this.rollCall(v, man, time))) {
+          const ready = man.reserved > 0 && aboard > 0 && (this.pendingPassengerTickets(man) === 0 || (time - Math.max(man.boardFirstT, man.cargoInT) > 25 && this.pendingFar(v, man, 90)) || time - Math.max(man.boardFirstT, man.cargoInT) > 60) && cargoIn;
+          const gate = ready || time > man.waitUntil ? this.loadGate(v, man, aboard, time) : 0;
+          if (gate === 2 && man.insertSquad >= 0) { this.cancelInsertion(v.id, man.insertSquad); return; }
+          if (gate === 0 && (ready || (time > man.waitUntil && cargoIn) || time > man.waitUntil + 60) && (aboard === 0 || this.rollCall(v, man, time))) {
             man.boardFirstT = 0; man.roll = null;
             for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0 && CARGO[man.seatRole[i]]) this.releaseTicket(man.ticket[i]);
-            man.loadQ = null; man.loadReady = false; (man as any).cargoTried = false;
+            man.loadQ = null; man.loadReady = false; (v as any).stickAt = null; (man as any).cargoTried = false;
             if (man.cargoV >= 0 && !list[man.cargoV].cargoOf) { const om = this.manifests[man.cargoV]; om.loadInto = -1; this.lock(list[man.cargoV], false); man.cargoV = -1; }
             if (aboard > 0) {
               man.planeJob = man.insertMethod === Insert.LAND ? 'airland' : 'para'; startRun(man.dropX, man.dropZ); this.stats.planeLifts++;
@@ -4211,7 +4606,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         if (man.mode === VMode.PARKED && man.planeJob && (v as any).grounded > 0 && time - man.modeTime > 20) {
           if (aboard > 0) this.dismountPassengers(v);
           if (man.cargoV >= 0) { const o = list[man.cargoV]; if (o.cargoOf) (this.game.vehicles as any).unloadCargo(v, o); this.manifests[man.cargoV].loadInto = -1; man.cargoV = -1; }
-          man.planeJob = ''; man.loadQ = null; man.loadReady = false; man.cargoTried = false;
+          man.planeJob = ''; man.loadQ = null; man.loadReady = false; (v as any).stickAt = null; man.cargoTried = false;
           if (man.insertSquad >= 0) this.finishInsertion(v, man, time); else { man.squadId = -1; man.idleSince = time; }
           this.stats.planeAborts++;
           return;
@@ -4222,7 +4617,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
           && Math.hypot(v.pos.x - v.spawn.x, v.pos.z - v.spawn.z) > 25) {
           if (aboard > 0) this.dismountPassengers(v);
           if (man.cargoV >= 0) { const o = list[man.cargoV]; if (o.cargoOf) (this.game.vehicles as any).unloadCargo(v, o); this.manifests[man.cargoV].loadInto = -1; man.cargoV = -1; }
-          man.loadQ = null; man.loadReady = false; man.cargoTried = false;
+          man.loadQ = null; man.loadReady = false; (v as any).stickAt = null; man.cargoTried = false;
           man.setMode(VMode.RETURN, time); this.stats.planeTaxiHome++;
           return;
         }
@@ -4403,7 +4798,19 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     // Down the taxiway, onto the runway toward the threshold; there it turns round on the spot and lines up on the
     // loading point facing down the runway (as close to the threshold as it can: the take-off roll needs most of the
     // strip, and the ramp and the vehicles lining up behind it need the room behind).
-    q.push(at(Math.max(70, Math.min(along, 120)), sg * TAXIWAY_LAT), at(48, sg * 10), at(22, sg * 2), { ...at(LOAD_AL, 0), lineUp: true });
+    const turn = Math.max(70, Math.min(along, 120));
+    // A helicopter standing on a pad beside that turn-off is in the way of the wing (it stood there blocked until its
+    // lift was called off): it turns onto the runway before it gets there instead.
+    const wing = ((v.def as any).wingHalf || v.def.half[2] * 0.6) + 2;
+    let early = 0;
+    for (const o of this.game.vehicles.list) {
+      if (o === v || !o.alive || !o.isAircraft || o.altitude > 3) continue;
+      const al = (o.pos.x - rw.x0) * rw.dx + (o.pos.z - rw.z0) * rw.dz, la = sg * ((o.pos.x - rw.x0) * -rw.dz + (o.pos.z - rw.z0) * rw.dx);
+      if (al < 20 || al > turn + 8 || la < 8 || la > TAXIWAY_LAT + wing + 6) continue;
+      early = Math.max(early, al + 36);
+    }
+    if (early > 0 && along >= early - 4) q.push(at(early, sg * TAXIWAY_LAT), at(early - 26, sg * 6), at(48, sg * 3), at(22, sg * 2), { ...at(LOAD_AL, 0), lineUp: true });
+    else q.push(at(turn, sg * TAXIWAY_LAT), at(48, sg * 10), at(22, sg * 2), { ...at(LOAD_AL, 0), lineUp: true });
     return q;
   }
 

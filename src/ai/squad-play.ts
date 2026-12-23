@@ -20,7 +20,7 @@ export const PLAY_NAMES = ['none', 'bounding overwatch', 'center peel', 'marchin
 
 export const PLAY = {
   /** Longest run of each play (s), by Play. */
-  max: [0, 20, 16, 14],
+  max: [0, 20, 20, 14],
   /** Fewest men to begin with, and to go on with. */
   start: [0, 4, 3, 3], keep: [0, 3, 3, 3],
   /** Men further than this from the body of the squad are not in it. */
@@ -144,7 +144,7 @@ export class SquadPlays {
       if (this.ad < PLAY.armour) return 'armour close';
       if (this.ed < 16) return 'enemy on top of us';
       if (q.objective && q.objective.owner !== q.team && (q.objective.x - this.fx) ** 2 + (q.objective.z - this.fz) ** 2 < 11 * 11) return 'on the objective';
-    } else if (ran > 10 && this.eAge > 5) return 'done';
+    } else if (ran > 14 && this.eAge > 6) return 'done';       // (two turns each at least: ten steps back is no withdrawal)
     return ran > PLAY.max[p] ? 'done' : '';
   }
 
@@ -169,11 +169,17 @@ export class SquadPlays {
     void q; return n >= 3 || (n >= 2 && n >= this.fitN * 0.45);
   }
 
+  /** Somebody can fire on the enemy while the others go: without that it is no withdrawal by turns, they simply run. */
+  private canCover(time: number): boolean {
+    for (let i = 0; i < this.fitN; i++) { const a = this.game.soldiers[this.fit[i]].ai; if (a.target && (a.targetVisible || time - a.lastSeenTime < 3)) return true; }
+    return false;
+  }
+
   private choose(q: SquadBlackboard, time: number): number {
     const n = this.fitN;
     if (n < PLAY.start[Play.PEEL] || this.ed > 220 || (q.vehicle >= 0 && q.dismounted < q.alive) || q.posture === Posture.HOLD || time - q.dropT < 8) return Play.NONE;
     // (from further off than 150 m they simply go; and one withdrawal is not followed straight away by another)
-    if (this.eAge < 4 && this.ed < 150 && time > q.playPeelT + 25 && this.wantsOut(q, time)) return Play.PEEL;
+    if (this.eAge < 4 && this.ed < 150 && time > q.playPeelT + 25 && this.wantsOut(q, time) && this.canCover(time)) return Play.PEEL;
     if (time < q.playCool || q.order === Order.HOLD || q.order === Order.DEFEND || q.order === Order.SUPPORT) return Play.NONE;
     if (this.ad < PLAY.armour + 20 || this.ed < 20 || this.eAge > 5 || q.suppressionAvg > 0.6 || q.ammoAvg < 0.15) return Play.NONE;
     // Marching fire: the enemy is close and stands between them and the flag, not off to a side, and the squad is not under much fire;

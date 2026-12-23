@@ -145,6 +145,8 @@ const DUTY_POS = new Float32Array(9);
 const DUTY_ANS = new Float32Array(5);
 const RQ = new Float32Array(2);
 const C2 = new Float32Array(2);
+/** Way out of a fight (PerceptionUtility.wayOut): its direction, the enemies already counted, the turns tried at a shore. */
+const OUT_DIR = new Float32Array(2), OUT_SEEN = new Int32Array(64), OUT_TURN = [0, 0.8, -0.8, 1.5, -1.5];
 const GOAL = new Float32Array(2);
 const SCREEN_X = new Float32Array([4.5, -4.5, 7, -7, 0, 3, -3, 0]);
 const SCREEN_Z = new Float32Array([-5, -5, -1, -1, -9, -11, -11, -14]);
@@ -187,6 +189,8 @@ export class PerceptionAndUtilityEngine {
   /** Who is resting (set by the director), and what rouses a resting soldier. */
   calm: { tier: Uint8Array } | null = null;
   onWake: (o: number) => void = () => {};
+  /** All squads of both sides (set by the director). */
+  squads: SquadBlackboard[] = [];
   /** The squads' drills and each man's part in them (set by the director). */
   plays: SquadPlays | null = null;
   /** Manned aircraft, in the order of the vehicles' list, as of `airT`. */
@@ -1029,6 +1033,16 @@ export class PerceptionAndUtilityEngine {
       if (FUTILE_UNTIL[o] > time && a.weaponPref === 0) a.fireMode = 0;
       return;
     }
+    // His squad is falling back by turns and he has no turn in it (he was off to a side, or joined late): back with them,
+    // not on at the enemy, round his flank or home by another way while they leave.
+    // (And for ten seconds after it: the squad gathers behind its middle and covers, before anyone runs for home alone.)
+    if (PL !== null && q !== null && (q.play === Play.PEEL ? PL.parts.el[o] < 0 : q.play === Play.NONE && time - q.playPeelT < 10 && q.playWhy === 'done') && !tank && !ticket && danger < 0 && !crew && !(visible && tdist < 14) && sc[Action.AMBUSH] === 0 && sc[Action.DRAG] === 0 &&
+      sc[Action.HEAL] < 0.8 && sc[Action.DUTY] < 0.7 && sc[Action.MORTAR] === 0 && (s.pos.x - q.playCX) ** 2 + (s.pos.z - q.playCZ) ** 2 < 150 * 150) {
+      this.fallIn(o, q, a, s, PL.parts, visible, time);
+      return;
+    }
+    // Contact just broken: the squad sorts itself out where it has fallen back to, instead of walking straight into the same fire.
+    if (q !== null && q.play === Play.NONE && time - q.playPeelT < 12) { sc[Action.ADVANCE] *= 0.2; sc[Action.PATROL] *= 0.2; sc[Action.FLANK] = 0; sc[Action.BOUND] = 0; }
     // Screening armour is for squads on the move or attacking, never for a garrison holding its positions.
     const mobile = !q || q.order === Order.NONE || q.order === Order.ATTACK || q.order === Order.MOVE;
     if (!visible && !crew && mobile && this.findScreenTank(s) !== null) sc[Action.SCREEN] = 0.5;
@@ -1358,10 +1372,30 @@ export class PerceptionAndUtilityEngine {
       case Action.BOARD:
         if (ticket) {
           // The vehicle cannot be reached from here: give the seat up now instead of holding it until it expires.
-          if (a.navStatus === 'unreachable' && this.hooks) { this.hooks.abandonTicket(s); a.hasGoal = false; break; }
           // To the seat's door: a carrier's troop door at the back (opened for him), otherwise beside the hull.
           const tv = ticket as any, seatI = this.hooks ? this.hooks.ticketSeat(s) : -1;
           const rampSeat = seatI >= 0 && tv.def.rampDeck && tv.def.seats[seatI].role === 'passenger' && !tv.def.seats[seatI].front;
+          if (a.navStatus === 'unreachable' && this.hooks) {
+            // (standing by a ramp that is still up, or behind a carrier about to pull out, is waiting, not being lost)
+            const waiting = ((tv.loadSpot && seatI > 0) || (rampSeat && (tv.stickAt || !tv.rampDown))) && (tv.pos.x - s.pos.x) ** 2 + (tv.pos.z - s.pos.z) ** 2 < (tv.stickAt ? 250 * 250 : 60 * 60);
+            if (!waiting) { this.hooks.abandonTicket(s); a.hasGoal = false; break; }
+            (a as any).giveUpT = -100; (a as any).progGX = NaN; a.navStatus = 'moving';
+          }
+          // A transport plane still taxiing to its loading point: the stick goes there and waits beside the strip.
+          if (tv.stickAt && rampSeat && !walking) {
+            this.go(a, tv.stickAt.x + ((s.id * 7) % 5 - 2) * 1.6, tv.stickAt.z + ((s.id * 3) % 5 - 2) * 1.6, true);
+            a.fireMode = visible && tdist < 50 ? 1 : 0;
+            break;
+          }
+          // The carrier pulls out of its garage bay first: wait beside the spot where its door will be.
+          // (its crew goes straight in: without a driver it goes nowhere)
+          const backSeat = seatI > 0 && tv.def.seats[seatI].role === 'passenger' && !tv.def.seats[seatI].front;
+          if (tv.loadSpot && backSeat && !walking) {
+            const L = tv.loadSpot, fx = Math.sin(tv.yaw), fz = Math.cos(tv.yaw), back = tv.def.half[2] + 1.5 - (s.id % 3) * 1.3, side = (s.id & 1 ? 1 : -1) * (tv.def.half[0] + 2.6);
+            this.go(a, L.x - fx * back + fz * side, L.z - fz * back - fx * side, true);
+            a.fireMode = visible && tdist < 50 ? 1 : 0;
+            break;
+          }
           if (rampSeat && (tv.rampDown || tv.inHold(s.pos))) {
             // Ramp aircraft, ramp down: up the ramp on his own feet, along the hold to his row, then he sits down.
             const W = tv.boardWalk(seatI);
@@ -1673,6 +1707,24 @@ export class PerceptionAndUtilityEngine {
     s.stance = stance;
   }
 
+  /** Outside the withdrawal his squad is making: he gets behind its middle, then faces the enemy and covers like the rest. */
+  private fallIn(o: number, q: SquadBlackboard, a: AgentLike, s: SoldierLike, P: PlayParts, visible: boolean, time: number): void {
+    const st = this.st, ax = q.playAX, az = q.playAZ, dx = s.pos.x - q.playCX, dz = s.pos.z - q.playCZ, along = dx * ax + dz * az, side = clamp(dx * az - dz * ax, -25, 25);
+    (a as any).walkTo = null; a.weaponPref = 0; a.lookYaw = Math.atan2(q.playEX - s.pos.x, q.playEZ - s.pos.z);
+    let act: number = Action.RETREAT, stance: number = Stance.STAND;
+    const x = q.playCX - ax * 16 + az * side, z = q.playCZ - az * 16 - ax * side;
+    if (along > -9 && !this.game.nav.blocked(x, z)) { this.go(a, x, z, true); a.fireMode = 0; }
+    else {
+      act = visible ? Action.ENGAGE : Action.SUPPRESS;
+      a.hasGoal = false; a.sprint = false; stance = st.suppression[o] > 0.7 ? Stance.PRONE : Stance.CROUCH;
+      this.playFire(o, q, a, s, P, visible, time);
+    }
+    if (st.action[o] !== act) { st.action[o] = act; st.actionStart[o] = time; }
+    st.commitUntil[o] = time + 0.8; st.actionScore[o] = 0.9;
+    a.state = ACTION_NAMES[act];
+    s.stance = stance;
+  }
+
   /** Fire as part of a play: at whoever he sees, at where he last saw them, else at the squad's known contact if his line there is open. */
   private playFire(o: number, q: SquadBlackboard, a: AgentLike, s: SoldierLike, P: PlayParts, visible: boolean, time: number): void {
     if (visible) { a.fireMode = 1; return; }
@@ -1956,23 +2008,68 @@ export class PerceptionAndUtilityEngine {
     this.smoke.deploy(x, this.game.map.terrain.height(x, z) + 1, z, 7, 16, time);
   }
 
-  /** Retreat destination: nearby support soldier (medic), supply truck, rally point or friendly flag. */
+  /**
+   * Which way is out for a man at (x, z): away from everything his squad and the squads beside it know of (seen in the
+   * last 12 s), each enemy counted once, by its threat and more the nearer it is. A lone rifleman close by weighs less
+   * than a section behind him, so nobody runs from the one into the other. @returns the number of enemies counted
+   */
+  private wayOut(q: SquadBlackboard, x: number, z: number, out: Float32Array): number {
+    const time = this.game.time, squads = this.squads;
+    let n = 0, sx = 0, sz = 0;
+    for (let k = -1; k < squads.length; k++) {
+      const o = k < 0 ? q : squads[k];
+      if (k >= 0 && (o === q || o.team !== q.team || !o.alive || (o.cx - x) ** 2 + (o.cz - z) ** 2 > 220 * 220)) continue;
+      for (let i = 0; i < o.cTarget.length; i++) {
+        const t = o.cTarget[i]; if (t < 0 || time - o.cT[i] > 12) continue;
+        const dx = x - o.cX[i], dz = z - o.cZ[i], d = Math.hypot(dx, dz); if (d > 300) continue;
+        let seen = false; for (let j = 0; j < n && !seen; j++) seen = OUT_SEEN[j] === t;
+        if (seen || n >= OUT_SEEN.length) continue;
+        OUT_SEEN[n++] = t;
+        const w = Math.max(0.2, o.cThreat[i]) / ((40 + d) * (d || 1));
+        sx += dx * w; sz += dz * w;
+      }
+    }
+    const l = Math.hypot(sx, sz);
+    if (!n || l < 1e-6) return 0;
+    out[0] = sx / l; out[1] = sz / l;
+    return n;
+  }
+
+  /**
+   * Retreat destination: nearby support soldier (medic), supply truck, rally point or friendly flag, whichever comes
+   * first that does not lie toward the enemy; with none, straight away from the known enemy force.
+   */
   private fallback(o: number, out: Float32Array): void {
-    const g = this.game, s = g.soldiers[o], q = s.squad as SquadBlackboard | null;
+    const g = this.game, s = g.soldiers[o], q = s.squad as SquadBlackboard | null, px = s.pos.x, pz = s.pos.z;
+    const known = q ? this.wayOut(q, px, pz, OUT_DIR) : 0, ax = OUT_DIR[0], az = OUT_DIR[1];
+    // (a few steps in any direction are no walk into the enemy; further off it must not lead toward him)
+    const clear = (x: number, z: number): boolean => { const d = Math.hypot(x - px, z - pz); return !known || d < 12 || ((x - px) * ax + (z - pz) * az) / d > -0.2; };
     if (q) {
       for (let i = 0; i < q.count; i++) {
         const m = g.soldiers[q.members[i]];
         if (m === s || !m.alive || m.vehicle || m.cls !== SoldierClass.SUPPORT) continue;
-        if ((m.pos.x - s.pos.x) ** 2 + (m.pos.z - s.pos.z) ** 2 < 80 * 80) { out[0] = m.pos.x; out[1] = m.pos.z; return; }
+        if ((m.pos.x - px) ** 2 + (m.pos.z - pz) ** 2 < 80 * 80 && clear(m.pos.x, m.pos.z)) { out[0] = m.pos.x; out[1] = m.pos.z; return; }
       }
     }
-    const truck = this.hooks ? this.hooks.nearestSupply(s.team, s.pos.x, s.pos.z, 150) : null;
-    if (truck) { out[0] = truck.pos.x + 4; out[1] = truck.pos.z; return; }
-    if (q && q.rallyX !== 0 && (q.rallyX - s.pos.x) ** 2 + (q.rallyZ - s.pos.z) ** 2 > 100) { out[0] = q.rallyX; out[1] = q.rallyZ; return; }
-    const f = this.nearestFriendlyFlag(s);
-    if (f) { out[0] = f.x; out[1] = f.z; return; }
-    const tx = this.st.threatX[o], tz = this.st.threatZ[o], l = Math.hypot(tx, tz) || 1;
-    out[0] = s.pos.x - (tx / l) * 25; out[1] = s.pos.z - (tz / l) * 25;
+    const truck = this.hooks ? this.hooks.nearestSupply(s.team, px, pz, 150) : null;
+    if (truck && clear(truck.pos.x, truck.pos.z)) { out[0] = truck.pos.x + 4; out[1] = truck.pos.z; return; }
+    if (q && q.rallyX !== 0 && (q.rallyX - px) ** 2 + (q.rallyZ - pz) ** 2 > 100 && clear(q.rallyX, q.rallyZ)) { out[0] = q.rallyX; out[1] = q.rallyZ; return; }
+    const flags = g.capture.flags; let best = null, bd = 1e12;
+    for (let i = 0; i < flags.length; i++) {
+      const f = flags[i]; if (f.owner !== s.team) continue;
+      const d = (f.x - px) ** 2 + (f.z - pz) ** 2;
+      if (d < bd && clear(f.x, f.z)) { bd = d; best = f; }
+    }
+    if (best) { out[0] = best.x; out[1] = best.z; return; }
+    let ux = ax, uz = az;
+    if (!known) { const tx = this.st.threatX[o], tz = this.st.threatZ[o], l = Math.hypot(tx, tz) || 1; ux = -tx / l; uz = -tz / l; }
+    // (not into the sea: the nearest dry way that still leads off)
+    const T = g.map.terrain;
+    for (let k = 0; k < 5; k++) {
+      const a = OUT_TURN[k], c = Math.cos(a), n = Math.sin(a), x = px + (ux * c - uz * n) * 40, z = pz + (ux * n + uz * c) * 40;
+      out[0] = x; out[1] = z;
+      if (T.height(x, z) > 0.4) return;
+    }
   }
 
   private nearestFriendlyFlag(s: SoldierLike): { x: number; z: number } | null {

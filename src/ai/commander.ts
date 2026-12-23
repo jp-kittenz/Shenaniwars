@@ -16,6 +16,8 @@ import { VehicleManifest, VehicleOrchestrator } from './vehicle-orchestrator.ts'
 import type { VehicleTasking } from './vehicle-orchestrator.ts';
 import { Archetype, ARCHETYPE_NAMES, Insert, INSERT_NAMES, Order, RadioType, clamp, hash01 } from './types.ts';
 import { reserveImportance } from './battalion.ts';
+import type { Doctrine } from './tactics.ts';
+import { DOCTRINE } from './tactics.ts';
 import { StdPhase, STD_PHASE_NAMES, OpKind, OP_KIND_NAMES, classifyOperation, windowBonus, assemblingPct, assembled, locatingPct, fightPlanningPct, consolidatingPct, exploitationAnswers, fallbackPhase } from './operations.ts';
 import { Posture } from './types.ts';
 import type { FlagLike, GameLike, SoldierLike, VehicleLike } from './types.ts';
@@ -88,7 +90,8 @@ export const Task = { MAIN: 0, FLANK: 1, SUPPORT: 2, AIR: 3 } as const;
 export const VRole = { ARMOUR: 0, AIR_DEFENCE: 1, SUPPLY: 2 } as const;
 const VROLE_NAMES = ['armour', 'air defence', 'supply'];
 
-const MAX_OPS = 8;
+/** Operation slots, and how many of them ground operations may take (air assaults and defences have their own). */
+const MAX_OPS = 14, MAX_GROUND_OPS = 7, MAX_DEFENDS = 3;
 const MAX_OP_SQUADS = 8;
 /** Recovery after a failed / cancelled operation (regroup and resupply at the venue). */
 const RECOVER_S = 18;
@@ -102,6 +105,8 @@ const VENUE_CAPACITY: Record<string, number> = {
   'town-ruined': 1.6, 'town-intact': 1.8, 'town-farm': 1.4, village: 1.2, harbor: 1.6, 'harbor-cranes': 1.8,
 };
 
+/** Middle of the enemies a squad breaks away from (refuge). */
+const REFUGE = new Float32Array(2);
 /** M1 PMC contract lifecycle. */
 export const PMCState = { STANDBY: 0, DEPLOYING: 1, ATTRITION: 2, COMPROMISED: 3 } as const;
 export const PMC_STATE_NAMES = ['STANDBY', 'DEPLOYING', 'ATTRITION', 'COMPROMISED'] as const;
@@ -122,6 +127,12 @@ export class Operation {
   readonly axisX = new Float32Array(2);
   readonly axisZ = new Float32Array(2);
   sbfX = 0; sbfZ = 0; hasSbf = false;
+  /** Squads wanted for the attack; second axis from the far side (pincer) and by which way round (+1 / −1). */
+  want = 1; pincer = false; side = 1;
+  /** Squads go to their attack positions first and go in together: when (−1 not yet), and when the first one got there. */
+  goT = -1; inPosT = -1;
+  /** Mean distance still to go to the attack positions (least so far). */
+  remain = 1e9;
   readonly squads = new Int32Array(MAX_OP_SQUADS);
   readonly task = new Uint8Array(MAX_OP_SQUADS);
   nsq = 0;
@@ -209,7 +220,7 @@ export class TheaterCommander implements VehicleTasking {
   /** Current priorities, most important first (assessment output, shown in the debug overlay). */
   priorities: string[] = [];
   readonly stats = {
-    planned: 0, extended: 0, standbyWindows: 0, succeeded: 0, failed: 0, cancelled: 0, declined: 0, airInsertions: 0, planeOps: 0, reinforcements: 0, staged: 0,
+    planned: 0, extended: 0, standbyWindows: 0, succeeded: 0, failed: 0, cancelled: 0, declined: 0, airInsertions: 0, sharedLifts: 0, defences: 0, planeOps: 0, reinforcements: 0, staged: 0,
     vehiclesCommitted: 0, vehiclesNotNeeded: 0, retargeted: 0, byPurpose: [0, 0, 0],
     /** Major operations that formed up at their venue, and the total time it took. */
     formed: 0, formTime: 0,
@@ -611,7 +622,7 @@ export class TheaterCommander implements VehicleTasking {
     op.heli = -1; op.airSquad = -1; op.airStart = -1; op.airDone = false; op.hasSbf = false; op.hq = -1;
     op.target = -1; op.targetSeen = time; op.readiness = 0; op.progressPct = 0; op.staged = 0;
     op.venue = -1; op.venueWhy = ''; op.vehNoted = false; op.volunteerAt = -1e3; op.cause = ''; op.intelAge = time - this.lastSeen[f];
-    op.reason = reason;
+    op.reason = reason; op.want = 1; op.pincer = false; op.goT = -1; op.inPosT = -1; op.remain = 1e9;
     op.purpose = METHOD_PURPOSE[type];
     // Milestone 4: standard operation type and phase model.
     op.pct.fill(0); op.std = StdPhase.PLANNING; op.prepHits = 0; op.prepCalls = 0; op.joint = -1; op.chain = 0; op.replanned = 0; op.pivoted = false;
@@ -741,9 +752,11 @@ export class TheaterCommander implements VehicleTasking {
     if (best === -1e9) { op.stageX = fl.x + Math.sin(baseYaw) * dist; op.stageZ = fl.z + Math.cos(baseYaw) * dist; op.mainYaw = baseYaw; }
     // Main attack position on the axis; flank on the side with more concealment and fewer known enemies.
     // Main attack position: on the axis, nudged until it is walkable ground.
-    op.axisX[0] = fl.x + Math.sin(op.mainYaw) * 60; op.axisZ[0] = fl.z + Math.cos(op.mainYaw) * 60;
+    // (95 m out: squads wait there for each other before going in, toAxis)
+    const R = op.type === OpType.SIEGE ? 60 : 95;
+    op.axisX[0] = fl.x + Math.sin(op.mainYaw) * R; op.axisZ[0] = fl.z + Math.cos(op.mainYaw) * R;
     for (let k = 0; k < 8 && (g.nav.blocked(op.axisX[0], op.axisZ[0]) || !t.inBounds(op.axisX[0], op.axisZ[0], 20)); k++) {
-      const yaw = op.mainYaw + ((k & 1) ? 1 : -1) * 0.2 * ((k >> 1) + 1), d = 60 - (k >> 1) * 5;
+      const yaw = op.mainYaw + ((k & 1) ? 1 : -1) * 0.2 * ((k >> 1) + 1), d = R - (k >> 1) * 5;
       op.axisX[0] = fl.x + Math.sin(yaw) * d; op.axisZ[0] = fl.z + Math.cos(yaw) * d;
     }
     let bestSide = 1, bs = -1e9;
@@ -755,7 +768,9 @@ export class TheaterCommander implements VehicleTasking {
       if (s > bs) { bs = s; bestSide = side; }
     }
     const fy = op.mainYaw + bestSide * 1.15;
-    op.axisX[1] = fl.x + Math.sin(fy) * 65; op.axisZ[1] = fl.z + Math.cos(fy) * 65;
+    op.axisX[1] = fl.x + Math.sin(fy) * (R + 5); op.axisZ[1] = fl.z + Math.cos(fy) * (R + 5);
+    op.side = bestSide;
+    if (this.doctrine().pincer) this.tryPincer(op);
     // Support by fire: 100–140 m out, line of sight onto the flag, on the far side of the main axis from the flank.
     op.hasSbf = false;
     for (let a = 0; a < 6 && !op.hasSbf; a++) {
@@ -810,6 +825,9 @@ export class TheaterCommander implements VehicleTasking {
       if (time > op.deadline) {
         const lost = this.enemyLoss[op.flag] - op.killMark;
         if (lost > op.lossSeen) { op.lossSeen = lost; op.progressAt = time; }
+        // Taken and being dug in: that is a success however slowly the last men get into cover (it used to be written
+        // off as a stalled attack a minute and a half after the flag had fallen, with the cooldown of a failure).
+        if (op.phase === OpPhase.CONSOLIDATE && op.type !== OpType.SIEGE && flags[op.flag].owner === this.team) { this.close(op, OpPhase.DONE, `${flags[op.flag].name} taken and held`); continue; }
         const stalled = time - op.progressAt;
         if (stalled < (op.flag === this.focus ? 120 : 75)) { op.deadline = time + 60; this.stats.extended++; }
         else if (op.flag === this.focus && !(op as any).reinforced && op.purpose === Purpose.CAPTURE) {
@@ -834,7 +852,7 @@ export class TheaterCommander implements VehicleTasking {
       if (op.phase <= OpPhase.MOVE_UP) this.enrollPlayer(op, time);
       if (time > op.reviewAt) { op.reviewAt = time + 30; if (this.review(op, time)) continue; }
       // Fill a deficit while forming up: free squads nearby, and (major operations) garrisons from safe rear flags.
-      if (op.phase <= OpPhase.MOVE_UP && this.opStrength(op) < op.required) {
+      if ((op.phase <= OpPhase.MOVE_UP || (op.want > 1 && op.goT < 0 && op.phase === OpPhase.EXECUTE)) && (this.opStrength(op) < op.required || op.nsq < op.want)) {
         if (op.major || op.flag === this.focus) this.releaseGarrisons(op, op.type === OpType.SIEGE || op.flag === this.focus ? 2 : 1);
         this.allocate(op, op.required, time);
       }
@@ -849,6 +867,7 @@ export class TheaterCommander implements VehicleTasking {
           const present = this.presentAt(op, gx, gz, atVenue ? 70 : 45);
           const ready = Math.min(1, present / Math.max(1, op.required));
           if (ready > op.readiness + 0.05) op.progressAt = time; // forming up is progress
+          this.closingIn(op, gx, gz, time); // and so is the march there (a kilometre takes longer than the 90 s to the first check)
           op.readiness = ready;
           op.progressPct = 0.2 * op.readiness;
           op.std = StdPhase.ASSEMBLING;
@@ -872,7 +891,7 @@ export class TheaterCommander implements VehicleTasking {
               // The squads that formed up together for it coalesce into a battalion (if they have not already).
               const bm = (this.game as any).ai && (this.game as any).ai.battalions;
               if (bm && op.nsq >= 2) { const ids: number[] = []; for (let i = 0; i < op.nsq; i++) ids.push(op.squads[i]); op.battalion = bm.draft(this.team, ids, `${OP_KIND_NAMES[op.kind]} on ${fl.name}`); }
-              op.phase = OpPhase.MOVE_UP; op.phaseTime = time;
+              op.phase = OpPhase.MOVE_UP; op.phaseTime = time; op.remain = 1e9;
               this.note(`${fl.name}: force formed at ${this.flagName(op.venue)} (${strength.toFixed(0)} vs ~${this.enemyEst[op.flag].toFixed(0)}, ${n} squads staged), moving up to the line of departure`);
             } else this.beginAttack(op, time, strength);
           } else if (waited > limit) {
@@ -887,6 +906,7 @@ export class TheaterCommander implements VehicleTasking {
           const present = this.presentAt(op, op.stageX, op.stageZ, 50);
           op.progressPct = 0.3;
           op.std = StdPhase.LOCATING;
+          this.closingIn(op, op.stageX, op.stageZ, time);
           const total = Math.hypot(op.venueX - op.stageX, op.venueZ - op.stageZ), near = this.closestTo(op, op.stageX, op.stageZ);
           op.pct[StdPhase.ASSEMBLING] = 1;
           op.pct[StdPhase.LOCATING] = locatingPct(Math.max(0, total - near), total, this.objectiveConfidence(op));
@@ -935,8 +955,12 @@ export class TheaterCommander implements VehicleTasking {
             const hv = op.heli >= 0 ? this.game.vehicles.list[op.heli] : null;
             const aq = op.airSquad >= 0 ? this.squadById(op.airSquad) : null;
             const pending = op.heli >= 0 && aq ? this.orch.insertionPending(op.heli, aq.id) : false;
-            const aboard = aq ? this.squadAboard(aq) : false;
-            if (!aq || ((!hv || !hv.alive || !pending) && !aboard && Math.hypot(aq.cx - op.dropX, aq.cz - op.dropZ) > 250)) { this.close(op, OpPhase.CANCELLED, 'the air lift fell through'); break; }
+            // Counted man by man over every squad of the lift: those left behind at the pad drag a squad's centre far
+            // from the drop zone, and an assault with men on the ground there was closed a second after landing.
+            let up = false, down = 0;
+            for (let i = 0; i < op.nsq; i++) if (op.task[i] === Task.AIR) { const q = this.squadById(op.squads[i]); up = up || this.squadAboard(q); down += this.menNear(q, op.dropX, op.dropZ, 300); }
+            if (!aq || ((!hv || !hv.alive || !pending) && !up && down === 0)) { this.close(op, OpPhase.CANCELLED, 'the air lift fell through'); break; }
+            if (pending) this.fillLift(op, time);
             op.progressAt = time; op.phaseTime = time; break;
           }
           const near = this.closestSquad(op);
@@ -1189,14 +1213,26 @@ export class TheaterCommander implements VehicleTasking {
   private updateDefend(op: Operation, time: number): void {
     const fl = this.game.capture.flags[op.flag];
     let alive = 0, near = 0;
-    for (const q of this.squads.squads) if (q.team === this.team && q.garrison === op.flag && q.alive > 0) { alive += q.alive; if ((q.cx - fl.x) ** 2 + (q.cz - fl.z) ** 2 < 70 * 70) near += q.alive; }
+    for (const q of this.squads.squads) if (q.team === this.team && (q.garrison === op.flag || q.opId === op.id) && q.alive > 0) { alive += q.alive; if ((q.cx - fl.x) ** 2 + (q.cz - fl.z) ** 2 < 100 * 100) near += q.alive; }
     op.pct[StdPhase.PLANNING] = 1; op.pct[StdPhase.ASSEMBLING] = 1;
     op.pct[StdPhase.LOCATING] = alive ? near / alive : 0;
     if (fl.owner !== this.team) { this.close(op, OpPhase.FAILED, `${fl.name} fell`); return; }
+    // Posts still empty, or emptied: whoever has come free near by takes them (the squad on the flag first, then the forward post).
+    if (time > op.volunteerAt + 8) {
+      op.volunteerAt = time;
+      let k = 0;
+      for (let i = 0; i < op.nsq; i++) { const q = this.squadById(op.squads[i]); if (q.opId === op.id && q.alive > 0) { op.squads[k] = op.squads[i]; op.task[k] = this.postTask(k); k++; } }
+      op.nsq = k;
+      if (k < op.want) for (const q of this.defenders(op.flag, time)) { if (op.nsq >= op.want) break; this.addSquad(op, q, this.postTask(op.nsq)); }
+    }
     if (this.threatened(op.flag)) { op.std = StdPhase.EXECUTING; op.pct[StdPhase.EXECUTING] = Math.min(1, this.friendly[op.flag] / Math.max(1, this.enemyNear[op.flag] * 1.2)); op.progressAt = time; return; }
     op.std = StdPhase.CONSOLIDATING;
     op.pct[StdPhase.CONSOLIDATING] = consolidatingPct(1, this.enemyNear[op.flag]);
-    if (op.pct[StdPhase.CONSOLIDATING] >= 0.95 && time - op.progressAt > 5) this.close(op, OpPhase.DONE, `${fl.name} held; the threat has gone`);
+    if (op.pct[StdPhase.CONSOLIDATING] >= 0.95 && time - op.progressAt > 20) {
+      const stay = op.nsq ? this.squadById(op.squads[0]) : null, ours = !!stay && stay.opId === op.id && stay.alive > 0;
+      this.close(op, OpPhase.DONE, `${fl.name} held; the threat has gone`);
+      if (stay && ours) { stay.garrison = op.flag; stay.garrisonT = time; }
+    }
   }
 
   /**
@@ -1262,7 +1298,7 @@ export class TheaterCommander implements VehicleTasking {
   /** A squad leaves an operation on its own initiative (reported, so the operation sees its strength drop). */
   private withdraw(op: Operation, q: SquadBlackboard, time: number, why: string): void {
     q.opId = -1; q.order = Order.NONE;
-    const home = this.nearestOwned(q.cx, q.cz);
+    const home = this.refuge(q, time);
     q.recoverUntil = time + RECOVER_S; q.lastOpTarget = op.flag; q.lastOpEnd = time;
     if (home >= 0) { q.recoverX = this.game.capture.flags[home].x; q.recoverZ = this.game.capture.flags[home].z; } else { q.recoverX = q.cx; q.recoverZ = q.cz; }
     this.stats.withdrawals++;
@@ -1490,7 +1526,15 @@ export class TheaterCommander implements VehicleTasking {
     return n;
   }
 
+  /** Its squads are on average 10 m nearer to (x, z) than they have been: that is progress. */
+  private closingIn(op: Operation, x: number, z: number, time: number): void {
+    let n = 0, rem = 0;
+    for (let i = 0; i < op.nsq; i++) { const q = this.squadById(op.squads[i]); if (q.opId === op.id && q.alive > 0 && op.task[i] !== Task.AIR) { n++; rem += Math.hypot(q.cx - x, q.cz - z); } }
+    if (n && rem / n < op.remain - 10) { op.remain = rem / n; op.progressAt = time; }
+  }
+
   private execute(op: Operation, time: number): void {
+    op.remain = 1e9;
     op.phase = OpPhase.EXECUTE; op.phaseTime = time; op.progressAt = time;
     op.strengthAtStart = Math.max(op.strengthAtStart, this.opStrength(op));
     op.lossMark = this.myLoss[op.flag];
@@ -1540,8 +1584,8 @@ export class TheaterCommander implements VehicleTasking {
     const ax = op.major ? (op.venue >= 0 ? op.venueX : op.stageX) : op.tx;
     const az = op.major ? (op.venue >= 0 ? op.venueZ : op.stageZ) : op.tz;
     // Local operations draw on squads within reach; major ones on squads that can march to the venue in a few minutes.
-    const reach = op.major ? 900 * 900 : op.type === OpType.HUNT ? 600 * 600 : 450 * 450;
-    while (have < required && op.nsq < MAX_OP_SQUADS) {
+    const reach = op.major ? 900 * 900 : op.type === OpType.HUNT || op.want > 1 ? 600 * 600 : 450 * 450;
+    while ((have < required || op.nsq < op.want) && op.nsq < MAX_OP_SQUADS) {
       // Each eligible squad, nearest first, through Q1–Q5; Q6 moves on to the next squad.
       const D = this.delib.begin(this.team + 20, time, 0.5, 0);
       for (let i = 0; i < sq.length; i++) {
@@ -1551,12 +1595,14 @@ export class TheaterCommander implements VehicleTasking {
         if (op.type === OpType.HUNT && !this.hasLauncher(q)) d *= 4;
         // Prioritized roles: a squad that brings them counts as up to 35 % closer.
         d *= 1 - 0.35 * this.prioFitOf(q, op.kind);
+        // (already on its way to this flag on its own, on foot or riding: it joins from wherever it is)
+        if (op.type !== OpType.HUNT && q.objective === this.game.capture.flags[op.flag]) d = Math.min(d, reach * 0.8);
         if (d < reach) D.propose(i, -d);
       }
       let best: SquadBlackboard | null = null;
       for (let i = D.next(); i >= 0; i = D.next()) {
         const q = sq[i];
-        const march = Math.hypot(q.cx - ax, q.cz - az) / 3.2;
+        const march = Math.hypot(q.cx - ax, q.cz - az) / (q.vehicle >= 0 ? 9 : 3.2);
         // Q2: not the last defenders of a flag under threat; Q3: fit to fight (not broken, not pinned down);
         // Q4: there in time to matter; Q5: rifles and ammunition (and a launcher to hunt armour).
         const r = D.check(true, !(q.garrison >= 0 && this.threatened(q.garrison) && this.garrisonShort(q.garrison, q)),
@@ -1567,12 +1613,68 @@ export class TheaterCommander implements VehicleTasking {
       if (!best) { D.none(); break; }
       // Roles: first squad main effort, second flanks, third supports by fire, the rest reinforce the main effort.
       const n = op.nsq;
-      const task = !op.major ? Task.MAIN : n === 1 ? Task.FLANK : n === 2 && op.hasSbf ? Task.SUPPORT : Task.MAIN;
+      const task = !op.major && op.want < 2 ? Task.MAIN : n === 1 ? Task.FLANK : n === 2 && op.hasSbf ? Task.SUPPORT : Task.MAIN;
       this.addSquad(op, best, task);
       have += best.alive;
     }
+    // Main effort and flank go to whichever of the two is nearer to that side.
+    if (op.nsq > 1 && op.goT < 0 && op.task[0] === Task.MAIN && op.task[1] === Task.FLANK) {
+      const p = this.squadById(op.squads[0]), q = this.squadById(op.squads[1]);
+      const d = (s: SquadBlackboard, k: number) => Math.hypot(s.cx - op.axisX[k], s.cz - op.axisZ[k]);
+      if (d(p, 1) + d(q, 0) + 30 < d(p, 0) + d(q, 1)) { op.squads[0] = q.id; op.squads[1] = p.id; }
+    }
     if (op.nveh === 0 || op.phase <= OpPhase.MOVE_UP) this.commitVehicles(op, time);
   }
+
+  /** Men of free squads already heading for flag f on their own that `avail` leaves out (they are riding). */
+  private boundFor(f: number, time: number): number {
+    const fl = this.game.capture.flags[f];
+    let n = 0;
+    for (const q of this.squads.squads) if (q.vehicle >= 0 && q.objective === fl && this.eligibleFor(q, f, false, time)) n += q.alive;
+    return n;
+  }
+
+  /** Pincer: the second attack position on the far side, where troops can get round to it. */
+  private tryPincer(op: Operation): void {
+    if (op.type === OpType.SIEGE || op.pincer) return;
+    const g = this.game, t = g.map.terrain, nav = g.nav as any, fl = g.capture.flags[op.flag];
+    const ok = (x: number, z: number) => t.inBounds(x, z, 30) && !nav.blocked(x, z) && nav.sameLandmass(x, z, op.stageX, op.stageZ);
+    for (let k = 0; k < 6; k++) {
+      const side = k & 1 ? -op.side : op.side, yaw = op.mainYaw + side * (2.5 - (k >> 1) * 0.2), via = op.mainYaw + side * 1.25;
+      const x = fl.x + Math.sin(yaw) * 95, z = fl.z + Math.cos(yaw) * 95;
+      if (!ok(x, z) || !ok(fl.x + Math.sin(via) * 150, fl.z + Math.cos(via) * 150)) continue;
+      op.pincer = true; op.side = side; op.axisX[1] = x; op.axisZ[1] = z;
+      return;
+    }
+  }
+
+  /** What the side's grand strategy asks of its operations (tactics.ts DOCTRINE). */
+  private doctrine(): Doctrine {
+    const WT = (this.game as any).ai && (this.game as any).ai.tactics;
+    return WT ? WT.doctrine(this.team) : DOCTRINE[1];
+  }
+
+  /** −1 / +1: the side of the line between the two bases a point lies on (0 near the middle). */
+  private wingOf(x: number, z: number): number {
+    const B = (this.game.map as any).bases, a = B[this.team], b = B[this.enemy];
+    if (!a || !b) return 0;
+    const ax = b.x - a.x, az = b.z - a.z, l = Math.hypot(ax, az) || 1, side = ((x - a.x) * az - (z - a.z) * ax) / l;
+    return Math.abs(side) < 80 ? 0 : Math.sign(side);
+  }
+
+  /** Oblique order: the wing the effort is on, the one with more to win against fewer defenders; kept for 4 minutes. */
+  private pickWing(time: number): number {
+    if (time < this.wingUntil) return this.wing;
+    const flags = this.game.capture.flags, s = [0, 0];
+    for (let f = 0; f < this.F; f++) {
+      if (flags[f].owner === this.team || flags[f].base || !this.onOurLandmass(f)) continue;
+      const w = this.wingOf(flags[f].x, flags[f].z);
+      if (w) s[w > 0 ? 1 : 0] += this.value[f] / (1 + this.enemyEst[f] * 0.3);
+    }
+    this.wing = s[1] >= s[0] ? 1 : -1; this.wingUntil = time + 240;
+    return this.wing;
+  }
+  private wing = 0; private wingUntil = -1;
 
   private hasLauncher(q: SquadBlackboard): boolean {
     for (let i = 0; i < q.count; i++) { const s = this.game.soldiers[q.members[i]]; if (s.alive && s.launcher) return true; }
@@ -1882,14 +1984,16 @@ export class TheaterCommander implements VehicleTasking {
     if (this.planSiege(time)) return;
     this.massForMainEffort(time);
     let load = 0, n = 0;
-    for (const op of this.ops) if (op.active) { load += op.major ? 2 : 1; n++; }
+    // (one helicopter and a squad or two, or squads holding ground of ours: little of what a ground attack needs)
+    for (const op of this.ops) if (op.active) { if (op.type === OpType.AIR_ASSAULT || op.type === OpType.DEFEND) load += 0.25; else { load += op.major ? 1.5 : 1; n++; } }
+    const doc = this.doctrine(), wing = doc.wing > 0 ? this.pickWing(time) : 0;
     // Operational logistic missions (Milestone 4) take theater slots too.
     const LO = (this.game as any).logisticOps;
     if (LO) load += LO.slotsFor(this.team);
     // Two or three pushes at once keep the front busy on the big map: a low bar until three are running.
-    this.threshold = 0.8 + 0.2 * load;
+    this.threshold = 0.8 + 0.2 * load + doc.bar;
     // (the main effort of a stalemate always gets a slot)
-    if (n >= MAX_OPS - 1 && !(this.focus >= 0 && !this.opOnFlag(this.focus))) return;
+    if (n >= MAX_GROUND_OPS && !(this.focus >= 0 && !this.opOnFlag(this.focus))) return;
     const flags = this.game.capture.flags, F = this.F, sit = this.sit;
     const ceiling = this.armyStrength() * 0.55;
     let eligibleAll = 0, releasable = 0;
@@ -1912,7 +2016,7 @@ export class TheaterCommander implements VehicleTasking {
     const C = this.cand, LS = (this.game as any).learning;
     C.n = 0;
     const add = (type: number, f: number, req: number, target: number, u: number, why: string, a1: number, a2: number, a3: number, a4: number, a5: number): void => {
-      const k = C.n++;
+      const k = C.n++, u0 = u;
       C.type[k] = type; C.f[k] = f; C.req[k] = req; C.target[k] = target; C.why[k] = why;
       C.ans[k * 5] = a1; C.ans[k * 5 + 1] = a2; C.ans[k * 5 + 2] = a3; C.ans[k * 5 + 3] = a4; C.ans[k * 5 + 4] = a5;
       // Time / weather window (Milestone 4): an attack under fog, rain or dusk is a surprise attack and worth more.
@@ -1924,10 +2028,14 @@ export class TheaterCommander implements VehicleTasking {
       }
       // Milestone 5: the side's grand strategy (tactics.ts, chosen through Q1–Q6) leans the operation's worth.
       const WT = (this.game as any).ai && (this.game as any).ai.tactics;
-      if (WT) u = WT.opBias(this.team, type, u);
+      if (WT) {
+        // Its benefit answer (Q3) is judged on the leaned worth too: what the strategy does not want is declined.
+        C.ans[k * 5 + 2] = clamp(C.ans[k * 5 + 2] + (WT.opBias(this.team, type, u0) - u0) * 1.5, 0, 1);
+        u = WT.opBias(this.team, type, u);
+      }
       D.propose(k, u + windowBonus(kind, vis));
     };
-    const benefitOf = (u: number): number => clamp(0.62 + (u - this.threshold) * 1.5, 0, 1); // at the bar: worth it
+    const benefitOf = (u: number): number => clamp(0.62 + (u - this.threshold) * 1.5, -1, 1.6); // at the bar: worth it
     const vis = this.visibility();
     // --- CAPTURE (direct capture or deliberate assault) and ATTACK by pressure.
     for (let f = 0; f < F && C.n < 40; f++) {
@@ -1944,20 +2052,22 @@ export class TheaterCommander implements VehicleTasking {
       if (near === 1e9) near = 300;
       // Routine covers it: an empty neutral flag our free squads are already heading for or standing on (Q2).
       const routine = fl.owner < 0 && est < 1.5 && (fl.count[this.team] > 0 || this.routineOn(f));
-      const light = est <= 2.6 && (fl.owner !== this.enemy || this.hardness[f] < 1.2) && fl.contestedBy !== this.enemy;
+      const light = est <= 3.2 && (fl.owner !== this.enemy || this.hardness[f] < 1.2) && fl.contestedBy !== this.enemy;
       const type = light ? OpType.SECURE : OpType.ASSAULT;
       // Doctrine: ~3:1 against a prepared defence, more after each failed attempt.
       const hard = Math.min(2.6, Math.max(this.hardness[f], this.attempts[f] > 0 ? 1 : 0.6) * (1 + 0.4 * this.attempts[f]));
       // (the main effort concentrates rather than economises: a full 3:1 from everything that can be spared, past
       // failures forgiven; up to 70 % of the army instead of 55 %)
-      const required = type === OpType.SECURE ? Math.max(4, est * 1.6 + 2) : main ? Math.max(10, est * 3 + 4) : Math.max(10, est * 2.6 * hard + 4);
+      // (held or defended, however lightly: more than one squad goes, on more than one axis)
+      const held = fl.owner === this.enemy || est >= 1.5;
+      const required = type === OpType.SECURE ? (held ? Math.max(8, (est * 2 + 3) * doc.mass) : Math.max(4, est * 1.6 + 2)) : main ? Math.max(10, est * 3 + 4) : Math.max(10, est * 2.6 * hard * doc.mass + 4);
       const value = this.value[f] * swing * urg;
       // After failed assemblies here, only go when clearly more troops are free than the plan needs.
       const margin = main ? 0.75 : 0.8 + 0.3 * Math.min(2, this.assemblyFails[f]);
       const feasible = main ? required <= ceiling * 1.27 && (mainAvail >= required * margin || (type === OpType.SECURE && mainAvail >= 4 && this.freeArmour(fl.x, fl.z) >= 0))
-        : required <= ceiling && (type === OpType.SECURE ? this.availableFor(f, 450, time) >= required * 0.7 : avail >= required * margin);
+        : required <= ceiling && (type === OpType.SECURE ? this.availableFor(f, held ? 600 : 450, time) >= required * 0.7 : avail + this.boundFor(f, time) >= required * margin);
       const cooling = !main && time < this.cooldown[f] && avail < required * 1.4;
-      const u = value - required / 24 - near / 700 - (main ? 0 : this.attempts[f] * 0.3) + (main ? 0.9 : 0);
+      const u = value + (wing && doc.wing ? doc.wing * this.wingOf(fl.x, fl.z) * wing : 0) - required / 24 - near * doc.deep / 1100 - (main ? 0 : this.attempts[f] * 0.3) + (main ? 0.9 : 0);
       add(type, f, required, -1, u,
         (main ? 'MAIN EFFORT to break the stalemate; ' : '') + (type === OpType.SECURE
           ? `${fl.owner < 0 ? 'neutral (~' + est.toFixed(0) + ' seen) and no squad of ours is taking it' : 'lightly held (~' + est.toFixed(0) + ')'}; worth ${this.value[f].toFixed(1)}`
@@ -2005,6 +2115,12 @@ export class TheaterCommander implements VehicleTasking {
     if (!op) return;
     if (bestTarget >= 0) { this.lastReport(bestTarget, _p2); op.target = bestTarget; op.tx = _p2[0]; op.tz = _p2[1]; op.targetSeen = time; }
     if (bestType === OpType.PRESSURE) { op.mainYaw = Math.atan2(this.homeX(op), this.homeZ(op)); }
+    // How many squads (2–4), so that it can come in on more than one axis.
+    if (bestType === OpType.ASSAULT || (bestType === OpType.SECURE && bestReq >= 8)) {
+      op.want = clamp(Math.max(doc.squads, Math.ceil(bestReq / 7)), 2, 4);
+      // (three or more: enough to come from both sides at once, whatever the strategy, if nobody holds them down from a flank)
+      if (op.want >= 3 && !op.hasSbf) this.tryPincer(op);
+    }
     if (op.major || bestF === this.focus) this.releaseGarrisons(op, bestF === this.focus ? 3 : 1);
     // (an operation standing by for its time window takes no squads until the window opens: they stay on their own
     // initiative meanwhile, and the assembly allocates when it starts)
@@ -2020,6 +2136,21 @@ export class TheaterCommander implements VehicleTasking {
   /** Direction (sin, cos components) from an operation's target toward our side. */
   private homeX(op: Operation): number { const h = this.nearestOwned(op.tx, op.tz); return h >= 0 ? this.game.capture.flags[h].x - op.tx : 0; }
   private homeZ(op: Operation): number { const h = this.nearestOwned(op.tx, op.tz); return h >= 0 ? this.game.capture.flags[h].z - op.tz : 1; }
+
+  /** Our flag a squad falls back to: the nearest that does not lie behind the enemy it is breaking away from. */
+  private refuge(q: SquadBlackboard, time: number): number {
+    const near = this.nearestOwned(q.cx, q.cz);
+    if (near < 0 || !q.contactCentroid(time, 20, REFUGE)) return near;
+    const flags = this.game.capture.flags, ex = REFUGE[0] - q.cx, ez = REFUGE[1] - q.cz, e = Math.hypot(ex, ez) || 1;
+    let best = -1, bd = 1e12;
+    for (let f = 0; f < this.F; f++) {
+      if (flags[f].owner !== this.team) continue;
+      const dx = flags[f].x - q.cx, dz = flags[f].z - q.cz, d = Math.hypot(dx, dz);
+      if (d > 30 && (dx * ex + dz * ez) / (d * e) > 0.5) continue;
+      if (d < bd) { bd = d; best = f; }
+    }
+    return best >= 0 ? best : near;
+  }
 
   private nearestOwned(x: number, z: number): number {
     const flags = this.game.capture.flags;
@@ -2090,11 +2221,8 @@ export class TheaterCommander implements VehicleTasking {
         best.garrison = f; best.garrisonT = time; best.recoverUntil = 0;
         have += best.alive; added++;
       }
-      // A major threat (six or more closing) becomes a formal DEFENSE operation tracking the hold.
-      if (added && this.enemyNear[f] >= 6 && !this.opOnFlag(f)) {
-        const op = this.open(OpType.DEFEND, f, need, `~${this.enemyNear[f].toFixed(0)} enemy closing on ${fl.name}`, time);
-        if (op) { op.phase = OpPhase.EXECUTE; op.deadline = time + 600; }
-      }
+      // A serious threat (how many closing: the grand strategy's call) becomes a DEFENSE operation with squads of its own.
+      if (this.enemyNear[f] >= this.doctrine().hold && !this.opOnFlag(f)) this.openDefence(f, need, time);
       if (added) {
         this.stats.reinforcements += added;
         if (time - this.reinfT[f] > 30) {
@@ -2102,6 +2230,47 @@ export class TheaterCommander implements VehicleTasking {
           this.log(`${fl.name} threatened (~${this.enemyNear[f].toFixed(0)} vs ${this.friendly[f].toFixed(0)}): ${added} squad${added > 1 ? 's' : ''} reinforce it (routine, no operation)`);
         }
       }
+    }
+  }
+
+  /**
+   * Defence in depth of a threatened flag: a squad on the flag, a forward post 75 m out toward the enemy, a third on
+   * the side they are not coming from, a reserve behind. Manned by its garrison first, then by free squads near.
+   */
+  private openDefence(f: number, need: number, time: number): void {
+    let n = 0;
+    for (const op of this.ops) if (op.active && op.type === OpType.DEFEND) n++;
+    const fl = this.game.capture.flags[f];
+    const pool = this.defenders(f, time);
+    if (n >= MAX_DEFENDS || !pool.length) return;
+    const op = this.open(OpType.DEFEND, f, need, `~${this.enemyNear[f].toFixed(0)} enemy closing on ${fl.name}`, time);
+    if (!op) return;
+    op.phase = OpPhase.EXECUTE; op.deadline = time + 600; op.want = this.doctrine().posts;
+    op.mainYaw = this.threatYawAt(f, pool[0]);
+    for (const q of pool) if (op.nsq < op.want) this.addSquad(op, q, this.postTask(op.nsq));
+    this.stats.defences++;
+  }
+
+  /** Second squad: the forward post; third: the side; else on or behind the flag (defencePost). */
+  private postTask(i: number): number { return i === 1 ? Task.FLANK : i === 2 ? Task.SUPPORT : Task.MAIN; }
+
+  /** Squads that can man flag f: its garrison, whoever is there already (in contact or not), then free ones near, nearest first. */
+  private defenders(f: number, time: number): SquadBlackboard[] {
+    const fl = this.game.capture.flags[f], near = (q: SquadBlackboard) => (q.cx - fl.x) ** 2 + (q.cz - fl.z) ** 2;
+    return this.squads.squads.filter((q) => q.team === this.team && q.kind === SquadKind.INFANTRY && q.opId < 0 && q.alive >= 2 && q.vehicle < 0 && !(q as any).held && q.order !== Order.AIRLIFT &&
+      near(q) < 600 * 600 && (q.garrison === f || (this.isFree(q) && (near(q) < 150 * 150 || (!this.inContact(q, time) && time >= q.recoverUntil)) && (this.game.nav as any).sameLandmass(q.cx, q.cz, fl.x, fl.z))))
+      .sort((a, b) => (b.garrison === f ? 1 : 0) - (a.garrison === f ? 1 : 0) || near(a) - near(b));
+  }
+
+  /** Post of the i-th squad of a defence. */
+  private defencePost(op: Operation, i: number, out: Float32Array | number[]): void {
+    const fl = this.game.capture.flags[op.flag], T = this.game.map.terrain;
+    out[0] = fl.x; out[1] = fl.z;
+    if (i === 0) return;
+    const yaw = op.mainYaw + (i === 1 ? 0 : i === 2 ? op.side * 1.6 : Math.PI), d = i === 1 ? 75 : i === 2 ? 55 : 65;
+    for (let k = 0; k < 7; k++) {
+      const a = yaw + ((k & 1) ? 1 : -1) * 0.22 * ((k + 1) >> 1), x = fl.x + Math.sin(a) * d, z = fl.z + Math.cos(a) * d;
+      if (T.inBounds(x, z, 20) && !this.game.nav.blocked(x, z)) { out[0] = x; out[1] = z; return; }
     }
   }
 
@@ -2157,8 +2326,10 @@ export class TheaterCommander implements VehicleTasking {
     // Purpose gate: a free squad inside the assault ring of the flag it is taking is not pulled off it.
     if (!this.squads.mayRetask(q, false, f >= 0 ? this.game.capture.flags[f] : null)) return false;
     if (q.lastOpTarget === f && time - q.lastOpEnd < 150 && !siege) return false;
-    // Riding somewhere already: its transport keeps its destination.
-    if (q.vehicle >= 0) return false;
+    // Riding somewhere already: its transport keeps its destination (which can be this very flag: it joins on the way).
+    const bound = f >= 0 && q.objective === this.game.capture.flags[f];
+    if (q.vehicle >= 0 && !bound) return false;
+    if (bound) return true;
     // Finishing its own capture.
     const o = q.objective;
     if (o && o.owner !== this.team && o !== this.game.capture.flags[f] && (o.x - q.cx) ** 2 + (o.z - q.cz) ** 2 < 60 * 60) return false;
@@ -2175,7 +2346,7 @@ export class TheaterCommander implements VehicleTasking {
   private availableFor(f: number, r: number, time: number): number {
     const fl = this.game.capture.flags[f];
     let n = 0;
-    for (const q of this.squads.squads) if (this.eligibleFor(q, f, false, time) && (q.cx - fl.x) ** 2 + (q.cz - fl.z) ** 2 < r * r) n += q.alive;
+    for (const q of this.squads.squads) if (this.eligibleFor(q, f, false, time) && (q.objective === fl || (q.cx - fl.x) ** 2 + (q.cz - fl.z) ** 2 < r * r)) n += q.alive;
     return n;
   }
 
@@ -2353,8 +2524,15 @@ export class TheaterCommander implements VehicleTasking {
    * envelopment), or onto a weakly held flag deep behind the enemy line.
    */
   private planAir(time: number): void {
-    let heli = this.orch.idleTransport(this.team);
-    const plane = this.orch.idlePlane(this.team);
+    // Measured with the lift-cancel rule put right: 33 of 40 operations were still air assaults of one squad, each tying
+    // up men a ground attack needs. So many at a time and no more (tactics.ts DOCTRINE); islands only aircraft can
+    // reach do not count.
+    let airOps = 0;
+    for (const op of this.ops) if (op.active && op.type === OpType.AIR_ASSAULT && this.onOurLandmass(op.flag)) airOps++;
+    const airFull = airOps >= this.doctrine().air;
+    let heli = this.pickLift(time), plane = this.orch.idlePlane(this.team);
+    // (an aircraft for seventeen does not take off for two: it needs its minimum load within walking distance)
+    if (plane >= 0) { const pv = this.game.vehicles.list[plane]; if (this.freeMenNear(pv.pos.x, pv.pos.z, 420, time) < this.orch.minLoad(pv)) plane = -1; }
     if (heli < 0 && plane < 0) return;
     let hv = this.game.vehicles.list[heli >= 0 ? heli : plane];
     const flags = this.game.capture.flags;
@@ -2380,6 +2558,7 @@ export class TheaterCommander implements VehicleTasking {
       if (!this.orch.requestInsertion(heli, squad, target.dropX, target.dropZ, method, time)) return;
       target.heli = heli; target.airSquad = squad.id; target.airStart = time;
       this.addSquad(target, squad, Task.AIR);
+      this.fillLift(target, time);
       this.stats.airInsertions++;
       this.note(`${fl.name}: air element (${INSERT_NAMES[method]}) into the defenders' rear to split the defence`);
       return;
@@ -2391,6 +2570,7 @@ export class TheaterCommander implements VehicleTasking {
       const fl = flags[f];
       if (fl.owner === this.team || fl.base) continue;
       const offshore = !this.onOurLandmass(f);
+      if (airFull && !offshore) continue;
       let near = 1e9;
       for (let o = 0; o < this.F; o++) if (flags[o].owner === this.team) near = Math.min(near, Math.hypot(flags[o].x - fl.x, flags[o].z - fl.z));
       // An objective only aircraft can reach comes first: nothing else will ever take it.
@@ -2402,6 +2582,7 @@ export class TheaterCommander implements VehicleTasking {
       let near = 1e9;
       for (let o = 0; o < this.F; o++) if (flags[o].owner === this.team) near = Math.min(near, Math.hypot(flags[o].x - fl.x, flags[o].z - fl.z));
       u = this.value[f] * (fl.owner === this.enemy ? 1.6 : 1) * this.urgency() - 0.5 - this.enemyEst[f] * 0.25 + (offshore ? 0.9 : 0);
+      if (!offshore) { const WT = (this.game as any).ai && (this.game as any).ai.tactics; if (WT) u = WT.opBias(this.team, OpType.AIR_ASSAULT, u); }
       const bar = offshore ? 1 : this.threshold;
       // Q1 a flag to take that ground forces are not already taking; Q2 not a flag next to ours (walk there) nor
       // one with an operation on it; Q3 weakly held and worth the risk (judged against the base bar: it ties up one
@@ -2444,8 +2625,63 @@ export class TheaterCommander implements VehicleTasking {
     if (!this.orch.requestInsertion(heli, squad, op.dropX, op.dropZ, method, time)) { this.close(op, OpPhase.DONE, ''); return; }
     op.heli = heli; op.airSquad = squad.id; op.airStart = time;
     this.addSquad(op, squad, Task.AIR);
+    this.fillLift(op, time);
     this.stats.airInsertions++;
     squad = null;
+  }
+
+  /** Living men of a squad on foot within r of (x, z). */
+  private menNear(q: SquadBlackboard, x: number, z: number, r: number): number {
+    let n = 0;
+    for (let i = 0; i < q.count; i++) { const s = this.game.soldiers[q.members[i]]; if (s.alive && !s.vehicle && (s.pos.x - x) ** 2 + (s.pos.z - z) ** 2 < r * r) n++; }
+    return n;
+  }
+
+  /** Men of up to three free squads within r of (x, z): what a lift from there could carry. */
+  private freeMenNear(x: number, z: number, r: number, time: number): number {
+    const n: number[] = [];
+    for (const q of this.squads.squads) if (this.isFree(q) && q.vehicle < 0 && time >= q.recoverUntil && !this.inContact(q, time)) { const k = this.menNear(q, x, z, r); if (k > 0) n.push(k); }
+    n.sort((a, b) => b - a);
+    return (n[0] || 0) + (n[1] || 0) + (n[2] || 0);
+  }
+
+  /** The idle helicopter whose seats fit the men to hand best; a heavy one only when its minimum load is there. */
+  private pickLift(time: number): number {
+    let best = -1, bs = -1e9;
+    for (const h of this.orch.idleTransports(this.team)) {
+      const v = this.game.vehicles.list[h], seats = this.orch.seatsOf(v), min = this.orch.minLoad(v);
+      const men = this.freeMenNear(v.pos.x, v.pos.z, 420, time);
+      let load = Math.min(men, seats);
+      if (load < Math.max(2, min)) {
+        // Nobody at the pad: it goes out to a squad in the field.
+        const q = this.nearestFree(v.pos.x, v.pos.z, 1600);
+        if (!q) continue;
+        load = Math.min(this.freeMenNear(q.cx, q.cz, 150, time), seats);
+        if (load < Math.max(2, min)) continue;
+      }
+      const s = load / seats + load * 0.03;
+      if (s > bs) { bs = s; best = h; }
+    }
+    return best;
+  }
+
+  /** Spare seats on a lift that is still loading go to other free squads beside it (or at its landing zone). */
+  private fillLift(op: Operation, time: number): void {
+    if (op.heli < 0) return;
+    const v = this.game.vehicles.list[op.heli], man = this.orch.manifests[op.heli];
+    for (let room = this.orch.liftRoom(op.heli); room >= 2 && op.nsq < MAX_OP_SQUADS; room = this.orch.liftRoom(op.heli)) {
+      const x = man.fieldPickup ? man.dismountX : v.pos.x, z = man.fieldPickup ? man.dismountZ : v.pos.z;
+      let best: SquadBlackboard | null = null, bd = man.fieldPickup ? 150 : 300;
+      for (const q of this.squads.squads) {
+        if (!this.isFree(q) || q.dismounted < 1 || q.vehicle >= 0 || time < q.recoverUntil || this.inContact(q, time) || q.dismounted > room + 1) continue;
+        const d = Math.hypot(q.cx - x, q.cz - z);
+        if (d < bd) { bd = d; best = q; }
+      }
+      if (!best || !this.orch.joinInsertion(op.heli, best, time)) return;
+      if (!this.addSquad(op, best, Task.AIR)) return;
+      best.assignWhy = `shares the lift to ${this.flagName(op.flag)}`;
+      this.stats.sharedLifts++;
+    }
   }
 
   /**
@@ -2610,8 +2846,24 @@ export class TheaterCommander implements VehicleTasking {
         if (task === Task.AIR && !op.airDone) {
           // Riding / boarding the helicopter; once everyone is out, fight for the flag from the drop zone.
           const out = op.airStart >= 0 && time - op.airStart > 12 && !this.squadAboard(q) && !this.orch.insertionPending(op.heli, q.id);
-          if (out) { op.airDone = true; this.note(`${fl.name}: air element on the ground`); }
-          else { q.order = Order.AIRLIFT; continue; }
+          // Out only when every squad of the lift is: one that never got a seat is let go, the others fly on.
+          let others = false;
+          if (out) for (let k = 0; k < op.nsq && !others; k++) {
+            const o = this.squadById(op.squads[k]);
+            others = o !== q && op.task[k] === Task.AIR && o.opId === op.id && (this.squadAboard(o) || this.orch.insertionPending(op.heli, o.id));
+          }
+          if (others) {
+            if (op.type === OpType.AIR_ASSAULT && this.menNear(q, op.dropX, op.dropZ, 400) === 0) { q.opId = -1; q.order = Order.NONE; continue; }
+          } else if (out) {
+            op.airDone = true; this.note(`${fl.name}: air element on the ground`);
+            // A squad of the lift with nobody at the drop zone never flew: it is free for something else.
+            if (op.type === OpType.AIR_ASSAULT) for (let k = 0; k < op.nsq; k++) {
+              const o = this.squadById(op.squads[k]);
+              if (op.task[k] === Task.AIR && o.opId === op.id && !this.squadAboard(o) && this.menNear(o, op.dropX, op.dropZ, 400) === 0) { o.opId = -1; o.order = Order.NONE; }
+            }
+            if (q.opId !== op.id) continue;
+          }
+          if (!out) { q.order = Order.AIRLIFT; continue; }
         }
         // Extraction: a transport is on its way, stay put and wait for it; nobody could come, so break off on foot.
         if (q.extractState === 'coming' && q.vehicle < 0) { this.setOrder(q, Order.HOLD, q.cx, q.cz, 12, q.threatYaw); continue; }
@@ -2619,7 +2871,10 @@ export class TheaterCommander implements VehicleTasking {
           this.withdraw(op, q, time, 'combat ineffective and no transport could pull it out');
           continue;
         }
-        if (op.type === OpType.HUNT) {
+        if (op.type === OpType.DEFEND) {
+          this.defencePost(op, i, _p2);
+          this.setOrder(q, Order.DEFEND, _p2[0], _p2[1], 14, op.mainYaw);
+        } else if (op.type === OpType.HUNT) {
           // After the asset: fire and movement toward where it was last reported.
           q.axisDone = true;
           this.setOrder(q, Order.ATTACK, op.tx, op.tz, 25, Math.atan2(op.tx - q.cx, op.tz - q.cz));
@@ -2643,9 +2898,11 @@ export class TheaterCommander implements VehicleTasking {
           if (q.order !== Order.ATTACK) q.axisDone = task !== Task.FLANK;
           q.axisX = op.axisX[ax]; q.axisZ = op.axisZ[ax];
           this.setOrder(q, Order.ATTACK, op.tx, op.tz, 18, Math.atan2(op.tx - q.cx, op.tz - q.cz));
+        } else if (op.want > 1 && op.goT < 0 && task !== Task.AIR && (op.type === OpType.ASSAULT || op.type === OpType.SECURE)) {
+          this.toAxis(op, q, task === Task.FLANK ? 1 : 0, time);
         } else {
           const ax = task === Task.FLANK ? 1 : 0;
-          if (q.order !== Order.ATTACK) q.axisDone = op.type !== OpType.ASSAULT || task === Task.AIR;
+          if (q.order !== Order.ATTACK) q.axisDone = op.type !== OpType.ASSAULT || task === Task.AIR || op.want > 1;
           q.axisX = op.axisX[ax]; q.axisZ = op.axisZ[ax];
           this.setOrder(q, Order.ATTACK, fl.x, fl.z, 12, Math.atan2(fl.x - q.cx, fl.z - q.cz));
         }
@@ -2903,6 +3160,45 @@ export class TheaterCommander implements VehicleTasking {
     if (Math.hypot(fl.x - br.x, fl.z - br.z) > 200) return false;
     for (const o of this.squads.squads) if (o.team === this.team && o.garrison === q.garrison && o.alive > 0 && o.id < q.id) return false;
     return g.baseDefence.bridgeEnd(fl.x, fl.z, out);
+  }
+
+  /**
+   * To its attack position, and in together: every squad closes on its own side of the objective out of the way of the
+   * others (the far one round the outside), waits there for them (45 s at most), and they go in at the same time; first
+   * contact near the objective sets everyone going.
+   */
+  private toAxis(op: Operation, q: SquadBlackboard, k: number, time: number): void {
+    const fl = this.game.capture.flags[op.flag], d = Math.hypot(q.cx - fl.x, q.cz - fl.z);
+    let x = op.axisX[k], z = op.axisZ[k], final = true;
+    if (k === 1 && op.pincer) {
+      let rel = (Math.atan2(q.cx - fl.x, q.cz - fl.z) - op.mainYaw) * op.side;
+      rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+      if (rel > -1.9 && rel < 1.0) { const yaw = op.mainYaw + op.side * 1.25; x = fl.x + Math.sin(yaw) * 150; z = fl.z + Math.cos(yaw) * 150; final = false; }
+    }
+    const yaw = Math.atan2(fl.x - x, fl.z - z), left = Math.hypot(q.cx - x, q.cz - z);
+    // On the way it attacks (bounds, returns fire, rides); there it holds. A squad that gave the attack position up on
+    // its own (cannot be reached, contact, already at the flag: squad-convoy.ts) goes straight for the flag.
+    if (final && left < 32) {
+      this.setOrder(q, Order.HOLD, x, z, 16, yaw);
+      if (op.inPosT < 0) op.inPosT = time;
+    } else if (q.order !== Order.ATTACK || !q.axisDone || (!final && left < 40) || Math.hypot(q.axisX - x, q.axisZ - z) > 40) {
+      this.setOrder(q, Order.ATTACK, fl.x, fl.z, 12, yaw);
+      q.axisX = x; q.axisZ = z; q.axisDone = false;
+    }
+    // Everyone nearer to where they go in from: that is getting somewhere, even when it is not nearer to the flag.
+    let ready = 0, all = 0, rem = 0;
+    for (let i = 0; i < op.nsq; i++) {
+      const o = this.squadById(op.squads[i]);
+      if (o.opId !== op.id || o.alive === 0 || op.task[i] === Task.AIR || op.task[i] === Task.SUPPORT) continue;
+      const a = op.task[i] === Task.FLANK ? 1 : 0, h = Math.hypot(o.cx - op.axisX[a], o.cz - op.axisZ[a]);
+      all++; rem += h;
+      if (h < 35 || (o.order === Order.ATTACK && o.axisDone && Math.hypot(o.cx - fl.x, o.cz - fl.z) < 150)) ready++;
+    }
+    if (rem / Math.max(1, all) < op.remain - 10) { op.remain = rem / Math.max(1, all); op.progressAt = time; }
+    if (ready >= all || (op.inPosT >= 0 && time - op.inPosT > 45) || (d < 170 && this.inContact(q, time)) || fl.count[this.team] > 0) {
+      op.goT = time; op.progressAt = time;
+      this.note(`${fl.name}: ${ready} of ${all} squads in position, going in${op.pincer ? ' from both sides' : ''}`);
+    }
   }
 
   private setOrder(q: SquadBlackboard, order: number, x: number, z: number, r: number, yaw: number): void {

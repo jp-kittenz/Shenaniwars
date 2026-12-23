@@ -222,8 +222,8 @@ export class RadioDialogue {
   private readonly seen = new Map<number, number>();
   private crewT = 0; private offerT = 30; private t2 = 0;
   private nextCom = 1;
-  /** Lift booked under "Open for Squads" / a lift commission: squad id, drop flag. */
-  private lift: { q: any; flag: any; t: number; boarded: boolean } | null = null;
+  /** Lifts booked under "Open for Squads" / lift commissions: one entry per squad, each with its own drop flag. */
+  readonly lifts: { q: any; flag: any; t: number; boarded: boolean }[] = [];
 
   constructor(game: any) {
     this.game = game;
@@ -305,7 +305,7 @@ export class RadioDialogue {
     for (const R of this.rings) R.reset();
     if (this.talk) this.talk.reset();
     for (const c of this.commissions) this.release(c);
-    this.offer.active = false; this.lift = null; this.available = false; this.openForSquads = false; this.bannerCom = -1;
+    this.offer.active = false; this.lifts.length = 0; this.available = false; this.openForSquads = false; this.bannerCom = -1;
   }
 
   // ---------------------------------------------------------------- events
@@ -714,7 +714,7 @@ export class RadioDialogue {
     if (!p) return;
     for (const c of this.commissions) if (c.active) this.track(c);
     if (p.vehicle) { this.crew(); this.offers(); this.liftTick(); }
-    else { this.available = false; this.openForSquads = false; if (this.offer.active && this.offer.kind !== 'backup') this.offer.active = false; this.lift = null; }
+    else { this.available = false; this.openForSquads = false; if (this.offer.active && this.offer.kind !== 'backup') this.offer.active = false; this.lifts.length = 0; }
     if (this.offer.active && g.time > this.offer.until) this.offer.active = false;
   }
 
@@ -961,26 +961,18 @@ export class RadioDialogue {
   private bookLift(q: any): boolean {
     const g = this.game, v = g.player.vehicle;
     if (!v || !q || !q.objective) return false;
+    if (this.lifts.some((L) => L.q === q)) return true;
+    // Room for most of them, beside the squads already booked; otherwise the lift is refused, not swapped.
+    if (g.ai.orchestrator.freeSeats(v) < Math.max(1, Math.min(2, q.dismounted), q.dismounted - 1)) return false;
     const n = g.ai.orchestrator.boardSquad(v, q);
     if (n <= 0) return false;
-    this.lift = { q, flag: q.objective, t: g.time, boarded: false };
+    this.lifts.push({ q, flag: q.objective, t: g.time, boarded: false });
     return true;
   }
 
-  private liftTick(): void {
-    const g = this.game, p = g.player, v = p.vehicle, time = g.time;
-    // Open for squads: the nearest free squad close by books seats.
-    if (this.openForSquads && !this.lift && v.speed < 3) {
-      let best: any = null, bd = 160 * 160;
-      for (const q of g.ai.squads.squads) {
-        if (q.team !== p.team || q.kind !== 0 || q === p.squad || q.alive < 2 || q.held || q.reserveHeld || q.vehicle >= 0 || q.opId >= 0 || !q.objective || q.objective.owner === p.team) continue;
-        const d = (q.cx - v.pos.x) ** 2 + (q.cz - v.pos.z) ** 2;
-        if (d < bd) { bd = d; best = q; }
-      }
-      if (best) this.bookLift(best);
-    }
-    const L = this.lift;
-    if (!L) return;
+  /** One booked squad: aboard, at its flag, or given up after 90 s. */
+  private tickLift(L: { q: any; flag: any; t: number; boarded: boolean }, v: any, p: any, time: number): void {
+    const g = this.game, off = () => { const i = this.lifts.indexOf(L); if (i >= 0) this.lifts.splice(i, 1); };
     let aboard = 0;
     for (let i = 1; i < v.seats.length; i++) { const s = v.seats[i]; if (s && s.squad === L.q) aboard++; }
     if (!L.boarded && aboard > 0 && aboard >= Math.min(L.q.alive, 2)) {
@@ -988,15 +980,34 @@ export class RadioDialogue {
       this.line(p.team, RCh.CREW, Sev.ROUTINE, Ph.BOARD, squadCallsign(g, L.q), L.flag.x, L.flag.z, L.flag.name);
       this.line(p.team, RCh.COM, Sev.ROUTINE, Ph.BOARD, squadCallsign(g, L.q), L.flag.x, L.flag.z, L.flag.name);
     }
-    if (L.boarded && aboard === 0) { this.lift = null; return; }
+    if (L.boarded && aboard === 0) { off(); return; }
     if (L.boarded && v.speed < 3 && Math.hypot(v.pos.x - L.flag.x, v.pos.z - L.flag.z) < 90) {
       this.line(p.team, RCh.CREW, Sev.ROUTINE, Ph.DROP, squadCallsign(g, L.q), v.pos.x, v.pos.z, L.flag.name);
-      g.ai.orchestrator.dismountPassengers(v);
-      for (const c of this.commissions) if (c.active && c.kind === CK.OFFER && c.extra && c.extra.kind === 'lift') this.complete(c, 'lift');
-      this.lift = null;
+      // Only the squad whose stop this is; the others stay in for theirs.
+      g.ai.orchestrator.dismountPassengers(v, L.q);
+      for (const c of this.commissions) if (c.active && c.kind === CK.OFFER && c.extra && c.extra.kind === 'lift' && (!c.extra.target.q || c.extra.target.q === L.q)) this.complete(c, 'lift');
+      off();
       return;
     }
-    if (!L.boarded && time - L.t > 90) this.lift = null;
+    if (!L.boarded && time - L.t > 90) { g.ai.orchestrator.dismountPassengers(v, L.q); off(); }
+  }
+
+  private liftTick(): void {
+    const g = this.game, p = g.player, v = p.vehicle, time = g.time;
+    // Open for squads: the nearest free squad close by books seats; with seats left, the next one going the same way.
+    if (this.openForSquads && v.speed < 3 && this.lifts.length < 4) {
+      let best: any = null, bd = 160 * 160;
+      const free = g.ai.orchestrator.freeSeats(v), first = this.lifts.length ? this.lifts[0].flag : null;
+      for (const q of g.ai.squads.squads) {
+        if (q.team !== p.team || q.kind !== 0 || q === p.squad || q.alive < 2 || q.held || q.reserveHeld || q.vehicle >= 0 || q.opId >= 0 || !q.objective || q.objective.owner === p.team) continue;
+        if (free < Math.max(1, Math.min(2, q.dismounted), q.dismounted - 1)) continue;
+        if (first && Math.hypot(q.objective.x - first.x, q.objective.z - first.z) > 300) continue;
+        const d = (q.cx - v.pos.x) ** 2 + (q.cz - v.pos.z) ** 2;
+        if (d < bd) { bd = d; best = q; }
+      }
+      if (best) this.bookLift(best);
+    }
+    for (const L of this.lifts.slice()) this.tickLift(L, v, p, time);
     // Other accepted commissions complete on arrival.
     for (const c of this.commissions) {
       if (!c.active || c.kind !== CK.OFFER || c.extra.kind === 'lift') continue;

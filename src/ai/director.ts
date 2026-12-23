@@ -240,6 +240,7 @@ export class AIDirector {
     this.orchestrator.tasking[1] = this.commanders[1];
     this.engine.agents = this.agents;
     this.engine.hooks = this.orchestrator;
+    this.engine.squads = this.squads.squads;
     this.squads.hooks = this.orchestrator;
     this.orchestrator.agents = this.agents;
     this.rebuildGrid();

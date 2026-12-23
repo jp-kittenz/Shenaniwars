@@ -778,12 +778,33 @@ export class NavigationSystem {
     return true;
   }
 
+  /** The free cell at the nearest doorway within 16 m in plain view of (x, z), on his side of it; -1 if none. */
+  _visibleDoor(x, z, clear) {
+    const n = this.n, near = [];
+    for (const p of this.portals) {
+      const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (d < 16 * 16) near.push([d, p]);
+    }
+    near.sort((a, b) => a[0] - b[0]);
+    for (let k = 0; k < near.length && k < 5; k++) {
+      const p = near[k][1], sd = (x - p.x) * p.nx + (z - p.z) * p.nz > 0 ? 1 : -1;
+      if (!clear(x, z, p.x + p.nx * sd * 0.9, p.z + p.nz * sd * 0.9)) continue;
+      for (const f of [1.2, 0.4, -0.4, -1.2, -2.2]) {
+        const i = this.toCell(p.z + p.nz * sd * f) * n + this.toCell(p.x + p.nx * sd * f);
+        if (!this.blockedCell(i, false)) return i;
+      }
+    }
+    return -1;
+  }
+
   /** Nearest free cell index by expanding rings, or -1. */
   nearestFree(x, z, vehicle, maxRing = 12) {
     const n = this.n, cx = this.toCell(x), cz = this.toCell(z);
     if (!this.blockedCell(cz * n + cx, vehicle)) return cz * n + cx;
     // Standing in a wall's band of cells (right beside a wall, inside or out): take the nearest free cell on the
-    // same side of the real wall (physics ray), not one through it.
+    // same side of the real wall (physics ray), not one through it. (A man on foot also needs the way clear at knee
+    // height: a ray through a window is no way out over its sill.)
+    const clear = this.rayClear && ((ax, az, bx, bz) => this.rayClear(ax, az, bx, bz) && (vehicle || this.rayClear(ax, az, bx, bz, 0.72)));
     if (this.rayClear) {
       let rays = 0;
       for (let r = 1; r <= 2 && rays < 10; r++) {
@@ -795,10 +816,16 @@ export class NavigationSystem {
           const i = z2 * n + x2, d = dx * dx + dz * dz;
           if (d >= bestD || this.blockedCell(i, vehicle) || rays >= 10) continue;
           rays++;
-          if (!this.rayClear(x, z, this.cx(x2), this.cx(z2))) continue;
+          if (!clear(x, z, this.cx(x2), this.cx(z2))) continue;
           bestD = d; best = i;
         }
         if (best >= 0) return best;
+      }
+      // In a narrow room every cell belongs to a wall's band: the way out is the doorway he can see, not the free
+      // cell behind the wall he stands at.
+      if (!vehicle) {
+        const door = this._visibleDoor(x, z, clear);
+        if (door >= 0) return door;
       }
     }
     for (let r = 1; r <= maxRing; r++) {

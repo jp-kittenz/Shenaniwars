@@ -5,7 +5,7 @@
  * Q1–Q6 gate (deliberation.ts), the battalions and the three operation structures; this module
  *   1. recognises, once a second, which of the 25 tactics the resulting behaviour amounts to (per side), and
  *   2. supplies the few pieces of glue that let the rest emerge: each side's grand strategy is chosen through a
- *      Q1–Q6 utility every 60 s and leans the commander's operation utilities (×0.85–1.2); creeping barrages walk a
+ *      Q1–Q6 utility every 60 s and steers the commander (DOCTRINE below); creeping barrages walk a
  *      fire mission ahead of an assaulting squad; SOSRA breaches suppress, obscure and reduce a known minefield in the
  *      way of an assault (the barrage clears the lane by sympathetic detonation).
  * Bounding overwatch, center peel and marching fire are drills the whole squad commits to (squad-play.ts); reconnaissance
@@ -13,6 +13,7 @@
  */
 import { Deliberation, Domain } from './deliberation.ts';
 import { Play } from './squad-play.ts';
+import { Order } from './types.ts';
 
 export const Tactic = {
   // 9 squad / vehicle micro-tactics
@@ -34,18 +35,30 @@ export const TACTIC_TIER = (k: number): number => (k < 9 ? 0 : k < 18 ? 1 : 2);
 
 /** Commander operation types (commander.ts OpType). */
 const OT = { SECURE: 0, ASSAULT: 1, PRESSURE: 2, AIR_ASSAULT: 3, SIEGE: 4, STRIKE: 5, HUNT: 6, DEFEND: 7 } as const;
-/** Grand strategy → operation-type utility lean (×), index by OpType. */
-const LEAN: number[][] = [
-  /* MANEUVER       */[1.1, 1.05, 0.9, 1.2, 0.9, 1.05, 1.0, 0.9],
-  /* ATTRITION      */[0.95, 1.0, 1.15, 0.9, 1.15, 1.0, 1.05, 1.0],
-  /* FABIAN         */[0.9, 0.85, 1.05, 0.9, 0.9, 1.1, 1.1, 1.2],
-  /* BSIA           */[1.15, 1.0, 0.95, 1.0, 1.0, 1.05, 1.0, 0.95],
-  /* INKSPOT        */[1.1, 1.0, 1.0, 0.85, 1.0, 0.95, 0.95, 1.15],
-  /* COUNTERMEASURE */[0.95, 0.95, 1.05, 0.9, 1.0, 1.2, 1.15, 1.0],
-  /* GUERRILLA      */[0.9, 0.85, 1.1, 1.05, 0.85, 1.2, 1.2, 1.0],
+/**
+ * What each grand strategy means for the theater commander (commander.ts doctrine()).
+ *  - lean: worth of an operation by type (×, index by OpType): it moves the utility, its benefit answer and the choice;
+ *  - bar: how much more (or less) an attack on the ground must be worth before it is launched;
+ *  - mass: force wanted against a defence of a given strength (×); squads: how many squads an attack brings;
+ *  - pincer: the second squad comes in from the far side instead of the flank;
+ *  - wing: extra worth of the flags on the side the effort is on, taken off those on the refused side (oblique order);
+ *  - deep: how little distance from our own lines counts against an objective (1 as usual, below 1 deeper);
+ *  - hold / posts: enemies closing on a flag of ours before its defence becomes an operation, and squads given to it;
+ *  - air: air assaults under way at the same time (islands not counted).
+ */
+export interface Doctrine { lean: readonly number[]; bar: number; mass: number; squads: number; pincer: boolean; wing: number; deep: number; hold: number; posts: number; air: number }
+export const DOCTRINE: readonly Doctrine[] = [
+  //                          SECURE ASLT PRESS AIR  SIEGE STRIK HUNT DEF
+  /* MANEUVER       */{ lean: [1.2, 1.15, 0.7, 1.25, 0.9, 1.0, 0.9, 0.8], bar: -0.15, mass: 0.9, squads: 3, pincer: true, wing: 0.35, deep: 0.8, hold: 5, posts: 2, air: 3 },
+  /* ATTRITION      */{ lean: [0.9, 1.1, 1.35, 0.75, 1.25, 1.15, 1.1, 1.0], bar: 0, mass: 1.35, squads: 4, pincer: false, wing: 0, deep: 1, hold: 4, posts: 3, air: 1 },
+  /* FABIAN         */{ lean: [0.85, 0.65, 1.15, 0.7, 0.7, 1.25, 1.2, 1.5], bar: 0.3, mass: 1.15, squads: 2, pincer: false, wing: 0, deep: 1.25, hold: 2, posts: 4, air: 1 },
+  /* BSIA           */{ lean: [1.25, 0.9, 0.8, 1.1, 0.9, 1.05, 0.9, 0.9], bar: -0.1, mass: 0.85, squads: 2, pincer: true, wing: 0.2, deep: 0.65, hold: 5, posts: 2, air: 2 },
+  /* INKSPOT        */{ lean: [1.2, 1.0, 0.9, 0.6, 0.9, 0.9, 0.9, 1.3], bar: 0, mass: 1.15, squads: 3, pincer: false, wing: 0, deep: 1.8, hold: 2.5, posts: 3, air: 1 },
+  /* COUNTERMEASURE */{ lean: [0.95, 0.9, 1.1, 0.7, 0.9, 1.5, 1.35, 1.1], bar: 0.1, mass: 1.0, squads: 2, pincer: false, wing: 0, deep: 1, hold: 4, posts: 3, air: 1 },
+  /* GUERRILLA      */{ lean: [1.0, 0.6, 1.2, 1.15, 0.6, 1.4, 1.4, 0.8], bar: 0.1, mass: 0.7, squads: 2, pincer: true, wing: 0, deep: 0.6, hold: 6, posts: 2, air: 3 },
 ];
 
-const IDS = new Int32Array(64);
+const IDS = new Int32Array(64), C2 = new Float32Array(2);
 const ANS = new Float32Array(5);
 
 export class WarTactics {
@@ -66,12 +79,15 @@ export class WarTactics {
 
   constructor(game: any) { this.game = game; }
 
-  /** Commander hook: leans an operation's utility toward the side's grand strategy (×0.85–1.2). */
+  /** The side's grand strategy as orders for its commander. */
+  doctrine(team: number): Doctrine { return DOCTRINE[this.strategy[team]] || DOCTRINE[1]; }
+
+  /** Commander hook: leans an operation's utility toward the side's grand strategy (DOCTRINE lean). */
   opBias(team: number, type: number, u: number): number {
     const k = this.strategy[team];
     if (k < 0 || type < 0 || type > 7) return u;
     this.stats.opBiased++;
-    const m = LEAN[k][type];
+    const m = DOCTRINE[k].lean[type];
     return u >= 0 ? u * m : u / m;
   }
 
@@ -95,6 +111,13 @@ export class WarTactics {
   private readonly _was = new Uint8Array(2 * TACTIC_COUNT);
   private readonly byFlag = new Int8Array(64);
   private readonly yaws = new Float32Array(32);
+  /** Squad positions every 5 s over the last 45 s (id × 9 samples × x, z; NaN: not on foot), and scratch per attacking squad. */
+  private readonly track = new Float32Array(256 * 9 * 2).fill(NaN);
+  private readonly going = new Uint8Array(32);
+  /** Each commander's leaning toward each strategy (× 0.88–1.12, drawn per match); when he took the present one up and with how many flags; the one he has given up on for now, and until when. */
+  private readonly temper = Float32Array.from({ length: 14 }, () => 0.88 + 0.24 * Math.random());
+  private readonly since = [0, 0]; private readonly ownAt = [0, 0]; private readonly stale = [-1, -1]; private readonly staleTo = [-1, -1];
+  private readonly lat = new Float32Array(64); private readonly fwd = new Float32Array(64); private readonly men = new Float32Array(64);
 
   private mark(team: number, k: number): void { if (team === 0 || team === 1) this.active[team * TACTIC_COUNT + k] = 1; }
 
@@ -121,7 +144,7 @@ export class WarTactics {
       if (q.play === Play.PEEL) this.mark(q.team, Tactic.CENTER_PEEL);
       if (recon > 0) this.mark(q.team, Tactic.RECON_BY_FIRE);
       // Trench raid: an attacking squad inside 35 m of an enemy trench line.
-      if (FO && FO.sites && (q.order === 1 || rush > 0)) {
+      if (FO && FO.sites && (q.order === Order.ATTACK || rush > 0)) {
         for (const t of FO.sites) if (t.kind === 0 && !t.dead && t.stage > 0 && t.team !== q.team && (t.x - q.cx) ** 2 + (t.z - q.cz) ** 2 < 35 * 35) { this.mark(q.team, Tactic.TRENCH_RAID); break; }
         const tr = g.trenches;
         if (tr && tr.enemyNear && tr.enemyNear(q.team, q.cx, q.cz, 35)) this.mark(q.team, Tactic.TRENCH_RAID);
@@ -166,44 +189,78 @@ export class WarTactics {
     const ax = base && enemyBase ? enemyBase.x - base.x : 0, az = base && enemyBase ? enemyBase.z - base.z : 1, al = Math.hypot(ax, az) || 1;
     for (const op of C.ops) {
       if (!op.active || op.flag < 0) continue;
-      if (op.type === OT.DEFEND) { defend++; continue; }
+      if (op.type === OT.DEFEND) {
+        defend++;
+        // Defence in depth: one flag held by a forward post and a second line behind it, both manned.
+        let fwd = 0, line = 0;
+        for (let i = 0; i < op.nsq; i++) {
+          const q = squads[op.squads[i]], k = op.task[i];
+          if (!q || !q.alive || q.opId !== op.id || (q.cx - q.destX) ** 2 + (q.cz - q.destZ) ** 2 > 35 * 35) continue;
+          if (k === 1) fwd++; else line++;
+        }
+        if (fwd > 0 && line > 0) this.mark(team, Tactic.DEFENSE_IN_DEPTH);
+        continue;
+      }
       if (op.type === OT.PRESSURE || op.type === OT.SIEGE) pressure++;
       byFlag[op.flag]++;
       const f = flags[op.flag];
       if (base) { const side = ((f.x - base.x) * az - (f.z - base.z) * ax) / al; if (side > 0) attackLeft++; else attackRight++; }
       // Creeping barrage / SOSRA from an executing assault.
       if (op.phase === 3 && (op.type === OT.ASSAULT || op.type === OT.SECURE)) { this.creeping(team, op, time); this.sosra(team, op, time); }
-      // Defeat in detail: an attack on a garrison we outnumber 2.5:1 or more.
-      if (op.phase === 3 && op.enemyAtStart >= 2 && op.nsq * 6 >= 2.5 * op.enemyAtStart) this.mark(team, Tactic.DEFEAT_IN_DETAIL);
     }
-    // Several approach bearings onto one flag: envelopment / pincer / swarm.
+    // Where every squad was 40 s ago (one sample every 5 s).
+    const slot = Math.floor(time / 5) % 9, old = (slot + 1) % 9, T = this.track;
+    for (const q of squads) if (q.team === team && q.id < 256) { const k = (q.id * 9 + slot) * 2; T[k] = q.dismounted >= 2 ? q.cx : NaN; T[k + 1] = q.cz; }
+    // What is really happening at each flag that is not ours: who closes on it (15 m in that time) or fights close to it,
+    // from which sides, and who is stronger there. An operation on paper is no envelopment.
     for (let f = 0; f < flags.length; f++) {
-      if (byFlag[f] === 0) continue;
-      let n = 0, sx = 0, sz = 0, minC = 1, bearings = 0;
       const fl = flags[f];
-      const yaws = this.yaws; let ny = 0;
+      if (byFlag[f] === 0 || fl.owner === team) continue;
+      const yaws = this.yaws, going = this.going; let ny = 0, bins = 0, bearings = 0;
       for (const q of squads) {
-        if (!q.alive || q.team !== team || q.kind !== 0 || q.opId < 0) continue;
-        const d = Math.hypot(q.cx - fl.x, q.cz - fl.z);
-        if (d > 260 || d < 5) continue;
-        const ux = (q.cx - fl.x) / d, uz = (q.cz - fl.z) / d;
-        n++; sx += ux; sz += uz;
-        if (ny < yaws.length) yaws[ny++] = Math.atan2(ux, uz);
+        if (!q.alive || q.team !== team || q.kind !== 0 || q.dismounted < 2 || q.id >= 256) continue;
+        const d = Math.hypot(q.cx - fl.x, q.cz - fl.z), k = (q.id * 9 + old) * 2;
+        if (d > 260 || ny >= yaws.length || Number.isNaN(T[k])) continue;
+        const x0 = T[k] - fl.x, z0 = T[k + 1] - fl.z, d0 = Math.hypot(x0, z0), closing = d0 - d >= 15 && d0 < 600;
+        if (d0 < 25 || !(closing || (d < 150 && q.contactCentroid(time, 10, C2) > 0))) continue;
+        going[ny] = closing ? 1 : 0; yaws[ny++] = Math.atan2(x0, z0);
+        bins |= 1 << (((yaws[ny - 1] + Math.PI) / (Math.PI / 3)) | 0);
       }
-      if (n < 2) continue;
-      for (let i = 0; i < ny; i++) for (let j = i + 1; j < ny; j++) { let d = Math.abs(yaws[i] - yaws[j]); if (d > Math.PI) d = 2 * Math.PI - d; minC = Math.min(minC, Math.cos(d)); }
-      // distinct bearings (60° bins)
-      let bins = 0; for (let i = 0; i < ny; i++) bins |= 1 << (((yaws[i] + Math.PI) / (Math.PI / 3)) | 0); for (let b = bins; b; b &= b - 1) bearings++;
-      const spreadDeg = Math.acos(Math.max(-1, Math.min(1, minC))) * 57.3;
-      if (n >= 4 && bearings >= 3) this.mark(team, Tactic.SWARMING);
-      else if (spreadDeg > 110) this.mark(team, Tactic.PINCER);
-      else if (spreadDeg > 45) this.mark(team, Tactic.SINGLE_ENVELOPMENT);
-      void sx; void sz;
+      if (ny > 0) {
+        let us = 0, them = 0;
+        for (const m of g.soldiers) if (m.alive && !m.vehicle && (m.pos.x - fl.x) ** 2 + (m.pos.z - fl.z) ** 2 < 150 * 150) { if (m.team === team) us++; else them++; }
+        if (them >= 2 && us >= 2.5 * them) this.mark(team, Tactic.DEFEAT_IN_DETAIL);
+      }
+      let wide = 0, side = 0, moving = 0;
+      for (let i = 0; i < ny; i++) {
+        moving += going[i];
+        for (let j = i + 1; j < ny; j++) {
+          let d = Math.abs(yaws[i] - yaws[j]); if (d > Math.PI) d = 2 * Math.PI - d;
+          d *= 57.3; side = Math.max(side, d); if (going[i] && going[j]) wide = Math.max(wide, d);
+        }
+      }
+      for (let b = bins; b; b &= b - 1) bearings++;
+      if (ny >= 4 && bearings >= 3) this.mark(team, Tactic.SWARMING);
+      else if (wide >= 110) this.mark(team, Tactic.PINCER);
+      else if (side >= 45 && side < 110 && moving > 0) this.mark(team, Tactic.SINGLE_ENVELOPMENT);
+    }
+    // Oblique order: most of the attackers are on one wing and well ahead, the few on the other are held back.
+    let ln = 0, l0 = 1e9, l1 = -1e9;
+    const lat = this.lat, fwd = this.fwd, men = this.men;
+    for (const q of squads) {
+      if (!q.alive || q.team !== team || q.kind !== 0 || q.dismounted < 2 || q.id >= 256 || ln >= lat.length) continue;
+      const k = (q.id * 9 + old) * 2; if (Number.isNaN(T[k])) continue;
+      if (((q.cx - T[k]) * ax + (q.cz - T[k + 1]) * az) / al < 15 && q.contactCentroid(time, 10, C2) === 0) continue;
+      lat[ln] = (q.cx * az - q.cz * ax) / al; fwd[ln] = (q.cx * ax + q.cz * az) / al; men[ln] = q.dismounted;
+      l0 = Math.min(l0, lat[ln]); l1 = Math.max(l1, lat[ln]); ln++;
+    }
+    if (ln >= 3) {
+      const m = (l0 + l1) / 2, w = [0, 0], a = [0, 0];
+      for (let i = 0; i < ln; i++) { const k = lat[i] < m ? 0 : 1; w[k] += men[i]; a[k] += men[i] * fwd[i]; }
+      const h = w[0] > w[1] ? 0 : 1, o = 1 - h;
+      if (w[o] > 0 && w[h] >= 0.7 * (w[0] + w[1]) && a[h] / w[h] - a[o] / w[o] >= 40) this.mark(team, Tactic.OBLIQUE_ORDER);
     }
     if (pressure > 0) this.mark(team, Tactic.SKIRMISHING);
-    if (defend >= 2) this.mark(team, Tactic.DEFENSE_IN_DEPTH);
-    const att = attackLeft + attackRight;
-    if (att >= 3 && Math.max(attackLeft, attackRight) >= 0.75 * att) this.mark(team, Tactic.OBLIQUE_ORDER);
     // Inverted wedge: both wings attacking while the centre holds.
     if (attackLeft >= 1 && attackRight >= 1 && defend >= 1) this.mark(team, Tactic.INVERTED_WEDGE);
   }
@@ -290,16 +347,25 @@ export class WarTactics {
       ANS[0] = why; ANS[1] = nec; ANS[2] = ben; ANS[3] = out; ANS[4] = res;
       U[o + k] = D.check(why, nec, ben, out, res) === 0 ? u * (0.5 + 0.5 * ben) : 0;
     };
-    prop(0, strength > 1.05 ? 1 : 0.4, enemyFlags > 0 ? 1 : 0.3, Math.min(1, 0.4 + (air + arty) * 0.08), strength > 0.9 ? 1 : 0.2, 1, 0.7 + 0.3 * Math.min(1.5, strength));
-    prop(1, arty + air > 2 ? 1 : 0.4, 1, Math.min(1, 0.3 + arty * 0.15), 1, arty > 0 ? 1 : 0.4, 0.65 + 0.1 * arty);
-    prop(2, strength < 0.85 || tickets < 0.85 ? 1 : 0.2, strength < 1 ? 1 : 0.3, 0.8, 1, 1, 0.9 - 0.3 * Math.min(1.5, strength));
-    prop(3, stock < 0.4 ? 1 : 0.35, 1, 0.75, 1, 1, 0.55 + 0.6 * (1 - stock));
-    prop(4, flags >= enemyFlags ? 1 : 0.5, 1, 0.7, flags > 0 ? 1 : 0, 1, 0.6 + 0.04 * flags);
-    prop(5, enemyAir + enemyArty > 2 ? 1 : 0.3, radar > 0 ? 1 : 0.4, 0.75, radar > 0 ? 1 : 0.3, 1, 0.5 + 0.08 * (enemyAir + enemyArty));
-    prop(6, strength < 0.75 ? 1 : 0.35, sf > 0 ? 1 : 0.3, 0.7, sf > 0 ? 1 : 0.2, sf > 0 ? 1 : 0.3, 0.55 + 0.1 * sf);
+    // (each is worth most in the situation it is meant for, and none by the mere number of things in the match: an island
+    // full of aircraft made countermeasure the answer to everything, 54 minutes of 60)
+    const lead = flags - enemyFlags, worse = Math.min(strength, tickets), outgunned = (enemyAir + enemyArty) / Math.max(1, air + arty);
+    prop(0, strength > 0.95 ? 1 : 0.4, enemyFlags > 0 ? 1 : 0.3, Math.min(1, 0.4 + (air + arty) * 0.08), strength > 0.9 ? 1 : 0.2, 1, 0.65 + 0.35 * Math.min(1.5, strength));
+    prop(1, arty + air > 2 ? 1 : 0.4, 1, Math.min(1, 0.3 + arty * 0.15), 1, arty > 0 ? 1 : 0.4, 0.7 + 0.05 * Math.min(5, arty));
+    prop(2, worse < 0.9 ? 1 : 0.2, strength < 1.05 ? 1 : 0.3, 0.8, 1, 1, 1 + 0.8 * Math.max(0, 1 - worse));
+    prop(3, stock < 0.4 ? 1 : 0.35, 1, 0.75, 1, 1, 0.7 + 0.7 * (1 - stock));
+    prop(4, flags >= enemyFlags ? 1 : 0.5, 1, 0.7, flags > 0 ? 1 : 0, 1, 0.9 + 0.02 * flags + 0.06 * Math.max(0, lead));
+    prop(5, enemyAir + enemyArty > 2 ? 1 : 0.3, radar > 0 ? 1 : 0.4, 0.75, radar > 0 ? 1 : 0.3, 1, 0.7 + 0.6 * Math.max(0, Math.min(1.2, outgunned - 0.7)));
+    prop(6, strength < 0.8 ? 1 : 0.35, sf > 0 ? 1 : 0.3, 0.7, sf > 0 ? 1 : 0.2, sf > 0 ? 1 : 0.3, 0.8 + 0.1 * Math.min(5, sf));
+    // Two commanders do not judge the same situation alike; and one who has got nowhere with a plan for four minutes
+    // (no more flags than when he took it up) tries another.
+    for (let k = 0; k < 7; k++) U[o + k] *= this.temper[o + k];
+    const cur = this.strategy[team];
+    if (time - this.since[team] > 240) { if (flags <= this.ownAt[team]) this.staleTo[team] = time + 240; else { this.since[team] = time; this.ownAt[team] = flags; } }
+    if (time < this.staleTo[team]) U[o + (this.stale[team] < 0 ? (this.stale[team] = cur) : this.stale[team])] *= 0.75; else this.stale[team] = -1;
     let best = this.strategy[team], bu = U[o + best] * 1.08; // hysteresis: keep the current one unless clearly beaten
     for (let k = 0; k < 7; k++) if (U[o + k] > bu) { bu = U[o + k]; best = k; }
-    if (best !== this.strategy[team]) { this.strategy[team] = best; this.stats.strategySwitches++; }
+    if (best !== this.strategy[team]) { this.strategy[team] = best; this.stats.strategySwitches++; this.since[team] = time; this.ownAt[team] = flags; }
   }
 
   /** Summary for probes / UI: per side, the tactics seen and for how long. */
