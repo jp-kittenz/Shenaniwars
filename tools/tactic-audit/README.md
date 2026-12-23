@@ -14,6 +14,8 @@ node tools/tactic-audit/sheets.mjs --out $OUT                            # sheet
 node tools/tactic-audit/strategy-count.mjs --out $OUT --seed 2             # would another strategy change a commander's choice?
 node tools/tactic-audit/cage-receipt.mjs --out $OUT                      # cope cage: scene and picture before / after
 node tools/tactic-audit/cage-count.mjs --out $OUT --seed 1               # cages finished in a 10-minute match
+node tools/tactic-audit/load-trace.mjs --out $OUT --seed 1 --seconds 480     # every squad that books a ride, man by man (then load-report.mjs --in $OUT: loads.md)
+node tools/tactic-audit/garage-receipt.mjs --out $OUT                    # men stuck behind the garage wall, pictured
 ```
 
 The same seed gives the same battle, bit for bit (`run ...` at the end of each line is its fingerprint).
