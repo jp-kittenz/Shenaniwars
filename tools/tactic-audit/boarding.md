@@ -21,10 +21,12 @@ Read-only trace, seeds 1 and 2, 480 s each: 194 bookings, 111 departures. All ta
 | **The five together** | **72** | **59** | **120** | **63** | **1** | **25** | **340** |
 | no way found to the vehicle | 26 | 16 | 18 | 29 | 11 | 0 | 100 |
 | already in another vehicle | 11 | 29 | 6 | 39 | 2 | 0 | 87 |
-| never asked for a seat | 12 | 19 | 21 | 14 | 0 | 0 | 66 |
+| no request recorded (trace artefact, see note) | 12 | 19 | 21 | 14 | 0 | 0 | 66 |
 | field pickup, booked again on landing | 0 | 0 | 0 | 40 | 0 | 0 | 40 |
 | vehicle lost, man died, other | 1 | 1 | 0 | 17 | 1 | 0 | 20 |
 | **all missing** | **122** | **124** | **165** | **202** | **15** | **25** | **653** |
+
+Correction (Batch 2): the 66 men in the "no request recorded" row were mostly a fault of the trace, not a cause. It listed men it had not seen a booking for, because they had been booked through a call it did not watch.
 
 Cause 1 is proven for IFVs and APCs only. For trucks and helicopters the row says no more than "ran out close to the door".
 Cause 5 mostly hurts operations, not seats: see below. Tank riders: one ride in two matches, 4 of 4 aboard.
