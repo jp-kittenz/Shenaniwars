@@ -7,7 +7,7 @@ const SQRT2 = Math.SQRT2;
 /** Vehicle route cost added per trench cell (see markTrench). */
 const TRENCH_COST_V = 14;
 /** Navigation regions: REG×REG cells (32 m) with connectivity between neighbours, for corridor-restricted search. */
-const REG = 16;
+const REG = 16, REG_BITS = 4;
 /** Components per region tracked by the coarse route (more pieces merge into the last). */
 const RCOMP = 16;
 /**
@@ -907,7 +907,7 @@ export class NavigationSystem {
   _slice(W, out, deadline) {
     // (a search asked for at once by someone else has written over this one's work: from the start again; the second
     // time in one go)
-    if (W.job && W.job.id !== this._search) { W.job = null; W.again++; }
+    if (W.job && W.job.id !== this._search) { W.job = null; W.again++; this.stats.restarts = (this.stats.restarts || 0) + 1; }
     if (!W.job) {
       const J = this._begin(W.sx, W.sz, W.tx, W.tz, W.vehicle, out, false);
       if (typeof J === 'number') return J;
@@ -1087,12 +1087,11 @@ export class NavigationSystem {
         const dx = NDX[k], dz = NDZ[k], x2 = cx + dx, z2 = cz + dz;
         if (x2 < 0 || z2 < 0 || x2 >= n || z2 >= n) continue;
         const ni = cur + dz * n + dx;
-        if (stamp[ni] === sc || blk(ni)) continue;
-        if (useCorr && corr[((z2 / REG) | 0) * rn + ((x2 / REG) | 0)] !== corrMark) continue;
+        if (stamp[ni] === sc || (useCorr && corr[(z2 >> REG_BITS) * rn + (x2 >> REG_BITS)] !== corrMark) || blk(ni)) continue;
         const diag = dx !== 0 && dz !== 0;
         if (diag && (blk(cur + dx) || blk(cur + dz * n))) continue;
         let c;
-        if (vehicle) c = cost[ni] + CLR_PEN[clr[ni]] + (danger ? danger[ni] : 0) + (front ? front[Math.min(fn - 1, ((ni / n) | 0) / fr | 0) * fn + Math.min(fn - 1, ((ni % n) / fr) | 0)] : 0) + (mines ? mines[ni] : 0);
+        if (vehicle) c = cost[ni] + CLR_PEN[clr[ni]] + (danger ? danger[ni] : 0) + (front ? front[Math.min(fn - 1, (z2 / fr) | 0) * fn + Math.min(fn - 1, (x2 / fr) | 0)] : 0) + (mines ? mines[ni] : 0);
         else if (mem) c = this._memCost(ni, n, cost[ni] + (mines ? mines[ni] : 0), cost[ni], mem, dOff, oOff, mcol, msn);
         else c = cost[ni] + (mines ? mines[ni] : 0);
         const ng = gc + (diag ? SQRT2 : 1) * c;

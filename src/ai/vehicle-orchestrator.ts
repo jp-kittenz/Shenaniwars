@@ -331,6 +331,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
   private readonly lzMarks = Array.from({ length: 6 }, () => ({ x: 0, z: 0, until: -1, night: false, next: 0 }));
   private capTimer = 0;
   private vehiclePhase = 0;
+  private vehicleRound = 0;
   private vehicleAcc = 0;
   private readonly game: GameLike;
   private readonly st: AgentStateBuffers;
@@ -407,6 +408,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     t.expires = time + AI_TUNING.ticketTtlMin + d / 4;
     man.ticket[seat] = idx;
     this.st.ticket[s.id] = idx;
+    this.engine?.onWake(s.id);
     this.stats.reserved++;
     return idx;
   }
@@ -1138,8 +1140,11 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     const perFrame = this.vehicleAcc | 0;
     this.vehicleAcc -= perFrame;
     for (let k = 0; k < perFrame; k++) {
-      this.vehiclePhase = (this.vehiclePhase + 1) % n;
-      this.tickVehicle(list[this.vehiclePhase], time);
+      if ((this.vehiclePhase = (this.vehiclePhase + 1) % n) === 0) this.vehicleRound++;
+      const v = list[this.vehiclePhase], d = v.driver;
+      // (a crew at rest far from the player, calm.ts: every other time)
+      if (d && !v.isAircraft && this.engine?.calm?.tier[d.id] && ((this.vehicleRound + v.id) & 1)) continue;
+      this.tickVehicle(v, time);
     }
   }
 

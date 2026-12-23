@@ -39,24 +39,30 @@ const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 
 const CrateState = { FREE: 0, FLYING: 1, LOCKED: 2, COLLAPSING: 3 };
 
-/** Label textures by caliber text, built once (no texture is ever recreated per throw). */
+/** Box faces by caliber text: one picture of all of them, so that no calibre first thrown mid-match brings a texture of its own. */
 const LABELS = new Map();
 function labelTexture(text) {
-  let t = LABELS.get(text);
-  if (t) return t;
+  if (LABELS.size) return LABELS.get(text) || null;
   const doc = typeof document !== 'undefined' ? document : null;
   if (!doc) return null;
-  const c = doc.createElement('canvas'); c.width = 128; c.height = 64;
+  const all = [...new Set([text, ...Object.values(STOWAGE).map((s) => s.label)])], n = all.length;
+  const c = doc.createElement('canvas'); c.width = 128; c.height = 64 * n;
   const x = c.getContext('2d');
   if (!x) return null;
-  x.fillStyle = '#4a5530'; x.fillRect(0, 0, 128, 64);
-  x.fillStyle = '#d9cf9c'; x.fillRect(6, 10, 116, 44);
-  x.fillStyle = '#1c1d18'; x.font = 'bold 22px monospace'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.fillText(text, 64, 33, 110);
-  t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  LABELS.set(text, t);
-  return t;
+  const whole = new THREE.CanvasTexture(c);
+  whole.colorSpace = THREE.SRGBColorSpace;
+  all.forEach((label, i) => {
+    const y = i * 64;
+    x.fillStyle = '#4a5530'; x.fillRect(0, y, 128, 64);
+    x.fillStyle = '#d9cf9c'; x.fillRect(6, y + 10, 116, 44);
+    x.fillStyle = '#1c1d18'; x.font = 'bold 22px monospace'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(label, 64, y + 33, 110);
+    // (copies share the picture on the GPU; each shows its own part)
+    const t = i ? whole.clone() : whole;
+    t.repeat.set(1, 1 / n); t.offset.set(0, 1 - (i + 1) / n);
+    LABELS.set(label, t);
+  });
+  return LABELS.get(text);
 }
 
 function colored(g, hex) {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BatchSpace, writeAt, forgetRanges } from './batch-space.js';
+import { quickBatch } from './batch-cull.js';
 import { compact } from '../world/mesh-lod.js';
 
 /** Vertices and corners of one page of buffers; a chunk that needs more gets a page of its own size. */
@@ -12,7 +13,8 @@ const PAGE_V = 3 << 16, PAGE_I = 3 << 17;
  */
 export class ChunkBatch {
   /** `room`: the size of a page, and whether it casts shadows. Its first page is there from the start then, with its shaders.
-   *  @param {THREE.Object3D} parent @param {THREE.Material} material @param {string} name @param {{verts: number, corners: number, shadow: boolean, more?: number}} [room] */
+   *  `spare` gives something up when it is full (false: nothing left to give), before another page is opened.
+   *  @param {THREE.Object3D} parent @param {THREE.Material} material @param {string} name @param {{verts: number, corners: number, shadow: boolean, more?: number, spare?: () => boolean}} [room] */
   constructor(parent, material, name, room) {
     this.parent = parent; this.material = material; this.name = name; this.room = room || { verts: PAGE_V, corners: PAGE_I, shadow: false };
     /** @type {{mesh: any, space: BatchSpace, live: number}[]} */
@@ -30,7 +32,7 @@ export class ChunkBatch {
   add(geo) {
     const g = small(geo), m = g.attributes.position.count, n = /** @type {any} */ (g.index).count;
     let page = null, piece = null;
-    for (const p of this.pages) if ((piece = p.space.find(m, n))) { page = p; break; }
+    do { for (const p of this.pages) if ((piece = p.space.find(m, n))) { page = p; break; } } while (!piece && this.pages.length && this.room.spare && this.room.spare());
     if (!page || !piece) { const v = this.room.more || this.room.verts; page = this._open(Math.max(m, v), Math.max(n, this.room.more ? v * 3 : this.room.corners)); piece = /** @type {any} */ (page.space.find(m, n)); }
     const patch = { page, piece, gid: -1, inst: -1, visible: false };
     page.space.take(piece, m, n, patch);
@@ -69,9 +71,8 @@ export class ChunkBatch {
     mesh.sortObjects = true;
     mesh.receiveShadow = true; mesh.castShadow = this.room.shadow;
     mesh.matrixAutoUpdate = false;
-    const draw = mesh.onBeforeRender;
     let sent = false;
-    mesh.onBeforeRender = function (...a) { if (!sent) { sent = true; forgetRanges(mesh); } draw.apply(mesh, a); };
+    quickBatch(mesh, () => { if (!sent) { sent = true; forgetRanges(mesh); } });
     this.parent.add(mesh);
     const page = { mesh, space: new BatchSpace(verts, corners), live: 0 };
     this.pages.push(page);

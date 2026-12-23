@@ -183,6 +183,12 @@ export class PerceptionAndUtilityEngine {
   private readonly grid: SpatialGrid;
   /** Per-side grids (soldiers + crewed vehicles of that side), set by the director (MM1). */
   enemyGrids: SpatialGrid[] | null = null;
+  /** Who is resting (set by the director), and what rouses a resting soldier. */
+  calm: { tier: Uint8Array } | null = null;
+  onWake: (o: number) => void = () => {};
+  /** Manned aircraft, in the order of the vehicles' list, as of `airT`. */
+  private readonly air: any[] = [];
+  private airT = -1;
   private readonly cover: CoverField;
   private readonly foliage: FoliageField;
   private readonly smoke: SmokeField;
@@ -283,10 +289,15 @@ export class PerceptionAndUtilityEngine {
     const eg = this.enemyGrids && (s.team === 0 || s.team === 1) ? this.enemyGrids[1 - s.team] : this.grid;
     let n = eg.queryRadius(ex, ez, range, CAND);
     if (airRange > range) {
-      const list = g.vehicles.list;
+      // (the manned aircraft are picked out of all the vehicles once a step, for everybody)
+      if (this.airT !== time) {
+        this.airT = time; this.air.length = 0;
+        for (const av of g.vehicles.list) if (av.isAircraft && av.alive && av.occupied) this.air.push(av);
+      }
+      const list = this.air;
       for (let i = 0; i < list.length && n < CAND.length; i++) {
         const av = list[i];
-        if (!av.alive || !av.isAircraft || !av.occupied || av.team === s.team) continue;
+        if (!av.alive || av.team === s.team) continue;
         const d2 = (av.pos.x - ex) ** 2 + (av.pos.z - ez) ** 2;
         if (d2 > range * range && d2 < airRange * airRange) CAND[n++] = this.S + av.id;
       }
@@ -703,6 +714,7 @@ export class PerceptionAndUtilityEngine {
   cue(o: number, t: number, x: number, y: number, z: number): void {
     const mem = this.memory, slot = mem.alloc(o, t);
     mem.flags[slot] |= PF.CUED;
+    this.onWake(o);
     mem.level[slot] = Math.max(mem.level[slot], 0.6);
     mem.lkpX[slot] = x; mem.lkpY[slot] = y; mem.lkpZ[slot] = z; mem.lkpT[slot] = this.game.time;
   }
@@ -731,12 +743,14 @@ export class PerceptionAndUtilityEngine {
       mem.lkpY[slot] = g.map.terrain.height(mem.lkpX[slot], mem.lkpZ[slot]) + 1.2;
       mem.lkpT[slot] = time;
       mem.level[slot] = Math.max(mem.level[slot], 0.3);
+      this.onWake(o);
     }
   }
 
   onDamaged(victimId: number, attacker: SoldierLike | null): void {
     const st = this.st, time = this.game.time;
     st.lastHitAt[victimId] = time;
+    this.onWake(victimId);
     st.suppression[victimId] = Math.min(1, st.suppression[victimId] + 0.35);
     st.morale[victimId] = Math.max(0, st.morale[victimId] - 0.08);
     if (!attacker || attacker.id < 0 || attacker.team === this.game.soldiers[victimId].team) return; // id < 0: base air defence
@@ -755,6 +769,7 @@ export class PerceptionAndUtilityEngine {
   onSuppress(id: number, amount: number, fromX: number, fromZ: number): void {
     const st = this.st, s = this.game.soldiers[id];
     st.suppression[id] = Math.min(1, st.suppression[id] + amount);
+    this.onWake(id);
     // A heavy single dose (a blast close by, fire from point blank) counts as acute danger for the purpose gate.
     if (amount > 0.3 || (fromX - s.pos.x) ** 2 + (fromZ - s.pos.z) ** 2 < 15 * 15) this.acuteAt[id] = this.game.time;
     st.threatX[id] += (fromX - s.pos.x) * 0.2; st.threatZ[id] += (fromZ - s.pos.z) * 0.2;

@@ -368,6 +368,8 @@ const _frustum = new THREE.Frustum();
 const byDist = (a, b) => a.camDist2 * (a._lod === 0 ? 0.81 : 1) - b.camDist2 * (b._lod === 0 ? 0.81 : 1);
 /** Visual-only LOD: pose (skeleton) refresh interval by camera distance; AI is unaffected. */
 const POSE_NEAR2 = 60 * 60, POSE_MID2 = 200 * 200, POSE_MID_DT = 1 / 25, POSE_FAR_DT = 1 / 10;
+/** Ship crew and hospital staff at their places over 250 m off: twice a second (they stand, type and tend; at that size nothing shows between). */
+const POSE_CREW2 = 250 * 250, POSE_CREW_DT = 1 / 2;
 const _pv = new THREE.Matrix4();
 const _sphere = new THREE.Sphere();
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4();
@@ -931,7 +933,7 @@ export class SoldierRenderer {
       if (lod === 0 && i >= HI_MAX) lod = 1; else if (lod === FAR && s.parachute) lod = FAR - 1;
       s._lod = lod;
       // Skeleton refresh: every frame within 60 m, 25 Hz to 200 m, 10 Hz beyond.
-      const due = s.vehicle && Math.abs(s.vehicle.speed) > 1 || s.camDist2 < POSE_NEAR2 ? 0 : s.camDist2 < POSE_MID2 ? POSE_MID_DT : POSE_FAR_DT;
+      const due = s.vehicle && Math.abs(s.vehicle.speed) > 1 || s.camDist2 < POSE_NEAR2 ? 0 : s.camDist2 < POSE_MID2 ? POSE_MID_DT : s.camDist2 > POSE_CREW2 && s.pinned && !s.vehicle && s.speed < 0.3 && !(s.navalShip && Math.abs(s.navalShip.speed) > 0.1) && !(s.crewJob && s.crewJob.path) ? POSE_CREW_DT : POSE_FAR_DT;
       const tk = this.bipeds ? this.bipeds.slot(s) : -1;
       // injury tier released him this frame: his last body pose (still in his row) blends back into the animation
       if (tk < 0 && s._physT !== undefined && s._physT >= 0) { if (this._time - s._physT < 0.1) this._startFade(s, team.data, s.row * MAT_FLOATS); s._physT = -1; }

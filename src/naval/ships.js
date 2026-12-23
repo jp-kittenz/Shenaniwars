@@ -37,6 +37,8 @@ import { deckY } from '../world/terrain.js';
 const BALLAST_RISE = 3.0;
 /** How far a hull lying still may sway from its physics body before that is put right (m at the hull's ends). */
 const STILL_TOL = 0.01;
+/** Metres from the player beyond which a ship's helm and the swell under her are looked at every fourth step. */
+const DISTANT = 400;
 /** A vehicle or aircraft on the move this near a ship has her body follow her every step (m). */
 const LOOSE_NEAR = 25;
 /** A vehicle or aircraft this near a ship under way (m, plus its way in 1.2 s) has all her boxes in place. */
@@ -1082,10 +1084,12 @@ export class ShipSystem {
   /** Per frame, before the fixed steps: damage, flooding, fires, doors; the frame's start pose for carrying. */
   update(dt) {
     this.time += dt;
+    const me = this.game.player && this.game.player.pos;
     for (const s of this.list) {
       if (s.sunk && s.respawnAt !== undefined && this.time >= s.respawnAt) this.respawn(s);
       if (s.sunk) continue;
       s.frame0.copy(s.mat);
+      s.distant = !!me && !s.tug && !s.depart && s.order.kind !== 'berth' && (s.pos.x - me.x) ** 2 + (s.pos.z - me.z) ** 2 > (DISTANT + s.radius) ** 2;
       this._damageStep(s, dt);
       this._doors(s, dt);
     }
@@ -1168,7 +1172,11 @@ export class ShipSystem {
     for (const s of this.list) {
       if (s.sunk) continue;
       s.prev.copy(s.mat);
-      if (!s.stowedIn) { this._control(s, h); this._dynamics(s, h); }
+      if (s.stowedIn) continue;
+      // (far from the player the helm is minded every fourth step, 15 times a second, the hulls taking turns)
+      if (!s.distant) this._control(s, h);
+      else if (((this._step || 0) + s.id) % 4 === 0) this._control(s, h * 4);
+      this._dynamics(s, h);
     }
     resolveShipContacts(this.list, h);
     for (const s of this.list) if (!s.sunk && !s.stowedIn) s._updateMatrix();
@@ -1269,7 +1277,8 @@ export class ShipSystem {
         if ((v.occupied && !v.chained) || v._towed || s.sunk || s.sinking >= 0.35 || v.navLaunch || v.deckTaxi) { v._lash = null; v.body.wakeUp(); }
         else { this._lashStep(v, s, Ls.m); continue; }
       }
-      if (!this._walkersNear(v.pos.x, v.pos.z)?.length) continue;
+      // (whether one not lashed has come to rest on a deck: each is looked at every third step)
+      if ((i + this._step) % 3 || !this._walkersNear(v.pos.x, v.pos.z)?.length) continue;
       const s = this._deckShip(v);
       if (!s) continue;
       const lv = v.body.linvel();
@@ -1471,8 +1480,13 @@ export class ShipSystem {
     // sea-keeping: heave, pitch and roll from the swell under the hull, heavy and slow (low-passed by size)
     const t = this.game.time;
     const hL = def.L * 0.4, k = Math.min(1, dt / (1.2 + def.L / 90));
-    const bow = seaHeight(s.pos.x + fx * hL, s.pos.z + fz * hL), stern = seaHeight(s.pos.x - fx * hL, s.pos.z - fz * hL);
-    const port = seaHeight(s.pos.x + fz * def.B * 0.5, s.pos.z - fx * def.B * 0.5), stbd = seaHeight(s.pos.x - fz * def.B * 0.5, s.pos.z + fx * def.B * 0.5);
+    // (what she follows so slowly is looked up every fourth step for a ship far from the player)
+    const W = s._swell || (s._swell = { bow: NaN, stern: 0, port: 0, stbd: 0 });
+    if (!s.distant || W.bow !== W.bow || ((this._step || 0) + s.id) % 4 === 0) {
+      W.bow = seaHeight(s.pos.x + fx * hL, s.pos.z + fz * hL); W.stern = seaHeight(s.pos.x - fx * hL, s.pos.z - fz * hL);
+      W.port = seaHeight(s.pos.x + fz * def.B * 0.5, s.pos.z - fx * def.B * 0.5); W.stbd = seaHeight(s.pos.x - fz * def.B * 0.5, s.pos.z + fx * def.B * 0.5);
+    }
+    const { bow, stern, port, stbd } = W;
     const rollAmp = Math.max(0.2, 2.0 - def.L / 110) * Math.PI / 180;
     // sinking: she settles, trims toward the flooded end and lists
     const sinkY = -s.sinking * (def.D + def.T + 6), trim = this._trim(s);

@@ -53,7 +53,7 @@ const run = (sec, fn) => {
     fn && fn(i * dt);
     for (const v of vehicles) v.fixedUpdate(dt);
     physics.step();
-    for (const v of vehicles) v.capture();
+    for (const v of vehicles) { v.capture(); v.aim(dt); }
   }
 };
 const agl = (v) => v.curPos.y - v.def.ride - terrain.height(v.curPos.x, v.curPos.z);

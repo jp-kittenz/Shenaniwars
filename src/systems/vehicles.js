@@ -123,6 +123,7 @@ export class VehicleSystem {
 
   fixedUpdate(dt) {
     this.ctx.time = this.game.time;
+    this.ctx.eye = this.game.player ? this.game.player.pos : null;
     // Tow ropes pull before the hulls step (their wheels then react to the rope like to any other force).
     if (this.game.vdmg) this.game.vdmg.stepRopes(dt);
     for (let i = 0; i < this.list.length; i++) {
@@ -132,6 +133,11 @@ export class VehicleSystem {
       v.fixedUpdate(dt);
     }
     this._drops(dt);
+  }
+
+  /** Gun mounts follow their gunners, and guns cycle, once a frame for all the fixed steps in it. @param {number} dt */
+  aim(dt) {
+    for (let i = 0; i < this.list.length; i++) if (!this.list[i].cargoOf) this.list[i].aim(dt);
   }
 
   // --------------------------------------------------------------- air cargo (transport aircraft)

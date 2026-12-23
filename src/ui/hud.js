@@ -388,6 +388,15 @@ export class Hud {
     F.n = 0; F.since = now; F.resizes = 0;
   }
 
+  /** Debug readout: play by the clock on the wall and by the game's own (it lags when frames are too slow to catch up), physics steps a frame since the last text, light and weather. */
+  _clock(g) {
+    const C = g.clock, L = this._clockWas || (this._clockWas = { steps: 0, frames: 0 }), E = g.environment, n = C.frames - L.frames;
+    const at = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+    if (n > 0) { this._stepsPer = ((C.steps - L.steps) / n).toFixed(1); L.steps = C.steps; L.frames = C.frames; }
+    const tod = E.timeOfDay === 'NIGHT' || E.timeOfDay === 'MIDNIGHT' ? 'night' : E.timeOfDay === 'DUSK' || E.timeOfDay === 'SUNSET' ? 'dusk' : 'day';
+    return `time ${at(C.real)}  sim ${at(C.sim)}  steps ${this._stepsPer || '-'}/f${g.substeps ? ` (max ${g.substeps})` : ''}  tod ${tod} (${E.weather === 'LIGHT_RAIN' || E.weather === 'HEAVY_STORM' ? 'rain' : 'clear'})\n`;
+  }
+
   /** Debug readout: what a frame costs the GPU. One frame in every two seconds is broken down by owner. */
   _gpu(g) {
     const S = g.renderStats, R = g.render, now = performance.now();
@@ -395,10 +404,10 @@ export class Hud {
     const s = S.last, k = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${(n / 1000).toFixed(0)}k`);
     const head = `${g.fps || this._fps.toFixed(0)} fps${g.fpsCap ? ` (cap ${g.fpsCap})` : g._lock30 ? ' (locked to 30)' : ''}  ${R.qualityName}${R.mobile ? ' mobile' : ' desktop'}  multi_draw ${S.device.multiDraw ? 'YES' : 'NO'}${g.vehicles.batches ? '' : ' (vehicles unbatched)'}\n`
       + ((this._ft && this._ft.line) || 'frame ms: sampling…\n');
-    if (!s) return `${head}sampling…`;
+    if (!s) return `${head}${this._clock(g)}sampling…`;
     const P = s.passes, L = s.lights;
     // (the longest lines first: on a phone the lower ones have the medical buttons beside them)
-    return `${head}DPR ${(R.devicePixelRatio * R.resScale).toFixed(2)} (${s.dprMin.toFixed(2)}-${s.dprMax.toFixed(2)} of ${(window.devicePixelRatio || 1).toFixed(2)}) ${s.width}x${s.height}${s.outWidth !== s.width ? ` > ${s.outWidth}x${s.outHeight}` : ''}  geo ${s.geometries} tex ${s.textures} prog ${s.programs}\n`
+    return `${head}${this._clock(g)}DPR ${(R.devicePixelRatio * R.resScale).toFixed(2)} (${s.dprMin.toFixed(2)}-${s.dprMax.toFixed(2)} of ${(window.devicePixelRatio || 1).toFixed(2)}) ${s.width}x${s.height}${s.outWidth !== s.width ? ` > ${s.outWidth}x${s.outHeight}` : ''}  geo ${s.geometries} tex ${s.textures} prog ${s.programs}\n`
       + `AA ${[s.msaa ? `${s.msaa}x` : S.device.canvasAA ? 'canvas' : '', s.fxaa ? 'FXAA' : ''].filter(Boolean).join('+') || 'off'}  sharp ${s.sharp || 'off'}  SSAO ${s.ssao ? 'on' : 'off'}  lights ${L.total}: ${L.dir} sun ${L.hemi} sky ${L.point} point ${L.spot} spot\n`
       + `calls ${s.calls}: main ${P.main} shadow ${P.shadow} post ${P.post} other ${P.viewmodel + P.smoke + P.other}  tris ${k(s.tris)} (shadow ${k(s.shadowTris)})\n`
       + ` tris call  models\n${s.owners.slice(0, 9).map((o) => `${k(o.tris).padStart(5)} ${String(o.calls).padStart(3)} ${String(o.draws).padStart(4)} ${o.owner}`).join('\n')}`;

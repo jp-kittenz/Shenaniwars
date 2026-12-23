@@ -45,6 +45,8 @@ const SPEC = {
   AVIATOR: { cls: CLASS.PILOT, role: Role.OPERATOR, profile: Profile.VEOP_PILOT, call: 'Avtr.', st: ['hangar', 'mess', 'fdeck', 'deck'] },
 };
 const WALK = 1.5, RUN = 3.2;
+/** Metres from the camera beyond which a sound ship's men are seen to every fourth frame. */
+const CREW_FAR = 250;
 /**
  * The day's work: each role goes the rounds of its places between spells at its post — [post kind, what the hands
  * do there]. The captain walks between the conn, the chart and the bridge wings; the deck crews go out to the
@@ -450,18 +452,25 @@ export class ShipCrew {
 
   update(dt) {
     this.time += dt;
+    this._frame = (this._frame || 0) + 1;
     const g = this.game;
     for (const sh of this.sys.list) {
       if (sh.sunk && !sh._crewGone) this._goneDown(sh);
       if (sh.sunk) continue;
       if (sh.abandon && !sh._mustered) this._abandon(sh);
+      // (the men of a ship far off and in no trouble go about their work every fourth frame, by all the time gone by)
+      const far = sh._crewFar = this._farOff(sh);
+      sh._crewDt = (sh._crewDt || 0) + dt;
+      if (far && (this._frame + sh.id) % 4) continue;
+      const span = sh._crewDt;
+      sh._crewDt = 0;
       for (const s of sh.crew) {
         if (!s.alive || s.vehicle) continue; // (driving one of her dock vehicles: dock-ops.js)
         if (!s.pinned) continue; // knocked down, wounded, swimming: the soldier's own physics
         const j = s.crewJob;
         if (s.downed || s.knocked || s.bodyDown) { s.pinned = false; s.ncuAct = 0; continue; }
         if (j.state === 'boat' || j.state === 'landing' || j.state === 'rest') continue; // in a launched boat / ashore from it
-        this._job(sh, s, j, dt);
+        this._job(sh, s, j, span);
       }
       // fires: the firefighters on them put them out
       for (const f of sh.fires) {
@@ -476,10 +485,19 @@ export class ShipCrew {
     void g;
   }
 
+  /** Whether a ship lies over 250 m from the camera with no fire, flooding or order to abandon aboard: her men's doings can go slower unseen. */
+  _farOff(sh) {
+    if (sh.abandon || sh.sinking > 0 || sh.fires.length || !sh.alive) return false;
+    const c = this.game.render && this.game.render.camera;
+    return !!c && (c.position.x - sh.pos.x) ** 2 + (c.position.z - sh.pos.z) ** 2 > (CREW_FAR + sh.radius) ** 2;
+  }
+
   /** After the ship has moved this frame: pinned crew placed from their ship-local positions (not carried). */
   place() {
     for (const sh of this.sys.list) {
       if (sh.sunk) continue;
+      // (far off and lying still, they are put where they stand when they have moved: they stay there to be seen and hit)
+      if (sh._crewFar && (this._frame + sh.id) % 4 && Math.abs(sh.speed) < 0.3) continue;
       for (const s of sh.crew) {
         if (!s.alive || !s.pinned || s.vehicle) continue;
         const j = s.crewJob;

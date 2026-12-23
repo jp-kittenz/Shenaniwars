@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ownShadowMaterial } from '../systems/shadow-materials.js';
 import { BatchSpace, writeAt, forgetRanges, canBatch } from '../systems/batch-space.js';
+import { cullBatch } from '../systems/batch-cull.js';
 import { partLevels, loadedLevels, levelAt, VEHICLE_FROM } from './vehicle-lod.js';
 
 /**
@@ -182,19 +183,9 @@ class Page {
     this.level = new Uint8Array(64);
     M.userData.page = this;                      // (render-stats.js: triangles by owner)
     const any = /** @type {any} */ (M), page = this;
-    any.onBeforeRender = function (r, scene, camera, geometry, material) { page.sent(); mgr._tick(r); any._updateDrawParameters(camera, geometry, material); page.pick(0); };
-    any.onBeforeShadow = function (r, o, camera, shadowCamera, geometry, depthMaterial) {
-      page.sent();
-      mgr._tick(r);
-      any._updateDrawParameters(shadowCamera, geometry, depthMaterial);
-      page.pick(1);                              // (a shadow never needs the finest version)
-      // parts that cast no shadow leave the list
-      const ids = any._indirectTexture.image.data, S = any._multiDrawStarts, N = any._multiDrawCounts, cast = page.cast, n = any._multiDrawCount;
-      let k = 0;
-      for (let i = 0; i < n; i++) if (cast[ids[i]]) { ids[k] = ids[i]; S[k] = S[i]; N[k] = N[i]; k++; }
-      any._multiDrawCount = k;
-      any._visibilityChanged = true;             // (the scene pass builds its own list)
-    };
+    any.onBeforeRender = function (r, scene, camera) { page.sent(); mgr._tick(r); cullBatch(M, camera, M.sortObjects, page.pick(0, null)); };
+    // (a shadow never needs the finest version, and parts that cast none are left out)
+    any.onBeforeShadow = function (r, o, camera, shadowCamera) { page.sent(); mgr._tick(r); cullBatch(M, shadowCamera, false, page.pick(1, page.cast)); };
     // (an unseen instance: the page has its buffers and colour texture, so its shaders compile behind the loading screen)
     const unseen = pack(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3))
       .setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3)), cls.vc, cls.hdr);
@@ -235,16 +226,11 @@ class Page {
 
   drop(i) { this.mesh.deleteInstance(i); this.who[i] = null; if (--this.live === 0) this.mesh.visible = false; }
 
-  /** Draws of the list just made take the version each instance is at, no finer than `least`. */
-  pick(least) {
-    const any = /** @type {any} */ (this.mesh), ids = any._indirectTexture.image.data, S = any._multiDrawStarts, N = any._multiDrawCounts, at = this.at, level = this.level;
-    const bytes = any.geometry.index.array.BYTES_PER_ELEMENT;
-    for (let i = 0; i < any._multiDrawCount; i++) {
-      const a = at[ids[i]];
-      if (!a) continue;
-      const k = Math.min(Math.max(level[ids[i]], least), a.length / 2 - 1) * 2;
-      S[i] = a[k] * bytes; N[i] = a[k + 1];
-    }
+  /** What cullBatch draws of each instance: the version it is at, no finer than `least`. */
+  pick(least, cast) {
+    const p = this._pick || (this._pick = { at: this.at, level: this.level, least, cast });
+    p.level = this.level; p.least = least; p.cast = cast;
+    return p;
   }
 
   /** Where the versions of a model just written lie in the page's index. */
@@ -577,6 +563,8 @@ export class VehicleBatches {
       for (const p of c.gather.values()) { m += p.m; n += p.n; }
       this._open(c, Math.ceil(m * (1 + SPARE)) + 1, Math.ceil(n * (1 + SPARE)) + 3);
       for (const p of c.gather.values()) this._give(c, this._place(c, p));
+      // (stand-ins baked again over a long battle fill a second page: made now, not in the frame that first needs it)
+      if (!c.mat.transparent) this._open(c, PAGE_MORE * OWN, PAGE_MORE);
       c.gather = null;
     }
     for (const { v, parts: beside, groups } of L) {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { KINDS, SPECIES, stumpShape } from '../world/tree-models.js';
 import { placement, propTint, treeSpecies } from '../world/prop-geometry.js';
 import { canBatch } from './batch-space.js';
+import { quickBatch } from './batch-cull.js';
 import { BLASTS, FALLEN, LEANS, TreeField, WASHES } from './trees.js';
 
 /** Loose leaves and splinters in the air at once; stumps kept; how far off (m) leaves, leaning and falling are shown. */
@@ -204,6 +205,7 @@ export class TreeMotion {
     M.name = 'trees: fallen and stumps'; M.frustumCulled = false; M.castShadow = M.receiveShadow = true; M.sortObjects = false; M.matrixAutoUpdate = false;
     M.boundingSphere = new THREE.Sphere();   // (never measured: only read to order the scene's draws)
     any(M).customDepthMaterial = F.downDepth;
+    quickBatch(M);
     const id = shapes.map((g) => M.addGeometry(g));
     this._lies = id.slice(0, 3); this._stands = id.slice(3);
     for (let i = 0; i < FALLEN; i++) { M.setVisibleAt(M.addInstance(id[0]), false); M.setColorAt(i, _cut.set(0, 0, 0, 1)); }

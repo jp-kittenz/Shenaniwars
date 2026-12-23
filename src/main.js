@@ -1,5 +1,5 @@
 import './ui/styles.css';
-import { CONFIG, QUALITY, detectQuality } from './core/config.js';
+import { CONFIG, MAX_SUBSTEPS, QUALITY, detectQuality } from './core/config.js';
 import { FPS_CAPS, Game } from './systems/game.js';
 import { FactionManifests, MapManifests } from './core/manifests.ts';
 import { canSelect } from './core/entitlements.ts';
@@ -158,6 +158,19 @@ async function boot() {
       $('fps-row').appendChild(b); return b;
     });
     const mark = () => btns.forEach((b, i) => b.classList.toggle('sel', FPS_CAPS[i] === game.fpsCap));
+    mark();
+  }
+  // Most physics steps a slow frame may catch up with: fewer make slow frames shorter and the battle run slower than the
+  // clock (?substeps=1..4 overrides, for that visit only; the choice made here is remembered).
+  {
+    const KEY = 'shenaniwars.substeps', asked = game.substeps, steps = [4, 3, 2];
+    if (!asked) try { const n = +(localStorage.getItem(KEY) || 0); game.substeps = n === 2 || n === 3 ? n : 0; } catch { /* storage off */ }
+    const btns = steps.map((n) => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = n === MAX_SUBSTEPS ? `${n} (DEFAULT)` : `${n}`;
+      b.addEventListener('click', () => { game.substeps = n === MAX_SUBSTEPS ? 0 : n; try { localStorage.setItem(KEY, `${game.substeps}`); } catch { /* ignore */ } mark(); });
+      $('steps-row').appendChild(b); return b;
+    });
+    const mark = () => btns.forEach((b, i) => b.classList.toggle('sel', steps[i] === (game.substeps || MAX_SUBSTEPS)));
     mark();
   }
   // Edge smoothing and sharpness of the finished picture: applied live, remembered (?aa=0|1, ?sharp=0..1 override).

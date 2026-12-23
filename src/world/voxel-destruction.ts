@@ -110,8 +110,9 @@ export class VoxelDestruction {
   constructor(game: any) {
     this.game = game;
     const scene = game.render && game.render.scene;
-    // (room for the hulks kept in full, some 14 000 vertices each in all their versions, and the broken walls)
-    this.batch = scene ? new LevelBatch(game.render, hulkMaterial(game.render), 'voxels: walls and wrecks', hulksKept(game) * 14000 + 100000 & ~255) : null;
+    // (room for the hulks kept in full, some 14 000 vertices each in all their versions, and the broken walls, with a
+    // third over for the gaps between them; should a long battle fill it all the same, the oldest hulks become boxes)
+    this.batch = scene ? new LevelBatch(game.render, hulkMaterial(game.render), 'voxels: walls and wrecks', (hulksKept(game) * 14000 + 100000) * 4 / 3 & ~255, true, () => !!this.wrecks && this.wrecks.simplify()) : null;
     this.debris = new DebrisSystem(game);
     this.trees = new TreeDestruction(game);
     this.wrecks = new WreckRing(game, this.batch);
@@ -985,7 +986,7 @@ export class WreckRing {
         this.hulk[i] = it;
         this.hulkOrder.push(i);
         const keep = hulksKept(this.game);
-        while (this.hulkOrder.length > keep) { const j = this.hulkOrder.shift() as number; this.dropHulk(j); if (this.alive[j]) this.place(j); }
+        while (this.hulkOrder.length > keep) this.simplify();
       }
     }
     if (v._tossMesh) { v._tossMesh.removeFromParent(); v._tossMesh.geometry.dispose(); v._tossMesh = null; }
@@ -1004,6 +1005,15 @@ export class WreckRing {
       this.colliders[i] = col;
     }
     if (this.game.coverGrid) this.game.coverGrid.wreck(v.pos.x, v.pos.z, Math.max(h[0], h[2]), 1);
+  }
+
+  /** The oldest hulk drawn in full becomes a plain box; false when there is none. */
+  simplify(): boolean {
+    const j = this.hulkOrder[0];
+    if (j === undefined) return false;
+    this.dropHulk(j);
+    if (this.alive[j]) this.place(j);
+    return true;
   }
 
   private dropHulk(i: number): void {

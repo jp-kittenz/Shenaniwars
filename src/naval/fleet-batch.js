@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { canBatch, forgetRanges } from '../systems/batch-space.js';
+import { cullBatch } from '../systems/batch-cull.js';
 import { ownShadowMaterial } from '../systems/shadow-materials.js';
 import { compact } from '../world/mesh-lod.js';
 import { FLEET_ROW, fleetLighting, lampRow } from './ship-lighting.js';
@@ -66,30 +67,16 @@ export class FleetBatch {
       if (it.s && (clear || it.mesh === it.s.visual.ext)) rows.image.data[it.inst] = this.sys.list.indexOf(it.s);
       it.mesh.layers.mask = 0;
     }
-    const pick = (least) => {
-      const ids = any._indirectTexture.image.data, S = any._multiDrawStarts, N = any._multiDrawCounts, bytes = any.geometry.index.array.BYTES_PER_ELEMENT;
-      for (let i = 0; i < any._multiDrawCount; i++) {
-        const it = items[ids[i]], a = it.at;
-        if (!a) continue;
-        const k = Math.min(Math.max(it.mesh.userData.level, least), a.length / 2 - 1) * 2;
-        S[i] = a[k] * bytes; N[i] = a[k + 1];
-      }
-    };
+    // (the mooring lines cast no shadow, and a shadow never needs the finest version)
+    const level = new Uint8Array(items.length), at = items.map(() => null);
+    for (const it of items) at[it.inst] = it.at;
+    const seen = { at, level, least: 0, cast: null }, shade = { at, level, least: 1, cast };
     let sent = false;
-    any.onBeforeRender = (r, scene, camera, geometry, mat) => { if (!sent) { sent = true; forgetRanges(M); } fleet._tick(r); any._updateDrawParameters(camera, geometry, mat); pick(0); };
-    any.onBeforeShadow = (r, o, camera, shadowCamera, geometry, depth) => {
-      if (!sent) { sent = true; forgetRanges(M); }
-      fleet._tick(r);
-      any._updateDrawParameters(shadowCamera, geometry, depth);
-      pick(1);
-      // parts that cast no shadow (the mooring lines) leave the list
-      const ids = any._indirectTexture.image.data, S = any._multiDrawStarts, N = any._multiDrawCounts;
-      let k = 0;
-      for (let i = 0; i < any._multiDrawCount; i++) if (cast[ids[i]]) { ids[k] = ids[i]; S[k] = S[i]; N[k] = N[i]; k++; }
-      any._multiDrawCount = k;
-    };
+    const tick = (r) => { if (!sent) { sent = true; forgetRanges(M); } fleet._tick(r); };
+    any.onBeforeRender = (r, scene, camera) => { tick(r); cullBatch(M, camera, clear, seen); };
+    any.onBeforeShadow = (r, o, camera, shadowCamera) => { tick(r); cullBatch(M, shadowCamera, false, shade); };
     this.sys.game.render.scene.add(M);
-    return { M, items };
+    return { M, items, level };
   }
 
   /** Once per rendered view: the instances follow their parts. */
@@ -108,7 +95,7 @@ export class FleetBatch {
     for (const B of [this.solid, this.glass]) if (B) this._sync(B);
   }
 
-  _sync({ M, items }) {
+  _sync({ M, items, level }) {
     const T = /** @type {any} */ (M)._matricesTexture, a = T.image.data;
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
@@ -116,6 +103,7 @@ export class FleetBatch {
       for (let x = it.mesh; x; x = x.parent) if (!x.visible) { on = false; break; }
       if (on !== it.on) { it.on = on; M.setVisibleAt(it.inst, on); }
       if (!on) continue;
+      if (it.at) level[it.inst] = it.mesh.userData.level;
       const e = it.mesh.matrixWorld.elements, o = it.inst * 16;
       for (let k = 0; k < 15; k++) if (a[o + k] !== Math.fround(e[k])) { a.set(e, o); T.needsUpdate = true; break; }
     }

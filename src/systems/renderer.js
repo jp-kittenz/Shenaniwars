@@ -555,6 +555,18 @@ gl_FragColor.a = HEAT_A;`);
     this._samples.add(m);
   }
 
+  /** Sends every texture in a scene to the GPU that is not there yet: pictures of effects not seen so far, and what batches read their matrices, colours and order from. */
+  _warmTextures(scene) {
+    const r = this.renderer, send = (t) => { if (t && t.isTexture && !t.isRenderTargetTexture && t.image && r.properties.get(t).__webglTexture === undefined) { if (t.version === 0) t.needsUpdate = true; r.initTexture(t); } };
+    scene.traverse((o) => {
+      if (o.isBatchedMesh) { send(o._matricesTexture); send(o._indirectTexture); send(o._colorsTexture); }
+      for (const m of [].concat(o.material || [])) {
+        send(m.map);
+        if (m.uniforms) for (const k in m.uniforms) send(m.uniforms[k].value);
+      }
+    });
+  }
+
   /**
    * Compiles the shader of every material in the world, hidden objects included (pooled effects, stowed parts, far
    * proxies, vehicles' interiors): a shader first compiled mid-match stalls that frame by tens of milliseconds on a
@@ -579,7 +591,18 @@ gl_FragColor.a = HEAT_A;`);
       // (sun shafts are drawn only with the sun in sight, which may first be mid-match)
       if (p) { p.quad.material = p.raysMat; r.setRenderTarget(p.rays); r.render(p.quad, p.camera); }
       // (what casts its shadow with a material of its own: soldiers, instanced and batched models)
-      const sun = r.shadowMap.enabled ? (this.csm ? this.csm.lights[0] : this.sun) : null, map = sun && sun.shadow && sun.shadow.map;
+      const sun = r.shadowMap.enabled ? (this.csm ? this.csm.lights[0] : this.sun) : null;
+      // (these shaders are compiled for the shadow map, which the first frame drawn would make: made here, with nothing in
+      // it, or the first soldiers and ships to cast a shadow would stall a frame of the match)
+      if (sun && sun.shadow && !sun.shadow.map) {
+        const lights = this.csm ? this.csm.lights : [sun];
+        for (const l of lights) l.shadow.needsUpdate = true;
+        r.shadowMap.needsUpdate = true;
+        r.shadowMap.render(lights, new THREE.Scene(), this.camera);
+        for (const l of lights) l.shadow.needsUpdate = true;
+        r.shadowMap.needsUpdate = true;
+      }
+      const map = sun && sun.shadow && sun.shadow.map;
       if (map) this.scene.traverse((o) => {
         const D = o.customDepthMaterial, M = o.material;
         if (!D || !o.castShadow) return;
@@ -594,6 +617,7 @@ gl_FragColor.a = HEAT_A;`);
         const fog = this.scene.fog; this.scene.fog = null;
         try { r.compile(o, this.camera, this.scene); } finally { o.material = M; this.scene.fog = fog; }
       });
+      for (const sc of [this.scene, this.fxScene, this.vmScene]) if (sc) this._warmTextures(sc);
     } catch (e) { console.warn('shader warm-up skipped', e); } finally { for (const o of hid) o.visible = false; r.setRenderTarget(null); }
   }
 

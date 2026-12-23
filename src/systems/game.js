@@ -14,7 +14,7 @@ import { VoxelDestruction } from '../world/voxel-destruction.ts';
 import { DynamicCoverGrid } from './navigation.js';
 import { ProceduralTrenchBuilder } from './trenches.js';
 import * as THREE from 'three';
-import { CONFIG } from '../core/config.js';
+import { CONFIG, MAX_SUBSTEPS, chosenSubsteps } from '../core/config.js';
 import { EventBus } from '../core/event-bus.js';
 import { StateStore } from '../core/state-store.js';
 import { generateMap } from '../world/map-generator.js';
@@ -138,6 +138,10 @@ export class Game {
     this.mode = 'menu';
     this.time = 0;
     this._acc = 0;
+    /** `?substeps=N` (core/config.js); 0: the usual limit, on physics alone. */
+    this.substeps = chosenSubsteps();
+    /** For the debug readout: seconds of play by the clock on the wall and by the game's, physics steps, frames. */
+    this.clock = { real: 0, sim: 0, steps: 0, frames: 0 };
     this._last = 0;
     this._raf = 0;
     this._menuAngle = 0;
@@ -725,7 +729,11 @@ export class Game {
       this._due = late < 1.5 ? now + P : Math.max(this._due + P, now + P * 0.3);
     } else if (now - this._last < minMs) return;
     if (live) this._pace(now - this._last, now);
-    const dt = Math.min(CONFIG.maxFrameDt, Math.max(0.0005, (now - this._last) / 1000));
+    const passed = (now - this._last) / 1000;
+    let dt = Math.min(CONFIG.maxFrameDt, Math.max(0.0005, passed));
+    if (this.substeps) dt = Math.min(dt, CONFIG.fixedDt * this.substeps);
+    // (a longer gap is the game put aside, not a slow frame)
+    if (this.mode === 'playing' && passed < 1.5) { this.clock.real += passed; this.clock.sim += dt; this.clock.frames++; }
     this._last = now;
     // FPS readout (hud.js): frames presented over the last half second
     this._fpsN = (this._fpsN || 0) + 1;
@@ -794,7 +802,7 @@ export class Game {
 
     // 2) Fixed-step rigid-body simulation, interpolated for rendering.
     const h = CONFIG.fixedDt;
-    this._acc = Math.min(this._acc + dt, h * 4);
+    this._acc = Math.min(this._acc + dt, h * (this.substeps || MAX_SUBSTEPS));
     this.ships.update(dt);
     this.shipCrew.update(dt);
     this.navalWeapons.update(dt);
@@ -804,14 +812,16 @@ export class Game {
     this.coastal.update(dt);
     this.navalAI.update(dt);
     this.craftOps.update(dt);
+    let stepped = 0;
     while (this._acc >= h) {
       this.ships.fixedUpdate(h);
       this.navalAir.fixedUpdate(h);
       this.vehicles.fixedUpdate(h);
       this.physics.step();
       this.vehicles.capture();
-      this._acc -= h;
+      this._acc -= h; this.clock.steps++; stepped += h;
     }
+    if (stepped) this.vehicles.aim(stepped);
     this.vehicles.interpolate(this._acc / h);
     this.ships.carry();
     this.shipCrew.place();

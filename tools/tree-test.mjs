@@ -181,13 +181,13 @@ try {
     const q = calm(() => crown(p, 0));
     say('the crown comes back when it has gone', Math.abs(q.x - a0.x) < 0.12, `${(q.x - a0.x).toFixed(2)} m`);
     // a jet (or the fastest thing with wings) low over it, along +x
-    const j = g.vehicles.list.find((w) => w.def.kind === 'jet' && !w.occupied && !w._lash && w.alive && !w.stowedIn) || v, y = T.height(p.x, p.z) + 9 * p.scale + 7, V = 85, dt = 1 / 60, z0 = p.z + 3; let x = p.x - 130;
+    const j = g.vehicles.list.find((w) => w.def.kind === 'jet' && !w.occupied && !w._lash && w.alive && !w.stowedIn) || g.vehicles.list.find((w) => w.def.kind === 'jet' && !w.occupied && w.alive && !w.stowedIn) || v, y = T.height(p.x, p.z) + 9 * p.scale + 7, V = 85, dt = 1 / 60, z0 = p.z + 3; let x = p.x - 130;
     const fly = () => { x += V * dt; j.body.setEnabled(true); j.body.setTranslation({ x, y, z: z0 }, true); j.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); j.body.setLinvel({ x: V, y: 0, z: 0 }, true); j.body.setAngvel({ x: 0, y: 0, z: 0 }, true); j._lastVel.set(V, 0, 0); };
-    fly(); j.teleported();
+    j._lash = null; fly(); j.teleported();
     let far = 0, back = 0; const at = [];
     for (let i = 0; i < 36; i++) { await run(6, x < p.x + 260 ? fly : null); const o = calm(() => crown(p, 0)).x - a0.x; far = Math.max(far, o); if (far > 0.1) back = Math.min(back, o); at.push(o.toFixed(2)); }
     j.reset(); v.reset();
-    say('a low pass drags it along', far > 0.15 && far < 4, `${far.toFixed(2)} m`);
+    say('a low pass drags it along', far > 0.15 && far < 4, `${far.toFixed(2)} m, ${j.def.key}${j.alive ? '' : ' lost'}; jets ${g.vehicles.list.filter((w) => w.def.kind === 'jet').map((w) => (w.occupied ? 'c' : '-') + (w._lash ? 'l' : '-') + (w.alive ? '-' : 'x') + (w.stowedIn ? 's' : '-')).join(' ')}`);
     say('and it comes back slowly, hardly past its rest', back > -0.12 * far && at.filter((o) => +o > far * 0.4).length >= 4, at.join(' '));
     void M;
   });
@@ -241,7 +241,8 @@ try {
     }
     p = find('tree', 1.1, 1.7, 5); o = await watch(p, () => { g.capture.barrage = { team: 0, x: p.x, z: p.z, t: g.time, fired: 0 }; }); g.capture.barrage = null; say('an artillery barrage takes trees', o.n >= 1 && (o.far > 0.35 || o.felled), line(o)); await run(240);
     // a truck that blows up beside one (none that rides aboard a ship: it is held there)
-    const light = g.vehicles.list.filter((v) => !v.occupied && !v.isAircraft && v.def.kind === 'ground' && !v.def.static && !v.def.trailer && v.def.armor !== 'heavy' && !v.stowedIn && !v.navShip && !v.pooled), truck = light.find((v) => v.alive) || light[0];
+    const light = g.vehicles.list.filter((v) => !v.isAircraft && v.def.kind === 'ground' && !v.def.static && !v.def.trailer && v.def.armor !== 'heavy' && !v.stowedIn && !v.navShip && !v.pooled), truck = light.find((v) => v.alive && !v.occupied) || light.find((v) => v.alive) || light[0];
+    for (const s of [...truck.seats]) if (s) truck.exit(s, { urgent: true }); // (a minute into the match every one may have a crew)
     const put = (p, off) => { const x = p.x - off; truck.body.setTranslation({ x, y: T.height(x, p.z) + truck.def.ride + 0.1, z: p.z }, true); truck.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); truck.body.setLinvel({ x: 0, y: 0, z: 0 }, true); truck.teleported(); };
     p = find('tree', 1.1, 1.7, 5); if (!truck.alive) truck.reset(); put(p, truck.def.half[2] + 1.2); await run(30); o = await watch(p, () => { truck.deathKind = ''; truck.destroy(); }); say('a vehicle blowing up beside a pine brings it down', !truck.alive && o.n >= 1 && o.felled, `${truck.def.key} (${truck.deathKind}) at ${truck.pos.x.toFixed(0)},${truck.pos.y.toFixed(0)},${truck.pos.z.toFixed(0)}, tree ${p.x.toFixed(0)},${p.y.toFixed(0)},${p.z.toFixed(0)}: ${line(o)}`);
     // explosions far away take no room from the near ones

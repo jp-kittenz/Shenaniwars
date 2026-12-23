@@ -10,6 +10,7 @@ import { SquadAndConvoyManager, SquadKind } from './squad-convoy.ts';
 import { CoverField, FoliageField } from './terrain-analysis.ts';
 import { FloorRoutes } from './floors.ts';
 import { ObservationBoard, ObsCat, UrbanField, ReconIntelPool, MAX_OBSERVATIONS_PER_SIDE, InvestigationSystem, Stim } from './intel.ts';
+import { CalmTiers } from './calm.ts';
 import { FRONT_PENALTY } from './logistics.ts';
 import { ROLE_NAMES, SQUAD_CLASS_TAGS, SOLDIER_CAPACITY } from './roles.ts';
 import { MORALE_NAMES, moraleBand } from './emergent.ts';
@@ -28,6 +29,8 @@ const PERCEPTION_SLICES = AI_TUNING.clockHz / AI_TUNING.perceptionHz; // 12
 const TACTICAL_SLICES = AI_TUNING.clockHz / AI_TUNING.tacticalHz; // 10
 /** At most this many AI clock steps per rendered frame (spiral-of-death guard). */
 const MAX_STEPS = 4;
+/** Seconds between two updates of a resting soldier's or crewman's controls (index: calm.ts tier). */
+const REST = [{ move: 0, watch: 0, still: 0 }, { move: 0.085, watch: 0.14, still: 0.2 }, { move: 0.14, watch: 0.28, still: 0.4 }];
 const GRID_CELL = 50;
 
 export interface DirectorOptions { seed: number; waterLevel: number }
@@ -132,6 +135,8 @@ export class AIDirector {
   readonly radio: TacticalRadioBus;
   readonly squads: SquadAndConvoyManager;
   readonly engine: PerceptionAndUtilityEngine;
+  /** Who thinks less often for now. */
+  readonly calm: CalmTiers;
   readonly orchestrator: VehicleOrchestrator;
   /** One theater commander per side (strategy, operations, force allocation). */
   readonly commanders: TheaterCommander[];
@@ -186,6 +191,10 @@ export class AIDirector {
     this.squads = new SquadAndConvoyManager(game, this.st, this.radio, this.cover, this.foliage);
     this.engine = new PerceptionAndUtilityEngine(game, this.st, this.grid, this.cover, this.foliage, this.smoke, this.radio);
     this.engine.enemyGrids = this.teamGrids;
+    this.calm = new CalmTiers(game, this.S, this.engine);
+    this.engine.calm = this.calm;
+    // (his next move is due now, not when a resting one would have been)
+    this.engine.onWake = (o) => { if (this.calm.wake(o, game.time)) this.actNext[o] = this.actFrame; };
     this.urban = new UrbanField((game.map as any).buildings || [], terrain.size);
     // Milestone 4: observation records at MM1 capacity (128 per side) and the epistemic recon reports.
     this.board = new ObservationBoard(MAX_OBSERVATIONS_PER_SIDE, 35);
@@ -449,10 +458,16 @@ export class AIDirector {
   }
 
   /**
-   * Uniform brain: every soldier runs the same full perception and tactics wherever the camera is, so moving the
-   * camera never changes what happens on the battlefield (visual LOD lives in the renderers only).
+   * One brain for all: every soldier runs the same perception and tactics wherever he is. Only how often depends on the
+   * player: ground soldiers and crews far from his soldier (not from the camera) with nothing to react to look about and
+   * decide a half or a quarter as often (calm.ts). True if it is this one's turn, `turn` counting the looks of his slice.
    */
-  private updateLod(o: number): void { this.st.lod[o] = AILod.FULL; }
+  private updateLod(o: number, turn: number): boolean {
+    const was = this.calm.tier[o], k = this.calm.judge(o, this.game.time);
+    this.st.lod[o] = k === 0 ? AILod.FULL : k === 1 ? AILod.REDUCED : AILod.ABSTRACT;
+    if (k < was) { this.actNext[o] = this.actFrame; return true; }
+    return k === 0 || (turn & (k === 1 ? 1 : 3)) === 0;
+  }
 
   /**
    * Endgame: while a side's base is exposed, attackers with explosives (AT
@@ -584,6 +599,7 @@ export class AIDirector {
     if ((this.invAcc += dt) >= 1) { this.invAcc = 0; this.bodiesTick(time); }
     if ((this.physAcc += dt) >= 0.5) { this.physAcc = 0; this.physicalTick(); }
     this.tactics.update(dt);
+    this.calm.refresh(time);
 
     // Fixed AI clock: perception and tactics as id-modulo slices.
     this.acc = Math.min(this.acc + dt * AI_TUNING.clockHz, MAX_STEPS);
@@ -597,12 +613,16 @@ export class AIDirector {
         // Passengers shut inside a hull (no gun, no open hatch or exterior seat) see nothing outside: no sweep.
         const pv = ps.vehicle;
         if (pv && ps.seat > 0 && !pv.seatExposed(ps.seat) && pv.mountList(ps.seat).length === 0) continue;
-        this.updateLod(o);
+        // (neighbours in a slice are a multiple of its length apart: by their place in it, they take turns)
+        if (!this.updateLod(o, (f / PERCEPTION_SLICES | 0) + (o / PERCEPTION_SLICES | 0))) continue;
         this.engine.perceive(o);
+        if (this.calm.tier[o] && this.agents[o]!.target) this.engine.onWake(o);
       }
       const tSlice = f % TACTICAL_SLICES;
       for (let o = tSlice; o < S; o += TACTICAL_SLICES) {
         if (!this.agents[o] || !g.soldiers[o].alive) continue;
+        const k = this.calm.tier[o];
+        if (k && (((f / TACTICAL_SLICES | 0) + (o / TACTICAL_SLICES | 0)) & (k === 1 ? 1 : 3))) continue;
         this.engine.tactical(o);
       }
     }
@@ -610,31 +630,33 @@ export class AIDirector {
     // while the AI step is running over its 1.75 ms budget (the queue is prioritised, so the cut drops the least urgent).
     this.engine.processLos(this.maxRaysPerFrame());
 
-    // Territory: the frontline grid every 1.5 s; the vehicles' danger layers (verified killzones) every 2 s.
-    if ((this.frontTimer -= dt) <= 0) { this.frontTimer = 1.5; this.updateFrontline(time); }
-    if ((this.dangerTimer -= dt) <= 0) { this.dangerTimer = 2; this.updateDanger(time); }
+    // The sides' commanders (each thinks once a second, half a second apart) and the other big jobs (the frontline grid
+    // every 1.5 s, the vehicles' danger layers every 2 s) take turns: one of them a frame, whatever else is due waits.
+    let free = true;
+    const turn = (left: number, every: number, job: () => void): number => {
+      if (left > 0 || !free) return left;
+      free = false; job();
+      return Math.max(every / 2, left + every);
+    };
+    this.commanderTimer = turn(this.commanderTimer - dt, 0.5, () => { this.commanders[this.commanderTurn].think(time); this.commanderTurn = 1 - this.commanderTurn; });
+    this.frontTimer = turn(this.frontTimer - dt, 1.5, () => this.updateFrontline(time));
+    this.dangerTimer = turn(this.dangerTimer - dt, 2, () => this.updateDanger(time));
+    this.bnTimer = turn(this.bnTimer - dt, 2.5, () => this.battalions.tick(time, this.radio));
+    this.netT = turn(this.netT - dt, 1, () => this.answerNets(time));
+    this.siegeTimer = turn(this.siegeTimer - dt, 0.5, () => this.siegeTargets(time));
     if ((this.reconTimer -= dt) <= 0) { this.reconTimer = 1; this.recon.decay(1); }
-    if ((this.bnTimer -= dt) <= 0) { this.bnTimer = 2.5; this.battalions.tick(time, this.radio); }
-    if ((this.netT -= dt) <= 0) { this.netT = 1; this.answerNets(time); }
 
-    // Strategy: each commander thinks once a second, the two sides half a second apart.
-    this.commanderTimer -= dt;
-    if (this.commanderTimer <= 0) {
-      this.commanderTimer = 0.5;
-      this.commanders[this.commanderTurn].think(time);
-      this.commanderTurn = 1 - this.commanderTurn;
-    }
     this.squads.update(dt, this.agents);
     this.orchestrator.update(dt);
-    this.siegeTimer -= dt;
-    if (this.siegeTimer <= 0) { this.siegeTimer = 0.5; this.siegeTargets(time); }
 
-    // Actuators: intent → motion / aim / fire / vehicle controls, on a cadence set by what each one is doing, never by
-    // where the camera is (MM1: 500 actuators inside the 1.75 ms AI budget):
+    // Actuators: intent → motion / aim / fire / vehicle controls, on a cadence set by what each one is doing (MM1: 500
+    // actuators inside the 1.75 ms AI budget):
     //   every frame  aircraft pilots below 25 m (take-off, landing, NOE)
     //   30 Hz        pilots above that; soldiers firing; engaged gunners; drivers manoeuvring or near obstacles
     //   20 Hz        soldiers aiming or on the move; idle gunners; drivers on open road
     //   15 Hz        idle soldiers; parked or holding drivers
+    // and, for those at rest far from the player (calm.ts), no more often than REST: a walk or a drive on open road
+    // still steered 7 to 12 times a second whatever the frame rate, standing about or watching 2.5 to 7.
     // Each update gets the time elapsed since its last; physics integrates every frame with the last controls.
     const fr = ++this.actFrame, AN = this.actNext;
     for (let o = 0; o < S; o++) {
@@ -643,8 +665,8 @@ export class AIDirector {
       const s = g.soldiers[o];
       if (!s.alive) { this.actDt[o] = 0; continue; }
       if (fr < AN[o] && !s.isPlayer) { this.actDt[o] += dt; continue; }
-      const sv = s.vehicle, engaged = a.target !== null && a.targetVisible;
-      let period: number;
+      const sv = s.vehicle, engaged = a.target !== null && a.targetVisible, k0 = this.calm.tier[o];
+      let period: number, rest = 0;
       if (sv) {
         const k = sv.def.kind;
         if (s.seat === 0 && (k === 'heli' || k === 'jet')) period = sv.altitude < 25 ? 1 : 2; // flight control: every frame near the ground
@@ -652,14 +674,17 @@ export class AIDirector {
           // parked / holding 15 Hz; open road (20 m+ clear ahead, no manoeuvre under way) 20 Hz; otherwise 30 Hz
           const d = a as any;
           period = a.holdVehicle || a.speedCap < 0.5 ? 4 : d.clearAhead > 20 && !(d.reverseTimer > 0) && !(d.turnRev > 0) ? 3 : 2;
+          if (k0 && period > 2) rest = period === 4 ? REST[k0].still : REST[k0].move;
         }
-        else period = engaged ? 2 : 3;
+        else { period = engaged ? 2 : 3; if (k0) rest = REST[k0].watch; }
         a.state = s.seat === 0 ? VMODE_NAMES[this.orchestrator.manifests[sv.id].mode] : 'crew';
       } else {
         // Firing 30 Hz; aiming or on the move 20 Hz; standing with nowhere to go 15 Hz.
         period = a.fireMode !== 0 ? 2 : engaged || a.hasGoal || (a as any).walkTo || (a as any).dodgeUntil > time ? 3 : 4;
+        if (k0 && period > 2) rest = period === 4 ? REST[k0].still : REST[k0].move;
         a.state = ACTION_NAMES[this.st.action[o]];
       }
+      if (rest) period = Math.max(period, Math.floor(rest / dt));
       // (staggered by id so each cadence spreads evenly over the frames)
       AN[o] = fr + period - (AN[o] === 0 ? o % period : 0);
       a.update(dt + this.actDt[o]); this.actDt[o] = 0;

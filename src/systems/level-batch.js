@@ -16,11 +16,12 @@ import { levelAt } from '../world/mesh-lod.js';
  */
 export class LevelBatch {
   /** `room`: the vertices it has room for from the start (more than that opens another page: a hitch, and more calls).
-   *  @param {any} render @param {THREE.Material} material @param {string} name @param {number} room @param {boolean} [shadow] it casts shadows */
-  constructor(render, material, name, room, shadow = true) {
+   *  @param {any} render @param {THREE.Material} material @param {string} name @param {number} room @param {boolean} [shadow] it casts shadows
+   *  @param {() => boolean} [spare] gives up the least of them when that room is full; false: nothing left to give up */
+  constructor(render, material, name, room, shadow = true, spare = undefined) {
     this.group = new THREE.Group(); this.group.name = name; this.group.matrixAutoUpdate = false;
     render.scene.add(this.group);
-    this.draw = canBatch(render) ? new ChunkBatch(this.group, material, name, { verts: room, corners: room * 9 / 4, shadow, more: 1 << 15 }) : new Meshes(this.group, material, shadow);
+    this.draw = canBatch(render) ? new ChunkBatch(this.group, material, name, { verts: room, corners: room * 9 / 4, shadow, more: 1 << 15, spare }) : new Meshes(this.group, material, shadow);
     /** @type {Set<Levelled>} */
     this.all = new Set();
   }

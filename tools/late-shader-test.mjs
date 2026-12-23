@@ -17,6 +17,9 @@ try {
   const errors = []; page.on('pageerror', (e) => errors.push(e.stack || e.message)); page.on('console', (m) => { if (m.type() === 'error' && !/404/.test(m.text())) errors.push(m.text()); });
   await page.goto(`http://localhost:${port}/?q=${quality}&profile=mobile&simseed=3`);
   await page.waitForFunction(() => window.__game && window.__game.mode === 'menu');
+  // (what loading compiled: everything after this is late, the first seconds of the match included)
+  await page.waitForFunction(() => window.__game.render.renderer.info.render.frame > 40);
+  await page.evaluate(() => { window.__loaded = window.__game.render.renderer.info.programs.map((p) => p.cacheKey); });
   await page.evaluate(() => document.getElementById('btn-deploy').click());
   await page.waitForFunction(() => window.__game.mode === 'playing');
   const rows = await page.evaluate(async () => {
@@ -26,14 +29,14 @@ try {
     const draw = () => { pin(); R._shadowFrame = 5; R.render(h); };
     const run = async (n, every = 6) => { for (let i = 0; i < n; i++) { g._simulate(h); if (i % every === 0) draw(); if (i % 30 === 29) await nap(0); } draw(); };
     const look = (x, z, tx, tz, up = 3) => { const f = g.freecam, c = R.camera; if (!f.on) f.toggle(true); const y = Math.max(0, T.height(x, z)) + up, yaw = Math.atan2(-(tx - x), -(tz - z)); pin = () => { if (f.pos) f.pos.set(x, y, z); if (f.vel) f.vel.set(0, 0, 0); f.yaw = f.tYaw = yaw; f.pitch = f.tPitch = -0.08; c.position.set(x, y, z); c.rotation.set(-0.08, yaw, 0, 'YXZ'); c.updateMatrixWorld(); }; pin(); };
-    await run(30); R.warmShaders(); await nap(4000); await run(30); R.warmShaders(); await nap(3000); await run(12, 1);
-    const seen = new Set(r.info.programs.map((p) => p.cacheKey)), first = seen.size;
+    const seen = new Set(window.__loaded), first = seen.size;
     const owner = (p) => { let o = '?'; for (const sc of [R.scene, R.fxScene, R.vmScene]) if (sc) sc.traverse((q) => { for (const m of [].concat(q.material || [], q.customDepthMaterial || [])) { const P = r.properties.get(m).programs; if (P && P.has(p.cacheKey)) o = `${q.name || q.type} < ${q.parent ? q.parent.name || q.parent.type : ''} / ${m.name || m.type}, instanced ${!!q.isInstancedMesh}, takes shadows ${q.receiveShadow}`; } }); const A = p.cacheKey.split(','); let bd = 99, near = null; for (const k of seen) { const B = k.split(','); if (B.length !== A.length) continue; const d = A.filter((q, i) => q !== B[i]).length; if (d < bd) { bd = d; near = B; } }
       return `${p.name || p.type}: ${o}; differs from its nearest by ${near ? A.map((q, i) => (q === near[i] ? '' : `${i}: ${near[i].slice(0, 40)} -> ${q.slice(0, 40)}`)).filter(Boolean).join(', ') : 'everything'}`; };
     const step = async (name, act, n = 24) => { try { await act(); await run(n); } catch (e) { out.push([`${name}: could not be brought on`, false, e.stack.split('\n').slice(0, 3).join(' ')]); return; } const late = r.info.programs.filter((p) => !seen.has(p.cacheKey)), who = late.map(owner); for (const p of late) seen.add(p.cacheKey); out.push([name, !late.length, who.join('; ')]); };
     // an open place by the middle flag, in front of the camera
     const F = g.capture.flags, f = F[F.length >> 1], x = f.x + 14, z = f.z + 14, y = T.height(x, z);
     look(x + 20, z + 20, x, z);
+    await step('the first seconds', async () => { await run(30); R.warmShaders(); await nap(1500); }, 60);
     await step('the middle flag', () => {}, 30);
     await step('a liferaft', () => g.craftOps._raft({ x, z }, x, z, 4, 0, 0), 2);
     await step('a pallet under its chute', () => g.vehicles.airdrop(x, y + 9, z, 0));
@@ -66,7 +69,17 @@ try {
       const v = g.vehicles.list.find((q) => q.alive && !q.occupied && !q.pooled && (key === 'tank' ? q.def.armor === 'heavy' && !q.isAircraft && !q.def.static : q.def.kind === key)); if (!v) return;
       if (g.freecam.on) g.freecam.toggle(true); if (g.freecam.on) g.freecam.toggle(); pin = () => {}; near(); if (v.enter(P, 0) < 0) return; await run(40); v.seatView = true; await run(40); v.exit ? v.exit(P) : 0; });
     look(x + 20, z + 20, x, z);
-    for (const t of ['NIGHT', 'DUSK', 'NOON']) for (const w of ['CLEAR', 'STORM', 'FOG']) await step(`${t} ${w}`, async () => { g.environment.setTimeOfDay(t, 0.01); g.environment.setWeather(w, 0.01); for (let i = 0; i < 6; i++) { const q = g.vehicles.list.filter((v) => v.alive && v.occupied)[i * 9]; if (q) { look(q.pos.x + 9, q.pos.z + 9, q.pos.x, q.pos.z); await run(6); } } }, 12);
+    for (const t of ['NIGHT', 'DUSK', 'SUNRISE', 'NOON']) for (const w of ['CLEAR', 'OVERCAST', 'LIGHT_RAIN', 'HEAVY_STORM', 'COASTAL_FOG']) await step(`${t} ${w}`, async () => { g.environment.setTimeOfDay(t, 0.01); await run(6); g.environment.setWeather(w, 0.01); await run(6); if (g.environment.timeOfDay !== t || g.environment.weather !== w) throw new Error('the weather did not change'); for (let i = 0; i < 6; i++) { const q = g.vehicles.list.filter((v) => v.alive && v.occupied)[i * 9]; if (q) { look(q.pos.x + 9, q.pos.z + 9, q.pos.x, q.pos.z); await run(6); } } }, 12);
+    // a change of weather and light under way, as a match has it (rain fading in at sunset, then dusk)
+    await step('rain coming on at dusk', async () => { g.environment.setTimeOfDay('SUNSET', 0.01); await run(6); g.environment.setWeather('LIGHT_RAIN', 3); await run(200, 12); g.environment.setTimeOfDay('DUSK', 3); await run(200, 12); });
+    // a craft lost and her new hull at the berth, close by
+    const lost = g.ships.list.filter((s) => s.def.small && s.def.respawn && s.berth);
+    for (const s of [lost[0], lost.find((q) => q.def !== lost[0].def)]) if (s) await step(`${s.name}: sunk, and a new hull at her berth`, async () => {
+      const see = () => look(s.berth.x + s.def.L * 0.8 + 12, s.berth.z + s.def.L * 0.8 + 12, s.berth.x, s.berth.z, 8);
+      look(s.pos.x + s.def.L + 10, s.pos.z + s.def.L + 10, s.pos.x, s.pos.z, 10); await run(30);
+      s.alive = false; s.sinking = 0.4; await run(60, 20); g.ships._sink(s); await run(60, 20); see(); await run(30);
+      for (const o of g.ships.list) if (o !== s && Math.hypot(o.pos.x - s.berth.x, o.pos.z - s.berth.z) < (o.def.L + s.def.L) * 0.4) { o.pos.x += 300; }
+      g.ships.respawn(s); if (s.sunk) throw new Error('no new hull came'); await run(200, 20); });
     out.push(['programs', r.info.programs.length === first, `${first} after loading, ${r.info.programs.length} now`]);
     return out;
   });

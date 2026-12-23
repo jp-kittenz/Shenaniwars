@@ -56,6 +56,8 @@ const TREAD2 = 60 * 60;
 const CABIN2 = 60 * 60;
 /** Proxied parts are taken off every render pass by their layer mask (the game's own visibility toggles stay intact). */
 const LAYER_ON = 1, LAYER_OFF = 0;
+/** Metres from the player beyond which wheels feel the ground with fewer looks (_coasting). */
+const PROBE_FAR = 400;
 const _pi = new THREE.Matrix4();
 /** Pose signature of the parts that move, and of which parts show (a new bake when it changes). */
 function proxySig(v) {
@@ -360,6 +362,8 @@ export class Vehicle {
     /** Homing lock per mount (target entity) for 'air' missiles. */
     this.locks = def.mounts.map(() => null);
     this.wheelDist = new Float32Array(def.wheels.length);
+    /** Steps since its wheels went over to the cheaper probes (_coasting). */
+    this._wheelStep = 0;
     this.wheelSpin = 0;
     this.steerAngle = 0;
     this.grounded = 0;
@@ -955,6 +959,7 @@ export class Vehicle {
   teleported() {
     const lv = this.body.linvel();
     this._lastVel.set(lv.x, lv.y, lv.z);
+    this._read = false;
     this.capture();
     if (this.trailer) this._trailerReset();
     this.prevPos.copy(this.curPos); this.prevQuat.copy(this.curQuat);
@@ -987,7 +992,6 @@ export class Vehicle {
         if (!live || (dm.kind === 'crash' && dm.t > 3 && Math.abs(this.speed) < 0.4)) this.deadman = null;
         if (this.body.isSleeping()) this.body.wakeUp();
         this.stepWheels(dt, live ? dm.thr : 0, dm.steer, !live);
-        this._updateMounts(dt);
         return;
       }
       // Out of fuel: the engine stalls (steering and brakes still work).
@@ -995,7 +999,24 @@ export class Vehicle {
       // On a tow rope the hull rolls free (brakes off, gearbox in neutral unless its own driver helps pull).
       this.stepWheels(dt, thr, driving ? c.steer : 0, this._towed ? false : !driving || c.brake);
     }
+  }
+
+  /** The mounts and weapons over the `dt` seconds of physics just stepped. */
+  aim(dt) {
+    if (!this.body.isEnabled() || (this.crashing && this.isAircraft)) return;
     this._updateMounts(dt);
+  }
+
+  /**
+   * Whether this step may do with less feeling for the ground: a ground vehicle far from the player, all its wheels down
+   * on land (not a deck), on no steep slope and not just run into anything. Its wheels then start from where they found
+   * the ground last step (one look each instead of two), and each keeps the slope under it for four steps (at 15 m/s: a
+   * metre) instead of measuring it anew with four looks.
+   */
+  _coasting(up) {
+    const e = this.ctx.eye, p = this.curPos;
+    return this.def.kind === 'ground' && !!e && (p.x - e.x) ** 2 + (p.z - e.z) ** 2 > PROBE_FAR ** 2 && this.grounded === this.def.wheels.length
+      && !this._onDeck && !this._towed && up > 0.94 && (this.ctx.time || 0) - (this._jolt || -9) > 1;
   }
 
   /**
@@ -1031,6 +1052,9 @@ export class Vehicle {
     // (ground velocity under the wheels: zero ashore, the deck's on a ship)
     let gx = 0, gz = 0, gw = 0;
     this._groundShip = null;
+    const coast = this._coasting(_up.y), slope = this._slopes || (this._slopes = new Float32Array(nW * 3));
+    if (coast) this._wheelStep++; else if (this._wheelStep) { this._wheelStep = 0; slope.fill(0); }
+    this._onDeck = false;
 
     if (_up.y > 0.25) {
       for (let i = 0; i < nW; i++) {
@@ -1040,11 +1064,12 @@ export class Vehicle {
         _wp.x += t.x; _wp.y += t.y; _wp.z += t.z;
         // Ray along -up against the heightfield (two fixed-point refinements).
         // (a deck well above the wheel is a deckhead: a vehicle in a ship's dock under her flight deck)
-        let dist = (_wp.y - this.terrain.driveHeight(_wp.x, _wp.z, _wp.y + 1.2)) / _up.y;
+        let dist = coast ? this.wheelDist[i] : (_wp.y - this.terrain.driveHeight(_wp.x, _wp.z, _wp.y + 1.2)) / _up.y;
         dist = (_wp.y - this.terrain.driveHeight(_wp.x - _up.x * dist, _wp.z - _up.z * dist, _wp.y + 1.2)) / _up.y;
         if (dist >= maxLen) { this.wheelDist[i] = maxLen; continue; }
         // a ship's deck moves: the tyre works against the deck under it (the ship's way and her turn), not the sea bed
         const hd = this.terrain.hitDeck, gs = hd && hd.ship;
+        if (hd) this._onDeck = true;
         if (gs) { gx = gs.vel.x + gs.yawRate * (_wp.z - gs.pos.z); gz = gs.vel.z - gs.yawRate * (_wp.x - gs.pos.x); gw = gs.yawRate; this._groundShip = gs; }
         grounded++;
         this.wheelDist[i] = Math.max(dist, def.wheelRadius * 0.6);
@@ -1059,7 +1084,11 @@ export class Vehicle {
         addAtPoint(_imp, _wp.x - com.x, _wp.y - com.y, _wp.z - com.z);
 
         // Tyre frame on the ground plane.
-        this.terrain.normal(_cp.x, _cp.z, _n, false, true);
+        if (coast && slope[i * 3 + 1] > 0 && ((this._wheelStep + i) & 3)) _n.set(slope[i * 3], slope[i * 3 + 1], slope[i * 3 + 2]);
+        else {
+          this.terrain.normal(_cp.x, _cp.z, _n, false, true);
+          if (coast) { slope[i * 3] = _n.x; slope[i * 3 + 1] = _n.y; slope[i * 3 + 2] = _n.z; }
+        }
         _wf.copy(_fwd);
         // A steered wheel behind the centre (a taildragger's tail wheel) turns the other way for the same turn.
         if (w.steer && steerAngle !== 0) _wf.applyAxisAngle(_up, w.pos[2] < 0 ? -steerAngle : steerAngle);
@@ -1231,6 +1260,10 @@ export class Vehicle {
 
   /** Captures the post-step transform and converts hard impacts into damage. */
   capture() {
+    // (one that has gone to sleep has been read since: nothing moves it without waking it)
+    const asleep = this.body.isEnabled() && this.body.isSleeping();
+    if (asleep && this._read) return;
+    this._read = asleep;
     const t = this.body.translation(), q = this.body.rotation(), lv = this.body.linvel();
     this.curPos.set(t.x, t.y, t.z);
     this.curQuat.set(q.x, q.y, q.z, q.w);
@@ -1238,6 +1271,7 @@ export class Vehicle {
     this.airspeed = this.vel.length();
     if (this.alive && this.body.isEnabled()) {
       const dv = Math.hypot(lv.x - this._lastVel.x, lv.y - this._lastVel.y, lv.z - this._lastVel.z);
+      if (dv > 0.8) this._jolt = this.ctx.time || 0;
       const threshold = this.def.kind === 'heli' ? 3.2 : this.def.kind === 'jet' ? 5 : 5.5;
       if (dv > threshold) {
         // Collision: counted for the driving statistics (unless a blast just threw it: a hit in the last 0.3 s).

@@ -128,6 +128,8 @@ export function separatePair(a, b, dt) {
   return true;
 }
 
+let X = new Float64Array(0), Z = new Float64Array(0), still = new Uint8Array(0);
+
 /** One fixed step of hull contact over the whole fleet. */
 export function resolveShipContacts(list, dt) {
   if (!(dt > 0)) return;
@@ -140,9 +142,23 @@ export function resolveShipContacts(list, dt) {
     if (H.sunk || c.sunk || across > (H.def.B + c.def.B) / 2 || along > H.def.L / 2 + c.radius) c.launchHost = null;
   }
   // a few passes: a push out of one contact can make another
+  // (places and radii side by side: nearly every one of the thousands of pairs is told apart by them alone)
+  const n = list.length;
+  if (X.length < n) { X = new Float64Array(n); Z = new Float64Array(n); still = new Uint8Array(n); }
+  // (one lying still is not moved by a contact, so it stays so for the step: two such have nothing to settle)
+  for (let i = 0; i < n; i++) { X[i] = list[i].pos.x; Z[i] = list[i].pos.z; still[i] = contactMobility(list[i]) ? 0 : 1; }
   for (let pass = 0; pass < 4; pass++) {
     let any = false;
-    for (let i = 1; i < list.length; i++) for (let j = 0; j < i; j++) if (separatePair(list[i], list[j], dt)) any = true;
+    for (let i = 1; i < n; i++) {
+      const a = list[i];
+      if (a.sunk || a.stowedIn) continue;
+      for (let j = 0; j < i; j++) {
+        const dx = X[j] - X[i], dz = Z[j] - Z[i], reach = a.radius + list[j].radius;
+        if (dx * dx + dz * dz > reach * reach || (still[i] && still[j]) || !separatePair(a, list[j], dt)) continue;
+        any = true;
+        X[i] = a.pos.x; Z[i] = a.pos.z; X[j] = list[j].pos.x; Z[j] = list[j].pos.z;
+      }
+    }
     if (!any) break;
   }
 }

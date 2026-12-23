@@ -109,6 +109,18 @@ const MOBILE_QUALITY = {
   high: { maxPixelRatio: 1.5, minPixelRatio: 1, msaa: 0, ssao: false },
 };
 
+/**
+ * How many fixed physics steps a slow frame may catch up with. 4 by default: a frame longer than that slows the vehicles
+ * alone, as it always has. `?substeps=N` (1..4) to compare on a device: the whole game's clock is then held to N steps a
+ * frame, so below 60 / N frames a second everything runs in slow motion together, and every frame has less to do.
+ */
+export const MAX_SUBSTEPS = 4;
+/** @returns {number} 0: not asked for */
+export function chosenSubsteps() {
+  const n = parseInt((typeof location !== 'undefined' && new URLSearchParams(location.search).get('substeps')) || '', 10);
+  return n >= 1 ? Math.min(MAX_SUBSTEPS, n) : 0;
+}
+
 /** Phone or tablet (iPadOS calls itself a Macintosh, with touch). ?profile=mobile|desktop overrides, for testing. */
 export function isMobileDevice() {
   const forced = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('profile') : null;
