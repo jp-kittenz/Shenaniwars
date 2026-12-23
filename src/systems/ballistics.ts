@@ -59,13 +59,20 @@ export interface AmmoProfile {
   cone: number;
   /** Explosive filler (kg TNT) for bursting rounds (drives the penetration-burst overpressure). */
   tnt: number;
+  /** Two shaped charges one behind the other: the first clears cages and reactive armour, the second goes in. */
+  tandem: boolean;
 }
+
+/** Shaped charges from this penetration up (mm) are tandem ones: Kornet, TOW, Hellfire, Javelin, RPG-28 / -30. */
+export const TANDEM_MM = 600;
+/** Explosive filler (kg TNT) from which a bursting round no longer cares about a cage: 122 / 155 mm shells, bombs, heavy rockets. */
+export const HEAVY_HE_KG = 5;
 
 const P = (kind: number, p0: number, kdrag: number, minFuze = 0, tnt = 0): AmmoProfile => ({
   kind, p0, kdrag, minFuze,
   maxSpall: kind === AmmoKind.HEAT ? 24 : kind === AmmoKind.APFSDS ? 18 : kind === AmmoKind.APHE || kind === AmmoKind.HE ? 16 : kind === AmmoKind.AP ? 6 : 3,
   cone: kind === AmmoKind.HEAT ? 42 : kind === AmmoKind.APFSDS ? 22 : kind === AmmoKind.HE || kind === AmmoKind.APHE ? 35 : 15,
-  tnt,
+  tnt, tandem: kind === AmmoKind.HEAT && p0 >= TANDEM_MM,
 });
 
 /** Per weapon id (weapons.js). Rifle drag ≈ 7.62×39 losing ~half its velocity by 600 m. */
@@ -79,6 +86,8 @@ export const AMMO: Record<string, AmmoProfile> = {
   ac30: P(AmmoKind.APHE, 60, 0.0009, 14, 0.05), gsh30: P(AmmoKind.APHE, 62, 0.0009, 14, 0.05),
   aa30: P(AmmoKind.APHE, 55, 0.001, 14, 0.05), aa23: P(AmmoKind.APHE, 30, 0.0012, 14, 0.02),
   cannon: P(AmmoKind.APFSDS, 450, 0.00012), cannon125: P(AmmoKind.APFSDS, 560, 0.00011), cannon125hv: P(AmmoKind.APFSDS, 650, 0.0001),
+  // The FPV drone's warhead: a single-stage rocket grenade.
+  fpvSuicide: P(AmmoKind.HEAT, 500, 0),
   launcher: P(AmmoKind.HEAT, 500, 0), rpg7: P(AmmoKind.HEAT, 500, 0), atgm: P(AmmoKind.HEAT, 650, 0), vikhr: P(AmmoKind.HEAT, 900, 0),
   rockets80: P(AmmoKind.HEAT, 400, 0), rockets: P(AmmoKind.HE, 35, 0, 0, 2.0),
   mortar82: P(AmmoKind.HE, 18, 0, 0, 0.4), howitzer: P(AmmoKind.HE, 60, 0, 25, 6.0), mlrs: P(AmmoKind.HE, 70, 0, 25, 30),
@@ -162,6 +171,9 @@ export const PEN = {
 /** Smooth spall curve: peaks near r ≈ 0.45, low for both clean over-penetration and a bare penetration. */
 export function fSpall(r: number): number { return Math.min(1, 0.2 + 2.1 * r * (1.35 - r)); }
 
+/** What a cope cage does to shaped charges (see resolveImpact): single-stage ones caught outright, the jet left of the rest, of a tandem's. */
+export const CAGE_CATCH = 0.5, CAGE_JET = 0.45, CAGE_TANDEM = 0.88;
+
 /** Ricochet probability for an impact angle θ (degrees) and threshold θr. */
 export function ricochetChance(theta: number, thetaR: number): number {
   if (theta < thetaR) return 0;
@@ -172,6 +184,14 @@ export function ricochetChance(theta: number, thetaR: number): number {
  * Resolves one impact. `t` is nominal thickness (mm), `mat` the material, `cosTheta` the cosine of the angle between
  * the round's path and the surface normal, `eraKE` / `eraCE` the add-on armour of an intact ERA brick (0 none),
  * `cage` the cope cage add-on (top attack only, 0 none), `roll` a 0..1 random for the ricochet roll.
+ *
+ * A cope cage works by where it sets a warhead off, not as armour:
+ *   single-stage shaped charge  half of them are caught (the nose crushed on a strut, no jet); the rest go off too far
+ *                               out and the jet keeps 45 % of its reach;
+ *   tandem shaped charge        the first charge opens the cage, the second one keeps 88 %;
+ *   light high explosive        (mortar bombs, light rockets, below HEAVY_HE_KG) bursts on it: the add-on, as armour;
+ *   heavy high explosive        not stopped at all, and nothing is left of the cage;
+ *   kinetic rounds              never notice it.
  */
 export function resolveImpact(a: AmmoProfile, p: number, t: number, mat: number, cosTheta: number,
   eraKE: number, eraCE: number, cage: number, roll: number): typeof PEN {
@@ -191,7 +211,13 @@ export function resolveImpact(a: AmmoProfile, p: number, t: number, mat: number,
   const cosC = Math.max(Math.cos(78 / 57.29578), c);
   let addon = 0;
   if (eraKE > 0 || eraCE > 0) { const e = chem ? eraCE : a.kind === AmmoKind.APFSDS ? eraKE : 0; if (e > 0) { addon += e; R.era = true; } }
-  if (cage > 0 && (chem || a.kind === AmmoKind.HE)) { addon += cage; R.cage = true; }
+  if (cage > 0 && chem) {
+    R.cage = true;
+    if (a.tandem) p *= CAGE_TANDEM;
+    else if (roll < CAGE_CATCH) { R.outcome = Outcome.NON_PEN; R.teff = p; R.r = 1; return R; }
+    else p *= CAGE_JET;
+    R.p = p;
+  } else if (cage > 0 && a.kind === AmmoKind.HE) { R.cage = true; if (a.tnt < HEAVY_HE_KG) addon += cage; }
   const teff = (t * m) / cosC + addon;
   R.teff = teff;
   R.r = p > 0 ? teff / p : 99;

@@ -23,6 +23,8 @@ import { ITEMS } from '../weapons/arsenal-data.js';
 import { DroneFlight } from './drone-flight.ts';
 import { buildDrone } from '../entities/models/drone-models.js';
 import { MASK_LOS, MASK_SHOT } from './physics.js';
+import { Comp, RPosture, RW } from '../ai/intel.ts';
+import { Archetype, ARCHETYPE_OF } from '../ai/types.ts';
 
 const MINES = 128, GLOWS = 32, DRONES = 24;
 const THROW = {
@@ -40,11 +42,21 @@ const DRONE = {
   recon: { speed: 15 },
   interceptor: { speed: 30, warhead: [2, 40] },
 };
+/**
+ * The FPV's warhead as a weapon: a rocket grenade's shaped charge (ballistics.ts AMMO.fpvSuicide). What it does to a vehicle is
+ * worked out like any other hit: armour where it strikes, reactive armour, a cope cage, modules, crew.
+ */
+const FPV_ROUND = { id: 'fpvSuicide', name: 'FPV SUICIDE', damage: DRONE.suicide.warhead[1], radius: DRONE.suicide.warhead[0], vsVehicle: { soft: 3.4, light: 2.8, heavy: 1.7, heli: 4.2, jet: 3.4 } };
 const DRONE_KINDS = ['suicide', 'bomber', 'recon', 'interceptor'];
 const def = (d) => DRONE[d.kind];
 const _m = new THREE.Matrix4();
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 const _rm = new THREE.Matrix4();
+const _q = new THREE.Quaternion(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _n = new THREE.Vector3();
+/** Where a drone's path met a hull (see _sweepHulls). */
+const SWEPT = { t: 1, v: null, nx: 0, ny: 1, nz: 0 };
+/** A bot's drone goes off when it passes a man this near (m); half the airframe's width, added to hulls. */
+const FUSE_MAN = 1.6, FRAME = 0.25;
 
 export class Utilities {
   /** @param {any} game */
@@ -64,7 +76,9 @@ export class Utilities {
     this.binocular = false; this.bigMap = false;
     /** Paracord: the downed friendly the player drags. */
     this.dragging = null;
-    this.stats = { thrown: 0, mines: 0, mineHits: 0, drones: 0, droneKills: 0, jammed: 0, netted: 0, botThrows: 0, botDrones: 0 };
+    this.stats = { thrown: 0, mines: 0, mineHits: 0, drones: 0, droneKills: 0, jammed: 0, netted: 0, botThrows: 0, botDrones: 0, droneReports: 0 };
+    /** Enemies the recon drone being worked on sees, by squad (scratch, see _see). */
+    this._seen = []; this._seenN = 0;
     this._acc = 0; this._bot = 0;
     this._build();
   }
@@ -377,12 +391,23 @@ export class Utilities {
           if (r.target && r.target.kind === 'vehicle') veh = r.target.ref;
         }
       }
+      // The drone is wider than its middle, and the vehicle moves too: its path of this step against the hulls near it.
+      if (d.on && f.armed && def(d).warhead && this._sweepHulls(d, ox, oy, oz, dt) && (!hit || SWEPT.t * ml <= Math.hypot(hx - ox, hy - oy, hz - oz) + FRAME)) {
+        hit = true; veh = SWEPT.v; hx = ox + mx * SWEPT.t; hy = oy + my * SWEPT.t; hz = oz + mz * SWEPT.t; nx = SWEPT.nx; ny = SWEPT.ny; nz = SWEPT.nz;
+      }
+      // ... and against the man it is after: it goes off where it passes him closest.
+      if (!hit && d.on && d !== this.piloting && d.kind === 'suicide' && d.target && d.target.alive && d.target.kind !== 'vehicle') {
+        const t = d.target, ax = t.pos.x - ox, ay = t.pos.y + 0.9 - oy, az = t.pos.z - oz, k = ml > 1e-4 ? Math.max(0, Math.min(1, (ax * mx + ay * my + az * mz) / (ml * ml))) : 0;
+        if ((ax - mx * k) ** 2 + (ay - my * k) ** 2 + (az - mz * k) ** 2 < FUSE_MAN * FUSE_MAN && k < 1) {
+          f.p[0] = ox + mx * k; f.p[1] = oy + my * k; f.p[2] = oz + mz * k; this._sync(d); this._droneAction(d); this.drones.splice(i, 1); continue;
+        }
+      }
       const gy = T.height(f.p[0], f.p[2]) + 0.12;
       if (!hit && f.p[1] < gy) { hit = true; hx = f.p[0]; hy = gy; hz = f.p[2]; nx = 0; ny = 1; nz = 0; }
       if (hit) {
         const vn = f.v[0] * nx + f.v[1] * ny + f.v[2] * nz;
         // impact fuse (suicide / interceptor), or a crash too hard for the airframe
-        if (d.on && def(d).warhead && sp > 4) { f.p[0] = hx; f.p[1] = hy; f.p[2] = hz; this._sync(d); this._droneAction(d, veh); this.drones.splice(i, 1); continue; }
+        if (d.on && def(d).warhead && sp > 4) { f.p[0] = hx; f.p[1] = hy; f.p[2] = hz; this._sync(d); this._droneAction(d, veh, nx, ny, nz); this.drones.splice(i, 1); continue; }
         if (sp > 9 || !d.on || !f.armed) {
           if (sp > 9 && d.on) { d.on = false; d.crashed = true; f.armed = false; g.particles.explosion(hx, hy, hz, 0.25); if (d === this.piloting) this._lose(d, 'CRASHED'); }
           if (!d.on || !f.armed) { if (sp < 2 || !d.on) { this._remove(i, d); continue; } }
@@ -403,6 +428,37 @@ export class Utilities {
     }
   }
 
+  /**
+   * The path of drone d in this step, from (ox, oy, oz) to where it is, against the hulls near it: seen from each vehicle (whose
+   * own motion counts), as boxes half an airframe wider. The first one struck goes into SWEPT (t: 0..1 along the path).
+   */
+  _sweepHulls(d, ox, oy, oz, dt) {
+    const p = d.f.p;
+    SWEPT.t = 2; SWEPT.v = null;
+    for (const v of this.game.vehicles.list) {
+      if (!v.alive || v.pooled || (v.occupied ? v.team : v.spawn.team) === d.team) continue;   // (its own side's: only a real collision)
+      const h = v.def.half, R = h[2] + h[0] + 4;
+      if (Math.abs(v.pos.x - p[0]) > R || Math.abs(v.pos.z - p[2]) > R || Math.abs(v.pos.y - p[1]) > R) continue;
+      _q.copy(v.quat).invert();
+      _a.set(ox - v.pos.x + v.vel.x * dt, oy - v.pos.y + v.vel.y * dt, oz - v.pos.z + v.vel.z * dt).applyQuaternion(_q);
+      _b.set(p[0] - v.pos.x, p[1] - v.pos.y, p[2] - v.pos.z).applyQuaternion(_q).sub(_a);
+      let t0 = 0, t1 = 1, ax = -1, sg = 0;
+      for (let k = 0; k < 3 && t0 <= t1; k++) {
+        const o = k === 0 ? _a.x : k === 1 ? _a.y : _a.z, u = k === 0 ? _b.x : k === 1 ? _b.y : _b.z, w = h[k] + FRAME;
+        if (Math.abs(u) < 1e-7) { if (Math.abs(o) > w) t0 = 2; continue; }
+        const e = (u > 0 ? -w - o : w - o) / u, x = (u > 0 ? w - o : -w - o) / u;
+        if (e > t0) { t0 = e; ax = k; sg = u > 0 ? -1 : 1; }
+        if (x < t1) t1 = x;
+      }
+      // (from outside only: one launched from beside or on top of a vehicle is not a hit on it)
+      if (t0 > t1 || ax < 0 || t0 >= SWEPT.t) continue;
+      SWEPT.t = t0; SWEPT.v = v;
+      _n.set(ax === 0 ? sg : 0, ax === 1 ? sg : 0, ax === 2 ? sg : 0).applyQuaternion(v.quat);
+      SWEPT.nx = _n.x; SWEPT.ny = _n.y; SWEPT.nz = _n.z;
+    }
+    return SWEPT.v !== null;
+  }
+
   /** Mirrors the flight state onto the drone record (other systems read x / y / z, velocity and yaw). */
   _sync(d) {
     const f = d.f;
@@ -417,11 +473,14 @@ export class Utilities {
   }
 
   /**
-   * A bot's drone on the autopilot: out at 25 m above the ground toward its target, then (suicide) a dive onto him;
-   * a recon drone holds off at ~80 m and marks. False when it has nothing left to do.
+   * A bot's drone on the autopilot: out at 25 m above the ground toward its target, then (suicide) down a slope onto it
+   * (DroneFlight.strike); a recon drone holds off at ~80 m and marks. False when it has nothing left to do.
    */
   _botFly(d) {
-    const f = d.f, t = d.target, T = this.game.map.terrain;
+    const f = d.f, T = this.game.map.terrain;
+    // Its target is dead: another one, if there is anything else worth it.
+    if (d.kind === 'suicide' && (!d.target || !d.target.alive || d.target.downed) && this.game.time >= (d.nextLook || 0)) { d.nextLook = this.game.time + 2; d.target = this._droneTarget(d.owner, d.kind); }
+    const t = d.target;
     if (!t || !t.alive) {
       // back toward the pilot and down
       const o = d.owner, dx = o.pos.x - f.p[0], dz = o.pos.z - f.p[2], h = Math.hypot(dx, dz) || 1;
@@ -434,22 +493,31 @@ export class Utilities {
     if (d.kind === 'recon') {
       const want = h - 80, sp = Math.max(-6, Math.min(D.speed, want * 0.4));
       f.autopilot(dx / h * sp, (ground + 45 - f.p[1]) * 0.8, dz / h * sp, Math.atan2(dx, dz));
-      if (h < 120) { this._mark(d); if (this.game.time - d.t0 > 60) d.target = null; }
+      if (h < 120) {
+        if (this.game.time >= (d.markT || 0)) { d.markT = this.game.time + 1; this._mark(d); }
+        if (this.game.time - d.t0 > 60) d.target = null;
+      }
       return true;
     }
-    // cruise high, then dive straight at him (the last 40 m)
-    const ty = t.pos.y + 0.9;
-    if (h > 40) f.autopilot(dx / h * D.speed, (Math.max(ground + 25, ty + 10) - f.p[1]) * 0.8, dz / h * D.speed, Math.atan2(dx, dz));
+    // how it moves: a vehicle's own velocity, a man's from where he was
+    let vx = 0, vz = 0;
+    if (t.vel) { vx = t.vel.x; vz = t.vel.z; }
     else {
-      const dy = ty - f.p[1], L = Math.hypot(dx, dy, dz) || 1;
-      f.autopilot(dx / L * D.speed, dy / L * D.speed, dz / L * D.speed, Math.atan2(dx, dz));
-      if (L < 2.2) this._droneAction(d);
+      const dt = this.game.time - (d.aimT || 0);
+      if (dt > 0.2) {
+        if (dt < 1) { d.aimVX = Math.max(-7, Math.min(7, (t.pos.x - d.aimX) / dt)); d.aimVZ = Math.max(-7, Math.min(7, (t.pos.z - d.aimZ) / dt)); } else { d.aimVX = 0; d.aimVZ = 0; }
+        d.aimT = this.game.time; d.aimX = t.pos.x; d.aimZ = t.pos.z;
+      }
+      vx = d.aimVX || 0; vz = d.aimVZ || 0;
     }
+    // (a vehicle: onto its upper deck; a man: his chest)
+    const ty = t.pos.y + (t.kind === 'vehicle' ? t.def.half[1] * 0.85 : 0.9);
+    f.strike(t.pos.x, ty, t.pos.z, vx, vz, D.speed, Math.max(ground + 25, ty + 10));
     return true;
   }
 
   /** The drone's payload: detonate (suicide / interceptor; into a vehicle, a shaped charge), release a grenade (bomber), mark (recon). */
-  _droneAction(d, veh = null) {
+  _droneAction(d, veh = null, nx = 0, ny = 1, nz = 0) {
     const g = this.game, D = def(d);
     if (!d.on) return;
     if (d.kind === 'bomber') {
@@ -462,11 +530,14 @@ export class Utilities {
     }
     if (d.kind === 'recon') { this._mark(d); return; }
     if (D.warhead) {
-      g.combat.blast(d.x, d.y, d.z, D.warhead[0], D.warhead[1], d.owner, `FPV ${d.kind.toUpperCase()}`, true);
       if (d.kind === 'suicide') {
-        const v = veh || g.vehicles.list.find((o) => o.alive && (o.pos.x - d.x) ** 2 + (o.pos.z - d.z) ** 2 < 16);
-        if (v && v.alive) v.damage(450, d.owner);
-      }
+        // The one way every warhead goes off (Combat.explode): the shaped charge into the hull it struck, blast and fragments
+        // for everything around.
+        const C = g.combat, L = Math.hypot(d.vx, d.vy, d.vz);
+        C._lastDir = L > 0.5 ? { x: d.vx / L, y: d.vy / L, z: d.vz / L } : { x: 0, y: -1, z: 0 };
+        C._hasN = !!veh; C._nx = nx; C._ny = ny; C._nz = nz; C._flown = 0;
+        C.explode(d.x, d.y, d.z, FPV_ROUND, d.owner, veh);
+      } else g.combat.blast(d.x, d.y, d.z, D.warhead[0], D.warhead[1], d.owner, `FPV ${d.kind.toUpperCase()}`, true);
       // (taken out of the list by the flight loop)
       d.on = false; d.f.armed = false; d.gone = true;
       if (this.piloting === d) this._lose(d, 'IMPACT');
@@ -475,7 +546,8 @@ export class Utilities {
 
   /**
    * Recon: the enemies the drone can see are spotted for its side. The player's: those in its camera's view (the
-   * zoom reaches further); a bot's: everyone within 90 m.
+   * zoom reaches further); a bot's: everyone within 90 m it has a line of sight to. What it sees also goes to its side's
+   * staff as recon reports (_report), like a scout's sightings.
    */
   _mark(d) {
     let n = 0;
@@ -484,10 +556,80 @@ export class Utilities {
       if (!s.alive || s.team === d.team) continue;
       const dx = s.pos.x - d.x, dy = s.pos.y + 1 - d.y, dz = s.pos.z - d.z;
       if (mine) { if (!C.inView(dx, dy, dz)) continue; }
-      else if (dx * dx + dz * dz > 8100) continue;
+      else if (dx * dx + dz * dz > 8100 || !g.physics.losClear(d.x, d.y, d.z, s.pos.x, s.pos.y + 1.2, s.pos.z)) continue;
       s.spotted = 12; n++;
+      if (!s.vehicle && !s.pow) this._see(s);
     }
+    this._report(d, mine ? C : null);
     if (mine) g.bus.emit('notice', n ? `${n} MARKED` : 'NOTHING MARKED');
+  }
+
+  /** One man the drone sees, counted to his squad (or by himself). */
+  _see(s) {
+    const L = this._seen, id = s.squad ? s.squad.id : -2 - s.id;
+    let r = null; for (let i = 0; i < this._seenN; i++) if (L[i].id === id) { r = L[i]; break; }
+    if (!r) { r = L[this._seenN] || (L[this._seenN] = { id: 0, n: 0, x: 0, z: 0, at: 0, vx: 0, vz: 0, who: -1 }); this._seenN++; r.id = id; r.n = r.x = r.z = r.at = r.vx = r.vz = 0; r.who = s.id; }
+    r.n++; r.x += s.pos.x; r.z += s.pos.z; if (s.launcher) { r.at = 1; r.who = s.id; }
+    r.vx += Math.sin(s.yaw) * (s.speed || 0); r.vz += Math.cos(s.yaw) * (s.speed || 0);
+  }
+
+  /**
+   * Files what the drone sees as recon reports (ReconIntelPool, ai/intel.ts), signed by its pilot: one for each squad in
+   * view, one for each crewed vehicle. Seen from above by a camera, so placed to within 8 m, and named.
+   */
+  _report(d, cam) {
+    const g = this.game, R = g.ai && g.ai.recon, n = this._seenN, L = this._seen;
+    this._seenN = 0;
+    if (!R) return;
+    const file = (x, z, k, comp, vx, vz, threat, decay, id) => {
+      const sp = Math.hypot(vx, vz), base = g.map.bases && g.map.bases[d.team], bf = base && g.capture.flags[base.flag];
+      let post = RPosture.DEFENDING;
+      if (sp > 0.8 && bf) { const tx = bf.x - x, tz = bf.z - z, c = (vx * tx + vz * tz) / (sp * (Math.hypot(tx, tz) || 1)); post = c > 0.3 ? RPosture.ADVANCING : c < -0.3 ? RPosture.RETREATING : post; }
+      R.report(d.team, d.owner.id, g.time, x, z, 8, 0.85, decay, k, comp, post, Math.atan2(vx, vz), threat, 0.5, id, 0);
+      this.stats.droneReports++;
+    };
+    for (let i = 0; i < n; i++) { const r = L[i]; file(r.x / r.n, r.z / r.n, r.n, Comp.INFANTRY | (r.at ? Comp.AT_THREAT : 0), r.vx / r.n, r.vz / r.n, r.at ? 0.55 : 0.3, 0.012, r.who); }
+    for (const v of g.vehicles.list) {
+      if (!v.alive || !v.occupied || v.team === d.team || v.isAircraft) continue;
+      const dx = v.pos.x - d.x, dz = v.pos.z - d.z;
+      if (cam ? !cam.inView(dx, v.pos.y - d.y, dz) : dx * dx + dz * dz > 8100 || !g.physics.losClear(d.x, d.y, d.z, v.pos.x, v.pos.y + v.def.half[1] + 0.3, v.pos.z)) continue;
+      const A = ARCHETYPE_OF[v.def.type], aa = A === Archetype.SAM || A === Archetype.SPAAG, gun = A === Archetype.MLRS || A === Archetype.HOWITZER;
+      file(v.pos.x, v.pos.z, 1, A === Archetype.SUPPLY || A === Archetype.MEDEVAC ? Comp.LOGISTICS : Comp.ARMOR | (aa ? Comp.AA_THREAT : 0) | (gun ? Comp.ARTILLERY : 0),
+        v.vel.x, v.vel.z, v.def.armor === 'heavy' ? 0.9 : v.def.armor === 'light' ? 0.7 : 0.45, 0.03, g.soldiers.length + v.id);
+    }
+  }
+
+  /**
+   * What a bot sends his drone at: his own target, else one his squad has in contact (seen in the last 8 s), else one a
+   * recon report names (up to 25 s old). For the FPV armour comes first; nothing another drone is already after, nothing
+   * with his own side right beside it. A recon drone also goes to look at the squad's objective before anybody is seen.
+   * @returns {any} a man, a vehicle, a point ({ pos, alive }) or null
+   */
+  _droneTarget(s, kind) {
+    const g = this.game, S = g.soldiers, V = g.vehicles.list, time = g.time, ag = s.ai, q = s.squad, recon = kind === 'recon', far = recon ? 700 : 600;
+    let best = null, bs = 0;
+    const weigh = (t, k) => {
+      if (!t) return;
+      if (t.kind !== 'vehicle' && t.vehicle) t = t.vehicle;
+      if (!t.alive || t.downed || t.pow || (t.kind === 'vehicle' ? !t.occupied || (t.isAircraft && t.altitude > 3) : false) || t.team === s.team) return;
+      const d = Math.hypot(t.pos.x - s.pos.x, t.pos.z - s.pos.z);
+      if (d < 60 || d > far) return;
+      const w = (t.kind === 'vehicle' ? (t.def.armor === 'heavy' ? 3 : t.def.armor === 'light' ? 2.5 : 1.6) : t.launcher ? 1.2 : 1) * k * (1.3 - d / (far * 1.5));
+      if (w <= bs) return;
+      for (const o of this.drones) if (o.on && o.team === s.team && o.kind === kind && o.target && o.target.pos && (o.target === t || (recon && (o.target.pos.x - t.pos.x) ** 2 + (o.target.pos.z - t.pos.z) ** 2 < 150 * 150))) return;
+      if (!recon) for (const m of S) if (m.alive && m.team === s.team && (m.pos.x - t.pos.x) ** 2 + (m.pos.z - t.pos.z) ** 2 < 64) return;
+      best = t; bs = w;
+    };
+    const at = (i) => (i < 0 ? null : i < S.length ? S[i] : V[i - S.length]);
+    if (ag.target && time - ag.lastSeenTime < 4) weigh(ag.target, 1.15);
+    if (q && q.cTarget) for (let i = 0; i < q.cTarget.length; i++) if (q.cTarget[i] >= 0 && time - q.cT[i] < 8) weigh(at(q.cTarget[i]), 1);
+    const R = g.ai.recon;
+    if (R) for (let i = 0; i < R.cap; i++) { const b = R.base(s.team, i), D = R.d; if (D[b + RW.CONF] > 0.5 && D[b + RW.TARGET] >= 0 && time - D[b + RW.TIME] < 25) weigh(at(D[b + RW.TARGET]), 0.9); }
+    if (!best && recon && q && q.objective && q.objective.owner !== s.team) {
+      const f = q.objective, d = Math.hypot(f.x - s.pos.x, f.z - s.pos.z);
+      if (d > 120 && d < far && !this.drones.some((o) => o.on && o.team === s.team && o.kind === kind && o.target && (o.target.pos.x - f.x) ** 2 + (o.target.pos.z - f.z) ** 2 < 150 * 150)) best = { pos: { x: f.x, y: g.map.terrain.height(f.x, f.z), z: f.z }, alive: true, point: true };
+    }
+    return best;
   }
 
   /** The player loses the drone (or hands it back): the picture goes, control returns after a moment. */
@@ -555,20 +697,33 @@ export class Utilities {
           this.stats.botThrows++;
           continue;
         }
-        const drone = k.fpvSuicide > 0 ? 'fpvSuicide' : k.fpvRecon > 0 ? 'fpvRecon' : '';
-        if (drone && d > 60 && d < 400 && Math.random() < 0.3) {
+      }
+      const fresh = t && t.alive && time - ag.lastSeenTime < 4;
+      // A drone: at what he, his squad or the side's recon knows of, unless he is under fire or somebody is right on top of him.
+      const drone = k.fpvSuicide > 0 ? 'fpvSuicide' : k.fpvRecon > 0 ? 'fpvRecon' : '';
+      if (drone && !(fresh && Math.hypot(t.pos.x - s.pos.x, t.pos.z - s.pos.z) < 45) && !(g.ai.st && g.ai.st.suppression[s.id] > 0.5) && Math.random() < 0.3) {
+        const at = this._droneTarget(s, ITEMS[drone].drone);
+        if (at && !this._openSky(s, at)) { s.nextUtil = time + 4; continue; }
+        if (at) {
           s.nextUtil = time + 40;
           k[drone]--; if (k[drone] <= 0) delete k[drone];
-          this.launch(s, ITEMS[drone].drone, t);
+          this.launch(s, ITEMS[drone].drone, at);
           this.stats.botDrones++;
           continue;
         }
-        s.nextUtil = time + 3;
-      } else if ((k.landmine > 0 || k.atMine > 0) && g.ai.st && (g.ai.st.action[s.id] === 13 || g.ai.st.action[s.id] === 0) && s.speed < 0.3 && Math.random() < 0.15) {
+      }
+      if (fresh) s.nextUtil = time + 3;
+      else if ((k.landmine > 0 || k.atMine > 0) && g.ai.st && (g.ai.st.action[s.id] === 13 || g.ai.st.action[s.id] === 0) && s.speed < 0.3 && Math.random() < 0.15) {
         s.nextUtil = time + 60;
         this.use(s, k.atMine > 0 && Math.random() < 0.5 ? 'atMine' : k.landmine > 0 ? 'landmine' : 'atMine', 0, 0, 0);
       } else s.nextUtil = time + 4;
     }
+  }
+
+  /** Nothing over soldier s that a drone would climb into on its way to `at` (a roof, a tree, a wall before him). */
+  _openSky(s, at) {
+    const P = this.game.physics, x = s.pos.x + Math.sin(s.yaw) * 0.7, y = s.pos.y + 1.5, z = s.pos.z + Math.cos(s.yaw) * 0.7, dx = at.pos.x - x, dz = at.pos.z - z, h = Math.hypot(dx, dz) || 1;
+    return !P.castRay(x, y, z, 0, 1, 0, 26, MASK_SHOT, null).hit && !P.castRay(x, y, z, dx / h * 0.6, 0.8, dz / h * 0.6, 30, MASK_SHOT, null).hit;
   }
 
   _draw() {

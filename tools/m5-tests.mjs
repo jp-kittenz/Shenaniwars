@@ -41,8 +41,13 @@ const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  $
   const b5 = resolveImpact(ac, 60, 4, Mat.RHA, 1, 0, 0, 0, 0.99).burst;
   const R6 = resolveImpact(ac, 60, 18, Mat.RHA, 1, 0, 0, 0, 0.99);
   check('fuze arming: 30 mm HE-I passes a 4 mm skin as a slug, bursts behind 18 mm', !b5 && R6.burst && R6.outcome >= Outcome.PEN);
-  const cageHit = resolveImpact(heat, 500, 30, Mat.RHA, 1, 0, 0, 140, 0.99);
-  check('cope cage adds 140 mm against top-attack HEAT', cageHit.cage && cageHit.teff >= 170);
+  // A cope cage: single-stage charges are caught or lose most of their jet, tandem ones hardly, heavy HE not at all, light HE is held.
+  const cg = (id, roll) => { const a = ammoOf(id), r = resolveImpact(a, a.p0, 30, Mat.RHA, 1, 0, 0, 140, roll); return { out: r.outcome, p: r.p, cage: r.cage, a }; };
+  const caught = cg('rpg7', 0.2), dulled = cg('rpg7', 0.8), tandem = cg('pamsgm148', 0.2), bomb = cg('bomb500', 0.2), shell = cg('howitzer', 0.2), light = cg('rockets', 0.2), dart = cg('cannon125', 0.9);
+  check('cope cage: a single-stage charge from above is caught or keeps under half its jet', caught.cage && caught.out === Outcome.NON_PEN && dulled.cage && dulled.p < 250);
+  check('cope cage: a tandem charge goes through with most of its jet', tandem.cage && tandem.out !== Outcome.NON_PEN && tandem.p > 0.8 * tandem.a.p0 && tandem.p < tandem.a.p0);
+  check('cope cage: 500 kg bombs and 152 / 155 mm shells are never held by it, light rockets are', bomb.out !== Outcome.NON_PEN && shell.out !== Outcome.NON_PEN && light.out === Outcome.NON_PEN);
+  check('cope cage: kinetic rounds do not notice it', !dart.cage);
   check('rifle punches a fence, not sandbags', wallResidual(propArmour('fence'), 7, 1, false) > 0 && wallResidual(propArmour('sandbag'), 7, 1, false) < 0);
   check('30 mm punches brick masonry, 7.62 does not', wallResidual((Mat.BRICK << 16) | 25, 60, 1, false) > 0 && wallResidual((Mat.BRICK << 16) | 25, 9, 1, false) < 0);
   check('suppression widens dispersion 1.5×–3.5×', suppressionSpread(0) === 1 && Math.abs(suppressionSpread(0.55) - 1.5) < 1e-6 && Math.abs(suppressionSpread(1) - 3.5) < 1e-6);

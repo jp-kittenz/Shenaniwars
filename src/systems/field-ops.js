@@ -334,6 +334,7 @@ export class FieldOps {
     for (const v of g.vehicles.list) {
       if (!v.alive || v.isAircraft || v.speed > 1.5 || v.pooled || (v.dmgState && v.dmgState.cage > 0)) continue;
       if (v.def.armor !== 'heavy' && v.def.armor !== 'medium') continue;
+      if (v.def.static) continue;                              // (a coastal gun in its emplacement is no vehicle to weld a cage on)
       const team = v.occupied ? v.team : v.spawn.team;
       let busy = false;
       for (const s of g.soldiers) if (D.kind[s.id] === Duty.COPE_CAGE && D.ref[s.id] === v.id) { busy = true; break; }

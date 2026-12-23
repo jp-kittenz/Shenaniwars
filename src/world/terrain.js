@@ -153,6 +153,15 @@ export class Terrain {
     return best;
   }
 
+  /** Is (x, z) under a fixed deck (a bridge, a pier: not a ship's or an aircraft's)? */
+  bridgedAt(x, z) {
+    if (this._binnedLen !== this.decks.length) this._binDecks();
+    const bx = ((x + this.half) / DECK_BIN) | 0, bz = ((z + this.half) / DECK_BIN) | 0;
+    const L = bx >= 0 && bz >= 0 && bx < this._bn && bz < this._bn ? this._bins[bz * this._bn + bx] : null;
+    if (L) for (let i = 0; i < L.length; i++) if (deckY(L[i], x, z) > -1e8) return true;
+    return false;
+  }
+
   /** Bilinear heightfield sample (no bridges). */
   baseHeight(x, z) {
     const n = this.n;

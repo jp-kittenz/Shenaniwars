@@ -320,7 +320,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     /** Trips: dropped at the planned point / short of it because the way was blocked / passengers lost on the way. */
     trips: 0, delivered: 0, blockedDrops: 0, interrupted: 0, retasked: 0, partialHops: 0, boardFailed: 0, splitAvoided: 0, pooled: 0, heavyHolds: 0, heavyOff: 0, pickupsOff: 0, lzRetries: 0, pullOuts: 0, notches: 0, flybys: 0, flybyShock: 0, waveOffs: 0, fieldPickups: 0, hoists: 0, declinedJobs: 0, forwardLandings: 0, shadowMoves: 0, planeAborts: 0, planeTaxiHome: 0, driveAboard: 0, winched: 0, urgentDismounts: 0, calmDismounts: 0, smokeOnLock: 0, fireRepositions: 0, lzMarks: 0, craters: 0, assaultVectors: 0, reboards: 0, planeLifts: 0, planeSupplyRuns: 0, planeAirdrops: 0, planeVehicleDrops: 0, planeCargoLoads: 0, planeLandings: 0, atAwareDrops: 0, holdStable: 0, hullDown: 0, angleFront: 0, smokeExtract: 0,
     /** Milestone 3 logistics: resupply runs taken / declined, OST runs, deliveries, escorts, CST crate drops. */
-    rearmRuns: 0, rearmDeclined: 0, ostRuns: 0, ostDeclined: 0, ostDeliveries: 0, escortsAssigned: 0, armourEscorts: 0, noDestination: 0, tookWheel: 0, loadAbandoned: 0, standbyLifted: 0, taxiAborts: 0, escortSquads: 0, crateDrops: 0, lures: 0, lureDeclined: 0,
+    rearmRuns: 0, rearmDeclined: 0, ostRuns: 0, ostDeclined: 0, ostDeliveries: 0, escortsAssigned: 0, armourEscorts: 0, noDestination: 0, tookWheel: 0, noPilot: 0, loadAbandoned: 0, standbyLifted: 0, taxiAborts: 0, escortSquads: 0, crateDrops: 0, lures: 0, lureDeclined: 0,
     /** Tank riders: trips, and why they got off. */
     /** Transport relationships: transitions by state, pickups by the squad's own transport, extractions. */
     rel: {} as Record<string, number>, ownPickups: 0, extractClaims: 0, extractDelivered: 0, fireAborts: 0, fireShifted: 0, fireTurns: 0, fireTurnFails: 0, taskChanges: {} as Record<string, number>, taskThrash: 0, gapToNextTask: 0, nextTasks: 0,
@@ -1286,7 +1286,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       const mx = P4[0], mz = P4[1];
       for (let i = 0; i < q.count; i++) {
         const s = this.game.soldiers[q.members[i]];
-        if (!s.alive || s.vehicle || s.isPlayer || !s.ai || this.st.ticket[s.id] >= 0 || (s.pos.x - mx) ** 2 + (s.pos.z - mz) ** 2 < 300 * 300) continue;
+        if (!s.alive || s.vehicle || s.isPlayer || !s.ai || this.st.ticket[s.id] >= 0 || time < (this.strayNext[s.id] || 0) || (s.pos.x - mx) ** 2 + (s.pos.z - mz) ** 2 < 300 * 300) continue;
         if (s.cls === SoldierClass.CREWMAN || s.cls === SoldierClass.PILOT) continue;
         for (const vi of this.loading) {
           const v = list[vi], man = this.manifests[vi];
@@ -1298,7 +1298,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
           if (Math.min(own, Math.hypot(mx - tx, mz - tz)) > Math.max(SAME_WAY, Math.hypot(mx - s.pos.x, mz - s.pos.z) * 0.4)) continue;
           this.reservePassenger(s, v, man, q, time);
           if (this.st.ticket[s.id] < 0) continue;
-          this.stats.strays++;
+          this.stats.strays++; this.strayNext[s.id] = time + 15;     // (one who finds no way to it does not ask again every second)
           man.waitUntil = Math.max(man.waitUntil, Math.min(time + this.boardingWait(v, man), man.modeTime + 90));
           break;
         }
@@ -1306,6 +1306,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     }
   }
   private readonly loading: number[] = [];
+  /** When a cut-off man may be offered a ride again, by soldier id. */
+  private readonly strayNext: number[] = [];
 
   private reservePassenger(s: SoldierLike | undefined, v: VehicleLike, man: VehicleManifest, q: SquadBlackboard, time: number): void {
     if (!s || !s.alive || s.isPlayer || !s.ai || s.vehicle || this.st.ticket[s.id] >= 0) return;
@@ -1559,6 +1561,22 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         man.noDriverT = -1;
       }
     } else man.noDriverT = -1;
+    // An aircraft that lost its pilot on the ground while loading (killed on the apron, called away), with none coming:
+    // the load is called off after 20 s, or those aboard would sit in it for good.
+    if (!v.driver && v.isAircraft && man.mode === VMode.BOARDING && man.ticket[0] < 0 && v.altitude < 2) {
+      if (man.noDriverT < 0) man.noDriverT = time;
+      else if (time - man.noDriverT > 20) {
+        man.noDriverT = -1; this.stats.noPilot++;
+        if (man.insertSquad >= 0) this.cancelInsertion(v.id, man.insertSquad);
+        if (man.mode === VMode.BOARDING) {
+          for (let i = 0; i < man.ticket.length; i++) if (man.ticket[i] >= 0) this.releaseTicket(man.ticket[i]);
+          for (const q of this.chalks(man)) if (q.vehicle === v.id) q.vehicle = -1;
+          if (this.passengersAboard(v, man) > 0) this.dismountPassengers(v);
+          man.squadId = -1; man.setMode(VMode.PARKED, time); man.idleSince = time;
+        }
+      }
+      return;
+    }
     if (!a) return;
     // Being driven aboard a landing craft (or riding in one): her loading routine sets the driver's goal (craft-ops.js)
     if ((v as any).craftDrive) return;
@@ -3845,9 +3863,18 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     const f = man.objective;
     const df = f ? Math.hypot(f.x - v.pos.x, f.z - v.pos.z) : 0;
     if (f && df < 330 && man.mode !== VMode.FIRE) {
-      this.standoffPoint(v, f, STANDOFF[man.archetype], P2);
-      this.drive(a, P2[0], P2[1]);
-      return;
+      // Back as far as there is ground to stand on that leads there. With the front close to its own base the full
+      // distance lay behind the base wall: no way to it, and the battery ground against the garages for minutes. No
+      // such point: it fights from where it is.
+      const N = this.game.nav as any, own = N.nearestFree(v.pos.x, v.pos.z, true, 6);
+      // (a move of less than 80 m gains a gun nothing)
+      for (let d = STANDOFF[man.archetype]; d > df + 80; d -= 40) {
+        this.standoffPoint(v, f, d, P2);
+        const c = N.nearestFree(P2[0], P2[1], true, 2);
+        if (c < 0 || (own >= 0 && N.land[c] !== N.land[own])) continue;
+        this.drive(a, P2[0], P2[1]);
+        return;
+      }
     }
     // On the big map the front is often beyond the battery's reach from its park: displace forward to a
     // firing position ~55 % of range back from the front (never closer than 380 m), then wait for missions.

@@ -655,7 +655,8 @@ export class NavigationSystem {
   /** The parked vehicle whose infantry hull covers (x, z), or null. */
   _dynIAt(x, z) {
     for (const o of this.dyn.values()) {
-      if (!(o.ihx > 0)) continue;
+      // (hx 0: canvas, not a hull somebody walks up to)
+      if (!(o.ihx > 0) || o.hx === 0) continue;
       const dx = x - o.x, dz = z - o.z, c = Math.cos(o.yaw), s = Math.sin(o.yaw);
       if (Math.abs(dx * c - dz * s) <= o.ihx + this.cell && Math.abs(dx * s + dz * c) <= o.ihz + this.cell) return o;
     }
@@ -1168,6 +1169,15 @@ export class NavigationSystem {
       out[written * 2 + 1] = this.cx((cells[j] / n) | 0);
       written++;
       i = j;
+    }
+    // The search began at a free cell some way from where he stands (beside a wall, in the corner of a room): if the
+    // first point is not in a straight line from here, that cell comes first. Left out, the path began through the wall.
+    if (!vehicle && written > 0 && written < maxPts - 1) {
+      const c0 = cells[count - 1], x0 = this.cx(c0 % n), z0 = this.cx((c0 / n) | 0);
+      if (c0 !== this.toCell(sz) * n + this.toCell(sx) && !this.lineClear(sx, sz, out[0], out[1], false)) {
+        for (let k = written; k > 0; k--) { out[k * 2] = out[k * 2 - 2]; out[k * 2 + 1] = out[k * 2 - 1]; }
+        out[0] = x0; out[1] = z0; written++;
+      }
     }
     // Snap the final point to the exact target when it is reachable.
     if (found && !hop && written > 0 && !this.blocked(tx, tz, vehicle)) {

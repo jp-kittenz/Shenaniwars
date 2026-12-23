@@ -155,6 +155,7 @@ export class Soldier {
     /** Squad morale 0..1 (mirrors the AI buffer) and POW state (0 free, 1 surrendered / escorted, 2 delivered). */
     this.pow = 0;
     /** In deep water: swimming at the surface (soldier.js movement; stance held at 2 meanwhile). */
+    this.stepOver = 0;   // s left of climbing over logs (ai-agent.js _progress)
     this.swimming = false; this._preSwim = 0;
     /** The ship he stands aboard (carried with her), or null. */
     this.ship = null;
@@ -295,6 +296,7 @@ export class Soldier {
     }
     if (this.transT > 0 && this.transOut && this.transPath) {
       // Walking out: down the aisle, out of the troop door / down the ramp, to where he steps off.
+      if (this.swimming) { this.swimming = false; this.stance = this._preSwim; } // (climbing out of the water)
       this.transT = Math.max(0, this.transT - dt);
       this._walkPath(1 - this.transT / this.transDur, dt);
       if (this.transT === 0) { const P = this.transPath; this.pos.set(P[P.length - 3], P[P.length - 2], P[P.length - 1]); this.transPath = null; this.transOut = false; this.speed = 0; }
@@ -338,7 +340,12 @@ export class Soldier {
     if (step > 1e-5 && this.grounded) {
       const h1 = groundAt(terrain, st, nx, nz, pos.y);
       // Refuse terrain cliffs (stairs, ladders and floors are fine; a swimmer climbs out where the bank is low).
-      if (!_onStructure && (h1 - ground0) / step > 1.25 && !(swim0 && h1 < wl + 0.6)) { nx = pos.x; nz = pos.z; }
+      // Under a bridge's end the bank is climbed, slowly: the path grid leads up there onto the road (its cells are the
+      // deck's), and men who had swum or fallen off the bridge stood at the foot of the abutment for good.
+      if (!_onStructure && (h1 - ground0) / step > 1.25 && !(swim0 && h1 < wl + 0.6)) {
+        if (terrain.bridgedAt(nx, nz)) { nx = pos.x + (nx - pos.x) * 0.2; nz = pos.z + (nz - pos.z) * 0.2; }
+        else { nx = pos.x; nz = pos.z; }
+      }
     }
     this.wading = wade < 1 ? depth0 : 0;
     // Inside a parked aircraft's hold the walls hold the player in: he leaves only down the ramp, off its lip.
@@ -352,7 +359,8 @@ export class Soldier {
     const lim = terrain.seaHalf - 8;
     pos.x = Math.max(-lim, Math.min(lim, nx));
     pos.z = Math.max(-lim, Math.min(lim, nz));
-    if (this.grounded || pos.y - ground0 < 3) physics.pushOut(pos, S.radius);
+    if (this.stepOver > 0) this.stepOver -= dt;
+    if (this.grounded || pos.y - ground0 < 3) physics.pushOut(pos, S.radius, this.stepOver > 0);
     if (st) st.pushOut(pos, S.radius);
     if (SHIPS.sys) SHIPS.sys.pushOut(pos, S.radius, this.swimming);
 

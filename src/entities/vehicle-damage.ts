@@ -180,8 +180,11 @@ export function armourOf(type: string): ArmourProfile { return ARMOUR[type] || G
 export function armourOfDef(def: any): ArmourProfile { return ARMOUR[def.key] || ARMOUR[def.type] || GENERIC; }
 /** ERA add-on per intact brick (mm vs APFSDS, vs HEAT / ATGM). */
 export const ERA_KE = 110, ERA_CE = 380;
-/** Sapper cope cage: +140 mm against top-attack HEAT / RPG / mortar. */
-export const CAGE_MM = 140;
+/**
+ * Sapper cope cage, against what comes down from above: shaped charges and light high explosive (see resolveImpact);
+ * mm it adds against a light burst, and how much of it is left after stopping one shaped charge.
+ */
+export const CAGE_MM = 140, CAGE_WEAR = 0.34;
 
 // ------------------------------------------------------------------ module layouts
 
@@ -490,8 +493,9 @@ export class VehicleDamageSystem {
     const t = turret ? (prof.turret as number[])[face] : prof.hull[face];
     const mat = face === 0 ? prof.matFront : prof.mat;
     const eraN = S.era[zone];
-    const topAttack = ldy < -0.35;
-    const cage = topAttack && S.cage > 0 ? 140 : 0;
+    // (from above; or onto the roof at a flatter angle: it still has to come in under the cage)
+    const topAttack = ldy < -0.35 || (face === 3 && ldy < -0.2);
+    const cage = topAttack && S.cage > 0 ? CAGE_MM : 0;
     const cosT = -(ldx * lnx + ldy * lny + ldz * lnz) / (Math.hypot(lnx, lny, lnz) || 1);
     const p = this.penAt(a, dist, water);
     const R = resolveImpact(a, p, t, mat, cosT, eraN > 0 ? 110 : 0, eraN > 0 ? 380 : 0, cage, Math.random());
@@ -501,7 +505,8 @@ export class VehicleDamageSystem {
     if (R.era) { S.era[zone] = eraN - 1; this.stats.eraUsed++; g.particles && g.particles.sparks(hx, hy, hz, 8); }
     if (R.cage) {
       if (R.outcome === Outcome.NON_PEN) this.stats.cageSaves++;
-      if (a.kind === AmmoKind.HE || a.kind === AmmoKind.APHE || a.kind === AmmoKind.APFSDS) S.cage = 0;
+      // (a burst on it tears it off; a rocket grenade or an FPV's charge takes a third of it with it)
+      S.cage = a.kind === AmmoKind.HE || a.tandem ? 0 : S.cage - CAGE_WEAR < 0.05 ? 0 : S.cage - CAGE_WEAR;
     }
     // Exterior modules: tracks / wheels on the lower sides, optics on the roof, rotors on top — any hit can hurt them.
     this.exterior(v, S, lx, ly, lz, a, base, R.outcome);

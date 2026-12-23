@@ -31,6 +31,8 @@ export const PLAY = {
   cool: 6,
   /** No attack is played out with enemy armour nearer than this (m). */
   armour: 100,
+  /** A withdrawal under fire this heavy (mean over the men in it, 0..1) for this long (s) is no withdrawal any more: into cover, for this long (s). */
+  pinned: 0.75, pinnedFor: 2, cover: 8,
 } as const;
 
 /** Per soldier: his element in the squad's play (0 or 1; -1 not in it), his lane across the axis (m), his turn's spot and whether he is there. */
@@ -82,7 +84,8 @@ export class SquadPlays {
     if (q.play === Play.NONE) return;
     this.stats.ended[why] = (this.stats.ended[why] || 0) + 1;
     for (let i = 0; i < q.count; i++) { const o = q.members[i]; this.parts.el[o] = -1; this.parts.turn[o] = -1; }
-    if (q.play === Play.PEEL) q.playPeelT = time;
+    // (a withdrawal that came to a stop, or that is down to a man or two: each into the nearest cover at once, behind smoke)
+    if (q.play === Play.PEEL) { q.playPeelT = time; if (why === 'pinned' || why === 'too few men') q.coverUntil = time + PLAY.cover; }
     q.playWhy = why; q.play = Play.NONE;
     q.playCool = why === 'done' || why === 'on the objective' ? time : time + PLAY.cool;
   }
@@ -144,7 +147,8 @@ export class SquadPlays {
       if (this.ad < PLAY.armour) return 'armour close';
       if (this.ed < 16) return 'enemy on top of us';
       if (q.objective && q.objective.owner !== q.team && (q.objective.x - this.fx) ** 2 + (q.objective.z - this.fz) ** 2 < 11 * 11) return 'on the objective';
-    } else if (ran > 14 && this.eAge > 6) return 'done';       // (two turns each at least: ten steps back is no withdrawal)
+    } else if (this.pinnedDown(q, time)) return 'pinned';
+    else if (ran > 14 && this.eAge > 6) return 'done';       // (two turns each at least: ten steps back is no withdrawal)
     return ran > PLAY.max[p] ? 'done' : '';
   }
 
@@ -161,6 +165,14 @@ export class SquadPlays {
   private standing(q: SquadBlackboard): number {
     let n = 0; for (let i = 0; i < q.count; i++) if (this.parts.el[q.members[i]] >= 0) n++;
     return n;
+  }
+
+  /** The men of the play have been under very heavy fire for a while: they are lying in the open, not falling back. */
+  private pinnedDown(q: SquadBlackboard, time: number): boolean {
+    let n = 0, sum = 0;
+    for (let i = 0; i < q.count; i++) { const o = q.members[i]; if (this.parts.el[o] >= 0) { n++; sum += this.st.suppression[o]; } }
+    if (!n || sum / n < PLAY.pinned) { q.playPinT = time; return false; }
+    return time - Math.max(q.playPinT, q.playT0) > PLAY.pinnedFor;
   }
 
   /** At least three men, or two and nearly half of those there, are breaking off by themselves. */

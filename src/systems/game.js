@@ -1020,10 +1020,11 @@ export class Game {
         // alone is too slow against a take-off roll).
         if (v.isAircraft && !(s.ai.dodgeUntil > this.time)) {
           const off = half + 2.5 - Math.abs(lat), x = s.pos.x + fz * side * off, z = s.pos.z - fx * side * off;
-          const ok = !this.nav.blocked(x, z), x2 = s.pos.x - fz * side * (half * 2 + 2.5 - off), z2 = s.pos.z + fx * side * (half * 2 + 2.5 - off);
+          // (no wall between, either: men pushed against a barracks wall for minutes while aircraft taxied past)
+          const N = this.nav, ok = !N.blocked(x, z) && N.lineClear(s.pos.x, s.pos.z, x, z), x2 = s.pos.x - fz * side * (half * 2 + 2.5 - off), z2 = s.pos.z + fx * side * (half * 2 + 2.5 - off);
           // (time enough to walk out from under a transport's wing — 4 s flat left men walking back in halfway out,
           // and the transport held for them indefinitely — plus the wait for it to pass)
-          if (ok || !this.nav.blocked(x2, z2)) { s.ai.dodgeX = ok ? x : x2; s.ai.dodgeZ = ok ? z : z2; s.ai.dodgeUntil = this.time + 4 + Math.hypot(s.ai.dodgeX - s.pos.x, s.ai.dodgeZ - s.pos.z) / 1.6; s.ai.dodgeHold = true; s.ai.dodges++; }
+          if (ok || (!N.blocked(x2, z2) && N.lineClear(s.pos.x, s.pos.z, x2, z2))) { s.ai.dodgeX = ok ? x : x2; s.ai.dodgeZ = ok ? z : z2; s.ai.dodgeUntil = this.time + 4 + Math.hypot(s.ai.dodgeX - s.pos.x, s.ai.dodgeZ - s.pos.z) / 1.6; s.ai.dodgeHold = true; s.ai.dodges++; }
         }
       }
     }

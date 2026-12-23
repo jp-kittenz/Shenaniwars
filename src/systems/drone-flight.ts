@@ -33,6 +33,8 @@ export type DroneKind = keyof typeof DRONE_SPEC;
 
 export const G = 9.81;
 const H_MAX = 1 / 240;
+/** Slope of a strike's last stretch (rise over run): steep enough to come in on a tank's roof. */
+const STRIKE_SLOPE = 0.5;
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 
 export class DroneFlight {
@@ -202,6 +204,32 @@ export class DroneFlight {
     while (dy < -Math.PI) dy += 2 * Math.PI;
     this.sy = clamp(dy * 1.5, -1, 1);
     this.throttle = clamp(this.hoverThrottle * (1 + (vy - this.v[1]) * 0.25), 0.05, 1);
+  }
+
+  /**
+   * One step of a strike on something at (tx, ty, tz) moving at (tvx, tvz), at up to `speed` over the ground: out at `cruise`
+   * metres of height (absolute), then down a slope of about 27 degrees that ends on it. It flies in the target's own frame
+   * (the target's motion plus so much straight at it), which leads a moving target by itself. While it is still above the
+   * slope it closes in more slowly: a quadcopter falls no faster than gravity lets it, and one that keeps its speed from 25 m
+   * up flies over the target and hits the ground behind it.
+   */
+  strike(tx: number, ty: number, tz: number, tvx: number, tvz: number, speed: number, cruise: number): void {
+    const p = this.p, dx = tx - p[0], dz = tz - p[2], h = Math.hypot(dx, dz) || 1e-3, ux = dx / h, uz = dz / h;
+    // the most it can close in at, straight at the target, without going faster than `speed` over the ground
+    const al = tvx * ux + tvz * uz, sq = al * al - (tvx * tvx + tvz * tvz) + speed * speed;
+    let vc = clamp(sq > 0 ? Math.sqrt(sq) - al : speed * 0.3, speed * 0.3, speed);
+    const line = ty + h * STRIKE_SLOPE, diving = line < cruise + 4;
+    let vy: number;
+    if (!diving) vy = (cruise - p[1]) * 0.8;
+    else {
+      // (how far above the slope it will be in a moment: the motors take that long to answer)
+      const over = p[1] + (this.v[1] + vc * STRIKE_SLOPE) * 0.35 - line;
+      vc *= clamp(1.1 - Math.max(0, over) / 9, 0.25, 1);
+      vy = h > 10 ? -vc * STRIKE_SLOPE - over * 1.8 : (ty - p[1]) * vc / Math.max(1, h);
+    }
+    // (the autopilot eases into a new speed; a strike pushes it harder)
+    const wx = tvx + ux * vc, wz = tvz + uz * vc, v = this.v;
+    this.autopilot(wx + (wx - v[0]) * 1.2, clamp(vy, -16, 10), wz + (wz - v[2]) * 1.2, Math.atan2(dx, dz));
   }
 
   /**

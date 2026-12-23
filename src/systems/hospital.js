@@ -121,7 +121,11 @@ export class Hospital {
     // roaming points: the yard, the walkway, the containers, the pad's edge
     for (const [u, v] of [[-20, 16], [-4, 16], [4, 23], [20, 16], [-24.6, 8], [24.6, -8], [-10, -15.5], [10, -15.5], [33, 8], [-2, 24]]) site.roams.push(L(u, v));
     // vehicles and the AI plan round the tent block (the yard stays open: the casualties walk in to it)
-    if (nav && nav.setDyn) nav.setDyn(`hospital${team}`, best.x, best.z, best.yaw, 23, 13.6);
+    if (nav && nav.setDyn) {
+      nav.setDyn(`hospital${team}`, best.x, best.z, best.yaw, 23, 13.6);
+      // (men on foot too, the canvas and no more: planned through the tents they pushed against the walls for good)
+      nav.setDyn(`hospital${team}:foot`, best.x, best.z, best.yaw, 0, 0, Infinity, 21.6, 13);
+    }
     site.heli = { state: HS.IDLE, x: 0, y: -999, z: 0, yaw: 0, pitch: 0, roll: 0, v: 0, vy: 0, spin: 0, t: 0, aboard: 0, sx: 0, sz: 0, crew: false };
     // far off the island, beyond the base: where the medevac waits between flights
     const half = T.seaHalf || T.half || 1200, dl = Math.hypot(f.x, f.z) || 1;

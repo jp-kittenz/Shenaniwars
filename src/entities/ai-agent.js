@@ -120,6 +120,10 @@ export class AIAgent {
     this.trafficAt = 0; this.dodgeX = 0; this.dodgeZ = 0; this.dodgeUntil = 0; this.dodgeHold = false; this.dodges = 0;
     /** Asked to pull aside for a stuck friendly vehicle: where to, and until when. */
     this.yieldX = 0; this.yieldZ = 0; this.yieldUntil = 0;
+    this.penX = 0; this.penZ = 0; this.penT = 0;         // trying to walk and getting nowhere (_climbOut)
+    this.nearX = NaN; this.nearZ = 0; this.nearT = 0;                                      // how long a pace away from the goal
+    this.wedgeX = 0; this.wedgeZ = 0; this.wedgeT = 0;   // rocking on the spot (vehicle-pilot.js)
+    this.bayTry = null;                                  // getting nowhere in a garage bay (vehicle-pilot.js bayExit)
     /** Line of fire: checked until, consecutive blocked bursts, last aimed shot found blocked, no line from here until. */
     this.lofOkUntil = 0; this.lofBlocked = 0; this.lofBlockedAt = -1e3; this.noLineUntil = 0;
     /** What the soldier knows about its target: 0 none, 1 suspected (heard/cued), 2 reported by others, 3 own last sighting, 4 in sight. */
@@ -261,6 +265,7 @@ export class AIAgent {
         if (len > 0.25) { mx = (dx / len) * speed; mz = (dz / len) * speed; }
         this.navStatus = this.flMode === 3 ? 'stairs down' : 'stairs / upstairs';
         s.moveX = mx; s.moveZ = mz; s.sprinting = false;
+        this._pen(mx, mz, dt);
         s.alert = this.target !== null || this.fireMode !== 0 || stance !== 0;
         return;
       }
@@ -327,6 +332,12 @@ export class AIAgent {
       // Arrival with hysteresis: once at the goal he stays put until it is clearly elsewhere (a formation slot that
       // creeps along with the leader no longer makes him walk, stop, walk, stop).
       if (direct < 0.6) this.atGoal = true; else if (direct > 1.8) this.atGoal = false;
+      // (a goal just behind a wall, a post another man stands on: two paces away for 6 s is there, until he is given
+      // another one)
+      this.nearT = direct < 2.4 && !this.atGoal ? this.nearT + dt : 0;
+      if (this.nearT > 6) { this.nearX = gx; this.nearZ = gz; }
+      const settled = direct < 3 && Math.hypot(gx - this.nearX, gz - this.nearZ) < 1;
+      if (settled) this.atGoal = true;
       // The goal's own velocity (a formation slot moving with the leader): arrived at a moving slot he walks along
       // with it at its pace instead of stopping and catching up again.
       if (dt > 0 && !Number.isNaN(this._gpx)) {
@@ -336,7 +347,7 @@ export class AIAgent {
       }
       this._gpx = gx; this._gpz = gz;
       const gsp = Math.hypot(this._gvx, this._gvz), follow = this.atGoal && gsp > 0.35 && direct < 1.8;
-      if (this.atGoal && have && direct < 1.8 && !follow && this.detourUntil <= g.time) have = false;
+      if (this.atGoal && have && (direct < 1.8 || settled) && !follow && this.detourUntil <= g.time) have = false;
       if (follow && this.detourUntil <= g.time) { tx = gx + this._gvx * 0.8; tz = gz + this._gvz * 0.8; have = true; final = false; }
       this._progress(direct, gx, gz);
       // (why a soldier with a goal is standing still: debug / telemetry)
@@ -366,8 +377,36 @@ export class AIAgent {
     } else this.navStatus = 'idle';
     if (this.sidestep > 0) { this.sidestep -= dt; mx = this.sideX; mz = this.sideZ; }
     s.moveX = mx; s.moveZ = mz;
+    // Last resort: 40 s of trying to walk without getting 3 m away (over the quay wall from the water, a corner no path
+    // knows about): he climbs out to the nearest open ground. Counted (navStats.climbedOut); the soak test prints it.
+    this._pen(mx, mz, dt);
     s.sprinting = this.sprint && stance === 0 && this.fireMode === 0;
     s.alert = this.target !== null || this.fireMode !== 0 || stance !== 0;
+  }
+
+  _pen(mx, mz, dt) {
+    const s = this.s;
+    if (Math.hypot(s.pos.x - this.penX, s.pos.z - this.penZ) > 3 || !this.hasGoal || this.atGoal) { this.penX = s.pos.x; this.penZ = s.pos.z; this.penT = 0; }
+    else if (mx * mx + mz * mz > 0.25 && (this.penT += dt) > 40) { this.penT = 0; this._climbOut(); }
+  }
+
+  /** A walk of a few seconds straight to the nearest open ground, up and over what is in the way. */
+  _climbOut() {
+    const g = this.game, s = this.s, N = g.nav, T = g.map.terrain, P = this.nav.path, k = this.nav.idx;
+    if (s.transT > 0 || s.ship || s.vehicle) return;
+    let x = NaN, z = NaN;
+    if (k < this.nav.len && this._distTo(P[k * 2], P[k * 2 + 1]) < 8 && !N.blocked(P[k * 2], P[k * 2 + 1])) { x = P[k * 2]; z = P[k * 2 + 1]; }
+    else { const c = N.nearestFree(s.pos.x, s.pos.z, false, 7); if (c >= 0) { x = N.cx(c % N.n); z = N.cx((c / N.n) | 0); } }
+    const d = this._distTo(x, z);
+    if (!(d > 0.8 && d < 15)) return;
+    // (onto dry or shallow ground only, never down to the sea bed)
+    if (T.baseHeight(x, z) < CONFIG.world.waterLevel - 1) return;
+    const y = T.baseHeight(x, z), top = Math.max(y, s.pos.y) + 0.35;
+    s.transPath = [s.pos.x, s.pos.y, s.pos.z, s.pos.x + (x - s.pos.x) * 0.4, top, s.pos.z + (z - s.pos.z) * 0.4, x, y, z];
+    s.transDur = s.transT = d / 1.8 + Math.abs(y - s.pos.y) / 0.9; s.transOut = true; s.transWait = 0;
+    this.nav.len = 0; this.repath = 0; this.recover = 0;
+    const st = g.navStats || (g.navStats = { stalls: 0, replans: 0, detours: 0, giveUps: 0, recovered: 0 });
+    st.climbedOut = (st.climbedOut || 0) + 1;
   }
 
   /**
@@ -411,7 +450,8 @@ export class AIAgent {
       if (d2 < 1.6 * 1.6) { nav.idx++; continue; }
       if (nav.idx + 1 < nav.len && d2 < 25) {
         const lx = P[nav.idx * 2 + 2] - nx, lz = P[nav.idx * 2 + 3] - nz;
-        if ((s.pos.x - nx) * lx + (s.pos.z - nz) * lz > 0) { nav.idx++; continue; }
+        // (the first point can be the way round the end of the wall he stands at: not skipped while the wall is between)
+        if ((s.pos.x - nx) * lx + (s.pos.z - nz) * lz > 0 && (nav.idx > 0 || this.game.nav.lineClear(s.pos.x, s.pos.z, P[nav.idx * 2 + 2], P[nav.idx * 2 + 3], false))) { nav.idx++; continue; }
       }
       break;
     }
@@ -508,6 +548,7 @@ export class AIAgent {
       st.stalls++; st.replans++;
       this.recover = 1; this.navStatus = 'replanning';
       nav.len = 0; this.repath = 0;
+      s.stepOver = 4; // (penned in by felled logs: over them)
     } else if (this.recover === 1) {
       st.detours++;
       this.recover = 2; this.navStatus = 'detour';

@@ -86,7 +86,7 @@ export class PhysicsSystem {
     const desc = RAPIER.ColliderDesc.heightfield(nr, nr, heights, { x: t.size, y: 1, z: t.size })
       .setCollisionGroups(groups(GROUP.TERRAIN, 0xffff)).setFriction(0.9);
     const col = this.world.createCollider(desc);
-    this.userData.set(col.handle, { kind: 'terrain', ref: null });
+    this.userData.set(col.handle, this._terrainRef = { kind: 'terrain', ref: null });
   }
 
   /** Creates (or re-creates) the static collider of a prop. @param {import('../world/map-generator.js').Prop} p */
@@ -165,12 +165,41 @@ export class PhysicsSystem {
     ray.origin.x = ox; ray.origin.y = oy; ray.origin.z = oz;
     ray.dir.x = dx; ray.dir.y = dy; ray.dir.z = dz;
     const hit = this.world.castRayAndGetNormal(ray, maxDist, true, undefined, mask, undefined, excludeBody);
-    if (!hit) { res.hit = false; res.toi = maxDist; res.target = null; return res; }
-    res.hit = true;
-    res.toi = hit.timeOfImpact;
-    res.nx = hit.normal.x; res.ny = hit.normal.y; res.nz = hit.normal.z;
-    res.target = this.userData.get(hit.collider.handle) || null;
+    if (!hit) { res.hit = false; res.toi = maxDist; res.target = null; }
+    else {
+      res.hit = true;
+      res.toi = hit.timeOfImpact;
+      res.nx = hit.normal.x; res.ny = hit.normal.y; res.nz = hit.normal.z;
+      res.target = this.userData.get(hit.collider.handle) || null;
+    }
+    if ((mask & GROUP.TERRAIN) && (!res.target || res.target.kind !== 'terrain')) this._seam(ox, oy, oz, dx, dy, dz, res);
     return res;
+  }
+
+  /**
+   * The ray tester lets a ray through where two triangles of the heightfield meet (about 1 in 13,000 at random, 1 in 16
+   * exactly on a grid line). A ray that starts above the ground and ends under it without having hit it did just that:
+   * the crossing is worked out here.
+   */
+  _seam(ox, oy, oz, dx, dy, dz, res) {
+    const end = Math.min(res.toi, 1e4), half = this.map.terrain.half, ex = ox + dx * end, ez = oz + dz * end;
+    if (ex < -half || ex > half || ez < -half || ez > half || oy + dy * end > this.groundAt(ex, ez) - 0.03) return;
+    if (ox < -half || ox > half || oz < -half || oz > half || oy < this.groundAt(ox, oz) + 0.03) return;
+    let a = 0, b = end; const flat = Math.hypot(dx, dz);
+    if (flat > 1e-3) for (let t = 0, st = 1 / flat; t < end; t += st) { const u = Math.min(end, t + st); if (oy + dy * u < this.groundAt(ox + dx * u, oz + dz * u)) { a = t; b = u; break; } }
+    for (let i = 0; i < 16; i++) { const m = (a + b) / 2; if (oy + dy * m < this.groundAt(ox + dx * m, oz + dz * m)) b = m; else a = m; }
+    const x = ox + dx * b, z = oz + dz * b, e = 0.5, gx = this.groundAt(x - e, z) - this.groundAt(x + e, z), gz = this.groundAt(x, z - e) - this.groundAt(x, z + e), l = Math.hypot(gx, 1, gz);
+    res.hit = true; res.toi = b; res.nx = gx / l; res.ny = 1 / l; res.nz = gz / l; res.target = this._terrainRef;
+  }
+
+  /** Height of the surface vehicles and shells collide with, on the very triangles of the collider (craters are not in it). */
+  groundAt(x, z) {
+    const T = this.map.terrain, H = T.physH || T.heights, n = T.n;
+    const fx = clamp((x + T.half) / T.res, 0, n - 1.001), fz = clamp((z + T.half) / T.res, 0, n - 1.001);
+    const ix = fx | 0, iz = fz | 0, tx = fx - ix, tz = fz - iz, i = iz * n + ix, b = H[i + 1], c = H[i + n];
+    if (tx + tz < 1) { const a = H[i]; return a + (b - a) * tx + (c - a) * tz; }
+    const d = H[i + n + 1];
+    return d + (c - d) * (1 - tx) + (b - d) * (1 - tz);
   }
 
   /** Distance along (dx,dy,dz) to the first static obstacle (buildings, trees, walls, terrain) within maxDist. */
@@ -202,12 +231,13 @@ export class PhysicsSystem {
    * @param {{x:number, z:number}} pos mutated in place
    * @returns {boolean} whether any correction was applied
    */
-  pushOut(pos, radius) {
+  /** (stepOver: a man climbing over logs, which lie knee-high) */
+  pushOut(pos, radius, stepOver = false) {
     const list = this.propsNear(pos.x, pos.z);
     let moved = false;
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
-      if (!p.alive || p.felled) continue;
+      if (!p.alive || p.felled || (stepOver && p.type === 'log')) continue;
       const dx = pos.x - p.x, dz = pos.z - p.z;
       if (p.type === 'streetlight' || p.type === 'pole' || p.type === 'radar') {
         const pr = 0.16 + radius, d2 = dx * dx + dz * dz;

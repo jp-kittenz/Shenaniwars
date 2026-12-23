@@ -47,7 +47,7 @@ try {
   } else {
     await page.evaluate((seed) => {
       __dice(seed * 104729 + 7); TA.quiet(); const g = __game, U = g.utilities, V = g.vdmg, S = g.soldiers, t0 = g.time, now = () => +(g.time - t0).toFixed(1), add = (o, k, n = 1) => { o[k] = (o[k] || 0) + n; };
-      const D = window.DA = { gate: {}, drones: [], recon: { marks: 0, men: 0, newly: 0, reports: 0, observes: 0 }, cages: [], cagedHits: {}, allHits: {}, flown: {}, carriers: {}, gear: {} };
+      const D = window.DA = { gate: {}, drones: [], recon: { marks: 0, men: 0, newly: 0, reports: 0, observes: 0 }, cages: [], cagedHits: {}, allHits: {}, flown: {}, carriers: {}, gear: {}, rockets: {}, lostArmour: {} };
       // --- who carries what (every spawn counts once)
       const kitOf = (s) => { const u = (s.kit && s.kit.util) || {}; for (const k of ['fpvSuicide', 'fpvRecon', 'fpvBomber', 'fpvInterceptor']) if (u[k] > 0) add(D.carriers, `${k}, role ${s.role}, side ${s.team}`, u[k]); for (const w of s.weapons || []) if (['netgun', 'jammer', 'radartrk'].includes(w.def.id)) add(D.gear, `${w.def.id}, side ${s.team}`); };
       for (const s of S) if (s.alive && !s.isPlayer) kitOf(s); g.bus.on('spawn', (s) => { if (!s.isPlayer) kitOf(s); });
@@ -72,6 +72,13 @@ try {
         const ar = v.def.armor !== 'soft' && !v.isAircraft && v.alive, caged = ar && V.state(v).cage > 0, a = ar && V.ammoFor(w, v), sv = V.stats.cageSaves; const r = hit.call(this, v, w, base, who, hx, hy, hz, dx, dy, dz, ...rest);
         if (ar) { const k = `${w ? w.id : '?'} kind${a.kind}${dy < -0.35 ? ' from above' : ''}`; add(D.allHits, k); if (caged) { add(D.cagedHits, k); if (V.stats.cageSaves > sv) add(D.cagedHits, `${k} STOPPED`); } } return r; };
       const gen = V.generic; V.generic = function (v, amount, who, kind) { if (v.def.armor !== 'soft' && !v.isAircraft && v.alive) { const k = `flat damage: ${inDrone ? 'FPV drone' : kind}`; add(D.allHits, k); if (V.state(v).cage > 0) add(D.cagedHits, k); } return gen.call(this, v, amount, who, kind); };
+      // --- rocket men on foot against armour: shots, the side they hit, what it did; and what the armoured vehicles were lost to
+      const last = new Map(), foot = (w) => w && w.slot === 'launcher', side = (v, dx, dz) => { const c = -(Math.sin(v.yaw) * dx + Math.cos(v.yaw) * dz) / (Math.hypot(dx, dz) || 1); return c > 0.766 ? 'front' : c < -0.766 ? 'rear' : 'side'; };
+      const hit2 = V.hit; V.hit = function (v, w, base, who, hx, hy, hz, dx, dy, dz, ...rest) { const ar = v.def.armor !== 'soft' && !v.isAircraft && v.alive; if (ar) last.set(v.id, w ? (foot(w) ? 'rocket man' : w.id === 'fpvSuicide' ? 'FPV drone' : who && who.vehicle ? who.vehicle.def.type : w.id) : '?'); const r = hit2.call(this, v, w, base, who, hx, hy, hz, dx, dy, dz, ...rest);
+        if (ar && foot(w)) add(D.rockets, `hit ${v.def.armor}, ${side(v, dx, dz)}, ${['-', 'glanced off', 'held', 'through', 'through'][r] || r}`); return r; };
+      const gen2 = V.generic; V.generic = function (v, amount, who, kind) { if (inDrone && v.def.armor !== 'soft') last.set(v.id, 'FPV drone'); return gen2.call(this, v, amount, who, kind); };
+      const fire = g.combat.fire; g.combat.fire = function (s, w, ...rest) { const r = fire.call(this, s, w, ...rest); if (r && s && !s.vehicle && !s.isPlayer && foot(w.def)) { const t = s.ai && s.ai.target; add(D.rockets, `fired at ${t ? (t.kind === 'vehicle' ? t.def.armor : 'a man') : 'nothing'}`); } return r; };
+      g.bus.on('vehicle:destroyed', (v) => { if (v.def.armor !== 'soft' && !v.isAircraft) add(D.lostArmour, `${v.def.armor}, last hit by ${last.get(v.id) || 'nothing'}`); });
       const had = new Map();
       D.step = () => {                                                    // once a second
         for (const s of S) { const u = s.kit && s.kit.util; if (!u || !s.alive || s.isPlayer) continue; const kind = u.fpvSuicide > 0 ? 'suicide' : u.fpvRecon > 0 ? 'recon' : ''; if (!kind) continue; const G = D.gate[kind] || (D.gate[kind] = {}), a = s.ai; add(G, 'alive with one'); if (s.vehicle || s.downed || !a) continue; add(G, 'on foot'); const t = a.target; if (!t || !t.alive) continue; add(G, 'has a target'); if (g.time - a.lastSeenTime >= 4) continue; add(G, 'seen in the last 4 s'); const d = Math.hypot(t.pos.x - s.pos.x, t.pos.z - s.pos.z); if (d <= 60) { add(G, 'but nearer than 60 m'); continue; } if (d >= 400) { add(G, 'but beyond 400 m'); continue; } add(G, '60-400 m off: may launch'); }
@@ -80,7 +87,7 @@ try {
       };
     }, seed);
     for (let t = 0; t < seconds; t += 20) await page.evaluate(() => { for (let k = 0; k < 400; k++) { TA.tick(50); __game._simulate(0.05); if (k % 20 === 19) DA.step(); } });
-    const r = await page.evaluate(() => { const { step, ...D } = DA; void step; return { ...D, stats: __game.utilities.stats, cageSaves: __game.vdmg.stats.cageSaves, made: __game.fieldOps.stats.copeCages || 0 }; });
-    writeFileSync(`${out}/drones-${seed}.json`, JSON.stringify(r)); console.log(`drones seed ${seed}: launched ${r.drones.length}, cages ${r.made}, saves ${r.cageSaves}, run done`);
+    const r = await page.evaluate(() => { const { step, ...D } = DA; void step; return { ...D, stats: __game.utilities.stats, reconStats: __game.ai.recon && __game.ai.recon.stats, hunts: __game.ai.engine ? __game.ai.engine.stats.tankHunts : undefined, plays: __game.ai.squads.plays && __game.ai.squads.plays.stats, cageSaves: __game.vdmg.stats.cageSaves, made: __game.fieldOps.stats.copeCages || 0 }; });
+    writeFileSync(`${out}/drones-${seed}.json`, JSON.stringify(r)); console.log(`drones seed ${seed}: launched ${r.drones.length}, cages ${r.made}, saves ${r.cageSaves}, run done`); console.log(JSON.stringify({ rockets: r.rockets, lostArmour: r.lostArmour, stats: r.stats, recon: r.recon, plays: r.plays, hunts: r.hunts }));
   }
 } finally { await browser.close(); await server.close(); }

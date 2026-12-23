@@ -63,7 +63,9 @@ export class SquadBlackboard {
    * The drill the squad is committed to (squad-play.ts Play): since when, with how many men, whose turn it is and since when,
    * no new one before; the way to the enemy, the middle of the men in it, the nearest known enemy; why the last one ended.
    */
-  play = 0; playT0 = 0; playMen = 0; playTurn = 0; playTurnT = 0; playCool = 0; playPeelT = -1e3;
+  play = 0; playT0 = 0; playMen = 0; playTurn = 0; playTurnT = 0; playCool = 0; playPeelT = -1e3; playPinT = 0;
+  /** A withdrawal broke down under fire: until then everybody gets himself into cover (squad-play.ts). */
+  coverUntil = 0;
   playAX = 0; playAZ = 1; playCX = 0; playCZ = 0; playEX = 0; playEZ = 0; playWhy = '';
   flankTeam = 1; flankX = 0; flankZ = 0; flankUntil = 0;
   /** Vehicle id the squad is mounted in / boarding (-1 none). */
@@ -187,7 +189,7 @@ export class SquadBlackboard {
 
   clearTransient(): void {
     this.cTarget.fill(-1);
-    this.posture = Posture.ASSAULT; this.vehicle = -1; this.objective = null; this.objectiveTime = -100; this.play = 0; this.playCool = 0; this.playPeelT = -1e3;
+    this.posture = Posture.ASSAULT; this.vehicle = -1; this.objective = null; this.objectiveTime = -100; this.play = 0; this.playCool = 0; this.playPeelT = -1e3; this.coverUntil = 0;
     this.opId = -1; this.order = Order.NONE; this.garrison = -1; this.axisDone = true; this.planTime = -100; this.planMode = -1;
     this.recoverUntil = 0; this.lastOpTarget = -1; this.lastOpEnd = -1e3; this.stagedFor = -1; this.noRideV = -1; this.noRideUntil = 0; this.garrisonT = -1e3; this.navFailT = -1e3; this.transportFailT = -1e3; this.noLiftUntil = 0;
     this.transport = -1; this.transportState = 'none'; this.transportWhy = ''; this.extractState = 'none'; this.extractMsg = null;

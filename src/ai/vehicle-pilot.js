@@ -448,6 +448,30 @@ function searchAim(a, v, seat, idx, dt) {
 /** Base taxiway centreline: its distance from the runway centreline (base.js: runway u −20, taxiway u 7). */
 export const TAXIWAY_LAT = 27;
 
+/** Sets a hull that is wedged for good on the nearest open ground, facing its way on; not where the player could see it. */
+function freeHull(a, v, g) {
+  const N = g.nav, T = g.map.terrain, p = g.player;
+  if (!v.body || v.mobility <= 0.05 || v.cargoOf || (p && Math.hypot(p.pos.x - v.pos.x, p.pos.z - v.pos.z) < 150)) return;
+  const own = N.dyn.get(v.id), r = Math.hypot(v.def.half[0], v.def.half[2]) + 0.5;
+  for (let k = 0; k < 64; k++) {
+    // (rings of 8, from 6 m out)
+    const d = 6 + (k >> 3) * 3, th = v.yaw + (k & 7) * Math.PI / 4, x = v.pos.x + Math.sin(th) * d, z = v.pos.z + Math.cos(th) * d;
+    let ok = !N.blocked(x, z, true) && Math.abs(T.baseHeight(x, z) - T.baseHeight(v.pos.x, v.pos.z)) < 2;
+    for (let i = 0; ok && i < 8; i++) { const w = i * Math.PI / 4; ok = !N.blocked(x + Math.sin(w) * r * 0.7, z + Math.cos(w) * r * 0.7, true); }
+    for (let i = 0; ok && i < g.vehicles.list.length; i++) { const o = g.vehicles.list[i]; if (o !== v && o.body && Math.hypot(o.pos.x - x, o.pos.z - z) < r + Math.hypot(o.def.half[0], o.def.half[2])) ok = false; }
+    if (!ok) continue;
+    const yaw = Math.atan2(a.driveX - x, a.driveZ - z);
+    v.body.setTranslation({ x, y: T.driveHeight(x, z) + (v.def.ride || 1) + 0.15, z }, true);
+    v.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
+    v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); v.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    a.nav.len = 0; a.repath = 0; a.stuck = 0; a.stuckRepeat = 0; a.wedgeT = 0; a.reverseTimer = 0; a.detourUntil = 0;
+    if (own) N.clearDyn(v.id);
+    const st = g.navStats || (g.navStats = { stalls: 0, replans: 0, detours: 0, giveUps: 0, recovered: 0 });
+    st.hullsFreed = (st.hullsFreed || 0) + 1;
+    return;
+  }
+}
+
 /** Straight-out exit from a garage bay (see driveGround). Returns true while it is in control. */
 function bayExit(a, v) {
   const c = v.controls, bases = a.game.map.bases || [];
@@ -458,7 +482,9 @@ function bayExit(a, v) {
       const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
       const px = v.pos.x - bay.x, pz = v.pos.z - bay.z;
       const along = px * dx + pz * dz, lat = px * -dz + pz * dx;
-      if (Math.abs(lat) > 3.2 || along < -9 || along > L - 8) continue;
+      // (the door is at L - 8.4 from the parking spot, base.js garageRow: straight on until the tail is through it. Let go
+      // with the middle in the doorway, a long hull swung its tail into the jamb and stayed there.)
+      if (Math.abs(lat) > 3.2 || along < -9 || along > L - 7.9 + v.def.half[2]) continue;
       // Parking into this bay, or the goal is in it: not an exit.
       if (Math.hypot(a.driveX - bay.x, a.driveZ - bay.z) < 12) return false;
       const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), out = fx * dx + fz * dz > 0;
@@ -468,6 +494,11 @@ function bayExit(a, v) {
       c.steer = out ? clamp(err * 2, -1, 1) : 0;
       c.throttle = Math.abs(v.speed) > 4 ? 0 : out ? 0.55 : -0.55;
       a.stuck = 0; a.progressX = v.pos.x; a.progressZ = v.pos.z;
+      // Something before the door: whoever it is gets asked to move, and this hull backs off a little and comes again.
+      const T = a.bayTry || (a.bayTry = { along: 0, t: 0, back: 0 }), time = a.game.time;
+      if (T.back > time) { c.throttle = -c.throttle; c.steer = 0; T.along = along; T.t = time; }
+      else if (time - T.t > 30 || Math.abs(along - T.along) > 1) { T.along = along; T.t = time; }
+      else if (time - T.t > 4) { makeWay(a, v); T.t = time; T.back = time + 1.2; }
       return true;
     }
   }
@@ -540,6 +571,10 @@ export function driveGround(a, v, dt) {
   // MM1 chokepoint yielding: a hull about to drive onto the bridge waits at its end while oncoming traffic too wide
   // to pass is on the deck (10 s at most: then it goes, so a jam can never hold both ends for good).
   if (bridgeYield(a, v, g)) { c.throttle = 0; c.steer = 0; c.brake = true; a.stuck = 0; a.progressX = v.pos.x; a.progressZ = v.pos.z; return; }
+  // Last resort: 80 s of trying to drive without getting 6 m away. Out of the player's sight the hull is set on the nearest
+  // open ground (driven there by hand, say); counted (navStats.hullsFreed), the soak test prints it.
+  if (Math.hypot(v.pos.x - a.penX, v.pos.z - a.penZ) > 6 || Math.hypot(a.driveX - v.pos.x, a.driveZ - v.pos.z) < 12) { a.penX = v.pos.x; a.penZ = v.pos.z; a.penT = 0; }
+  else if (Math.abs(c.throttle) > 0.2 && (a.penT += dt) > 80) { a.penT = 0; freeHull(a, v, g); }
   // Leaving a garage bay: a hull cannot turn inside one, so it drives (or backs) straight out through the roller
   // door onto the apron before following its route; parking into a bay is unaffected (the goal is the bay).
   if (bayExit(a, v)) return;
@@ -778,11 +813,17 @@ export function driveGround(a, v, dt) {
   if (a.stuck === 0) a.stuckPath = 0;
   a.stuck += dt;
   a.stuckPath = (a.stuckPath || 0) + Math.abs(v.speed) * dt;
+  // Rocking on the spot (a little forward, a little back, a turn of the tracks) never looked stuck in any one window
+  // of 3 s: 20 s of trying to drive inside 5 m is.
+  if (Math.hypot(v.pos.x - a.wedgeX, v.pos.z - a.wedgeZ) < 5) a.wedgeT += dt;
+  else { a.wedgeX = v.pos.x; a.wedgeZ = v.pos.z; a.wedgeT = 0; }
   if (a.stuck > 3) {
     const moved = Math.hypot(v.pos.x - a.progressX, v.pos.z - a.progressZ), crawled = a.stuckPath;
-    if (moved < 2.5 && crawled > 9) { nav.len = 0; a.repath = 0; a.orbits = (a.orbits || 0) + 1; }
+    const wedged = a.wedgeT > 20 && moved < 5;
+    if (wedged) a.wedgeT = 0;
+    if (!wedged && moved < 2.5 && crawled > 9) { nav.len = 0; a.repath = 0; a.orbits = (a.orbits || 0) + 1; }
     // (a mobility kill is not a jam: no drive to reverse with; the orchestrator's recovery tows it)
-    else if (moved < 2.5 && c.throttle > 0.2 && crawled < 1.5 && !(v.mobility <= 0.05)) {
+    else if ((wedged || (moved < 2.5 && c.throttle > 0.2 && crawled < 1.5)) && !(v.mobility <= 0.05)) {
       a.lastStuckCause = stuckCause(a, v, g);
       a.reverseTimer = 1.7; a.reverseSteer = a.escapeSide; a.stuckTotal++; a.stuckEvents = (a.stuckEvents || 0) + 1; nav.len = 0; a.repath = 0;
       makeWay(a, v);

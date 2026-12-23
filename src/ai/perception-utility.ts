@@ -151,6 +151,12 @@ const GOAL = new Float32Array(2);
 const SCREEN_X = new Float32Array([4.5, -4.5, 7, -7, 0, 3, -3, 0]);
 const SCREEN_Z = new Float32Array([-5, -5, -1, -1, -9, -11, -11, -14]);
 
+// An AT gunner's walk round a tank (huntTank): which one, until when, his next look for a spot, the spot, and when he may try
+// again. ROCKET: penetration of his rocket over the armour it meets from where he stands.
+const HUNT_TIME = 18;
+const HUNT_ID = new Int32Array(SOLDIER_CAPACITY).fill(-1), HUNT_UNTIL = new Float32Array(SOLDIER_CAPACITY), HUNT_NEXT = new Float32Array(SOLDIER_CAPACITY), HUNT_REST = new Float32Array(SOLDIER_CAPACITY);
+const HUNT_X = new Float32Array(SOLDIER_CAPACITY).fill(NaN), HUNT_Z = new Float32Array(SOLDIER_CAPACITY), ROCKET = new Float32Array(SOLDIER_CAPACITY);
+
 /**
  * Perception (time-sliced LoS, gradual detection, LKP memory, acoustic cues,
  * squad / radio sharing) and the infantry utility brain (hysteresis-gated
@@ -169,7 +175,7 @@ export class PerceptionAndUtilityEngine {
   private readonly delib = new Deliberation(Domain.SOLDIER);
   /** Last deliberation per soldier: up to 4 (action, failed question) pairs, 0xff = end. For the debug overlay. */
   readonly traceBuf = new Uint8Array(4096 * 4);
-  readonly stats = { rays: 0, raysQueued: 0, perceptions: 0, tactical: 0, cohesionWaits: 0, circleHolds: 0, aheadWaits: 0, dropRegrouped: 0, upperMoves: 0, gateHeld: 0, feintSmoke: 0, fireLaneSteps: 0, roofAssaults: 0, concealedSkips: 0, crateUses: 0, repairs: 0, panicSmoke: 0, fragPrep: 0, predictions: 0, cautionChecks: 0, cautionBounds: 0, threatAiming: 0, reportsDeduped: 0, reconReports: 0, coneSweeps: 0, scavenged: 0 };
+  readonly stats = { rays: 0, raysQueued: 0, perceptions: 0, tactical: 0, cohesionWaits: 0, circleHolds: 0, aheadWaits: 0, dropRegrouped: 0, upperMoves: 0, gateHeld: 0, feintSmoke: 0, fireLaneSteps: 0, roofAssaults: 0, concealedSkips: 0, crateUses: 0, repairs: 0, panicSmoke: 0, fragPrep: 0, predictions: 0, cautionChecks: 0, cautionBounds: 0, threatAiming: 0, reportsDeduped: 0, reconReports: 0, coneSweeps: 0, scavenged: 0, tankHunts: 0 };
   /** Sensory backbone (intel.ts): built-up / ruin field with per-side cleared cells, side-wide observations. */
   urban: UrbanField | null = null;
   board: ObservationBoard | null = null;
@@ -556,7 +562,8 @@ export class PerceptionAndUtilityEngine {
         // Anything higher, further or fast stays air defence's job (reported, not engaged).
         if (e.def.kind !== 'heli') return 0;
         const d = Math.hypot(e.pos.x - s.pos.x, e.pos.y - s.pos.y, e.pos.z - s.pos.z);
-        const rocket = s.launcher !== null && s.launcher.ammo + s.launcher.reserve > 0 && Math.abs(e.speed) < 25;
+        // (120 m is as far as he fires an unguided rocket at one, ai-agent.js: beyond that he looks for armour)
+        const rocket = s.cls === SoldierClass.AT && d < 120 && s.launcher !== null && s.launcher.ammo + s.launcher.reserve > 0 && Math.abs(e.speed) < 25;
         if (d > (rocket ? 260 : 150) || e.altitude > (rocket ? 120 : 90) || !this.canHurt(s, e)) return 0;
         return rocket ? 2.2 : d < 80 ? 1.5 : 0.9;
       }
@@ -591,7 +598,14 @@ export class PerceptionAndUtilityEngine {
           return air ? 0.8 : armor === 'heavy' ? 2.2 : armor === 'light' ? 1.9 : 1.3;
       }
     }
-    return air ? 0.6 : s.cls === SoldierClass.AT ? (armor === 'soft' ? 1.4 : 2) : armor === 'soft' ? 0.8 : 0.2;
+    if (air) return 0.6;
+    // Armour within a rocket's reach is the business of whoever has a rocket left, before the riflemen beside it: the AT
+    // gunner's above all. Without one it is only something to get away from.
+    const rocket = s.launcher !== null && s.launcher.ammo + s.launcher.reserve > 0;
+    if (armor === 'soft') return rocket && s.cls === SoldierClass.AT ? 1.4 : 0.8;
+    if (!rocket) return 0.2;
+    const near = (e.pos.x - s.pos.x) ** 2 + (e.pos.z - s.pos.z) ** 2 < 160 * 160;
+    return s.cls === SoldierClass.AT ? (near ? 4.5 : 2.4) : near ? 1.8 : 0.4;
   }
 
   canHurt(s: SoldierLike, e: SoldierLike | VehicleLike): boolean {
@@ -644,7 +658,8 @@ export class PerceptionAndUtilityEngine {
       // A shot that just found the line blocked overrides a stale "visible" for the current target.
       const visible = (f & PF.VISIBLE) !== 0 && (f & PF.ACQUIRED) !== 0 && !(t === cur && time - a.lofBlockedAt < 1);
       const age = time - mem.lkpT[i];
-      if (!visible && age > 7) continue;
+      // (a gunner on his way round a tank keeps it in mind longer: smoke and walls are what he goes behind)
+      if (!visible && age > (time < HUNT_UNTIL[o] && HUNT_ID[o] === t ? 14 : 7)) continue;
       const p = this.priority(s, e);
       if (p <= 0) continue;
       const d = Math.hypot(mem.lkpX[i] - s.pos.x, mem.lkpZ[i] - s.pos.z);
@@ -948,7 +963,6 @@ export class PerceptionAndUtilityEngine {
         }
       }
     }
-    if (armorTarget && visible && s.cls === SoldierClass.AT && launcherReady && aspect < 1.1 && tdist > 40 && sup < 0.6) sc[Action.AMBUSH] = 0.82;
     if (danger >= 0) sc[Action.HOLD] = 0.97;
     if (crew && !ticket) sc[Action.CREW_WAIT] = 0.45;
     // Engineering triad / medics (Milestone 3 capability gates): only medics (and special forces) treat wounds;
@@ -995,11 +1009,20 @@ export class PerceptionAndUtilityEngine {
     // --- MM1 Destructive Capability Assessment (Q1 + Q5, ai/capability.ts): ρ_pen = P(d) / T_eff of the face he sees.
     MODULE_AIM[o] = 0;
     let tank = false;                                          // armour he must get away from, or can kill
-    if (t !== null && t.kind === 'vehicle' && !(t as VehicleLike).isAircraft && (visible || time - a.lastSeenTime < 6)) {
+    if (t !== null && t.kind === 'vehicle' && !(t as VehicleLike).isAircraft && (visible || time - a.lastSeenTime < 6 || (time < HUNT_UNTIL[o] && HUNT_ID[o] === this.index(t as VehicleLike)))) {
       const tv = t as VehicleLike;
       const rr = rhoPen(rifle.def.id, tdist, tv, s.pos.x, s.pos.z);
       const rl = launcherReady ? rhoPen((s.launcher as any).def.id, tdist, tv, s.pos.x, s.pos.z) : 0;
       const cls = classify(Math.max(rr, rl));
+      // His rocket does not go through the side it shows him: round its flank with it, behind smoke (huntTank). In front
+      // of it he keeps the rocket; once he looks at its side or tail (or has run out of time for more) he fires.
+      ROCKET[o] = rl;
+      const loaded = launcherReady && (s.launcher as any).ammo > 0;             // (reloading is done in cover)
+      if (s.cls === SoldierClass.AT && launcherReady && tv.def.armor !== 'soft' && rl < RHO_DECISIVE && tdist > 40 && hp > 0.3 && time >= HUNT_REST[o]) {
+        // (its guns have found him in the open, near enough to hit it: he shoots from here rather than die with the rocket)
+        if (visible && loaded && tdist < 90 && rl > 0.3 && st.suppression[o] > 0.85 && time < HUNT_UNTIL[o] - 1 && HUNT_ID[o] === this.index(tv) && time > HUNT_UNTIL[o] - HUNT_TIME + 3) { HUNT_ID[o] = -1; HUNT_UNTIL[o] = 0; HUNT_REST[o] = time + 14; }
+        else sc[Action.AMBUSH] = 0.92;
+      }
       if (cls === CapClass.INEFFECTIVE) {
         // Nothing he carries hurts it from here (a rifle on an MBT's plate): no small-arms waste.
         sc[Action.ENGAGE] = 0; sc[Action.SUPPRESS] = 0;
@@ -1018,8 +1041,18 @@ export class PerceptionAndUtilityEngine {
         // flank or rear shot unless it is about to roll over him.
         MODULE_AIM[o] = 1;
         if (launcherReady && visible) tank = true;
-        if (s.cls === SoldierClass.AT && launcherReady && aspect < 0.7 && tdist > 40 && visible) sc[Action.AMBUSH] = Math.max(sc[Action.AMBUSH], 0.8);
-      } else if (rl >= RHO_DECISIVE && visible) { sc[Action.ENGAGE] = Math.max(sc[Action.ENGAGE], 0.62); tank = true; }              // decisive: high Q3
+      } else if (rl >= RHO_DECISIVE && visible) { sc[Action.ENGAGE] = Math.max(sc[Action.ENGAGE], s.cls === SoldierClass.AT && loaded ? 0.92 : 0.62); tank = true; }              // decisive: high Q3
+      // (the wait and the walk round it are over, or it is on top of them: whatever the rocket can still break)
+      if (loaded && visible && sc[Action.AMBUSH] === 0 && rl < RHO_DECISIVE && rl > 0.3 && s.cls === SoldierClass.AT) { sc[Action.ENGAGE] = Math.max(sc[Action.ENGAGE], tdist < 70 ? 0.92 : 0.76); tank = true; }
+      // At its flank, but it is behind something: a little closer, as long as the walk round it has time left.
+      if (loaded && !visible && rl >= RHO_DECISIVE && time < HUNT_UNTIL[o] && tdist > 25) sc[Action.AMBUSH] = 0.92;
+      // (with the rocket on his shoulder and the tank before him he does not lie down first: the shot is his cover)
+      if (s.cls === SoldierClass.AT && loaded && hp > 0.3 && (sc[Action.AMBUSH] > 0 || sc[Action.ENGAGE] > 0.9)) sc[Action.TAKE_COVER] = Math.min(sc[Action.TAKE_COVER], 0.5);
+    }
+    // The squad's withdrawal broke down (pinned, or down to a man or two): the nearest cover, nothing else.
+    if (q !== null && time < q.coverUntil && !crew && !ticket && danger < 0 && threatened) {
+      sc[Action.TAKE_COVER] = 0.95; sc[Action.ADVANCE] = 0; sc[Action.BOUND] = 0; sc[Action.FLANK] = 0; sc[Action.PATROL] = 0; sc[Action.REGROUP] = 0;
+      this.maybeSmoke(o, hasThreat, tcx, tcz);
     }
     // Committed to a drill with his squad (squad-play.ts): he does his part of it instead of weighing again, unless
     // something will not wait: a seat, a strike coming in, a casualty in his hands, a shot for his launcher, no ammunition,
@@ -1178,7 +1211,8 @@ export class PerceptionAndUtilityEngine {
         return D.check(heardSlot >= 0 || INV_ON[o] === 1, need, hp > 0.45 ? 1 : 0.3, 1, ammo > 0.15 ? 1 : 0);
       }
       case Action.AMBUSH:
-        return D.check(visible && t !== null, 1, aspect < 1.1 && tdist < 400 ? 1 : 0.3, lof || visible ? 1 : 0, launcherReady);
+        // (on his way round it the smoke or a wall may hide it for a while: he knows where it is)
+        return D.check((visible || time < HUNT_UNTIL[o]) && t !== null, 1, tdist < 400 ? 1 : 0.3, 1, launcherReady);
       case Action.REGROUP:
         return D.check(true, 1, !(visible && tdist < 30) || bold > 0.8 ? 1 : 0.4, 1, 1);
       case Action.HEAL: case Action.REPAIR: {
@@ -1269,8 +1303,12 @@ export class PerceptionAndUtilityEngine {
           const x = s.pos.x + (dx / d) * 6 - (dz / d) * side * 4, z = s.pos.z + (dz / d) * 6 + (dx / d) * side * 4;
           if (!g.nav.blocked(x, z)) { this.go(a, x, z, false); break; }
         }
-        if (armorTarget && launcherReady && (s.cls !== SoldierClass.AT || aspect > 1.2 || tdist < 40)) a.weaponPref = 1;
-        else if (a.target && a.target.kind === 'vehicle' && a.target.def.armor === 'soft' && launcherReady) a.weaponPref = 1;
+        // The launcher (2; 1 would be the rifle): at armour it goes through from here, at what is too close to wait for, at
+        // aircraft and soft vehicles; for an AT gunner also when he has had his time to get round it.
+        // (a helicopter: the AT man judges for himself, from close by only; nobody else throws a rocket after one)
+        if (armorTarget && (a.target as VehicleLike).isAircraft) a.weaponPref = s.cls === SoldierClass.AT ? 0 : 1;
+        else if (armorTarget && launcherReady && (ROCKET[o] >= RHO_DECISIVE || tdist < 60 || s.cls === SoldierClass.AT)) a.weaponPref = 2;
+        else if (a.target && a.target.kind === 'vehicle' && a.target.def.armor === 'soft' && launcherReady) a.weaponPref = 2;
         const effective = a.weaponPref ? 200 : 140;
         // Leash: no chasing kills away from the task; fight from where the orders put us.
         const chase = this.leash(q, a.lastSeenX, a.lastSeenZ);
@@ -1443,9 +1481,10 @@ export class PerceptionAndUtilityEngine {
         a.fireMode = 0;
         break;
       case Action.AMBUSH:
-        // AT discipline: track the tank, hold fire until it shows a flank or rear.
-        a.weaponPref = 1;
+        // AT discipline: hold the rocket until it shows a flank or rear, and go and get that flank.
+        a.weaponPref = 2;
         a.fireMode = 0;
+        if (this.huntTank(o, q, s, a, tdist, time)) break;
         if (st.coverNode[o] < 0) this.pickCover(o, 12, 0, hasThreat, tcx, tcz, 0, 0);
         if (st.coverNode[o] >= 0) this.go(a, this.cover.x[st.coverNode[o]], this.cover.z[st.coverNode[o]], false); else a.hasGoal = false;
         stance = this.foliage.at(s.pos.x, s.pos.z) > 0.4 ? Stance.PRONE : Stance.CROUCH;
@@ -1655,7 +1694,7 @@ export class PerceptionAndUtilityEngine {
     // Prone under heavy suppression when holding still (any action), crouch when firing from range.
     if (!a.hasGoal && st.suppression[o] > 0.8 && act !== Action.ENGAGE) stance = Stance.PRONE;
     // Milestone 5: above 0.55 suppression the stance target is forced down (crouch, prone when still and pinned).
-    if (st.suppression[o] > SUPPRESSION.heavy && stance === Stance.STAND && act !== Action.ADVANCE && act !== Action.RETREAT) stance = Stance.CROUCH;
+    if (st.suppression[o] > SUPPRESSION.heavy && stance === Stance.STAND && act !== Action.ADVANCE && act !== Action.RETREAT && !(act === Action.AMBUSH && a.hasGoal && time < HUNT_UNTIL[o])) stance = Stance.CROUCH;   // (a dash round a tank is run, not crept)
     const moving = a.hasGoal && !this.arrivedAt(s, a.goalX, a.goalZ, 1.5);
     // Nothing going on (no enemy seen for 25 s, nothing heard, not under fire): no crouching about for no reason.
     // Field duties used to default to a crouch (prep, looting, welding, carrying...): upright on the way, a knee
@@ -1980,6 +2019,50 @@ export class PerceptionAndUtilityEngine {
     const n = st.coverNode[o];
     if (n >= 0) this.go(a, this.cover.x[n], this.cover.z[n], true);
     else this.go(a, x, z, false);
+  }
+
+  /**
+   * An AT gunner with a tank's front plate before him walks round it: to where he looks at its side, on the side he is
+   * nearer to, behind something if there is anything, while the squad's smoke stands between them. For 18 s at most; after
+   * that he uses the rocket from wherever he has got to (and is back with his squad). False: nowhere to go, wait here.
+   */
+  private huntTank(o: number, q: SquadBlackboard | null, s: SoldierLike, a: AgentLike, tdist: number, time: number): boolean {
+    const tv = a.target as VehicleLike | null;
+    if (!tv || tv.kind !== 'vehicle') return false;
+    const st = this.st, nav = this.game.nav, id = this.index(tv);
+    if (time >= HUNT_UNTIL[o] || HUNT_ID[o] !== id) {
+      if (HUNT_ID[o] === id && time < HUNT_UNTIL[o] + 1) { HUNT_REST[o] = time + 14; HUNT_ID[o] = -1; return false; }
+      HUNT_ID[o] = id; HUNT_UNTIL[o] = time + HUNT_TIME; HUNT_NEXT[o] = 0; this.stats.tankHunts++;
+      // Smoke between the tank and the squad: whoever of it carries some and is near.
+      if (q) for (let i = 0; i < q.count; i++) {
+        const m = this.game.soldiers[q.members[i]];
+        if (m.alive && !m.vehicle && !(m as any).downed && !m.isPlayer && (m.pos.x - s.pos.x) ** 2 + (m.pos.z - s.pos.z) ** 2 < 60 * 60) this.maybeSmoke(m.id, true, tv.pos.x, tv.pos.z);
+      }
+    }
+    if (time >= HUNT_NEXT[o] && ROCKET[o] >= RHO_DECISIVE) {
+      HUNT_NEXT[o] = time + 1.5;
+      const k = Math.min(20, tdist - 20) / (tdist || 1); HUNT_X[o] = s.pos.x + (a.lastSeenX - s.pos.x) * k; HUNT_Z[o] = s.pos.z + (a.lastSeenZ - s.pos.z) * k;
+    } else if (time >= HUNT_NEXT[o]) {
+      HUNT_NEXT[o] = time + 2.5;
+      // Its nose points this way; its side begins 40 degrees off it (capability.ts aspectZone). A tank that comes on is met
+      // where it will be when he gets there, so a short dash to the side is often enough.
+      const vx = tv.vel ? tv.vel.x : 0, vz = tv.vel ? tv.vel.z : 0, fx = Math.sin(tv.yaw), fz = Math.cos(tv.yaw);
+      let best = 1e9;
+      for (let i = 0; i < 27; i++) {
+        const lead = 3 + 4 * (i % 3), R = 45 + 25 * (((i / 3) | 0) % 3), ang = 0.85 + 0.3 * ((i / 9) | 0), cx = tv.pos.x + vx * lead, cz = tv.pos.z + vz * lead;
+        const side = (s.pos.x - cx) * fz - (s.pos.z - cz) * fx >= 0 ? 1 : -1, c = Math.cos(ang) * R, n = Math.sin(ang) * R * side, x = cx + fx * c + fz * n, z = cz + fz * c - fx * n;
+        const walk = Math.hypot(x - s.pos.x, z - s.pos.z);
+        if (walk > 95 || walk > 5.5 * (lead + 6) && Math.abs(vx) + Math.abs(vz) > 1 || nav.blocked(x, z) || this.game.map.terrain.height(x, z) < 0.6) continue;
+        const cost = walk + (this.cover.grid.query(x, z, 6, IDS) > 0 ? -10 : 0);
+        if (cost < best) { best = cost; HUNT_X[o] = x; HUNT_Z[o] = z; }
+      }
+      if (best > 1e8) { HUNT_NEXT[o] = time + 1; HUNT_X[o] = NaN; return false; }
+    }
+    if (Number.isNaN(HUNT_X[o])) return false;
+    this.cover.release(st.coverNode[o], o); st.coverNode[o] = -1;
+    if (this.arrivedAt(s, HUNT_X[o], HUNT_Z[o], 2)) { a.hasGoal = false; return true; }
+    this.go(a, HUNT_X[o], HUNT_Z[o], true);
+    return true;
   }
 
   /**

@@ -230,6 +230,7 @@ export interface AgentLike {
   upK?: number;
   /** 0 hold fire, 1 fire at visible target, 2 suppress last known position */
   fireMode: number;
+  /** 0 his own choice, 1 rifle, 2 launcher (ai-agent.js _pickWeapon) */
   weaponPref: number;
   target: SoldierLike | VehicleLike | null; targetVisible: boolean;
   lastSeenX: number; lastSeenY: number; lastSeenZ: number; lastSeenTime: number;
