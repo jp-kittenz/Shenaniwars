@@ -12,6 +12,9 @@ export class Crowd {
   /** @param {number} capacity soldiers */
   constructor(capacity) {
     this.head = new Int32Array(TABLE);
+    /** Someone in this bucket can be moved (a crew at its stations, casualties and prisoners stay put: nothing to do among them). */
+    this.free = new Uint8Array(TABLE);
+    this.gives = new Float32Array(capacity);
     this.next = new Int32Array(capacity);
     this.cx = new Int32Array(capacity);
     this.cz = new Int32Array(capacity);
@@ -22,7 +25,8 @@ export class Crowd {
   /** @param {import('../entities/soldier.js').Soldier[]} soldiers */
   update(soldiers) {
     const head = this.head, next = this.next, CX = this.cx, CZ = this.cz, n = soldiers.length;
-    head.fill(-1);
+    const free = this.free, gives = this.gives;
+    head.fill(-1); free.fill(0);
     for (let i = 0; i < n; i++) {
       const s = soldiers[i];
       if (!s.alive || s.vehicle || s.transT > 0 || !s.grounded || s.parachute || s.rappel) { CX[i] = 0x7fffffff; continue; }
@@ -30,6 +34,7 @@ export class Crowd {
       CX[i] = cx; CZ[i] = cz;
       const h = (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) & MASK;
       next[i] = head[h]; head[h] = i;
+      if ((gives[i] = mobility(s)) > 0) free[h] = 1;
     }
     let pushes = 0;
     for (let i = 0; i < n; i++) {
@@ -39,6 +44,7 @@ export class Crowd {
       const ra = a.stance === 2 || a.downed ? R_PRONE : R_UP;
       for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) {
         const h = (Math.imul(cx + ox, 73856093) ^ Math.imul(cz + oz, 19349663)) & MASK;
+        if (gives[i] <= 0 && !free[h]) continue;
         for (let j = head[h]; j >= 0; j = next[j]) {
           if (j <= i || CX[j] !== cx + ox || CZ[j] !== cz + oz) continue;
           const b = soldiers[j];
@@ -49,7 +55,7 @@ export class Crowd {
           if (d2 >= min * min) continue;
           let d = Math.sqrt(d2);
           if (d < 1e-4) { dx = Math.sin(i * 2.399) * 1e-4; dz = Math.cos(i * 2.399) * 1e-4; d = 1e-4; } // exactly on top: split by id
-          const wa = mobility(a), wb = mobility(b), w = wa + wb;
+          const wa = gives[i], wb = gives[j], w = wa + wb;
           if (w <= 0) continue;
           // (half the overlap per step: settles over a few frames without jitter)
           const k = (min - Math.min(d, min)) * 0.5 / d;

@@ -4,7 +4,7 @@
 // hardly, away from itself, and both stand up again; a blast swings the trees round it; run-over and blown-up trees fall
 // each in their own way, lie along the slope, and lose their collider; pools stay within their caps and nothing is
 // compiled during any of it. The crown's place is measured in the picture (a silhouette rendered from the side).
-// Usage: npm run build && node tools/tree-test.mjs [quality=medium] [--port N] [--dist dir] [--shots folder]
+// Usage: npm run build && node tools/tree-test.mjs [quality=medium] [--port N] [--dist dir] [--shots folder] [--only step,step]
 import { createRequire } from 'node:module';
 import { preview } from 'vite';
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -82,7 +82,9 @@ try {
     const calm = (f) => { const a = F.air.value.x; F.air.value.x = 40; try { return f(); } finally { F.air.value.x = a; } };
     window.__kit = { g, R, F, M, T, h, say, find, run, look, trees, kindOf, V3, crown, calm, out, used, shoot, project, setHook: (f) => { hook = f; } };
   });
+  const only = opt('--only').split(',').filter(Boolean);   // (some steps alone; `models` and `caps` belong to every run)
   const step = async (name, fn) => {
+    if (only.length && !only.includes(name) && name !== 'models' && name !== 'caps') return;
     const o = await page.evaluate(`(async () => { const K = window.__kit; K.out.length = 0; try { await (${fn})(K); } catch (e) { K.out.push(['no exception', false, e.stack]); } return K.out; })()`);
     for (const c of o) check(`${name}: ${c[0]}`, c[1], c[2]);
     if (shots) { await page.evaluate(() => { const K = window.__kit; K.R.render(1 / 60); }); await page.screenshot({ path: `${shots}/tree-${quality}-${name.replace(/ /g, '-')}.png` }); }
@@ -116,18 +118,22 @@ try {
       let most = 0;
       for (k = 0; k < 6; k++) { await run(n / 6, () => { const l = v.body.linvel(); v.body.setLinvel({ x: V, y: l.y, z: 0 }, true); }); if (!p.felled) most = Math.max(most, calm(() => crown(p, 0)).x - a0.x); }
       const slot = p._tree.slot, felled = p.felled;
+      // it stops there (an empty one with no brake on would roll off): ten seconds at a standstill, the tree stays where it was pushed
+      let off = -9, held = 9, over = 0, turns = 0, was = 0, way = 0, fast = 0;
+      for (k = 0; k < 20 && !felled; k++) { await run(30, () => { const q = v.body.linvel(); v.body.setLinvel({ x: 0, y: q.y, z: 0 }, false); fast = Math.max(fast, k > 3 ? Math.abs(v.speed) : 0); }); const l = calm(() => crown(p, 0)).x - a0.x; held = Math.min(held, l); over = Math.max(over, l); off = Math.max(off, -v.pos.x + p.x - v.def.half[2] - 0.32 * p.scale); if (Math.abs(l - was) > 0.04) { const w = Math.sign(l - was); if (way && w !== way) turns++; way = w; } was = l; }
       let least = 9;
-      for (k = 0; k < 14; k++) { await run(12, () => { const l = v.body.linvel(); v.body.setLinvel({ x: k < 8 ? -3 : 0, y: l.y, z: 0 }, true); }); if (!p.felled) least = Math.min(least, calm(() => crown(p, 0)).x - a0.x); }
+      for (k = 0; k < 14; k++) { await run(12, () => { const l = v.body.linvel(); v.body.setLinvel({ x: k < 8 ? -4 : 0, y: l.y, z: 0 }, true); }); if (!p.felled) least = Math.min(least, calm(() => crown(p, 0)).x - a0.x); }
       await run(150);
       const rest = p.felled ? 9 : calm(() => crown(p, 0)).x - a0.x;
-      return { most, slot, felled, least, rest, free: p._tree.slot === 0 };
+      return { most, slot, felled, least, rest, held, off, over, turns, fast, free: p._tree.slot === 0 };
     };
-    const birch = find('birch', 1.15, 1.45, 5), oak = find('oak', 1.3, 1.7, 6), oak2 = find('oak', 1.3, 1.7, 6), f = (o) => `lean ${o.most.toFixed(2)} m, back past ${o.least.toFixed(2)}, rest ${o.rest.toFixed(2)}`;
+    const birch = find('birch', 1.15, 1.45, 5), oak = find('oak', 1.3, 1.7, 6), oak2 = find('oak', 1.3, 1.7, 6), f = (o) => `lean ${o.most.toFixed(2)} m, held ${o.held.toFixed(2)}..${o.over.toFixed(2)} for 10 s at ${o.fast.toFixed(2)} m/s, ${o.off.toFixed(2)} m from the hull at most, back past ${o.least.toFixed(2)}, rest ${o.rest.toFixed(2)}`;
     const a = await press(light, birch, 0.8, 90), b = await press(light, oak, 0.8, 90), c = await press(heavy, oak2, 0.8, 90);
-    say(`${light.def.key} on a birch: clearly over, away from it`, a.most > 0.35 && a.slot > 0 && !a.felled, f(a));
-    say(`${light.def.key} on an oak: hardly`, b.most > 0.005 && b.most < a.most * 0.45 && !b.felled, f(b));
+    say(`${light.def.key} on a birch: clearly over, away from it`, a.most > 1 && a.slot > 0 && !a.felled, f(a));
+    say(`${light.def.key} on an oak: far less`, b.most > 0.15 && b.most < a.most * 0.5 && !b.felled, f(b));
     say(`${heavy.def.key} on an oak: further than the light one`, c.most > b.most * 1.5 && !c.felled, f(c));
-    say('they swing and stand up again, slots given back', [a, b, c].every((o) => Math.abs(o.rest) < 0.1 && o.free) && a.least < -0.01, [a, b, c].map((o) => o.rest.toFixed(3)).join(' '));
+    say('they stay over as long as it stands there', [a, b, c].every((o) => o.held > 0.8 * o.most && o.over < 1.25 * o.most && !o.turns), [a, b, c].map((o) => `${o.held.toFixed(2)} of ${o.most.toFixed(2)}`).join(', '));
+    say('it backs off: they stand up again without a wobble, slots given back', [a, b, c].every((o) => Math.abs(o.rest) < 0.1 && o.free && o.least > -0.08 * o.most), [a, b, c].map((o) => o.rest.toFixed(3)).join(' '));
     // run into: a light vehicle at speed takes a thin birch, not an oak; a tank takes the oak
     const ram = async (v, p, V) => {
       const gap = v.def.half[2] + 6, x = p.x - gap, y = T.height(x, p.z) + v.def.ride + 0.2;
@@ -161,7 +167,9 @@ try {
     await run(150, hold);
     // +x of the picture: away from the hub
     const a1 = calm(() => crown(p, 0)), push = a1.x - a0.x;
-    say('the crown goes away from the hub', push > 0.12 && push < 3, `${push.toFixed(2)} m for a ${p.scale.toFixed(2)} birch ${side.toFixed(1)} m off ${v.def.key}`);
+    say('the crown goes away from the hub', push > 0.5 && push < 4.5, `${push.toFixed(2)} m for a ${p.scale.toFixed(2)} birch ${side.toFixed(1)} m off ${v.def.key}`);
+    let least = 9; for (let i = 0; i < 6; i++) { await run(75, hold); least = Math.min(least, calm(() => crown(p, 0)).x - a0.x); }
+    say('and stays there while it hovers', least > push * 0.75, `at least ${least.toFixed(2)} m over 7.5 s more`);
     say('leaves torn off', M.stats.chips - chips > 15 && M.C.n > 5, `${M.stats.chips - chips}, ${M.C.n} in the air`);
     let turn = 0; for (let i = 0; i < M.C.n; i++) { const dx = M.C.x[i] - x, dz = M.C.z[i] - z; turn += Math.sign(M.C.vz[i] * dx - M.C.vx[i] * dz); }
     say('they go round in the wash', Math.abs(turn) > M.C.n * 0.3, `${turn} of ${M.C.n}`);
@@ -180,7 +188,7 @@ try {
     for (let i = 0; i < 36; i++) { await run(6, x < p.x + 260 ? fly : null); const o = calm(() => crown(p, 0)).x - a0.x; far = Math.max(far, o); if (far > 0.1) back = Math.min(back, o); at.push(o.toFixed(2)); }
     j.reset(); v.reset();
     say('a low pass drags it along', far > 0.15 && far < 4, `${far.toFixed(2)} m`);
-    say('and it swings back past its rest', back < -0.02, at.join(' '));
+    say('and it comes back slowly, hardly past its rest', back > -0.12 * far && at.filter((o) => +o > far * 0.4).length >= 4, at.join(' '));
     void M;
   });
   // ------------------------------------------------------------------------------------------------ blasts
@@ -190,19 +198,19 @@ try {
     look(p.x - 8, p.z + 30, p.x, p.z, 3, 4);
     void def; void foe;
     // a blast of 9 m, 13 m off: it swings, nothing falls
-    const bx = p.x - 13; g.bus.emit('shake', bx, T.height(bx, p.z), p.z, 9); g.voxels.trees.blast(bx, p.z, 9, 0);
+    const bx = p.x - 13; const shells = M.stats.blasts; g.combat.blast(bx, T.height(bx, p.z), p.z, 9, 400, null, 'TEST', true);
     const at = []; for (let i = 0; i < 30; i++) { await run(6); at.push(calm(() => crown(p, 0)).x - a0.x); }
     const top = Math.max(...at), low = Math.min(...at.slice(at.indexOf(top)));
-    say('a near miss snaps the crown away and it swings', top > 0.1 && low < -0.03 && !p.felled, at.map((v) => v.toFixed(2)).join(' '));
+    say('a near miss throws the crown over, and it settles heavily', M.stats.blasts === shells + 1 && top > 0.4 && low > -0.12 * top && !p.felled, at.map((v) => v.toFixed(2)).join(' '));
     say('and dies down', Math.abs(at[29]) < 0.12 && Math.abs(at[29]) < top * 0.5, at[29].toFixed(2));
     const q = find('tree', 1.1, 1.6, 6), e = find('tree', 1.1, 1.6, 6);
     look(q.x - 10, q.z + 26, q.x + 2, q.z, 3, 4);
-    g.bus.emit('shake', q.x - 2, T.height(q.x - 2, q.z), q.z, 9); g.voxels.trees.blast(q.x - 2, q.z, 9, 0);
+    g.combat.blast(q.x - 2, T.height(q.x - 2, q.z), q.z, 9, 400, null, 'TEST', true);
     const f = M.falls.find((o) => o.p === q); let high = 0; await run(20, () => { high = Math.max(high, f.y - T.height(f.x, f.z)); });
     say('close: shorn off above the ground and thrown', !!f && f.how === 'blast' && f.cut >= 0.4 && f.cut <= 1 && high > f.cut + 0.15, `cut at ${f.cut.toFixed(2)} m, butt up to ${high.toFixed(2)} m`);
     await run(330);
     look(e.x - 10, e.z + 26, e.x + 2, e.z, 3, 4);
-    g.bus.emit('shake', e.x - 4, T.height(e.x - 4, e.z), e.z, 9); g.voxels.trees.blast(e.x - 4, e.z, 9, 0);
+    g.combat.blast(e.x - 4, T.height(e.x - 4, e.z), e.z, 9, 400, null, 'TEST', true);
     const o = M.falls.find((w) => w.p === e); await run(20);
     say('at the edge: cracks first, falls later', !!o && o.how === 'edge' && o.th * 57.3 < 25, `${(o.th * 57.3).toFixed(0)}\u00b0 after a third of a second`);
     await run(330);
@@ -210,7 +218,34 @@ try {
       const dx = Math.sin(t.yaw) * Math.sin(t.th), dz = Math.cos(t.yaw) * Math.sin(t.th), L = t.L * 0.8, tip = t.y + Math.cos(t.th) * L, ground = T.height(t.x + dx * L, t.z + dz * L), butt = t.y - T.height(t.x, t.z);
       say(`${n}: lies along the slope`, t.still && tip - ground > -0.4 && tip - ground < 2.2 && butt > -0.3 && butt < 1.2 && Math.sin(t.yaw) > 0.9, `butt ${butt.toFixed(2)} m, crown ${(tip - ground).toFixed(2)} m over the ground, ${t.hits} knocks`);
     }
-    say('stumps stand', M.stumps[0].count >= 2 && M.stumps[0].visible);
+    say('stumps stand', M.stumps >= 2 && M.down.visible);
+  });
+  // ------------------------------------------------------------------------------------------------ what really goes off
+  await step('live', async (K) => {
+    const { g, M, T, V3, say, find, run, look, crown, calm } = K, man = g.soldiers.find((s) => s && s.alive && s.kit && s.kit.util && !s.vehicle && !s.isPlayer);
+    const defs = new Map(); for (const v of g.vehicles.list) for (const w of (v.weapons || []).flat()) if (w && w.def) defs.set(w.def.id, w.def);
+    for (const s of g.soldiers) for (const w of s.weapons || []) if (w && w.def) defs.set(w.def.id, w.def);
+    /** How far the crown goes, and how it goes down, in the three seconds after `go`. */
+    const watch = async (p, go) => { look(p.x - 7, p.z + 24, p.x, p.z, 2.6, 4); const a = calm(() => crown(p, 0)).x, n = M.stats.blasts; let far = 0, at = 0; await go(); for (let i = 0; i < 45 && !p.felled; i++) { await run(12); if (p.felled) break; const d = Math.abs(calm(() => crown(p, 0)).x - a); if (d > far) { far = d; at = i; } if (far > 0.25 && i > at + 5) break; } const f = M.falls.find((o) => o.p === p); return { far, n: M.stats.blasts - n, felled: !!p.felled, how: f ? f.how : '' }; };
+    const toss = (item, x, z) => { g.utilities.thrown.push({ x, y: T.height(x, z) + 1.2, z, vx: 0.2, vy: 1, vz: 0, t: 0.8, item, team: man.team, owner: man }); };
+    const line = (o) => `${o.n} blasts, crown ${o.far.toFixed(2)} m, ${o.felled ? 'down: ' + o.how : 'stands'}`;
+    let p = find('birch', 1, 1.5, 5), o = await watch(p, () => toss('grenade', p.x - 8, p.z)); say('a thrown grenade 8 m off bends a birch', o.n >= 1 && o.far > 0.35 && !o.felled, line(o));
+    p = find('birch', 0.7, 1.3, 4); o = await watch(p, () => toss('grenade', p.x - 1.2, p.z)); say('a grenade at its foot snaps a thin birch', o.felled && o.how === 'blast', line(o));
+    p = find('oak', 1.2, 1.7, 6); o = await watch(p, () => toss('grenade', p.x - 1.4, p.z)); say('and only shakes an oak', !o.felled && o.far > 0.2, line(o));
+    // rounds that fly there
+    const shoot = (id, p, off) => { const d = defs.get(id), x = p.x - off, y = T.height(x, p.z), from = new V3(x, y + 22, p.z), dir = new V3(0, -1, 0); g.combat._launch(man, d, from, dir); };
+    for (const [name, ids] of [['rocket', ['rpg7', 'launcher', 'rockets80', 'rockets']], ['tank shell', ['cannon125', 'cannon', 'cannon125hv']], ['howitzer shell', ['howitzer']]]) {
+      const id = ids.find((q) => defs.has(q)); if (!id) { say(`${name}: a weapon that fires it`, false, [...defs.keys()].join(' ')); continue; }
+      const R = defs.get(id).radius; p = find('tree', 1.1, 1.7, 5); o = await watch(p, () => shoot(id, p, R + 2)); say(`${name} (${id}) ${(R + 2).toFixed(0)} m off bends a pine`, o.n >= 1 && o.far > 0.35 && !o.felled, line(o));
+      p = find('tree', 1.1, 1.7, 5); o = await watch(p, () => shoot(id, p, R * 0.24)); say(`${name}: beside it the trunk is shorn`, o.felled && o.how === 'blast', line(o));
+    }
+    p = find('tree', 1.1, 1.7, 5); o = await watch(p, () => { g.capture.barrage = { team: 0, x: p.x, z: p.z, t: g.time, fired: 0 }; }); g.capture.barrage = null; say('an artillery barrage takes trees', o.n >= 1 && (o.far > 0.35 || o.felled), line(o)); await run(240);
+    // a truck that blows up beside one (none that rides aboard a ship: it is held there)
+    const light = g.vehicles.list.filter((v) => !v.occupied && !v.isAircraft && v.def.kind === 'ground' && !v.def.static && !v.def.trailer && v.def.armor !== 'heavy' && !v.stowedIn && !v.navShip && !v.pooled), truck = light.find((v) => v.alive) || light[0];
+    const put = (p, off) => { const x = p.x - off; truck.body.setTranslation({ x, y: T.height(x, p.z) + truck.def.ride + 0.1, z: p.z }, true); truck.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); truck.body.setLinvel({ x: 0, y: 0, z: 0 }, true); truck.teleported(); };
+    p = find('tree', 1.1, 1.7, 5); if (!truck.alive) truck.reset(); put(p, truck.def.half[2] + 1.2); await run(30); o = await watch(p, () => { truck.deathKind = ''; truck.destroy(); }); say('a vehicle blowing up beside a pine brings it down', !truck.alive && o.n >= 1 && o.felled, `${truck.def.key} (${truck.deathKind}) at ${truck.pos.x.toFixed(0)},${truck.pos.y.toFixed(0)},${truck.pos.z.toFixed(0)}, tree ${p.x.toFixed(0)},${p.y.toFixed(0)},${p.z.toFixed(0)}: ${line(o)}`);
+    // explosions far away take no room from the near ones
+    p = find('birch', 1, 1.5, 5); o = await watch(p, () => { g.combat.blast(p.x - 9, T.height(p.x - 9, p.z), p.z, 7, 200, null, 'TEST', true); for (let i = 0; i < 12; i++) g.combat.blast(p.x + 520 + i * 9, 1, p.z + 40, 9, 0, null, 'TEST', true); }); say('a dozen shells half a kilometre off do not still it', o.far > 0.35, line(o));
   });
   await step('caps', async (K) => {
     const { g, R, M, F, say, find, run, kindOf, trees } = K, some = trees.filter((p) => !p.felled && Math.hypot(p.x - R.camera.position.x, p.z - R.camera.position.z) < 140).slice(0, 60);

@@ -52,6 +52,13 @@ export class VehicleSystem {
     const P = pennantKit();
     if (this.batches) this.batches.late.push([P.mats[0], false, false], [P.poleMat, false, false], [HEADLIGHT.lensOff, true, true], [HEADLIGHT.lensOn, false, false]);
     if (game.render.sample) { game.render.sample(P.flag, P.mats[0]); game.render.sample(P.pole, P.poleMat); }
+    // (air-dropped pallets and their parachutes: made now, their shaders ready before the first drop)
+    const lit = (/** @type {THREE.MeshLambertMaterial} */ m) => (game.render.setupMaterial ? game.render.setupMaterial(m) : m);
+    this._chuteGeo = new THREE.SphereGeometry(4.2, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2.2);
+    this._chuteMat = lit(new THREE.MeshLambertMaterial({ color: 0x7d8a5a, side: THREE.DoubleSide }));
+    this._palletGeo = new THREE.BoxGeometry(1.4, 1.1, 1.4);
+    this._palletMat = lit(new THREE.MeshLambertMaterial({ color: 0x5b6236 }));
+    if (game.render.sample) { game.render.sample(this._chuteGeo, this._chuteMat); game.render.sample(this._palletGeo, this._palletMat); }
     /** @type {Vehicle[]} */
     // Faction vehicles first, then the static emplacements (turrets, AA guns, searchlights).
     // Milestone 3: a small pool of HMG emplacements per side, held in the HQ store until sappers / engineers raise
@@ -282,10 +289,6 @@ export class VehicleSystem {
     v.visual.root.visible = true;
     if (carrier.altitude > 8) {
       v.chute = true;
-      if (!this._chuteGeo) {
-        this._chuteGeo = new THREE.SphereGeometry(4.2, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2.2);
-        this._chuteMat = new THREE.MeshLambertMaterial({ color: 0x7d8a5a, side: THREE.DoubleSide });
-      }
       const m = new THREE.Mesh(this._chuteGeo, this._chuteMat);
       m.position.set(0, 9, 0); m.scale.set(1, 0.55, 1);
       v.visual.root.add(m); v._chuteMesh = m;
@@ -311,13 +314,8 @@ export class VehicleSystem {
    * infantry within 12 m, a fixed number of loads) until used up or after four minutes.
    */
   airdrop(x, y, z, team, uses = 24) {
-    if (!this._palletGeo) {
-      this._palletGeo = new THREE.BoxGeometry(1.4, 1.1, 1.4);
-      this._palletMat = new THREE.MeshLambertMaterial({ color: 0x5b6236 });
-    }
     const g = new THREE.Group();
     const crate = new THREE.Mesh(this._palletGeo, this._palletMat); crate.position.y = 0.55; crate.castShadow = true;
-    if (!this._chuteGeo) { this._chuteGeo = new THREE.SphereGeometry(4.2, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2.2); this._chuteMat = new THREE.MeshLambertMaterial({ color: 0x7d8a5a, side: THREE.DoubleSide }); }
     const chute = new THREE.Mesh(this._chuteGeo, this._chuteMat); chute.position.y = 7; chute.scale.set(0.6, 0.4, 0.6);
     g.add(crate, chute); g.position.set(x, y, z);
     this.game.render.scene.add(g);

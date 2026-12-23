@@ -51,6 +51,12 @@ export class CraftOps {
     this.time = 0;
     this._t = 0;
     this.craft = this.sys.list.filter((s) => s.def.small);
+    const R = game.render;
+    /** A liferaft, made with the match so that its shader is ready when a ship goes down. */
+    this._raftMat = new THREE.MeshLambertMaterial({ color: 0xe8661c });
+    if (R && R.setupMaterial) R.setupMaterial(this._raftMat);
+    this._raftGeo = [new THREE.CylinderGeometry(1.25, 1.35, 0.42, 8), new THREE.ConeGeometry(1.15, 1.0, 8).translate(0, 0.7, 0)];
+    if (R && R.sample) R.sample(this._raftGeo[0], this._raftMat);
     for (const c of this.craft) this._reset(c);
     /** flotillas of landing craft (Way 2) */
     this.fleets = [];
@@ -480,11 +486,6 @@ export class CraftOps {
 
   /** A liferaft adrift: an orange canopied raft on the water. */
   _raft(site, x, z, n, vx, vz) {
-    if (!this._raftMat) {
-      this._raftMat = new THREE.MeshStandardMaterial({ color: 0xe8661c, roughness: 0.8 });
-      this._raftGeo = [new THREE.CylinderGeometry(1.25, 1.35, 0.42, 8), new THREE.ConeGeometry(1.15, 1.0, 8)];
-      this._raftGeo[1].translate(0, 0.7, 0);
-    }
     const mesh = new THREE.Group();
     for (const geo of this._raftGeo) { const m = new THREE.Mesh(geo, this._raftMat); m.castShadow = true; mesh.add(m); }
     this.game.render.scene.add(mesh);

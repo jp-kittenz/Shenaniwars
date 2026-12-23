@@ -5,6 +5,7 @@ import {
 } from '../ai/checkpoint.ts';
 import { Deliberation, Domain } from '../ai/deliberation.ts';
 import { RPosture, Comp } from '../ai/intel.ts';
+import { fieldWorks } from './level-batch.js';
 import { teamName } from '../core/manifests.ts';
 
 const FN = new Int8Array(3), A5 = new Float32Array(5), NEEDS = new Float32Array(CP_FN_COUNT);
@@ -40,7 +41,8 @@ export class Checkpoints {
     this.stats = { built: 0, seeded: 0, functions: new Array(CP_FN_COUNT).fill(0), assets: new Array(ASSET_NAMES.length).fill(0), looted: 0, lootDeclined: 0, repurposed: 0, demolished: 0, plinths: 0, clampedRays: 0 };
     this.log = [];
     const g = fo.game;
-    this.mat = g.render && g.render.setupMaterial ? g.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })) : new THREE.MeshLambertMaterial({ vertexColors: true });
+    /** Every checkpoint's model, in one batch with the engineers' other works (null without a picture). @type {any} */
+    this.works = (fieldWorks(g) || { works: null }).works;
     g.bus.on('shake', (x, y, z, k) => { if (k >= 6) this.blast(x, z, k); });
     this._t = 0;
   }
@@ -215,12 +217,10 @@ export class Checkpoints {
     }
     const geo = mergeGeometries(parts.filter(Boolean));
     if (!geo) return;
-    if (cp.mesh) { scene.remove(cp.mesh); cp.mesh.geometry.dispose(); }
-    cp.mesh = new THREE.Mesh(geo, this.mat);
-    cp.mesh.name = 'checkpoints';
-    cp.mesh.position.set(cp.x, y0, cp.z); cp.mesh.rotation.y = cp.yaw;
-    cp.mesh.castShadow = true; cp.mesh.receiveShadow = true;
-    scene.add(cp.mesh);
+    geo.rotateY(cp.yaw).translate(cp.x, y0, cp.z);
+    if (!cp.mesh) cp.mesh = this.works.add(cp.x, cp.z, []);
+    this.works.set(cp.mesh, 0, geo);
+    cp.meshY = y0;
   }
 
   /** Two checkpoints per side at road junctions in the secure rear, 250–650 m out from the HQ (match start). */
@@ -270,7 +270,8 @@ export class Checkpoints {
     const g = this.fo.game;
     c.dead = true; this.stats.demolished++;
     if (g.learning) g.learning.resolveGadget(c, -0.4);
-    if (c.mesh) { c.mesh.scale.y = 0.15; c.mesh.position.y -= 0.2; } // flattened wreckage
+    // flattened wreckage
+    if (c.mesh) this.works.place(c.mesh, new THREE.Matrix4().makeScale(1, 0.15, 1).setPosition(0, c.meshY * 0.85 - 0.2, 0));
     if (c.loc) { c.loc.current = 0; c.loc.cpTeam = -1; }
     if (c.hmg >= 0) { const v = g.vehicles.list[c.hmg]; if (v && v.alive) v.damage(v.def.health * 2, null); }
     this.note(`${c.name} (${c.primary}) demolished: ${why}`);

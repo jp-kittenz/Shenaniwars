@@ -194,7 +194,7 @@ async function fallback() {
   const r = await page.evaluate(() => {
     const g = window.__game, R = g.render; g.stop();
     for (let i = 0; i < 60 * 15; i++) g._simulate(1 / 60);
-    let batched = 0; R.scene.traverse((o) => { if (o.isBatchedMesh) batched++; });
+    let batched = 0; R.scene.traverse((o) => { if (o.isBatchedMesh && !/^trees:/.test(o.name)) batched++; /* (fallen trees: a small pool, drawn one by one there) */ });
     R.render(1 / 60);
     return { off: g.vehicles.batches === null, multi: g.renderStats.device.multiDraw, batched, proxies: g.vehicles.list.filter((v) => v._proxyOn && v.visual.proxy.visible && v.visual.proxy.children.length).length, calls: R.renderer.info.render.calls, tris: R.renderer.info.render.triangles };
   });

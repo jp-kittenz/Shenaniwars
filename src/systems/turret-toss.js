@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { bakeHulk, hulkMaterial } from '../entities/wreck-bake.js';
+import { bakeHulk } from '../entities/wreck-bake.js';
 
 /**
  * A cook-off under the turret ring lifts the turret off the hull: it is baked into its own burnt mesh, the live
@@ -13,6 +13,10 @@ export class TurretToss {
     /** @type {{mesh: THREE.Mesh, vx: number, vy: number, vz: number, wx: number, wy: number, wz: number, t: number}[]} */
     this.flying = [];
     this.stats = { tossed: 0 };
+    // (its own material: the lying wrecks' is drawn batched, and one shared by both makes three.js check its shader at every switch)
+    const R = game.render, m = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.mat = R && R.setupMaterial ? R.setupMaterial(m) : m;
+    if (R && R.sample) R.sample(new THREE.BoxGeometry(1, 1, 1), this.mat, true);
     game.turretToss = (v, W) => this.toss(v, W);
   }
 
@@ -24,7 +28,9 @@ export class TurretToss {
     const pv = new THREE.Vector3().setFromMatrixPosition(node.matrixWorld);
     const geo = bakeHulk(v, { only: node, burnt: 1, pivot: pv });
     if (!geo) return;
-    const mesh = new THREE.Mesh(geo, hulkMaterial(g.render));
+    const mesh = new THREE.Mesh(geo, this.mat);
+    // (its simpler versions, for when it lies there: WreckRing)
+    mesh.userData.simple = [0, 1, 2].map((level) => bakeHulk(v, { only: node, burnt: 1, pivot: pv, level }));
     mesh.position.copy(pv); mesh.castShadow = true; mesh.receiveShadow = true;
     g.render.scene.add(mesh);
     node.visible = false;

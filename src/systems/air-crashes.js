@@ -66,6 +66,7 @@ export class AirCrashes {
       if (g.fires) g.fires.ignite(x, y, z, Math.min(3, v.def.half[0] + 0.6), 50 + Math.random() * 40);
       g.bus.emit('sound', 'explosion', x, y, z);
       g.bus.emit('shake', x, y, z, 12);
+      if (g.voxels) g.voxels.trees.blast(x, z, 9, 0.8, 500, y);
     }
     // the wreck stops where it struck (no bouncing back into the air)
     const lv = v.body.linvel(), av = v.body.angvel();

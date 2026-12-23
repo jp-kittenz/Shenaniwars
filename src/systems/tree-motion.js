@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { KINDS, SPECIES, stumpShape } from '../world/tree-models.js';
 import { placement, propTint, treeSpecies } from '../world/prop-geometry.js';
+import { canBatch } from './batch-space.js';
 import { BLASTS, FALLEN, LEANS, TreeField, WASHES } from './trees.js';
 
 /** Loose leaves and splinters in the air at once; stumps kept; how far off (m) leaves, leaning and falling are shown. */
-const CHIPS = 320, STUMPS = 192, LEAF_DIST = 100, LEAN_DIST = 130, FALL_DIST = 420, G = 9.81;
+const CHIPS = 320, STUMPS = 240, LEAF_DIST = 100, LEAN_DIST = 130, FALL_DIST = 420, BLAST_DIST = 260, G = 9.81;
+/** A trunk is leant on from this gap (m) to the hull, and stays so until the hull is that far off. Damping of the way over and back. */
+const TOUCH = 0.5, LET_GO = 1, DAMP = 0.8;
 const _pl = { sx: 1, sy: 1, sz: 1, oy: 0 }, _m = new THREE.Matrix4(), _n = new THREE.Matrix4(), _q = new THREE.Quaternion(), _r = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(),
-  _axis = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _e = new THREE.Euler(), _c = new THREE.Color(), _sph = new THREE.Sphere();
+  _axis = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _e = new THREE.Euler(), _c = new THREE.Color(), _sph = new THREE.Sphere(), _cut = new THREE.Vector4(), _push = { x: 0, z: 0 }, _seen = new Set();
 const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 /** Leaf colours by species, two bark browns at the end. */
@@ -15,11 +18,20 @@ const LEAF = [[0x33573a, 0x4c7342, 0x6c8c4a], [0x47682c, 0x5f7f34, 0x7d9440], [0
 /** Momentum (kg m/s) of a vehicle that snaps tree `p`. */
 export const breaksAt = (p) => SPECIES[treeSpecies(p.id)].breaks * p.scale * p.scale;
 
-/** Gap (m) between the hull of `v` and the trunk of `p`; negative inside. */
-export function trunkGap(v, p) {
+/**
+ * Gap (m) between the hull of `v` and the trunk of `p`; negative inside. `out` gets the way the hull pushes the trunk
+ * (x, z, unit): square off the side it stands against.
+ */
+export function trunkGap(v, p, out = null) {
   const s = Math.sin(v.yaw), c = Math.cos(v.yaw), dx = p.x - v.pos.x, dz = p.z - v.pos.z, h = v.def.half;
-  const x = Math.max(Math.abs(dx * c - dz * s) - h[0], 0), z = Math.max(Math.abs(dx * s + dz * c) - h[2], 0);
-  return Math.hypot(x, z) - 0.32 * p.scale;
+  const lx = dx * c - dz * s, lz = dx * s + dz * c, ox = Math.abs(lx) - h[0], oz = Math.abs(lz) - h[2], x = Math.max(ox, 0), z = Math.max(oz, 0), d = Math.hypot(x, z);
+  if (out) {
+    let nx = x, nz = z, n = d;
+    if (d < 0.02) { nx = ox > oz ? 1 : 0; nz = 1 - nx; n = 1; }
+    nx *= Math.sign(lx) / n; nz *= Math.sign(lz) / n;
+    out.x = nx * c + nz * s; out.z = nz * c - nx * s;
+  }
+  return d - 0.32 * p.scale;
 }
 
 /**
@@ -33,24 +45,28 @@ export class TreeMotion {
     this.game = game; this.field = field; this.terrain = game.map.terrain;
     this.time = 0;
     /** @type {{t: number, x: number, z: number, r: number, k: number}[]} */
-    this.blasts = Array.from({ length: BLASTS }, () => ({ t: -99, x: 0, z: 0, r: 1, k: 0 })); this._blast = 0;
+    this.blasts = Array.from({ length: BLASTS }, () => ({ t: -99, x: 0, z: 0, r: 1, k: 0 }));
     this.washes = Array.from({ length: WASHES }, () => ({ v: /** @type {any} */ (null), hover: 0, wake: 0, vx: 0, vz: 0, acc: 0 }));
     /** Slot 0 stays empty: the trees that lean on nothing read it. */
-    this.leans = Array.from({ length: LEANS }, () => ({ p: /** @type {any} */ (null), v: /** @type {any} */ (null), x: 0, z: 0, vx: 0, vz: 0, tx: 0, tz: 0, k: 60, idle: 0 }));
+    this.leans = Array.from({ length: LEANS }, () => ({ p: /** @type {any} */ (null), v: /** @type {any} */ (null), x: 0, z: 0, vx: 0, vz: 0, tx: 0, tz: 0, k: 20 }));
     /** @type {any[]} */
     this.falls = [];
     this.stats = { leans: 0, falls: 0, shorn: 0, chips: 0, blasts: 0 };
     this._down(); this._chips();
-    game.bus.on('shake', (x, y, z, r) => this.blast(x, y, z, r));
   }
 
   // ---------------------------------------------------------------- blasts, wash
 
-  /** The front of a blast of radius `r` sets the trees round it swinging. */
+  /** The front of a blast of radius `r` sets the trees round it swinging. Every explosion comes through here (explosions.js). */
   blast(x, y, z, r) {
-    if (!(r >= 3) || y - this.terrain.height(x, z) > 25) return;
-    const b = this.blasts[this._blast]; this._blast = (this._blast + 1) % BLASTS;
-    b.t = this.time; b.x = x; b.z = z; b.r = clamp(r * 4.2, 16, 75); b.k = clamp(r / 9, 0.35, 1.25);
+    if (!(r >= 2.5) || y - this.terrain.height(x, z) > 25) return;
+    const c = this.game.render.camera.position, reach = clamp(r * 4.2, 14, 75);
+    // (a battle has more of them than there is room for: those too far off to be seen take no one's place)
+    if ((x - c.x) ** 2 + (z - c.z) ** 2 > (BLAST_DIST + reach) ** 2) return;
+    const left = (q) => q.k * Math.exp(q.t - this.time) / (30 + Math.hypot(q.x - c.x, q.z - c.z));
+    let b = this.blasts[0];
+    for (const q of this.blasts) if (left(q) < left(b)) b = q;
+    b.t = this.time; b.x = x; b.z = z; b.r = reach; b.k = clamp(r / 8, 0.4, 1.3);
     this.stats.blasts++;
     const near = this.game.physics.propsNear(x, z);
     let n = 0;
@@ -66,8 +82,8 @@ export class TreeMotion {
       const d = Math.hypot(v.pos.x - cam.x, v.pos.z - cam.z);
       if (d > 320) continue;
       const alt = v.altitude;
-      if (alt > 48) continue;
-      const hover = jet ? 0 : smooth(27, 9, alt) * Math.min(1, turning) * (1 - smooth(9, 22, v.airspeed)), wake = smooth(46, 12, alt) * smooth(9, 28, v.airspeed) * (jet ? 1 : 0.75);
+      if (alt > 56) continue;
+      const hover = jet ? 0 : smooth(44, 16, alt) * Math.min(1, turning) * (1 - smooth(9, 22, v.airspeed)), wake = smooth(56, 14, alt) * smooth(9, 28, v.airspeed) * (jet ? 1 : 0.75);
       if (hover + wake > 0.02) best.push({ v, hover, wake, d: d - (hover + wake) * 60 });
     }
     best.sort((a, b) => a.d - b.d); best.length = Math.min(best.length, WASHES);
@@ -85,7 +101,7 @@ export class TreeMotion {
       any = true;
       const h = w.v.def.half, jet = w.v.def.kind === 'jet', R = jet ? clamp(h[0] + 3, 6, 12) : clamp(h[2] * 1.15, 4.5, 13);
       at[i].set(w.v.pos.x, w.v.pos.y, w.v.pos.z, R); to[i].set(Math.max(0, w.hover), Math.max(0, w.wake), w.vx, w.vz);
-      if (!jet && w.hover > 0.45 && w.v.altitude < 17) this._peel(w, R, dt, cam);
+      if (!jet && w.hover > 0.45 && w.v.altitude < 30) this._peel(w, R, dt, cam);
     });
     return any;
   }
@@ -94,56 +110,67 @@ export class TreeMotion {
   _peel(w, R, dt, cam) {
     const v = w.v;
     if ((v.pos.x - cam.x) ** 2 + (v.pos.z - cam.z) ** 2 > (LEAF_DIST + R) ** 2) return;
-    w.acc += dt * 34 * w.hover;
+    w.acc += dt * 44 * w.hover;
     for (let n = 0; w.acc >= 1 && n < 4; n++) {
       w.acc -= 1;
       const a = Math.random() * 6.283, r = R * (0.5 + Math.random() * 0.9), near = this.game.physics.propsNear(v.pos.x + Math.cos(a) * r, v.pos.z + Math.sin(a) * r);
       if (!near.length) continue;
       const p = near[(Math.random() * near.length) | 0];
       if (p.type !== 'tree' || p.felled || Math.hypot(p.x - v.pos.x, p.z - v.pos.z) > R * 1.45 + 2) continue;
-      this.leaves(p, 2, 0.95, { x: v.pos.x, z: v.pos.z, out: 2.4, up: 1.2, swirl: 7 + 3 * Math.random(), R });
+      this.leaves(p, 2, 0.95, { x: v.pos.x, z: v.pos.z, out: 2.4, up: 1.6, swirl: 7 + 3 * Math.random(), R });
     }
   }
 
   // ---------------------------------------------------------------- vehicles against trees
 
+  /**
+   * A trunk with a hull against it (moving, stopped, parked, a wreck) leans away from it for as long as it stands there:
+   * how fast the vehicle goes plays no part, only the gap. It comes back up once the vehicle has backed off.
+   */
   _lean(dt, cam) {
-    const L = this.leans, P = this.game.physics;
+    const L = this.leans, P = this.game.physics, list = this.game.vehicles.list;
     for (const s of L) { s.tx = s.tz = 0; }
-    for (const v of this.game.vehicles.list) {
-      if (v.isAircraft || !v.alive || v.def.static) continue;
-      // (a parked vehicle touches nothing new; one stopped against a tree is still leaning on it)
-      const moving = Math.abs(v.speed) > 0.25, held = !moving && v._onTree;
-      if (!moving && !held) continue;
-      if ((v.pos.x - cam.x) ** 2 + (v.pos.z - cam.z) ** 2 > LEAN_DIST ** 2) { v._onTree = false; continue; }
-      let on = false;
-      const f = Math.max(0, v.def.half[2] - 1) * Math.sign(v.speed || 1), list = P.propsNear(v.pos.x + Math.sin(v.yaw) * f, v.pos.z + Math.cos(v.yaw) * f);
-      for (const p of list) {
-        if (p.type !== 'tree' || p.felled || !p._tree) continue;
-        const depth = 0.45 - trunkGap(v, p);
-        if (depth <= 0) continue;
-        on = true;
-        let s = p._tree.slot ? L[p._tree.slot] : null;
-        const fresh = !s;
-        if (!s) { s = this._slot(p); if (!s) continue; }
-        const dx = p.x - v.pos.x, dz = p.z - v.pos.z, d = Math.hypot(dx, dz) || 1, give = TreeField.give(p), heavy = clamp(Math.sqrt(v.def.mass / 9000), 0.35, 1.3);
-        const lean = (0.03 + 0.27 * give) * heavy * smooth(0, 0.5, depth);
-        s.v = v; s.tx += dx / d * lean; s.tz += dz / d * lean; s.idle = 0;
-        if (fresh) {
-          // the blow itself shakes it
-          const hit = clamp(Math.abs(v._treeSpeed || v.speed) * v.def.mass / 60000, 0, 1) * (0.25 + give) * 2.6;
-          s.vx += dx / d * hit; s.vz += dz / d * hit;
-          if (hit > 0.35) this.leaves(p, 4 + Math.round(hit * 5), 0.9, { x: v.pos.x, z: v.pos.z, out: 1.2, up: 0.6 });
+    this._tick = (this._tick || 0) + 1;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      if (v.isAircraft || v.def.static || v.def.kind !== 'ground' || v.stowedIn) continue;
+      if ((v.pos.x - cam.x) ** 2 + (v.pos.z - cam.z) ** 2 > LEAN_DIST ** 2) { v._trunks = null; continue; }
+      // (which trunks stand round it changes only as it moves; one at rest is asked now and then)
+      const moving = Math.abs(v.speed) > 0.25;
+      let T = v._trunks;
+      if (!T || moving || (this._tick + i) % 20 === 0) {
+        T = v._trunks || (v._trunks = []); T.length = 0; _seen.clear();
+        const h = v.def.half, sn = Math.sin(v.yaw), cs = Math.cos(v.yaw);
+        for (let k = 0; k < 6; k++) {
+          const a = (k & 1 ? 1 : -1) * h[0], b = ((k >> 1) - 1) * h[2];
+          for (const p of P.propsNear(v.pos.x + a * cs + b * sn, v.pos.z - a * sn + b * cs)) if (p.type === 'tree' && p._tree && !p.felled && !_seen.has(p)) { _seen.add(p); if (trunkGap(v, p) < 2.5) T.push(p); }
         }
       }
-      v._onTree = on;
+      for (const p of T) {
+        if (p.felled) continue;
+        const gap = trunkGap(v, p, _push);
+        let s = p._tree.slot ? L[p._tree.slot] : null;
+        const held = !!s && s.v === v;
+        if (gap > (held ? LET_GO : TOUCH)) continue;
+        const fresh = !s;
+        if (!s) { s = this._slot(p); if (!s) continue; }
+        // (all the way over from the first touch on; the last of the way back it rises with the bumper)
+        const give = TreeField.give(p), heavy = clamp(Math.sqrt(v.def.mass / 7000), 0.62, 2), lean = Math.min(0.62, (0.05 + 0.36 * give) * heavy) * smooth(LET_GO, 0.55, gap);
+        s.v = v; s.tx += _push.x * lean; s.tz += _push.z * lean;
+        if (fresh) {
+          // the blow itself shakes it
+          const hit = clamp(Math.abs(v._treeSpeed || v.speed) * v.def.mass / 60000, 0, 1) * (0.25 + give) * 1.6;
+          s.vx += _push.x * hit; s.vz += _push.z * hit;
+          if (hit > 0.2) this.leaves(p, 4 + Math.round(hit * 8), 0.9, { x: v.pos.x, z: v.pos.z, out: 1.2, up: 0.6 });
+        }
+      }
     }
     const U = this.field.leans.value;
     for (let i = 1; i < LEANS; i++) {
       const s = L[i];
       if (!s.p) continue;
       if (s.p.felled) { this._free(i); continue; }
-      const c = 2 * 0.16 * Math.sqrt(s.k);
+      const c = 2 * DAMP * Math.sqrt(s.k);
       for (let t = dt; t > 0; t -= 1 / 60) {
         const h = Math.min(t, 1 / 60);
         s.vx += (-(s.x - s.tx) * s.k - s.vx * c) * h; s.vz += (-(s.z - s.tz) * s.k - s.vz * c) * h;
@@ -157,7 +184,7 @@ export class TreeMotion {
   _slot(p) {
     const L = this.leans;
     for (let i = 1; i < LEANS; i++) if (!L[i].p) {
-      const s = L[i]; s.p = p; s.x = s.z = s.vx = s.vz = s.tx = s.tz = 0; s.k = 34 + 60 * (1 - Math.min(1, TreeField.give(p)));
+      const s = L[i]; s.p = p; s.x = s.z = s.vx = s.vz = s.tx = s.tz = 0; s.k = 13 + 13 * (1 - Math.min(1, TreeField.give(p)));
       p._tree.slot = i; this.field.leans.value[i].set(0, 0, 0, 0); this.field.touch(p); this.stats.leans++;
       return s;
     }
@@ -168,20 +195,21 @@ export class TreeMotion {
 
   // ---------------------------------------------------------------- falling
 
+  /** What lies on the ground and the stumps, of every kind, in one draw call (each left out where it is out of sight). */
   _down() {
-    const F = this.field, scene = this.game.render.scene;
-    const pool = (g, cap, name) => {
-      const m = new THREE.InstancedMesh(g, F.downMat, cap);
-      m.count = 0; m.visible = false; m.frustumCulled = false; m.castShadow = m.receiveShadow = true; m.name = name;
-      /** @type {any} */ (m).customDepthMaterial = F.downDepth;
-      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      g.setAttribute('iCut', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage));
-      scene.add(m);
-      return m;
-    };
-    this.lying = KINDS.map((k) => pool(F._geometry([F.shapes[k].near], false).g, FALLEN, 'trees: fallen'));
-    this.stumps = KINDS.map((k) => pool(F._geometry([stumpShape(SPECIES[k].stump).geometry()], false).g, STUMPS, 'trees: stumps'));
-    this._stump = KINDS.map(() => 0);
+    const F = this.field, any = (g) => /** @type {any} */ (g), shapes = [...KINDS.map((k) => F._geometry([F.shapes[k].near], false).g), ...KINDS.map((k) => F._geometry([stumpShape(SPECIES[k].stump).geometry()], false).g)];
+    // (without multi_draw every one in sight is a draw call of its own: far fewer stumps are kept)
+    this.stumpCap = canBatch(this.game.render) ? STUMPS : 24;
+    const M = this.down = new THREE.BatchedMesh(FALLEN + STUMPS, shapes.reduce((n, g) => n + g.attributes.position.count, 0), shapes.reduce((n, g) => n + any(g.index).count, 0), F.downMat);
+    M.name = 'trees: fallen and stumps'; M.frustumCulled = false; M.castShadow = M.receiveShadow = true; M.sortObjects = false; M.matrixAutoUpdate = false;
+    M.boundingSphere = new THREE.Sphere();   // (never measured: only read to order the scene's draws)
+    any(M).customDepthMaterial = F.downDepth;
+    const id = shapes.map((g) => M.addGeometry(g));
+    this._lies = id.slice(0, 3); this._stands = id.slice(3);
+    for (let i = 0; i < FALLEN; i++) { M.setVisibleAt(M.addInstance(id[0]), false); M.setColorAt(i, _cut.set(0, 0, 0, 1)); }
+    this.game.render.scene.add(M);
+    /** Falling and lying now; stumps standing, and the place of the next. */
+    this.lying = 0; this.stumps = 0; this._stump = 0;
   }
 
   /**
@@ -195,7 +223,7 @@ export class TreeMotion {
     if ((p.x - cam.x) ** 2 + (p.z - cam.z) ** 2 > FALL_DIST ** 2) return false;
     const kind = KINDS.indexOf(treeSpecies(p.id)), K = SPECIES[KINDS[kind]], s = placement(p, _pl), y = this.terrain.height(p.x, p.z), R = Math.random;
     const sheared = how.kind === 'blast' || how.kind === 'shell' || how.kind === 'rotor', cut = sheared ? 0.4 + 0.6 * R() : 0.12;
-    const f = { p, kind, yaw, how: how.kind, sx: s.sx, sy: s.sy, cut, L: K.H * s.sy - cut, x: p.x, y: y + cut, z: p.z, vx: 0, vy: 0, vz: 0, th: 0.03, om: 0.15, roll: p.rot, rollV: 0, t: 0, crack: 0, loose: false, hits: 0, still: false, gone: 0, tint: propTint(p), logged: false };
+    const f = { p, kind, yaw, how: how.kind, sx: s.sx, sy: s.sy, cut, L: K.H * s.sy - cut, x: p.x, y: y + cut, z: p.z, vx: 0, vy: 0, vz: 0, th: 0.03, om: 0.15, roll: p.rot, rollV: 0, t: 0, crack: 0, loose: false, hits: 0, still: false, gone: 0, tint: propTint(p), at: -1 };
     const dx = Math.sin(yaw), dz = Math.cos(yaw), size = 1.3 / Math.max(0.8, p.scale);
     if (how.kind === 'vehicle') {
       f.om = clamp(0.35 + 0.9 * (how.momentum || 0) / breaksAt(p), 0.5, 2.3); f.rollV = (R() - 0.5) * 1.1;
@@ -212,12 +240,12 @@ export class TreeMotion {
   }
 
   _plant(p, kind, cut, sheared) {
-    const M = this.stumps[kind], i = this._stump[kind], K = SPECIES[KINDS[kind]], w = K.trunk * p.scale * 1.02 / 0.42;
-    this._stump[kind] = (i + 1) % STUMPS;
+    const M = this.down, w = SPECIES[KINDS[kind]].trunk * p.scale * 1.02 / 0.42, i = FALLEN + this._stump;
+    this._stump = (this._stump + 1) % this.stumpCap;
+    if (this.stumps < this.stumpCap) { this.stumps++; M.addInstance(this._stands[kind]); } else M.setGeometryIdAt(i, this._stands[kind]);
     _q.setFromAxisAngle(_up, p.rot * 1.7);
     M.setMatrixAt(i, _m.compose(_p.set(p.x, this.terrain.height(p.x, p.z), p.z), _q, _s.set(w, sheared ? cut * 1.15 : 0.3, w)));
-    M.geometry.attributes.iCut.setXYZW(i, -9, 0, 0, propTint(p)); M.geometry.attributes.iCut.needsUpdate = true;
-    M.instanceMatrix.needsUpdate = true; M.count = Math.max(M.count, i + 1); M.visible = true;
+    M.setColorAt(i, _cut.set(-9, 0, propTint(p), 1));
   }
 
   _fallStep(f, h) {
@@ -263,16 +291,19 @@ export class TreeMotion {
       if (!f.still) for (let t = Math.min(dt, 0.1); t > 1e-6; t -= 1 / 60) this._fallStep(f, Math.min(t, 1 / 60));
       if (f.gone) { f.gone += dt * 1.2; if (f.gone >= 1) { this._retire(i, false); } }
     }
-    const n = [0, 0, 0];
-    for (const f of A) {
-      const M = this.lying[f.kind], i = n[f.kind]++;
+    const M = this.down;
+    for (let i = 0; i < FALLEN; i++) {
+      const f = A[i];
+      if (!f) { if (i < this.lying) M.setVisibleAt(i, false); continue; }
+      if (i >= this.lying) M.setVisibleAt(i, true);
+      if (f.still && !f.gone && f.at === i) continue;   // (it lies where it lay)
+      f.at = i;
       _axis.set(Math.cos(f.yaw), 0, -Math.sin(f.yaw));
       _q.setFromAxisAngle(_axis, f.th).multiply(_r.setFromAxisAngle(_up, f.roll));
       _m.compose(_p.set(f.x, f.y, f.z), _q, _s.set(f.sx, f.sy, f.sx)).multiply(_n.makeTranslation(0, -f.cut / f.sy, 0));
-      M.setMatrixAt(i, _m);
-      M.geometry.attributes.iCut.setXYZW(i, f.cut / f.sy, 0, f.gone, f.tint);
+      M.setGeometryIdAt(i, this._lies[f.kind]); M.setMatrixAt(i, _m); M.setColorAt(i, _cut.set(f.cut / f.sy, f.gone, f.tint, 1));
     }
-    this.lying.forEach((M, k) => { if (n[k] || M.count) { M.count = n[k]; M.visible = n[k] > 0; M.instanceMatrix.needsUpdate = true; M.geometry.attributes.iCut.needsUpdate = true; } });
+    this.lying = Math.min(A.length, FALLEN);
   }
 
   /** A fallen tree leaves the pool; its log stays (voxel-destruction.ts). */
@@ -312,7 +343,7 @@ export class TreeMotion {
       const px = x + Math.cos(a) * r * q, py = y + v * ry * u, pz = z + Math.sin(a) * r * q;
       let vx = Math.cos(a) * burst * q, vy = burst ? 1 + Math.random() * burst : 0, vz = Math.sin(a) * burst * q;
       if (air) { const dx = px - air.x, dz = pz - air.z, d = Math.hypot(dx, dz) || 1, o = air.out * (0.5 + 0.8 * Math.random()); vx += dx / d * o; vz += dz / d * o; vy += air.up * (0.3 + Math.random()); }
-      this._chip(px, py, pz, vx, vy, vz, kind * 5 + (Math.random() * 3 | 0), 3 + Math.random() * 3, 0.8 + Math.random() * 0.7, air && air.swirl ? air : null);
+      this._chip(px, py, pz, vx, vy, vz, kind * 5 + (Math.random() * 3 | 0), 3 + Math.random() * 3, 1.3 + Math.random() * 1.1, air && air.swirl ? air : null);
     }
   }
 

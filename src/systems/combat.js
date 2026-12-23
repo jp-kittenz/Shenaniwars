@@ -674,6 +674,8 @@ export class CombatSystem {
       if (g.explosions) g.explosions.blast(x, y, z, radius, kind, this._lastDir || null); else g.particles.explosionCtx(x, y, z, radius, kind);
       this._lastDir = null;
       const F = g.fires, R = Math.random(), fx = this._facts;
+      // (whatever went off: shell, rocket, grenade, mine, drone, cook-off; the trees fall or burn by its size)
+      if (g.voxels && !(fx && fx.midair)) g.voxels.trees.blast(x, z, radius, fx ? fx.incendiary : 0.1, damage, y);
       // High incendiary factor (cook-offs, fuel, thermobaric, white phosphorus) always starts a fire.
       if (F && fx && fx.incendiary >= 0.7 && !fx.midair) F.ignite(x, g.map.terrain.height(x, z), z, 1.2 + radius * 0.08, 40 + 30 * fx.incendiary, fx.incendiary);
       if (F) {
@@ -863,11 +865,10 @@ export class CombatSystem {
     // Heavy rockets: extra structural damage (collapses bunkers and buildings faster) and a crater.
     if (def.structureMul && g.structures) g.structures.blast(x, y, z, radius * 0.7, def.damage * (def.structureMul - 1));
     if (def.crater && y - g.map.terrain.height(x, z) < 2.5 && !(F && F.midair)) this._crater(x, z, def.crater, 0.9);
-    // Milestone 5: blasts carve voxels out of nearby buildings, fell or scorch trees, knock out checkpoint assets.
+    // Milestone 5: blasts carve voxels out of nearby buildings, knock out checkpoint assets.
     const VX = g.voxels;
     if (VX && !(F && F.midair)) {
       if (g.structures) { const near = g.structures.near(x, z); for (let k = 0; k < near.length; k++) { const b = g.map.buildings[near[k]]; if (b && (b.x - x) ** 2 + (b.z - z) ** 2 < (radius + Math.max(b.w, b.d)) ** 2) VX.impact(b, x, y, z, (this._lastDir || _up).x, (this._lastDir || _up).y, (this._lastDir || _up).z, def.damage * energy * (def.structureMul || 1) * 0.5, radius); } }
-      VX.trees.blast(x, z, radius, F ? F.incendiary : 0.1);
       VX.checkpointBlast(x, z, radius, def.damage * energy);
     }
     if (g.trenches && g.trenches.bunkers.length) g.trenches.blast(x, z, radius, def.damage * energy * (def.structureMul || 1));
@@ -1044,6 +1045,8 @@ export class CombatSystem {
     if (g.fires && !v.isAircraft) g.fires.ignite(v.pos.x, v.pos.y, v.pos.z, Math.min(2.4, v.def.half[0] + 0.4), 45 + Math.random() * 30);
     g.bus.emit('sound', 'explosion', v.pos.x, v.pos.y, v.pos.z);
     g.bus.emit('shake', v.pos.x, v.pos.y, v.pos.z, 10);
+    // (from the whole length of the hull, not its middle)
+    if (g.voxels) g.voxels.trees.blast(v.pos.x, v.pos.z, 9 + v.def.half[2], 0.7, 400, v.pos.y);
     for (let i = 0; i < v.seats.length; i++) {
       const s = v.seats[i];
       if (!s) continue;

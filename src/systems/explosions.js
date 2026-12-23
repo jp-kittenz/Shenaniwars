@@ -346,7 +346,8 @@ export class ExplosionSystem {
    * @param {{x:number, y:number, z:number}|null} [dir] direction the round was travelling (unit), if known
    */
   blast(x, y, z, radius, kind, dir = null) {
-    const g = this.game, fx = g.rocketFX, P = g.particles;
+    const g = this.game, fx = g.rocketFX, P = g.particles, trees = g.chunks && g.chunks.treeMotion;
+    if (trees && kind !== 'water') trees.blast(x, y, z, radius);
     if (!fx) { P.explosionCtx(x, y, z, radius, kind); return; }
     this.stats.blasts++;
     if (kind === 'air') { this.airburst(x, y, z, radius, dir); return; }

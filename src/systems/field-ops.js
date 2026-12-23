@@ -24,6 +24,7 @@ import { Signals } from './signals.js';
 import { Medical } from './medical.js';
 import { SpecialOps } from './special-ops.js';
 import { Checkpoints } from './checkpoints.js';
+import { fieldWorks } from './level-batch.js';
 import { SOLDIER_CAPACITY, SKIN_MORTAR_B } from '../ai/roles.ts';
 import { breachChargeKg, canBreach, capabilityStats } from '../ai/capability.ts';
 import { buildingArmour, Mat } from './ballistics.ts';
@@ -170,10 +171,10 @@ export class FieldOps {
     const scene = this.game.render && this.game.render.scene;
     this.scene = scene || null;
     if (!scene) return;
-    this.mat = this.game.render.setupMaterial ? this.game.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })) : new THREE.MeshLambertMaterial({ vertexColors: true });
+    /** Every site's model, in one batch. @type {any} */
+    this.works = /** @type {any} */ (fieldWorks(this.game)).works;
     // Mines: small instanced discs (visible to the side that laid them; the enemy sees them once revealed).
     const mineGeo = mergeGeometries([cylY(0.16, 0.06, 0, 0.03, 0, 0x3c4229), cylY(0.05, 0.04, 0, 0.08, 0, 0x6b6d55)]);
-    // (own material: shared with the plain site meshes it would make three.js re-check the shader at every switch)
     const mineMat = this.game.render.setupMaterial ? this.game.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })) : new THREE.MeshLambertMaterial({ vertexColors: true });
     this.mineMesh = new THREE.InstancedMesh(mineGeo, mineMat, MAX_MINES);
     this.mineMesh.count = 0; this.mineMesh.frustumCulled = false; this.mineMesh.receiveShadow = true;
@@ -1187,7 +1188,7 @@ export class FieldOps {
         this.stats.checkpoints++;
         // Milestone 4: the finished site becomes a terrain-adaptive procedural checkpoint (functions from the trait
         // evaluator; its own supply zone / HMG / tents replace the construction booth).
-        if (s.mesh && this.scene) { this.scene.remove(s.mesh); s.mesh.geometry.dispose(); s.mesh = null; }
+        if (s.mesh) { this.works.remove(s.mesh); s.mesh = null; }
         const cp = this.cps.create(s.team, s.x, s.z, s.yaw, 'engineers');
         if (cp && builder) g.learning.registerGadget(cp, builder, 'checkpoint');
       }
@@ -1248,7 +1249,7 @@ export class FieldOps {
   _demolish(s) {
     s.dead = true;
     if (s.hh) this._clearHedgehogs(s);
-    if (s.mesh && this.scene) { this.scene.remove(s.mesh); s.mesh.geometry.dispose(); }
+    if (s.mesh) { this.works.remove(s.mesh); s.mesh = null; }
     if (s.vehicle !== undefined) { const v = this.game.vehicles.list[s.vehicle]; if (v && v.alive) v.damage(v.def.health * 2, null); }
   }
 
@@ -1285,11 +1286,10 @@ export class FieldOps {
     } else return;
     for (const p of parts) if (!p.index) { const n = p.attributes.position.count; const idx = []; for (let i = 0; i < n; i++) idx.push(i); p.setIndex(idx); }
     const geo = mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)));
-    if (s.mesh) { this.scene.remove(s.mesh); s.mesh.geometry.dispose(); }
-    s.mesh = new THREE.Mesh(geo, this.mat);
-    s.mesh.position.set(s.x, y, s.z); s.mesh.rotation.y = s.yaw;
-    s.mesh.castShadow = true; s.mesh.receiveShadow = true;
-    this.scene.add(s.mesh);
+    // (in world space, drawn with all the others)
+    geo.rotateY(s.yaw).translate(s.x, y, s.z);
+    if (!s.mesh) s.mesh = this.works.add(s.x, s.z, []);
+    this.works.set(s.mesh, 0, geo);
   }
 
   _siteTick(time) {

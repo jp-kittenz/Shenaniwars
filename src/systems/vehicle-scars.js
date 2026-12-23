@@ -63,6 +63,8 @@ export class VehicleScars {
     /** Vehicles carrying marks or broken gear (their marks follow the turret, hide far away). */
     this.list = [];
     this.stats = { marks: 0, rays: 0, missed: 0, dropped: 0, tracks: 0, wheels: 0 };
+    // (its shader and picture ready before the first hit)
+    if (game.render && game.render.sampleMesh) game.render.sampleMesh(this._marks(1));
   }
 
   _material() {
@@ -174,6 +176,13 @@ export class VehicleScars {
     return mesh;
   }
 
+  _marks(cap) {
+    const im = new THREE.InstancedMesh(this.quad, this._material(), cap);
+    im.count = 0; im.castShadow = false; im.receiveShadow = true; im.frustumCulled = false;
+    im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    return im;
+  }
+
   /** The mark set of one carrier (0 hull, 1+i mount i's turret). */
   _scarSet(v, carrier) {
     let rec = v._scars;
@@ -185,9 +194,7 @@ export class VehicleScars {
     let S = rec.sets[carrier];
     if (!S) {
       const cap = carrier ? TURRET_CAP : HULL_CAP;
-      const im = new THREE.InstancedMesh(this.quad, this._material(), cap);
-      im.count = 0; im.castShadow = false; im.receiveShadow = true; im.frustumCulled = false;
-      im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+      const im = this._marks(cap);
       // (outside the model group: the proxy bake never takes them in; turret marks follow the mount each frame)
       v.visual.root.add(im);
       S = rec.sets[carrier] = { im, cap, next: 0, carrier };

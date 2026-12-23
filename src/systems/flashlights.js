@@ -52,13 +52,14 @@ export class FlashlightSystem {
     this.game = game;
     // The same volumetric beam as the vehicle headlights and searchlights (HEADLIGHT.beam on the shared cone),
     // narrower and shorter: a pool of beams handed to the lit flashlights nearest the camera each frame.
-    this.beams = [];
-    for (let i = 0; i < MAX; i++) {
-      const m = new THREE.Mesh(BEAM_GEO, HEADLIGHT.beam);
-      m.scale.set(0.42, 0.42, 0.62); m.renderOrder = 7; m.frustumCulled = false; m.visible = false;
-      game.render.scene.add(m);
-      this.beams.push(m);
-    }
+    // One draw call for all of them: the beam's shader with each one's place taken from the instance.
+    const B = HEADLIGHT.beam, mat = B.clone();
+    mat.uniforms = B.uniforms;
+    mat.vertexShader = B.vertexShader.replaceAll('modelMatrix', '(modelMatrix * instanceMatrix)');
+    this.beams = new THREE.InstancedMesh(BEAM_GEO, mat, MAX);
+    this.beams.name = 'flashlight beams';
+    this.beams.renderOrder = 7; this.beams.frustumCulled = false; this.beams.count = 0; this.beams.visible = false;
+    game.render.scene.add(this.beams);
     // The player's own light: a real spot light (created once with zero intensity, so toggling it never
     // recompiles the scene's materials).
     this.spot = new THREE.SpotLight(0xfff2dc, 0, 48, 0.36, 0.55, 1.4);
@@ -107,13 +108,13 @@ export class FlashlightSystem {
       _d.set(Math.sin(yaw) * cp, Math.sin(pitch) - 0.08, Math.cos(yaw) * cp).normalize();
       const crouch = s.stance === 1 ? 0.45 : s.stance === 2 ? 1.05 : 0;
       _p.set(s.pos.x + _d.x * 0.55, s.pos.y + 1.35 - crouch, s.pos.z + _d.z * 0.55);
-      const b = this.beams[n];
-      b.position.copy(_p); b.quaternion.setFromUnitVectors(Z, _d); b.visible = true;
+      this.beams.setMatrixAt(n, _m.compose(_p, _q.setFromUnitVectors(Z, _d), _s.set(0.42, 0.42, 0.62)));
       this.lens[this.nLens * 3] = _p.x; this.lens[this.nLens * 3 + 1] = _p.y; this.lens[this.nLens * 3 + 2] = _p.z;
       this.nLens++;
       n++;
     }
-    for (let i = n; i < MAX; i++) if (this.beams[i].visible) this.beams[i].visible = false;
+    this.beams.count = n; this.beams.visible = n > 0;
+    if (n) this.beams.instanceMatrix.needsUpdate = true;
     this.stats.lit = n;
     // The player's spot light follows the view (first person) or the soldier's aim (third person).
     const p = g.player;

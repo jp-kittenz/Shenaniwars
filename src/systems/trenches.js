@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
+import { fieldWorks } from './level-batch.js';
 
 /**
  * Milestone 5: ProceduralTrenchBuilder (src/systems/trenches.js).
@@ -38,7 +39,13 @@ export class ProceduralTrenchBuilder {
     /** @type {{x:number, z:number, yaw:number, hp:number, team:number, alive:boolean, mesh:any}[]} */
     this.bunkers = [];
     this.scene = game.render && game.render.scene;
-    this.mat = this.scene ? new THREE.MeshLambertMaterial({ vertexColors: true }) : null;
+    const R = game.render, lit = (/** @type {THREE.MeshLambertMaterial} */ m) => (R.setupMaterial ? R.setupMaterial(m) : m);
+    /** Every trench, in one batch. @type {any} */
+    this.dug = this.scene ? /** @type {any} */ (fieldWorks(game)).trenches : null;
+    // (a dugout's roof: made with the match, its shader ready before the first is dug)
+    this.roofGeo = new THREE.BoxGeometry(2.8, 0.5, 4.2);
+    this.roofMat = this.scene ? lit(new THREE.MeshLambertMaterial({ color: 0x6b5a3c })) : null;
+    if (this.scene && R.sample) R.sample(this.roofGeo, this.roofMat);
     this.stats = { networks: [0, 0, 0, 0, 0], segments: 0, metres: 0, crawlMetres: 0, bunkers: 0, bunkersLost: 0, cells: 0, imrAssists: 0 };
   }
 
@@ -264,7 +271,7 @@ export class ProceduralTrenchBuilder {
         const x = (this.ax[i] + this.bx[i]) / 2, z = (this.az[i] + this.bz[i]) / 2, yaw = Math.atan2(this.bx[i] - this.ax[i], this.bz[i] - this.az[i]);
         const b = { x, z, yaw, hp: TRENCH.bunkerHp, team: net.team, alive: true, mesh: null };
         if (this.scene) {
-          const m = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.5, 4.2), new THREE.MeshLambertMaterial({ color: 0x6b5a3c }));
+          const m = new THREE.Mesh(this.roofGeo, this.roofMat);
           m.position.set(x, T.height(x, z) + TRENCH.depth + 0.15, z); m.rotation.y = yaw;
           this.scene.add(m); b.mesh = m;
         }
@@ -289,7 +296,7 @@ export class ProceduralTrenchBuilder {
 
   /** Revetted walls and a duckboard floor (the cut itself is in the terrain mesh). */
   render(net) {
-    if (!this.scene || !this.mat) return;
+    if (!this.dug) return;
     const T = this.game.map.terrain, pos = [], col = [];
     const wall = [0.27, 0.21, 0.14], floor = [0.32, 0.26, 0.17], bag = [0.6, 0.54, 0.38];
     const quad = (a, b, c, d, rgb) => { for (const p of [a, b, c, a, c, d]) { pos.push(p[0], p[1], p[2]); col.push(rgb[0], rgb[1], rgb[2]); } };
@@ -314,9 +321,8 @@ export class ProceduralTrenchBuilder {
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
     geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
     geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, this.mat);
-    mesh.receiveShadow = true;
-    this.scene.add(mesh);
-    net.mesh = mesh;
+    const i0 = net.segs[0];
+    net.mesh = this.dug.add(this.ax[i0], this.az[i0], []);
+    this.dug.set(net.mesh, 0, geo);
   }
 }

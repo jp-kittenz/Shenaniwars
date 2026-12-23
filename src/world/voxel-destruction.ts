@@ -15,12 +15,18 @@
  * instanced trees (healthy → scorched → felled), and the WebGL context-loss rebuild of all of it.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingParts, K, SOLID } from './buildings.js';
 // @ts-ignore (plain JS module)
 import { bakeHulk, hulkMaterial } from '../entities/wreck-bake.js';
 import { tierOf } from '../core/quality.js';
 import { breaksAt, trunkGap } from '../systems/tree-motion.js';
+// @ts-ignore (plain JS module)
+import { LevelBatch } from '../systems/level-batch.js';
 import { treeSpecies } from './prop-geometry.js';
+
+/** How many of the newest hulks are drawn from the real model. */
+const hulksKept = (game: any): number => { const n = tierOf(game).wrecks; return n >= 72 ? 16 : n >= 54 ? 10 : 6; };
 
 export const VOXEL = 0.4;
 export const CHUNK = 16;
@@ -46,7 +52,8 @@ export interface VoxChunk {
   lastTouch: number;
   frozen: boolean;
   dirty: boolean;
-  lod: THREE.LOD | null;
+  /** Its three versions in the shared batch (systems/level-batch.js). */
+  drawn: any;
   colliders: any[];
   removed: number;
   /** Rebake stage (0 colliders, 1 LOD0, 2 LOD1, 3 LOD2). */
@@ -64,6 +71,8 @@ function partMaterial(b: any, p: any): number {
 const HARD = new Float32Array([1, 26, 18, 8, 40, 10]);
 
 const _col = new THREE.Color();
+/** The renderer's set-up for a material (without it the sun of every shadow cascade is added up). */
+const lit = <T extends THREE.Material>(game: any, m: T): T => (game.render && game.render.setupMaterial ? game.render.setupMaterial(m) : m);
 /** Mesher scratch (fixed; one chunk at a time). */
 const OCC = new Uint8Array(C3);
 const DIMS = [0, 0, 0];
@@ -86,8 +95,8 @@ export class VoxelDestruction {
   private readonly bfsSeen = new Uint8Array(C3);
   private bfsChunk = -1; private bfsHead = 0; private bfsTail = 0;
   private readonly supportQueue: number[] = [];
-  readonly group: THREE.Group | null;
-  readonly mat: THREE.MeshLambertMaterial | null;
+  /** Broken walls and hulks, drawn together. */
+  readonly batch: any;
   readonly debris: DebrisSystem;
   readonly trees: TreeDestruction;
   readonly wrecks: WreckRing;
@@ -101,13 +110,11 @@ export class VoxelDestruction {
   constructor(game: any) {
     this.game = game;
     const scene = game.render && game.render.scene;
-    this.group = scene ? new THREE.Group() : null;
-    this.mat = scene ? new THREE.MeshLambertMaterial({ vertexColors: true }) : null;
-    if (this.group) scene.add(this.group);
-    if (this.mat && game.render.sample) game.render.sample(new THREE.BufferGeometry(), this.mat);
+    // (room for the hulks kept in full, some 14 000 vertices each in all their versions, and the broken walls)
+    this.batch = scene ? new LevelBatch(game.render, hulkMaterial(game.render), 'voxels: walls and wrecks', hulksKept(game) * 14000 + 100000 & ~255) : null;
     this.debris = new DebrisSystem(game);
     this.trees = new TreeDestruction(game);
-    this.wrecks = new WreckRing(game);
+    this.wrecks = new WreckRing(game, this.batch);
     game.bus.on('building:state', (b: any) => this.dropBuilding(b));
     game.bus.on('prop:destroyed', (p: any) => this.onPropDestroyed(p));
     // Android APK / AAB: a lost WebGL context drops every GPU buffer; rebuild from the CPU-side data on restore.
@@ -195,7 +202,7 @@ export class VoxelDestruction {
       else anchors |= (i === 0 ? 2 : 0) | (i === cx - 1 ? 4 : 0) | (k === 0 ? 8 : 0) | (k === cz - 1 ? 16 : 0);
       if (i > 0) anchors |= 2; if (i < cx - 1) anchors |= 4; if (k > 0) anchors |= 8; if (k < cz - 1) anchors |= 16; if (j > 0) anchors |= 1;
       const ch: VoxChunk = { id: this.nextId++, b, part: p, ox: x0 + i * CHUNK * VOXEL, oy: y0 + j * CHUNK * VOXEL, oz: z0 + k * CHUNK * VOXEL, nx, ny, nz,
-        vox, anchors, color: p.c, lastTouch: time, frozen: false, dirty: false, lod: null, colliders: [], removed: 0, stage: 0 };
+        vox, anchors, color: p.c, lastTouch: time, frozen: false, dirty: false, drawn: null, colliders: [], removed: 0, stage: 0 };
       this.chunks[slot] = ch;
       this.markDirty(slot);
     }
@@ -322,6 +329,7 @@ export class VoxelDestruction {
         if (n) { c.work = (c.work || 0) + n; if (c.work >= 10 && g.combat && g.combat.fillCrater) g.combat.fillCrater(rw, 0); }
       }
     }
+    if (this.batch) this.batch.update(g.render.camera.position);
     this.debris.update(dt);
     this.trees.update(dt);
     this.wrecks.update(dt);
@@ -401,7 +409,7 @@ export class VoxelDestruction {
   private free(slot: number): void {
     const ch = this.chunks[slot];
     if (!ch) return;
-    if (ch.lod && this.group) { this.group.remove(ch.lod); const seen = new Set<any>(); for (const l of ch.lod.levels) { const gm = (l.object as THREE.Mesh).geometry; if (!seen.has(gm)) { seen.add(gm); gm.dispose(); } } }
+    if (this.batch) this.batch.remove(ch.drawn);
     this.removeColliders(ch);
     this.chunks[slot] = null;
   }
@@ -428,26 +436,13 @@ export class VoxelDestruction {
       // Physics first: what you can shoot through and hide behind is right at once.
       this.removeColliders(ch);
       this.buildColliders(ch, ch.frozen ? 2 : 1);
-      if (!this.group || !this.mat) { ch.stage = 0; return; }
+      if (!this.batch) { ch.stage = 0; return; }
       ch.stage = 1; this.markDirtyStage(ch); return;
     }
-    if (!this.group || !this.mat) { ch.stage = 0; return; }
-    const tier = tierOf(this.game), L = stage - 1;
-    const geo = this.greedy(ch, 1 << L);
-    if (!ch.lod) {
-      ch.lod = new THREE.LOD();
-      ch.lod.position.set(ch.b.x, ch.b.y, ch.b.z);
-      ch.lod.rotation.y = ch.b.rot;
-      this.group.add(ch.lod);
-      for (let k = 0; k < 3; k++) { const m = new THREE.Mesh(geo, this.mat); m.castShadow = k === 0; m.receiveShadow = true; ch.lod.addLevel(m, k === 0 ? 0 : tier.lod[k - 1], 0.1); }
-      ch.lod.updateMatrixWorld(true);
-    } else {
-      const m = ch.lod.levels[L].object as THREE.Mesh, old = m.geometry;
-      m.geometry = geo;
-      let shared = false;
-      for (let k = 0; k < 3; k++) if (k !== L && (ch.lod.levels[k].object as THREE.Mesh).geometry === old) shared = true;
-      if (!shared) old.dispose();
-    }
+    if (!this.batch) { ch.stage = 0; return; }
+    const L = stage - 1;
+    if (!ch.drawn) ch.drawn = this.batch.add(ch.b.x, ch.b.z, tierOf(this.game).lod);
+    this.batch.set(ch.drawn, L, this.greedy(ch, 1 << L));
     ch.stage = stage + 1;
     if (ch.stage >= 4) { ch.stage = 0; return; }
     this.markDirtyStage(ch);
@@ -483,7 +478,7 @@ export class VoxelDestruction {
 
   /**
    * Greedy mesh of a chunk at cell size `step` voxels, with per-corner ambient occlusion baked into the vertex
-   * colours (a corner hemmed in by solid neighbours is darker). Non-indexed BufferGeometry in building-local space.
+   * colours (a corner hemmed in by solid neighbours is darker). Non-indexed BufferGeometry in world space.
    * Works on a precomputed occupancy grid and fixed scratch (no per-quad allocation).
    */
   private greedy(ch: VoxChunk, step: number): THREE.BufferGeometry {
@@ -492,13 +487,14 @@ export class VoxelDestruction {
     const occ = (a: number, b: number, c: number): number => (a < 0 || b < 0 || c < 0 || a >= nx || b >= ny || c >= nz ? 0 : OCC[a + nx * (b + ny * c)]);
     let nv = 0;
     _col.setHex(ch.color);
-    const br = _col.r, bg = _col.g, bb = _col.b;
+    const br = _col.r, bg = _col.g, bb = _col.b, B = ch.b, cs = Math.cos(B.rot), sn = Math.sin(B.rot);
     const X = XS;
     const push = (px: number, py: number, pz: number, d: number, c: number, u: number, v: number) => {
       if (nv >= MAX_V) return;
       const o = nv * 3;
-      VPOS[o] = ch.ox + px * size; VPOS[o + 1] = ch.oy + py * size; VPOS[o + 2] = ch.oz + pz * size;
-      VNRM[o] = d === 0 ? c : 0; VNRM[o + 1] = d === 1 ? c : 0; VNRM[o + 2] = d === 2 ? c : 0;
+      const lx = ch.ox + px * size, lz = ch.oz + pz * size, mx = d === 0 ? c : 0, mz = d === 2 ? c : 0;
+      VPOS[o] = B.x + lx * cs + lz * sn; VPOS[o + 1] = B.y + ch.oy + py * size; VPOS[o + 2] = B.z - lx * sn + lz * cs;
+      VNRM[o] = mx * cs + mz * sn; VNRM[o + 1] = d === 1 ? c : 0; VNRM[o + 2] = mz * cs - mx * sn;
       // Corner AO: solid cells around the corner on the open side darken it.
       X[0] = px; X[1] = py; X[2] = pz; if (c < 0) X[d] -= 1;
       let n = 0;
@@ -693,13 +689,13 @@ export class DebrisSystem {
     const scene = game.render && game.render.scene;
     if (scene) {
       const geo = new THREE.BoxGeometry(1, 0.7, 0.85);
-      this.dyn = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0x8a8378 }), this.cap);
+      this.dyn = new THREE.InstancedMesh(geo, lit(game, new THREE.MeshLambertMaterial({ color: 0x8a8378 })), this.cap);
       this.dyn.count = 0; this.dyn.visible = false; this.dyn.frustumCulled = false;
       for (let i = 0; i < this.cap; i++) this.dyn.setMatrixAt(i, this.m.makeScale(0, 0, 0));
       scene.add(this.dyn);
       const colors = [0x8d877c, 0x6b5136, 0x5c6066, 0x7a6a4a];
       for (let k = 0; k < 4; k++) {
-        const im = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: colors[k] }), this.settledCap);
+        const im = new THREE.InstancedMesh(geo, lit(game, new THREE.MeshLambertMaterial({ color: colors[k] })), this.settledCap);
         im.count = 0; im.visible = false; im.frustumCulled = false;
         for (let i = 0; i < this.settledCap; i++) im.setMatrixAt(i, this.m.makeScale(0, 0, 0));
         scene.add(im);
@@ -776,8 +772,12 @@ const LOG_COLORS = [0x4f3d2c, 0x5a4634, 0xb4ab99].map((h) => new THREE.Color(h))
 const KIND_OF: Record<string, number> = { tree: 0, oak: 1, birch: 2 };
 type Fall = { kind: string; momentum: number; power: number };
 const _how: Fall = { kind: 'edge', momentum: 0, power: 1 }, _over: Fall = { kind: 'edge', momentum: 0, power: 1 };
+/** Damage under which a charge is a small one; the strength (kg m/s) of a trunk thin enough for it. */
+const SMALL_CHARGE = 235, THIN = 30000;
 /** Less momentum (kg m/s) than this snaps no tree at all. */
 const SNAP_MIN = 6000;
+/** The vehicle is moving off from the tree it stood against (that one springs back; it is not run over). */
+const leaves = (v: any, p: any): boolean => v.vel.x * (p.x - v.pos.x) + v.vel.z * (p.z - v.pos.z) < -Math.hypot(p.x - v.pos.x, p.z - v.pos.z);
 /** The way vehicle `v` pushes tree `p` over: on along its own way, a little off to the side it was struck on. */
 function away(v: any, p: any): number {
   const dx = p.x - v.pos.x, dz = p.z - v.pos.z, d = Math.hypot(dx, dz) || 1, s = dx * Math.sin(v.yaw) + dz * Math.cos(v.yaw) < 0 ? -1 : 1;
@@ -800,7 +800,7 @@ export class TreeDestruction {
     const scene = game.render && game.render.scene;
     if (scene) {
       const geo = new THREE.CylinderGeometry(0.62, 1, 1, 6);
-      this.logs = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial(), this.cap);
+      this.logs = new THREE.InstancedMesh(geo, lit(game, new THREE.MeshLambertMaterial()), this.cap);
       this.logs.setColorAt(0, LOG_COLORS[0] as THREE.Color);
       this.logs.count = 0; this.logs.visible = false; this.logs.frustumCulled = false;
       for (let i = 0; i < this.cap; i++) this.logs.setMatrixAt(i, this.m.makeScale(0, 0, 0));
@@ -808,9 +808,13 @@ export class TreeDestruction {
     } else this.logs = null;
   }
 
-  /** Blast at (x, z): heavy HE / thermobaric (radius ≥ 6) fells trees within 0.5 R and scorches out to R. */
-  blast(x: number, z: number, radius: number, incendiary: number): void {
-    if (radius < 6) return;
+  /**
+   * Blast at (x, z): heavy HE / thermobaric (radius ≥ 6) fells trees within 0.5 R and scorches out to R. A small charge
+   * (a grenade, a mine) snaps only a thin trunk it lies right beside. `y`: how high up it went off.
+   */
+  blast(x: number, z: number, radius: number, incendiary: number, damage = 400, y = -1e9): void {
+    const small = damage < SMALL_CHARGE;
+    if (radius < (small ? 4 : 6) || y - this.game.map.terrain.height(x, z) > radius * 0.5 + 4) return;
     const P = this.game.physics;
     if (!P || !P.propsNear) return;
     // (the hash is asked a little way off too: a trunk just over a cell's edge stands as close as any)
@@ -820,7 +824,7 @@ export class TreeDestruction {
     for (const p of list) {
       if (p.type !== 'tree' || p.felled) continue;
       const d = Math.hypot(p.x - x, p.z - z);
-      if (d < radius * 0.5) {
+      if (small ? d < 1 + radius * 0.2 && breaksAt(p) < THIN : d < radius * 0.5) {
         // (close: shorn off and thrown; further out it only cracks at the foot and goes over)
         _how.kind = d < Math.max(radius * 0.3, 2.2) ? 'blast' : 'edge'; _how.power = radius / 9; _how.momentum = 0;
         this.fell(p, Math.atan2(p.x - x, p.z - z), _how);
@@ -901,14 +905,14 @@ export class TreeDestruction {
         const push = was * v.def.mass;
         if (push < SNAP_MIN) continue;
         for (const p of P.propsNear(v.pos.x, v.pos.z)) {
-          if (p.type !== 'tree' || p.felled || push < breaksAt(p) || trunkGap(v, p) > 0.4) continue;
+          if (p.type !== 'tree' || p.felled || push < breaksAt(p) || leaves(v, p) || trunkGap(v, p) > 0.4) continue;
           _how.kind = 'vehicle'; _how.momentum = push; this.fell(p, away(v, p), _how); this.stats.byVehicle++;
         }
         continue;
       }
       const list = P.propsNear(v.pos.x, v.pos.z);
       for (const p of list) {
-        if (p.type !== 'tree' || p.felled) continue;
+        if (p.type !== 'tree' || p.felled || leaves(v, p)) continue;
         if ((p.x - v.pos.x) ** 2 + (p.z - v.pos.z) ** 2 < (v.def.half[2] + 0.6) ** 2) { _how.kind = 'vehicle'; _how.momentum = was * v.def.mass; this.fell(p, away(v, p), _how); this.stats.byVehicle++; }
       }
     }
@@ -923,6 +927,8 @@ export class TreeDestruction {
  * Destroyed vehicles leave a charred hulk (standing cover 0.90, a nav obstacle) in a ring capped by tier (36 / 54 /
  * 72) so a 45-minute battle does not pile up colliders; IMR-2 dozers push them away.
  */
+/** Where a hulk's simpler versions begin (m), as the vehicles' own do (entities/vehicle-lod.js). */
+const HULK_FROM = [30, 120, 350];
 export class WreckRing {
   game: any;
   readonly cap: number;
@@ -931,12 +937,14 @@ export class WreckRing {
   readonly colliders: any[];
   private next = 0;
   readonly mesh: THREE.InstancedMesh | null;
+  /** Where the hulks are drawn, broken walls with them. */
+  readonly batch: any;
   readonly stats = { wrecks: 0, recycled: 0, dozed: 0 };
   private acc = 0;
   private readonly m = new THREE.Matrix4(); private readonly q = new THREE.Quaternion(); private readonly e = new THREE.Euler(); private readonly s = new THREE.Vector3(); private readonly p = new THREE.Vector3();
 
-  constructor(game: any) {
-    this.game = game;
+  constructor(game: any, batch: any = null) {
+    this.game = game; this.batch = batch;
     this.cap = tierOf(game).wrecks;
     this.x = new Float32Array(this.cap); this.z = new Float32Array(this.cap); this.yaw = new Float32Array(this.cap);
     this.hx = new Float32Array(this.cap); this.hz = new Float32Array(this.cap); this.hy = new Float32Array(this.cap);
@@ -944,7 +952,7 @@ export class WreckRing {
     this.colliders = new Array(this.cap).fill(null);
     const scene = game.render && game.render.scene;
     if (scene) {
-      this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshLambertMaterial({ color: 0x1d1b19 }), this.cap);
+      this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(2, 2, 2), lit(game, new THREE.MeshLambertMaterial({ color: 0x1d1b19 })), this.cap);
       this.mesh.count = 0; this.mesh.visible = false; this.mesh.frustumCulled = false;
       for (let i = 0; i < this.cap; i++) this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
       scene.add(this.mesh);
@@ -955,28 +963,32 @@ export class WreckRing {
 
   /** Newest hulks drawn from the real model (the rest fall back to the plain box). */
   readonly hulk: any[] = [];
-  readonly extra: any[] = [];
   private hulkOrder: number[] = [];
 
   add(v: any): void {
     if (!v || v.isAircraft || v.def.static || v.def.kind !== 'ground') return;
     const i = this.next; this.next = (i + 1) % this.cap;
     if (this.alive[i]) { this.remove(i); this.stats.recycled++; }
-    // The real model, burnt (cook-off, fuel fire, a blast) or only wrecked (beyond repair).
-    const scene = this.game.render && this.game.render.scene;
-    if (scene && v.visual) {
-      const geo = bakeHulk(v, { burnt: v.deathKind === 'wreck' ? 0 : 1 });
-      if (geo) {
-        const m = new THREE.Mesh(geo, hulkMaterial(this.game.render));
-        m.castShadow = true; m.receiveShadow = true; m.matrixAutoUpdate = false;
-        scene.add(m);
-        this.hulk[i] = m;
+    // The real model, burnt (cook-off, fuel fire, a blast) or only wrecked (beyond repair): whole if it is looked at from
+    // close by, and as the simpler versions the vehicle itself was drawn with further off.
+    const R = this.game.render, burnt = v.deathKind === 'wreck' ? 0 : 1;
+    if (this.batch && v.visual) {
+      const c = R.camera.position, near = (v.pos.x - c.x) ** 2 + (v.pos.z - c.z) ** 2 < 60 * 60;
+      const geo = [near ? {} : { level: 0 }, { level: 0 }, { level: 1 }, { level: 2 }].map((o, k) => (k === 1 && !near ? null : bakeHulk(v, { burnt, ...o })));
+      if (geo[0]) {
+        const it = this.batch.add(v.pos.x, v.pos.z, HULK_FROM);
+        // (a turret lifted off by the cook-off has come down by now: it lies there with the hull)
+        const T = v._tossMesh;
+        const S: any[] = T ? [T.geometry, ...T.userData.simple] : [];
+        if (T) { T.updateMatrixWorld(true); for (const g of S) if (g) g.applyMatrix4(T.matrixWorld); }
+        geo.forEach((g, k) => { const t = S[near || k ? k : 1]; if (g) this.batch.set(it, k, t ? mergeGeometries([g, t], false) : g); });
+        this.hulk[i] = it;
         this.hulkOrder.push(i);
-        const keep = tierOf(this.game).wrecks >= 72 ? 16 : tierOf(this.game).wrecks >= 54 ? 10 : 6;
+        const keep = hulksKept(this.game);
         while (this.hulkOrder.length > keep) { const j = this.hulkOrder.shift() as number; this.dropHulk(j); if (this.alive[j]) this.place(j); }
       }
     }
-    if (v._tossMesh) { this.extra[i] = v._tossMesh; v._tossMesh = null; }
+    if (v._tossMesh) { v._tossMesh.removeFromParent(); v._tossMesh.geometry.dispose(); v._tossMesh = null; }
     const h = v.def.half;
     this.x[i] = v.pos.x; this.z[i] = v.pos.z; this.yaw[i] = v.yaw; this.hx[i] = h[0]; this.hz[i] = h[2]; this.hy[i] = Math.min(1.1, h[1]);
     this.alive[i] = 1;
@@ -995,8 +1007,7 @@ export class WreckRing {
   }
 
   private dropHulk(i: number): void {
-    const m = this.hulk[i];
-    if (m) { m.parent && m.parent.remove(m); m.geometry.dispose(); this.hulk[i] = null; }
+    if (this.hulk[i]) { this.batch.remove(this.hulk[i]); this.hulk[i] = null; }
     const k = this.hulkOrder.indexOf(i); if (k >= 0) this.hulkOrder.splice(k, 1);
   }
 
@@ -1022,7 +1033,6 @@ export class WreckRing {
     if (!this.alive[i]) return;
     this.alive[i] = 0;
     this.dropHulk(i);
-    const x = this.extra[i]; if (x) { x.parent && x.parent.remove(x); x.geometry.dispose(); this.extra[i] = null; }
     const ph = this.game.physics, col = this.colliders[i];
     if (ph && col) { ph.userData.delete(col.handle); ph.world.removeCollider(col, false); }
     this.colliders[i] = null;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { partLevels } from './vehicle-lod.js';
 
 const _m = new THREE.Matrix4(), _mi = new THREE.Matrix4(), _c = new THREE.Color();
 
@@ -7,15 +8,16 @@ const _m = new THREE.Matrix4(), _mi = new THREE.Matrix4(), _c = new THREE.Color(
  * vehicle itself has gone back to its pad (or for a turret thrown off by a cook-off). Positions are in world space,
  * or relative to `pivot` (a Vector3) when given. `only` bakes just that subtree, `skip` leaves one out.
  * `burnt` (0..1) chars it: soot-black with rust and grey ash in patches; otherwise it is only dulled and dirtied.
+ * `level` takes the parts' simpler versions (vehicle-lod.js: 0 from 30 m, 1 from 120 m, 2 from 350 m) in place of the model.
  * Glass, custom shaders, sprites and lines are left out.
- * @param {any} v vehicle @param {{only?: THREE.Object3D, skip?: THREE.Object3D, burnt?: number, pivot?: THREE.Vector3}} [o]
+ * @param {any} v vehicle @param {{only?: THREE.Object3D, skip?: THREE.Object3D, burnt?: number, pivot?: THREE.Vector3, level?: number}} [o]
  * @returns {THREE.BufferGeometry|null}
  */
 export function bakeHulk(v, o = {}) {
   const vis = v.visual;
   if (!vis || !vis.root) return null;
   vis.root.updateMatrixWorld(true);
-  const parts = [];
+  const parts = [], simple = o.level === undefined ? null : new Map();
   let nv = 0, ni = 0;
   const walk = (n, top) => {
     if (n !== top && !n.visible) return;
@@ -23,8 +25,15 @@ export function bakeHulk(v, o = {}) {
     if (n.isMesh && !n.isSkinnedMesh) {
       const m = n.material, g = n.geometry;
       if (m && !Array.isArray(m) && !m.isShaderMaterial && !m.transparent && g && g.attributes.position && g.attributes.normal && !(g.morphAttributes && g.morphAttributes.position)) {
-        const inst = n.isInstancedMesh ? n.count : 1, pc = g.attributes.position.count;
-        parts.push(n); nv += pc * inst; ni += (g.index ? g.index.count : pc) * inst;
+        const inst = n.isInstancedMesh ? n.count : 1;
+        parts.push(n);
+        if (simple) {
+          // (only the corners this version uses)
+          const L = partLevels(n, vis), r = L.ranges[Math.min(/** @type {number} */ (o.level), L.ranges.length - 1)], used = new Map(), list = [];
+          for (let k = r.start; k < r.start + r.count; k++) { const c = L.geo.index ? L.geo.index.getX(k) : k; let id = used.get(c); if (id === undefined) used.set(c, id = used.size); list.push(id); }
+          simple.set(n, { geo: L.geo, from: [...used.keys()], list });
+          nv += used.size * inst; ni += list.length * inst;
+        } else { const pc = g.attributes.position.count; nv += pc * inst; ni += (g.index ? g.index.count : pc) * inst; }
       }
     }
     for (const c of n.children) walk(c, top);
@@ -38,12 +47,12 @@ export function bakeHulk(v, o = {}) {
   const burnt = o.burnt || 0, px = o.pivot ? o.pivot.x : 0, py = o.pivot ? o.pivot.y : 0, pz = o.pivot ? o.pivot.z : 0;
   let vo = 0, io = 0;
   const put = (n, M) => {
-    const g = n.geometry, e = M.elements, ps = g.attributes.position, ns = g.attributes.normal, cs = n.material.vertexColors ? g.attributes.color : null;
+    const S = simple && simple.get(n), g = S ? S.geo : n.geometry, count = S ? S.from.length : g.attributes.position.count, e = M.elements, ps = g.attributes.position, ns = g.attributes.normal, cs = n.material.vertexColors ? g.attributes.color : null;
     const mc = n.material.color || _c.setRGB(1, 1, 1);
     _mi.copy(M).invert().transpose();
     const q = _mi.elements;
-    for (let k = 0; k < ps.count; k++) {
-      const x = ps.getX(k), y = ps.getY(k), z = ps.getZ(k), w = (vo + k) * 3;
+    for (let c = 0; c < count; c++) {
+      const k = S ? S.from[c] : c, x = ps.getX(k), y = ps.getY(k), z = ps.getZ(k), w = (vo + c) * 3;
       const wx = e[0] * x + e[4] * y + e[8] * z + e[12], wy = e[1] * x + e[5] * y + e[9] * z + e[13], wz = e[2] * x + e[6] * y + e[10] * z + e[14];
       pos[w] = wx - px; pos[w + 1] = wy - py; pos[w + 2] = wz - pz;
       const nx = ns.getX(k), ny = ns.getY(k), nz = ns.getZ(k);
@@ -65,9 +74,10 @@ export function bakeHulk(v, o = {}) {
       col[w] = Math.min(255, r * 255 + 0.5); col[w + 1] = Math.min(255, gg * 255 + 0.5); col[w + 2] = Math.min(255, b * 255 + 0.5);
     }
     const ix = g.index;
-    if (ix) for (let k = 0; k < ix.count; k++) idx[io++] = ix.getX(k) + vo;
+    if (S) for (const c of S.list) idx[io++] = c + vo;
+    else if (ix) for (let k = 0; k < ix.count; k++) idx[io++] = ix.getX(k) + vo;
     else for (let k = 0; k < ps.count; k++) idx[io++] = k + vo;
-    vo += ps.count;
+    vo += count;
   };
   for (const n of parts) {
     if (n.isInstancedMesh) for (let q = 0; q < n.count; q++) { n.getMatrixAt(q, _m); _m.premultiply(n.matrixWorld); put(n, _m); }

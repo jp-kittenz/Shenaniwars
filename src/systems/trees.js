@@ -31,6 +31,8 @@ const DECODE = `
   uniform vec4 uWashAt[${WASHES}];          // hub, rotor radius (or half span)
   uniform vec4 uWash[${WASHES}];            // hovering, passing, its velocity
   vec3 treeBytes(float v) { return floor(mod(vec3(v, v / 256.0, v / 65536.0), 256.0)); }
+  // a bent trunk let go at age 0: 2.6 rad/s, damping 0.8
+  float settle(float a) { return exp(-2.08 * a) * (cos(1.56 * a) + 1.333 * sin(1.56 * a)); }
   vec3 treeTurn(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s); }`;
 
 /** Where a corner of a tree is, in the world. Every bend turns about the tree's own foot. */
@@ -45,7 +47,7 @@ const PLACE = `
     float h = max(p.y, 0.0), phase = dot(iTree.xz, vec2(0.137, 0.093));
     // gusts come over the wood as a slow wave; each trunk sways a little in its own time on top
     float gust = 0.5 + 0.5 * sin(dot(iTree.xz, vec2(0.031, 0.019)) - t * 0.62);
-    vec2 wind = uAir.yz, top = give * tall * (wind * (0.05 + 0.24 * gust * gust + 0.06 * sin(t * 1.25 + phase)) + vec2(-wind.y, wind.x) * 0.05 * sin(t * 0.93 + phase * 1.7));
+    vec2 wind = uAir.yz, top = (0.12 + give) * tall * (wind * (0.07 + 0.34 * gust * gust + 0.1 * sin(t * 1.25 + phase)) + vec2(-wind.y, wind.x) * 0.085 * sin(t * 0.93 + phase * 1.7));
     float thrash = 0.0, press = 0.0;
     #ifndef TREE_SHADOW
     if (uAir.w > 0.5) {
@@ -53,30 +55,29 @@ const PLACE = `
         vec2 r = iTree.xz - uBlast[i].xy; float d = length(r) + 0.01, a = uBlast[i].z - d * 0.011;
         if (uBlastK[i] > 0.0 && d < uBlast[i].w && a > 0.0) {
           float k = uBlastK[i] * (1.0 - d / uBlast[i].w);
-          top += r / d * (k * (0.25 + give) * 2.3 * smoothstep(0.0, 0.07, a) * exp(-1.15 * a) * cos(5.6 * a));
-          thrash += 1.5 * k * exp(-1.4 * a);
+          // flung over at once, then back up slowly like something heavy (damping 0.8: it hardly passes the upright)
+          top += r / d * (k * (0.3 + give) * 3.1 * smoothstep(0.0, 0.16, a) * settle(a));
+          thrash += 1.5 * k * exp(-1.2 * a);
         }
       }
-      #ifdef TREE_NEAR
       for (int i = 0; i < ${WASHES}; i++) {
         float R = uWashAt[i].w;
         if (R <= 0.0) continue;
         vec2 r = iTree.xz - uWashAt[i].xz; float d = length(r) + 0.01;
         // under and beside the rotor: away from the hub, strongest round the disc's edge, pressed down in the middle
-        float out_ = uWash[i].x * (1.0 - smoothstep(0.75 * R, 2.7 * R, d)) * (0.35 + 0.65 * smoothstep(0.0, 0.6 * R, d));
-        top += r / d * out_ * (0.2 + give) * 1.7 * (1.0 + 0.16 * sin(t * 6.3 + phase * 5.0));
+        float out_ = uWash[i].x * (1.0 - smoothstep(R, 3.4 * R, d)) * (0.35 + 0.65 * smoothstep(0.0, 0.6 * R, d));
+        top += r / d * out_ * (0.28 + give) * 2.3 * (1.0 + 0.1 * sin(t * 3.1 + phase * 5.0));
         press += uWash[i].x * (1.0 - smoothstep(0.0, 0.9 * R, d));
         thrash += out_ * 1.3;
         // the wake of one passing low: along its way and out to the sides, then the tree swings back
         float v = length(uWash[i].zw);
         if (uWash[i].y > 0.0 && v > 1.0) {
           vec2 u = uWash[i].zw / v; float behind = -dot(r, u), age = max(behind, 0.0) / v; vec2 side = r + u * behind; float off = length(side);
-          float k = uWash[i].y * smoothstep(-R, 0.5 * R, behind) * exp(-off * off / (5.0 * R * R)) * exp(-1.5 * age);
-          top += (u * 0.8 + side / (off + 0.5) * 0.6) * k * cos(5.2 * age) * (0.25 + give) * 1.9;
-          thrash += 1.6 * k;
+          float k = uWash[i].y * smoothstep(-R, 0.5 * R, behind) * exp(-off * off / (5.0 * R * R));
+          top += (u * 0.8 + side / (off + 0.5) * 0.6) * k * settle(age) * (0.3 + give) * 2.3;
+          thrash += 1.6 * k * exp(-1.2 * age);
         }
       }
-      #endif
     }
     #endif
     vec2 d = top * aWind.x;
@@ -86,8 +87,8 @@ const PLACE = `
     d *= min(1.0, (0.62 * h + 0.01) / max(length(d), 1e-4));
     #ifdef TREE_NEAR
     float q = aWind.z * 6.2831853 + phase;
-    p += aWind.w * wide * (0.45 + 0.55 * gust + min(thrash, 1.5)) * vec3(0.055 * sin(t * 1.7 + q), 0.035 * sin(t * 1.9 + q * 1.9), 0.055 * cos(t * 1.45 + q * 1.3));
-    float leaf = aWind.y * (0.013 + 0.07 * min(thrash, 1.4)) * (1.0 - smoothstep(75.0, 105.0, distance(cameraPosition, iTree)));
+    p += aWind.w * wide * (0.45 + 0.55 * gust + min(thrash, 1.5)) * vec3(0.075 * sin(t * 1.7 + q), 0.045 * sin(t * 1.9 + q * 1.9), 0.075 * cos(t * 1.45 + q * 1.3));
+    float leaf = aWind.y * (0.02 + 0.07 * min(thrash, 1.4)) * (1.0 - smoothstep(80.0, 118.0, distance(cameraPosition, iTree)));
     float f = dot(position, vec3(7.1, 5.3, 6.7)) + q * 3.0;
     p += leaf * vec3(sin(t * 8.7 + f), 0.8 * sin(t * 10.3 + f * 1.3), cos(t * 9.4 + f * 0.9));
     p.y -= aWind.x * press * (0.1 + 0.35 * give);
@@ -209,11 +210,14 @@ export class TreeField {
       const m = depth ? new THREE.MeshDepthMaterial() : lit(), base = m.onBeforeCompile, key = m.customProgramCacheKey;
       m.onBeforeCompile = (sh, gl) => {
         base.call(m, sh, gl);
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aWind; attribute vec4 iCut;')
-          // (below the break there is no trunk; the leaves shrink away when it makes room, iCut.z)
-          .replace('#include <begin_vertex>', `vec3 transformed = vec3(position.x, max(position.y, iCut.x), position.z);
-            if (aWind.w > 0.0) transformed = mix(transformed, vec3(0.0, transformed.y, 0.0), iCut.z);`)
-          .replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb *= iCut.w; vLeaf = aWind.w > 0.0 ? 1.0 : 0.0;');
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aWind;')
+          .replace('#include <batching_pars_vertex>', '#include <batching_pars_vertex>\nvec4 treeCut() { return getBatchingColor(getIndirectIndex(gl_DrawID)); }')
+          // (its "colour" in the batch: the height it broke at, how far its leaves have shrunk away to make room, its shade;
+          // below the break there is no trunk)
+          .replace('#include <begin_vertex>', `vec4 iCut = treeCut();
+            vec3 transformed = vec3(position.x, max(position.y, iCut.x), position.z);
+            if (aWind.w > 0.0) transformed = mix(transformed, vec3(0.0, transformed.y, 0.0), iCut.y);`)
+          .replace('#include <color_vertex>', 'vColor = vec4(color.rgb * treeCut().z, 1.0); vLeaf = aWind.w > 0.0 ? 1.0 : 0.0;');
         if (!depth) { sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vLeaf;'); sh.fragmentShader = leafSun(sh.fragmentShader); }
       };
       m.customProgramCacheKey = () => `${key ? key.call(m) : ''}|tree down${depth ? ' depth' : ''}`;

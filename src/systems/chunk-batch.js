@@ -11,11 +11,19 @@ const PAGE_V = 3 << 16, PAGE_I = 3 << 17;
  * dropped. Those outside the view are left out one by one, the rest drawn front to back, as separate meshes were.
  */
 export class ChunkBatch {
-  /** @param {THREE.Object3D} parent @param {THREE.Material} material @param {string} name */
-  constructor(parent, material, name) {
-    this.parent = parent; this.material = material; this.name = name;
+  /** `room`: the size of a page, and whether it casts shadows. Its first page is there from the start then, with its shaders.
+   *  @param {THREE.Object3D} parent @param {THREE.Material} material @param {string} name @param {{verts: number, corners: number, shadow: boolean, more?: number}} [room] */
+  constructor(parent, material, name, room) {
+    this.parent = parent; this.material = material; this.name = name; this.room = room || { verts: PAGE_V, corners: PAGE_I, shadow: false };
     /** @type {{mesh: any, space: BatchSpace, live: number}[]} */
     this.pages = [];
+    if (room) {
+      // (a point of a triangle, never shown, makes its buffers)
+      const g = new THREE.BufferGeometry(), page = this._open(room.verts, room.corners), piece = /** @type {any} */ (page.space.find(3, 3));
+      for (const k of ['position', 'normal', 'color']) g.setAttribute(k, new THREE.Float32BufferAttribute(k === 'normal' ? [0, 1, 0, 0, 1, 0, 1, 0, 0] : k === 'color' ? [0, 0, 0, 0, 0, 1, 1, 0, 0] : [0, 0, 0, 0, 0, 0, 0, 0, 0], 3));
+      page.space.take(piece, 3, 3, {});
+      writeAt(page.mesh, small(g), piece);
+    }
   }
 
   /** Takes a chunk's geometry in (disposed here), not shown yet. @param {THREE.BufferGeometry} geo */
@@ -23,7 +31,7 @@ export class ChunkBatch {
     const g = small(geo), m = g.attributes.position.count, n = /** @type {any} */ (g.index).count;
     let page = null, piece = null;
     for (const p of this.pages) if ((piece = p.space.find(m, n))) { page = p; break; }
-    if (!page || !piece) { page = this._open(Math.max(m, PAGE_V), Math.max(n, PAGE_I)); piece = /** @type {any} */ (page.space.find(m, n)); }
+    if (!page || !piece) { const v = this.room.more || this.room.verts; page = this._open(Math.max(m, v), Math.max(n, this.room.more ? v * 3 : this.room.corners)); piece = /** @type {any} */ (page.space.find(m, n)); }
     const patch = { page, piece, gid: -1, inst: -1, visible: false };
     page.space.take(piece, m, n, patch);
     patch.gid = writeAt(page.mesh, g, piece);
@@ -40,12 +48,15 @@ export class ChunkBatch {
     patch.page.mesh.setVisibleAt(patch.inst, on);
   }
 
+  /** @param {any} patch @param {THREE.Matrix4} M */
+  place(patch, M) { patch.page.mesh.setMatrixAt(patch.inst, M); }
+
   remove(patch) {
     const p = patch.page;
     p.mesh.deleteInstance(patch.inst);
     p.mesh.deleteGeometry(patch.gid);
     p.space.give(patch.piece);
-    if (--p.live > 0 || this.pages.length < 2) return;
+    if (--p.live > 0 || this.pages.length < 2 || (this.room.more && p === this.pages[0])) return;
     this.pages.splice(this.pages.indexOf(p), 1);
     p.mesh.removeFromParent(); p.mesh.dispose();
   }
@@ -56,7 +67,7 @@ export class ChunkBatch {
     mesh.frustumCulled = false;                  // (the chunks are, one by one)
     mesh.boundingSphere = new THREE.Sphere();    // (never measured: only read to order the scene's draws)
     mesh.sortObjects = true;
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = true; mesh.castShadow = this.room.shadow;
     mesh.matrixAutoUpdate = false;
     const draw = mesh.onBeforeRender;
     let sent = false;

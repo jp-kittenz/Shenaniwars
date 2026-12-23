@@ -178,7 +178,7 @@ export class RenderSystem {
     /** Model lists culled whole (_cullHide); the game sets them. */
     this.cullLists = null; this._culled = [];
     /** Shadow materials compiled already (warmShaders). */
-    this._warmDepth = new WeakSet();
+    this._warmDepth = new WeakMap();
     this._resTimer = 0;
     /** The governor's step on the way down from the full resolution, how long it has held it, and how long it waits to go back up (_govern). */
     this._rung = 0; this._held = 0; this._calm = 0; this._upWait = UP_WAIT; this._wentUp = false;
@@ -543,10 +543,16 @@ gl_FragColor.a = HEAT_A;`);
     if (Math.abs(scale - this.resScale) > 1e-4) { this.resScale = scale; this.resize(); }
   }
 
-  /** A material that first shows during a match (a thrown crate, a broken wall): never drawn from here, but its shader is compiled with the others. @param {THREE.BufferGeometry} geo @param {THREE.Material|THREE.Material[]} mat */
-  sample(geo, mat) {
+  /** A material that first shows during a match (a thrown crate, a broken wall): never drawn from here, but its shader is compiled with the others. @param {THREE.BufferGeometry} geo @param {THREE.Material|THREE.Material[]} mat @param {boolean} [receive] it takes shadows */
+  sample(geo, mat, receive = false) {
+    const m = new THREE.Mesh(geo, mat); m.receiveShadow = receive;
+    this.sampleMesh(m);
+  }
+
+  /** The same for a mesh of a special kind (instanced, with colours). @param {THREE.Mesh} m */
+  sampleMesh(m) {
     if (!this._samples) { this._samples = new THREE.Group(); this._samples.name = 'shader samples'; this._samples.visible = false; this.scene.add(this._samples); }
-    this._samples.add(new THREE.Mesh(geo, mat));
+    this._samples.add(m);
   }
 
   /**
@@ -567,15 +573,21 @@ gl_FragColor.a = HEAT_A;`);
       go(this.scene, this.camera, p ? p.sceneRT : null);
       if (this.vmScene) go(this.vmScene, this.vmCamera, p ? p.sceneRT : null);
       if (p && this.fxScene) go(this.fxScene, this.camera, p.fxRT);
+      // (the pane mask of a vehicle's optics: first drawn when the player gets into one)
+      const veil = p && this.veil && this.veil.scene;
+      if (veil) { show(veil); go(veil, this.camera, p.maskRT); }
       // (sun shafts are drawn only with the sun in sight, which may first be mid-match)
       if (p) { p.quad.material = p.raysMat; r.setRenderTarget(p.rays); r.render(p.quad, p.camera); }
       // (what casts its shadow with a material of its own: soldiers, instanced and batched models)
       const sun = r.shadowMap.enabled ? (this.csm ? this.csm.lights[0] : this.sun) : null, map = sun && sun.shadow && sun.shadow.map;
       if (map) this.scene.traverse((o) => {
         const D = o.customDepthMaterial, M = o.material;
-        if (!D || !o.castShadow || this._warmDepth.has(D)) return;
-        this._warmDepth.add(D);
-        D.side = M.shadowSide ?? (M.side === THREE.FrontSide ? THREE.BackSide : M.side === THREE.BackSide ? THREE.FrontSide : THREE.DoubleSide);   // (as the shadow pass sets it)
+        if (!D || !o.castShadow) return;
+        // (as the shadow pass sets it: one shadow material may serve models seen from one side and from both)
+        const side = M.shadowSide ?? (M.side === THREE.FrontSide ? THREE.BackSide : M.side === THREE.BackSide ? THREE.FrontSide : THREE.DoubleSide), done = this._warmDepth.get(D) || 0;
+        if (done & (1 << side)) return;
+        this._warmDepth.set(D, done | (1 << side));
+        D.side = side;
         o.material = D;
         r.setRenderTarget(map);
         // (the shadow pass knows no fog, and fog is part of a shader's variant)
