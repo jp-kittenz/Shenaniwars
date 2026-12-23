@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>War dots: tactic audit</title>
+<style>body{margin:0;background:#fbf8f1;color:#2d2820;font:15px/1.4 system-ui,sans-serif}main{max-width:900px;margin:0 auto;padding:10px}select,button{font:inherit;padding:9px 12px;border:1px solid #b9ad97;border-radius:6px;background:#fff;color:inherit}select{flex:1;min-width:0}.row{display:flex;gap:8px;align-items:center;margin:8px 0}canvas{width:100%;display:block;border:1px solid #b9ad97}input{flex:1;min-width:0}#why{font-weight:600}#rule{color:#5c5344}</style></head>
+<body><main><div class="row"><select id="pick" aria-label="Tactic"></select></div><div id="rule"></div><div id="why"></div><canvas id="c"></canvas>
+<div class="row"><button id="play">Pause</button><button id="rate">1×</button><input id="t" type="range" min="0" step="0.2" aria-label="Time"></div></main>
+<script>/*DRAW*/
+const DATA = '/*CLIPS*/', $ = (i) => document.getElementById(i), g = $('c').getContext('2d'); let CLIPS, c, t = 0, run = true, rate = 1, was = 0;
+const fill = () => CLIPS.forEach((k, i) => { const o = document.createElement('option'); o.value = i; o.textContent = `${k.k} ${k.name} – ${k.bucket} (${k.what})`; $('pick').append(o); });
+const size = () => { const w = $('c').clientWidth || 880, h = Math.round(w * 0.8) + 44, d = devicePixelRatio || 1; if ($('c').width !== Math.round(w * d)) { $('c').width = Math.round(w * d); $('c').height = Math.round(h * d); } g.setTransform(d, 0, 0, d, 0, 0); return [w, h]; };
+const show = () => { const [w, h] = size(); WD.frame(g, c, t, 0, 44, w, h - 44); WD.banner(g, c, t, 0, 0, w); $('t').value = t; };
+const pick = (i) => { c = CLIPS[i]; t = 0; $('t').max = c.len; $('rule').textContent = `Must show: ${c.rule}`; $('why').textContent = `${c.ok ? 'PASS' : 'FAIL'}: ${c.why}`; $('why').style.color = c.ok ? '#2f7a3e' : '#a3301f'; show(); };
+$('pick').onchange = (e) => pick(+e.target.value); $('play').onclick = () => { run = !run; $('play').textContent = run ? 'Pause' : 'Play'; }; $('rate').onclick = () => { rate = rate === 1 ? 2 : rate === 2 ? 4 : 1; $('rate').textContent = `${rate}×`; }; $('t').oninput = (e) => { t = +e.target.value; run = false; $('play').textContent = 'Play'; show(); };
+// The scenes are packed (gzip); the browser unpacks them.
+new Response(new Blob([Uint8Array.from(atob(DATA), (x) => x.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).json().then((L) => { CLIPS = L; fill(); pick(0); requestAnimationFrame(function loop(n) { const dt = Math.min(0.1, (n - was) / 1000); was = n; if (run) { t += dt * rate; if (t > c.len) t = 0; show(); } requestAnimationFrame(loop); }); });
+</script></body></html>
