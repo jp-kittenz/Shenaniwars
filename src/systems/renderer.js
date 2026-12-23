@@ -127,6 +127,11 @@ export class RenderSystem {
     this.sun = null;
     /** @type {CSM|null} */
     this.csm = null;
+    /** Shadow maps that hold a fast mover this frame (fastCaster). */
+    this._rush = new Uint8Array(8);
+    this._shadowFov = 0;
+    /** Frames until the zoom counts as at rest (_fitShadows). */
+    this._zoomRest = 0;
     if (q.cascades > 0) {
       this.csm = new CSM({
         camera: this.camera, parent: this.scene, cascades: q.cascades, maxFar: q.shadowFar, mode: 'practical',
@@ -476,7 +481,7 @@ gl_FragColor.a = HEAT_A;`);
     }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    if (this.csm) this.csm.updateFrustums();
+    this._fitShadows(true);
     if (this.post) {
       const pw = this.finish ? this.pixelWidth : Math.max(2, Math.round(w * pr)), ph = this.finish ? this.pixelHeight : Math.max(2, Math.round(h * pr));
       const p = this.post;
@@ -495,12 +500,44 @@ gl_FragColor.a = HEAT_A;`);
     }
   }
 
+  /**
+   * Fits the shadow maps to the view. Fitted to every angle a zoom passes through, their texels changed size from frame
+   * to frame and every shadow edge on the map crawled while aiming. They go in steps instead, each a quarter narrower
+   * than the last, that cover at least the view: wider at once, narrower only when the zoom has come to rest (render
+   * counts it down, _zoomTick), so raising a gun changes them once.
+   */
+  _fitShadows(force = false) {
+    const M = this.csm, C = this.camera;
+    if (!M) return;
+    let fit = Math.max(this.baseFov, 1);
+    if (C.fov > fit) fit = Math.ceil(C.fov / 10) * 10;
+    else while (fit * 0.75 >= C.fov) fit *= 0.75;
+    if (!force && (fit === this._shadowFov || (fit < this._shadowFov && this._zoomRest > 0))) return;
+    this._shadowFov = fit;
+    const fov = C.fov;
+    C.fov = fit; C.updateProjectionMatrix();
+    M.updateFrustums();
+    C.fov = fov; C.updateProjectionMatrix();
+    this._shadowFrame = -1; // (every map drawn anew this frame)
+  }
+
+  _zoomTick() { if (this._zoomRest > 0 && --this._zoomRest === 0) this._fitShadows(); }
+
+  /** Something that casts a shadow and moves fast, `d` metres away: the shadow map it is in may not skip frames. */
+  fastCaster(d) {
+    const M = this.csm;
+    if (!M) return;
+    const B = M.breaks, far = M.maxFar, R = this._rush;
+    for (let i = 1; i < B.length; i++) if (d + 12 > B[i - 1] * far && d - 12 < B[i] * far) R[i] = 1;
+  }
+
   /** @param {number} fov vertical FOV in degrees */
   setFov(fov) {
     if (Math.abs(this.camera.fov - fov) < 0.05) return;
     this.camera.fov = fov;
     this.camera.updateProjectionMatrix();
-    if (this.csm) this.csm.updateFrustums();
+    this._zoomRest = 4;
+    this._fitShadows();
   }
 
   /** The lowest resolution scale: the tier's floor (minPixelRatio, in CSS pixels) as a part of the ceiling. */
@@ -690,12 +727,16 @@ gl_FragColor.a = HEAT_A;`);
     this.sky.position.copy(cam.position);
     /** @type {THREE.ShaderMaterial} */ (this.sky.material).uniforms.uTime.value += dt;
     if (this.csm) {
+      this._zoomTick();
       this.csm.update();
       // Staggered shadow cascades: the near cascade (where moving shadows are seen) renders every frame, the
       // outer ones every second / third frame. Each map keeps the light matrix it was drawn with, so it stays
       // aligned; this saves about a third of the shadow work.
       const f = this._shadowFrame = (this._shadowFrame || 0) + 1;
-      this.csm.lights.forEach((l, i) => { l.shadow.autoUpdate = false; l.shadow.needsUpdate = i === 0 || f % (i + 1) === 0; });
+      // (but a fast vehicle's shadow, left where it was for a frame or two and then caught up, jumped to and fro behind
+      // it: with one about, the second map is drawn every frame and the third every other)
+      const Q = this._rush, L = this.csm.lights;
+      for (let i = 0; i < L.length; i++) { const every = Q[i] ? Math.max(1, i) : i + 1; L[i].shadow.autoUpdate = false; L[i].shadow.needsUpdate = f % every === 0; Q[i] = 0; }
     }
     if (this.trees) this.trees.prepare(cam);
     // FPV video below 60 frames a second: hold the picture between its frames

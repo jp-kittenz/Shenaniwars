@@ -170,6 +170,24 @@ float linDepth(vec2 uv) {
   return 2.0 * near * far / (far + near - ndc * (far - near));
 }
 
+// The smoke layer has half the picture's resolution. Simply stretched, its edge where smoke passes behind something ran a
+// pixel or two into that thing and stopped short of it outside: an outline round everything in front of smoke. Where the
+// four texels round a pixel lie at different depths, those at the pixel's own depth count.
+vec4 smokeAt(vec2 uv) {
+  vec4 plain = texture2D(tFx, uv);
+  if (plain.a + plain.r + plain.g + plain.b < 0.004) return plain;
+  vec2 size = vec2(textureSize(tFx, 0)), inv = 1.0 / size, p = uv * size - 0.5, i = floor(p), f = p - i;
+  vec2 lo = clamp(i, vec2(0.0), size - 1.0), hi = clamp(i + 1.0, vec2(0.0), size - 1.0);
+  vec4 d = vec4(linDepth((lo + 0.5) * inv), linDepth((vec2(hi.x, lo.y) + 0.5) * inv), linDepth((vec2(lo.x, hi.y) + 0.5) * inv), linDepth((hi + 0.5) * inv));
+  float here = linDepth(uv);
+  vec4 off = abs(d - here) / here;
+  if (max(max(off.x, off.y), max(off.z, off.w)) < 0.04) return plain;
+  vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y) + 0.03;
+  w /= 0.0004 + off * off;
+  return (texelFetch(tFx, ivec2(lo), 0) * w.x + texelFetch(tFx, ivec2(hi.x, lo.y), 0) * w.y + texelFetch(tFx, ivec2(lo.x, hi.y), 0) * w.z
+    + texelFetch(tFx, ivec2(hi), 0) * w.w) / (w.x + w.y + w.z + w.w);
+}
+
 vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
@@ -261,7 +279,7 @@ void main() {
 #endif
 
   // Half-resolution smoke over the scene (premultiplied), after ambient occlusion so smoke is never darkened by it.
-  vec4 fx = texture2D(tFx, vUv);
+  vec4 fx = smokeAt(vUv);
   col = col * (1.0 - fx.a) + fx.rgb;
 
   vec3 bl = texture2D(tBloom, vUv).rgb + texture2D(tBloom2, vUv).rgb * 0.9;

@@ -493,6 +493,7 @@ export class VehicleSystem {
         if (ahead > 0 && ahead * ahead > aim2 * l2) d2 *= near2;
       }
       v.updateVisual(dt, d2);
+      if (d2 < 180 * 180 && v.alive && v.vel.x * v.vel.x + v.vel.z * v.vel.z > 9) R.fastCaster(Math.sqrt(d2));
       if (v.alive) {
         // Damaged vehicles trail smoke: a readable "bail out now" cue.
         if (puff && v.health < v.def.health * 0.35) particles.smoke(v.pos.x, v.pos.y + 1, v.pos.z, 0.8, 0.5);

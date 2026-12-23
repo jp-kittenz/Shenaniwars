@@ -5,7 +5,7 @@
  */
 
 /**
- * `draws`: models drawn (above `calls` where one call draws many: the vehicle batches). The batches' calls stand in a
+ * `draws`: models drawn (above `calls` where one call draws many: the vehicle and soldier batches). The batches' calls stand in a
  * row of their own; their triangles are counted for the vehicles they belong to.
  * @typedef {{owner: string, calls: number, main: number, shadow: number, other: number, tris: number, shadowTris: number, draws: number}} OwnerRow
  */
@@ -20,7 +20,7 @@ export class RenderStats {
     /** The last sampled frame (null until the first). @type {ReturnType<RenderStats['_sum']>|null} */
     this.last = null;
     this.armed = false;
-    /** @type {{o: any, pass: string, calls: number, tris: number, parts: Map<any, number[]>|null}[]} */
+    /** @type {{o: any, pass: string, models: number, calls: number, tris: number, parts: Map<any, number[]>|null}[]} */
     this._draws = [];
     this._draw = null;
     /** Object3D → the game system field holding it. @type {WeakMap<object, string>} */
@@ -51,7 +51,9 @@ export class RenderStats {
       if (info.calls === calls) return;
       const pass = scene === null ? 'shadow' : scene === R.scene ? 'main' : scene === R.fxScene ? 'smoke' : scene === R.vmScene ? 'viewmodel'
         : R.post && object === R.post.quad ? 'post' : 'other';
-      draws.push({ o: object, pass, calls: info.calls - calls, tris: info.triangles - tris, parts: object.isBatchedMesh && object.userData.page ? batchParts(object) : null });
+      // (one instanced call draws many: the men of a soldier batch, the crates of a pile)
+      const n = object.isInstancedMesh ? object.count : geometry.isInstancedBufferGeometry && geometry.instanceCount < 1e6 ? geometry.instanceCount : 1;
+      draws.push({ o: object, pass, models: n * (info.calls - calls), calls: info.calls - calls, tris: info.triangles - tris, parts: object.isBatchedMesh && object.userData.page ? batchParts(object) : null });
     };
   }
 
@@ -94,7 +96,7 @@ export class RenderStats {
       row.calls += d.calls;
       row[d.pass === 'main' || d.pass === 'shadow' ? d.pass : 'other'] += d.calls;
       if (d.parts) for (const [v, [n, tris]] of d.parts) add(rowOf(vehicleOwner(v)), d.pass, tris, n);
-      else add(row, d.pass, d.tris, d.calls);
+      else add(row, d.pass, d.tris, d.models);
     }
     // Lights compiled into every lit material (a visible light counts even while its intensity is zero)
     const lights = { dir: 0, hemi: 0, point: 0, spot: 0, total: 0 };
