@@ -4377,7 +4377,9 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
           const hot = this.contactsNear(v.team, man.dismountX, man.dismountZ, 80, time);
           if (hot >= 3 || man.damageRate > v.def.health * 0.05 || this.crewThreat(v, T2) >= 2.5) {
             man.waved = true;
-            if (this.secondaryLz(v, man, P2)) {
+            // (special forces: their operation picks the other landing zone, special-ops.js riding; this one lies by the nearest flag, and the
+            // way to it led over the target)
+            if (!(man.insertSquad >= 0 && (this.squads.squads[man.insertSquad] as any).sfName) && this.secondaryLz(v, man, P2)) {
               man.dismountX = P2[0]; man.dismountZ = P2[1];
               if (man.insertSquad >= 0) { man.dropX = P2[0]; man.dropZ = P2[1]; }
               this.stats.waveOffs++; man.lzMarked = false;

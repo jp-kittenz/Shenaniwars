@@ -455,7 +455,8 @@ export class SpecialOps {
       this.route(q, c);
       if (c.lzHeat >= SF_LZ_HOT) { this.stats.noLz++; continue; }
       if (c.wayHeat >= HOT_WAY) { this.stats.noWay++; continue; }
-      if (Math.hypot(q.cx - c.dropX, q.cz - c.dropZ) > SF_WALK && !this.book(q, c, time, cmd)) { this.stats.noRide++; continue; }
+      // (near enough to walk it walks: booked for a drop beyond the target, the helicopter flew straight over that)
+      if (c.fly && Math.hypot(q.cx - c.dropX, q.cz - c.dropZ) > SF_WALK && !this.book(q, c, time, cmd)) { this.stats.noRide++; continue; }
       D.choose(k);
       this.launch(q, c, time, cmd);
       return;
@@ -835,8 +836,9 @@ export class SpecialOps {
     // The target has moved on: the drop follows it (until the helicopter is nearly there).
     if (Math.hypot(op.x - op.planX, op.z - op.planZ) > SF_REPLAN && !(op.flown && ride && Math.hypot(ride.pos.x - op.dropX, ride.pos.z - op.dropZ) < 200)) { this.route(q, op); this.redirect(q, op); }
     // Enemies where they are to get out: another side of the target once, else straight home with the helicopter.
-    if (op.flown && ride && ride.id === op.heli && ride.altitude > 5 && this.fo.game.ai.board.strengthNear(q.team, op.dropX, op.dropZ, 160, time, 30) >= 3) {
-      if (!op.hotLz) { op.hotLz = 1; this.stats.hotLz++; this.route(q, op, Math.atan2(op.dropX - op.x, op.dropZ - op.z)); this.redirect(q, op); this.note(`${q.sfName}: enemies at the landing zone, another one`); }
+    const pilot = this.fo.game.ai.orchestrator.manifests[op.heli];
+    if (op.flown && ride && ride.id === op.heli && ride.altitude > 5 && (pilot.waved || this.fo.game.ai.board.strengthNear(q.team, op.dropX, op.dropZ, 160, time, 30) >= 3)) {
+      if (!op.hotLz) { op.hotLz = 1; pilot.waved = false; this.stats.hotLz++; this.route(q, op, Math.atan2(op.dropX - op.x, op.dropZ - op.z)); this.redirect(q, op); this.note(`${q.sfName}: enemies at the landing zone, another one`); }
       else if (op.hotLz === 1 && Math.hypot(ride.pos.x - op.dropX, ride.pos.z - op.dropZ) < 500) {
         op.hotLz = 2; op.stage = SfStage.FINISHING; op.stageT = time; op.bestD = 1e9; op.bestT = time; op.stalled = 'every landing zone was watched'; this.stats.blocked++; this.exfil(q, op);
         const man = this.fo.game.ai.orchestrator.manifests[op.heli];
@@ -957,7 +959,7 @@ export class SpecialOps {
       if (u > best) { best = u; op.routeX = x; op.routeZ = z; op.dropX = out ? dx : x; op.dropZ = out ? dz : z; op.lzHeat = fly ? B.strengthNear(q.team, op.dropX, op.dropZ, SF_LZ_R, g.time, 60) : 0; }
     }
     if (op.dropX === undefined) { op.dropX = op.routeX; op.dropZ = op.routeZ; }
-    op.wayHeat = fly ? F.worst(op.dropX, op.dropZ) : 0;
+    op.fly = fly; op.wayHeat = fly ? F.worst(op.dropX, op.dropZ) : 0;
     return true;
   }
 
