@@ -29,13 +29,15 @@ try {
       const X = window.SF = { ops: [], mixed: [], open: new Map() }, R = (v) => Math.round(v);
       const crew = (r) => r.men.map((id) => S[id]), ofTeam = (r, s) => !!s && r.men.includes(s.id);
       const close = (r, why, t) => { r.end = why; r.tEnd = R(t); X.open.delete(r.q); };
-      g.bus.on('kill', (a, v) => { for (const r of X.open.values()) { if (ofTeam(r, a)) r.kills++; if (r.victim === v.id) { r.gone = R(g.time); r.by = ofTeam(r, a) ? 'team' : 'other'; } } });
+      // (the dead come back at a base: who is still the man that set out is counted by who has not died since)
+      g.bus.on('kill', (a, v) => { for (const r of X.open.values()) { if (ofTeam(r, a)) r.kills++;
+        if (ofTeam(r, v) && !r.fell.some((f) => f.id === v.id)) { const w = r.was[v.id] || {}; r.fell.push({ id: v.id, t: R(g.time), d: r.tx === undefined ? -1 : R(Math.hypot(v.pos.x - r.tx, v.pos.z - r.tz)), in: w.in || 'on foot', alt: w.alt || 0, by: a ? (a.vehicle ? a.vehicle.def.type : 'soldier') : 'nobody' }); } if (r.victim === v.id) { r.gone = R(g.time); r.by = ofTeam(r, a) ? 'team' : 'other'; } } });
       g.bus.on('vehicle:destroyed', (v, a) => { for (const r of X.open.values()) if (r.vehicle === v.id && !r.gone) { r.gone = R(g.time); r.by = ofTeam(r, a) ? 'team' : 'other'; } });
       const launch = SO.launch.bind(SO), end = SO.end.bind(SO), dem = FO.demolishCheckpoint.bind(FO), free = FO._releasePow.bind(FO);
       SO.launch = (q, c, time, cmd) => { launch(q, c, time, cmd); const men = []; for (let i = 0; i < q.count; i++) if (S[q.members[i]].alive) men.push(q.members[i]);
-        const r = { seed, t: R(time), q: q.id, name: q.sfName, side: q.team, type: c.type, kind: TYPES[c.type], target: c.label, imp: +c.imp.toFixed(2), d0: R(Math.hypot(q.cx - c.x, q.cz - c.z)), men, stages: [], minD: 1e9, near: 0, kills: 0, victim: c.victim, vehicle: c.vehicle, pow: c.pow, checkpoint: c.checkpoint, flag: c.flag, rides: [] };
+        const r = { seed, t: R(time), q: q.id, name: q.sfName, side: q.team, type: c.type, kind: TYPES[c.type], target: c.label, imp: +c.imp.toFixed(2), d0: R(Math.hypot(q.cx - c.x, q.cz - c.z)), men, stages: [], minD: 1e9, near: 0, kills: 0, victim: c.victim, vehicle: c.vehicle, pow: c.pow, checkpoint: c.checkpoint, flag: c.flag, rides: [], fell: [], was: {} };
         X.ops.push(r); X.open.set(q.id, r); };
-      SO.end = (q, time, why, aborted) => { const r = X.open.get(q.id); if (r) { r.alive = crew(r).filter((s) => s.alive).length; r.homeN = crew(r).filter((s) => s.alive && SO.home(q, s.pos.x, s.pos.z)).length; if (r.by === 'team') r.out = r.homeN > 0; close(r, why, time); } end(q, time, why, aborted); };
+      SO.end = (q, time, why, aborted) => { const r = X.open.get(q.id); if (r) { const live = crew(r).filter((s) => s.alive && !r.fell.some((f) => f.id === s.id)); r.alive = live.length; r.homeN = live.filter((s) => SO.home(q, s.pos.x, s.pos.z)).length; if (r.by === 'team') r.out = r.homeN > 0; close(r, why, time); } end(q, time, why, aborted); };
       FO.demolishCheckpoint = (c, why) => { for (const r of X.open.values()) if (r.checkpoint === c.id && why === 'SF raid') { r.gone = R(g.time); r.by = 'team'; } dem(c, why); };
       FO._releasePow = (s, why) => { for (const r of X.open.values()) if (r.pow === s.id && !r.gone) { r.gone = R(g.time); r.by = why === 'rescued' && crew(r).some((m) => m.alive && Math.hypot(m.pos.x - s.pos.x, m.pos.z - s.pos.z) < 30) ? 'team' : 'other'; } return free(s, why); };
       // (what the team is after now: an ambush takes the vehicle that comes, and a target somebody else has dealt with is exchanged for another)
@@ -45,7 +47,8 @@ try {
       X.check = () => {
         const time = g.time; if (time < next) return; next = time + 1;
         for (const r of X.open.values()) {
-          const q = FO.squads[r.q], op = q.sfOp; if (!op) { close(r, 'dropped', time); continue; } if (r.opT === undefined) r.opT = op.t; aim(r, op);
+          const q = FO.squads[r.q], op = q.sfOp; if (!op) { close(r, 'dropped', time); continue; } if (r.opT === undefined) r.opT = op.t; aim(r, op); r.tx = op.x; r.tz = op.z;
+          for (const s of crew(r)) if (s.alive) r.was[s.id] = s.vehicle ? { in: s.vehicle.def.type, alt: R(s.vehicle.altitude || 0) } : null;
           const last = r.stages[r.stages.length - 1], ds = [];
           for (const s of crew(r)) if (s.alive && s.squad === q) ds.push(Math.hypot(s.pos.x - op.x, s.pos.z - op.z));
           ds.sort((a, b) => a - b); const d = ds.length ? ds[0] : 1e9, third = ds.length ? ds[Math.min(2, ds.length - 1)] : 1e9;
@@ -68,11 +71,12 @@ try {
     all.push({ seed, ...r });
     console.log(`seed ${seed}: ${r.ops.length} operations (${((Date.now() - began) / 1000).toFixed(0)} s to run), regular squads aboard a special forces ride: ${r.mixed.length}`);
     for (const o of r.ops) { console.log(`  t${o.t} ${o.name} ${o.kind} ${o.target} (${o.imp}), ${o.men.length} men, ${o.d0} m → nearest ${o.minD} m${o.in ? `, in at t${o.in}` : ''}${o.at ? `, at target t${o.at}` : ''}; target ${o.gone ? `gone t${o.gone} by ${o.by}` : 'stands'}; kills ${o.kills}; ${o.end ? `ended t${o.tEnd}: ${o.end}, ${o.alive} alive, ${o.homeN} home` : `still under way, ${o.lastD} m, ${o.lastN} men`}; rides ${o.rides.join('+') || 'none'}`);
+      if (o.fell.length) console.log(`      fell: ${o.fell.map((f) => `t${f.t} ${f.in}${f.alt > 3 ? ` ${f.alt} m up` : ''}, ${f.d} m off, by ${f.by}`).join(' | ')}`);
       console.log(`      ${o.stages.map((s) => `${s.s}@${s.t}(${s.d}m,${s.n})`).join(' ')}`); }
     if (args.includes('--log')) for (const l of r.log) console.log('   |', l);
     await page.close();
   }
 } finally { await browser.close(); await server.close(); }
 const ops = all.flatMap((r) => r.ops), n = (f) => ops.filter(f).length;
-console.log(`FUNNEL  assigned ${ops.length} → moved off ${n((o) => o.moved)} → inserted ${n((o) => o.in)} → at the target ${n((o) => o.at)} → target done by the team ${n((o) => o.by === 'team')} (by others ${n((o) => o.by === 'other')}) → home again after it ${n((o) => o.out)}; given a new target ${n((o) => o.retasked)}; closed ${n((o) => o.end)}, mixed rides ${all.reduce((a, r) => a + r.mixed.length, 0)}`);
+console.log(`FUNNEL  assigned ${ops.length} → moved off ${n((o) => o.moved)} → inserted ${n((o) => o.in)} → at the target ${n((o) => o.at)} → target done by the team ${n((o) => o.by === 'team')} (by others ${n((o) => o.by === 'other')}) → home again after it ${n((o) => o.out)}; given a new target ${n((o) => o.retasked)}; closed ${n((o) => o.end)}; men sent ${ops.reduce((a, o) => a + o.men.length, 0)}, fell ${ops.reduce((a, o) => a + o.fell.length, 0)} (in the air or a vehicle ${ops.reduce((a, o) => a + o.fell.filter((f) => f.in !== 'on foot').length, 0)}); mixed rides ${all.reduce((a, r) => a + r.mixed.length, 0)}`);
 if (opt('out')) writeFileSync(opt('out'), JSON.stringify(all, null, 1));

@@ -59,7 +59,9 @@ const SF_ON_TARGET = [90, 150, 120, 90, 75, 60, 60, 260];
 const SF_PLANT = 5, SF_FUSE = 15, SF_BURN = 10, SF_PLANT_R = 7;
 /** Where the ride ends (m from the target), and where the last approach begins. */
 const SF_LEFT = 700;   // m behind the front men of his team on its way: he has been left behind
-const SF_DROP = 480, SF_NEAR = 150;
+const SF_DROP = 480, SF_DROP_FAR = 800, SF_NEAR = 150;
+/** Known enemies within SF_LZ_R m of a landing zone: from SF_LZ_HOT on (a vehicle counts 3) it is none. Air defence known over it, and on the flight there, costs it too. */
+const SF_LZ_R = 220, SF_LZ_HOT = 3;
 /** How often a team on its way home tries another way before it asks to be fetched. */
 const SF_EXFIL_TRIES = 3;
 /** Stages in which it must not be seen: weapons tight, and round everything the enemy watches (navigation setWatched). */
@@ -104,7 +106,7 @@ export class SpecialOps {
     /** Where each likely target has been standing, and since when (vehicle id → {x, z, t}). @type {Map<number, {x: number, z: number, t: number}>} */
     this.parked = new Map();
     this._watchT = 0; this._spots = new Float32Array(64 * 4);
-    Object.assign(this.stats, { struck: 0, charges: 0, homeAfter: 0, exfilReroutes: 0, noRide: 0, retasked: 0, overtaken: 0, followed: 0, brokeOff: 0, blocked: 0, hotLz: 0, guarded: 0, standoffs: 0, fallen: 0, putOut: 0 });
+    Object.assign(this.stats, { struck: 0, charges: 0, homeAfter: 0, exfilReroutes: 0, noRide: 0, retasked: 0, overtaken: 0, followed: 0, brokeOff: 0, blocked: 0, hotLz: 0, noLz: 0, guarded: 0, standoffs: 0, fallen: 0, putOut: 0 });
     const bus = fo.game.bus;
     bus.on('kill', (by, v) => { const op = by && by.squad && by.squad.sfOp; if (op && v && op.victim === v.id) this.struck(by.squad, op); });
     bus.on('spawn', (s) => { const q = s.squad; if (q && q.sfOp && q.sfName && !s.isPlayer) this.fallen(s, q); });
@@ -444,6 +446,7 @@ export class SpecialOps {
       // The ride is booked before anything else: without one, nothing further off than a walk.
       c.t = time; c.heli = -1;
       this.route(q, c);
+      if (c.lzHeat >= SF_LZ_HOT) { this.stats.noLz++; continue; }
       if (Math.hypot(q.cx - c.dropX, q.cz - c.dropZ) > SF_WALK && !this.book(q, c, time, cmd)) { this.stats.noRide++; continue; }
       D.choose(k);
       this.launch(q, c, time, cmd);
@@ -908,13 +911,25 @@ export class SpecialOps {
     this.watch(q.team, g.time);
     const cover = (x, z) => (fol ? fol.at(x, z) : 0) + (urb ? urb.at(x, z) * 0.8 : 0) - g.nav.watchedAt(q.team, x, z) * 0.12;
     const ok = (x, z) => g.map.terrain.inBounds(x, z, 10) && !g.nav.blocked(x, z) && (!g.nav.sameLandmass || g.nav.sameLandmass(op.x, op.z, x, z));
+    const AS = g.airspace, B = g.ai.board, from = op.flown && op.heli >= 0 ? g.vehicles.list[op.heli].pos : { x: q.cx, z: q.cz };
+    // The landing zone as known now: who is near it, and the air defence over it and along the straight flight to it.
+    const heat = (x, z) => {
+      let u = B.strengthNear(q.team, x, z, SF_LZ_R, g.time, 60) / SF_LZ_HOT;
+      if (AS) { u += AS.threatAt(q.team, x, z) * 0.5; for (let i = 1; i < 6; i++) u += AS.threatAt(q.team, from.x + (x - from.x) * i / 6, from.z + (z - from.z) * i / 6) * 0.15; }
+      return u;
+    };
+    const fly = Math.hypot(q.cx - op.x, q.cz - op.z) > SF_WALK;
     let best = -1e9;
+    op.lzHeat = 0;
     op.routeX = op.planX = op.x; op.routeZ = op.planZ = op.z; op.dropX = undefined;
-    for (let k = 0; k < 16; k++) {
-      const a = k * Math.PI / 8, x = op.x + Math.sin(a) * SF_NEAR, z = op.z + Math.cos(a) * SF_NEAR, dx = op.x + Math.sin(a) * SF_DROP, dz = op.z + Math.cos(a) * SF_DROP;
+    for (let k = 0; k < 32; k++) {
+      const r = k < 16 ? SF_DROP : SF_DROP_FAR; if (r === SF_DROP_FAR && !fly) break;
+      const a = k * Math.PI / 8, x = op.x + Math.sin(a) * SF_NEAR, z = op.z + Math.cos(a) * SF_NEAR, dx = op.x + Math.sin(a) * r, dz = op.z + Math.cos(a) * r;
       if (!ok(x, z) || (not !== undefined && Math.cos(a - not) > 0.7)) continue;
-      const out = ok(dx, dz), u = cover(x, z) + (out ? cover(dx, dz) : -0.5) - Math.hypot(x - q.cx, z - q.cz) / 1500;
-      if (u > best) { best = u; op.routeX = x; op.routeZ = z; op.dropX = out ? dx : x; op.dropZ = out ? dz : z; }
+      const out = ok(dx, dz); if (!out && r === SF_DROP_FAR) continue;
+      const h = fly ? heat(out ? dx : x, out ? dz : z) : 0;
+      const u = cover(x, z) + (out ? cover(dx, dz) : -0.5) - Math.hypot(x - q.cx, z - q.cz) / 1500 - h * 1.5 - (r === SF_DROP_FAR ? 0.3 : 0);
+      if (u > best) { best = u; op.routeX = x; op.routeZ = z; op.dropX = out ? dx : x; op.dropZ = out ? dz : z; op.lzHeat = fly ? B.strengthNear(q.team, op.dropX, op.dropZ, SF_LZ_R, g.time, 60) : 0; }
     }
     if (op.dropX === undefined) { op.dropX = op.routeX; op.dropZ = op.routeZ; }
     return true;
