@@ -21,9 +21,6 @@ const _hold = new THREE.Vector3(), _foot = new THREE.Vector3(), _o = new THREE.V
 const _qi = new THREE.Quaternion(), _qy = new THREE.Quaternion(), _Y = new THREE.Vector3(0, 1, 0);
 
 const DUST_EARTH = [0.52, 0.43, 0.31], DUST_FIELD = [0.6, 0.53, 0.38], DUST_GREEN = [0.46, 0.43, 0.32], DUST_GRAVEL = [0.55, 0.53, 0.5];
-/** From this far (m², squared distance) a vehicle's cosmetic update runs every second frame. */
-const FAR_LOOK2 = 350 * 350;
-
 export class VehicleSystem {
   /** Bakes every vehicle's parked model behind the loading screen (Vehicle.updateVisual shows it when parked). */
   prebakeProxies() {
@@ -485,7 +482,6 @@ export class VehicleSystem {
     // (what a scope is pointed at is drawn as from that much nearer: `aim2` = cosine squared of the half-angle of its picture)
     const R = this.game.render, C = R.camera, m = C.matrixWorld.elements, h = Math.tan(C.fov * Math.PI / 360), zoom = Math.tan(R.baseFov * Math.PI / 360) / h;
     const scoped = zoom > 1.3, near2 = 1 / (zoom * zoom), aim2 = 1 / (1 + h * h * (1 + C.aspect * C.aspect));
-    this._look = ((this._look || 0) + 1) & 1;
     for (let i = 0; i < this.list.length; i++) {
       const v = this.list[i];
       const dx = v.pos.x - cam.x, dz = v.pos.z - cam.z;
@@ -496,9 +492,7 @@ export class VehicleSystem {
         const dy = v.pos.y - cam.y, l2 = d2 + dy * dy, r = v.def.half[2] + 2, ahead = -(dx * m[8] + dy * m[9] + dz * m[10]) + r;
         if (ahead > 0 && ahead * ahead > aim2 * l2) d2 *= near2;
       }
-      // (far off, every second frame with the time of both: rotors, doors and masts of something a few pixels high)
-      if (d2 > FAR_LOOK2 && !v.seatView && ((i + this._look) & 1)) v._lookDt = (v._lookDt || 0) + dt;
-      else { v.updateVisual(dt + (v._lookDt || 0), d2); v._lookDt = 0; }
+      v.updateVisual(dt, d2);
       if (d2 < 180 * 180 && v.alive && v.vel.x * v.vel.x + v.vel.z * v.vel.z > 9) R.fastCaster(Math.sqrt(d2));
       if (v.alive) {
         // Damaged vehicles trail smoke: a readable "bail out now" cue.

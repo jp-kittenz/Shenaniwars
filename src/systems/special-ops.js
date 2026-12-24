@@ -828,11 +828,7 @@ export class SpecialOps {
   riding(q, op, time, dist) {
     if (op.heli < 0) return false;
     const ride = this.aboard(q);
-    // In the air, or the landing zone changed: the way there is planned from where it is, by what is known now.
-    if (ride && ride.id === op.heli && ride.altitude > 5) {
-      const man = this.fo.game.ai.orchestrator.manifests[op.heli];
-      if (man.insertSquad === q.id && man.mode === VMode.TRANSIT && (!man.way || man.wayX !== man.dismountX || man.wayZ !== man.dismountZ || time - man.wayT > SF_REWAY)) this.planWay(q, op, ride, man, time);
-    }
+    this.steer(q, op, ride, time);
     // The target has moved on: the drop follows it (until the helicopter is nearly there).
     if (Math.hypot(op.x - op.planX, op.z - op.planZ) > SF_REPLAN && !(op.flown && ride && Math.hypot(ride.pos.x - op.dropX, ride.pos.z - op.dropZ) < 200)) { this.route(q, op); this.redirect(q, op); }
     // Enemies where they are to get out: another side of the target once, else straight home with the helicopter.
@@ -867,6 +863,13 @@ export class SpecialOps {
     if (far) { op.stage = SfStage.FINISHING; op.stalled = 'no lift to the target'; }
     this.note(`${q.sfName}: on the ground, ${dist.toFixed(0)} m to go${far ? ' — called off' : ''}`);
     return false;
+  }
+
+  /** In the air, there or home, or the landing zone changed: the way is planned from where it is, by what is known now. */
+  steer(q, op, ride, time) {
+    if (!ride || ride.id !== op.heli || ride.altitude <= 5) return;
+    const man = this.fo.game.ai.orchestrator.manifests[op.heli];
+    if (man.insertSquad === q.id && man.mode === VMode.TRANSIT && (!man.way || man.wayX !== man.dismountX || man.wayZ !== man.dismountZ || time - man.wayT > SF_REWAY)) this.planWay(q, op, ride, man, time);
   }
 
   /** Round the enemies and the air defence known of, not over them. */
@@ -967,9 +970,12 @@ export class SpecialOps {
   exfil(q, op) {
     const g = this.fo.game, B = g.ai.board;
     let best = null, bs = 1e12;
+    // (still in the helicopter: the flag it can fly to with least danger; the nearest lay beyond the target, and it flew home over that)
+    const ride = this.aboard(q), F = ride && ride.id === op.heli && ride.altitude > 5
+      ? (this.flight || (this.flight = new FlightPlan(g))).from(q.team, ride.pos.x, ride.pos.z, op.x, op.z) : null;
     for (const f of g.capture.flags) {
       if (f.owner !== q.team) continue;
-      const d = Math.hypot(f.x - q.cx, f.z - q.cz) + 80 * B.strengthNear(q.team, f.x, f.z, 150, g.time, 45) + (f.id === op.exSkip ? 600 : 0);
+      const d = (F ? F.cost(f.x, f.z) : Math.hypot(f.x - q.cx, f.z - q.cz)) + 80 * B.strengthNear(q.team, f.x, f.z, 150, g.time, 45) + (f.id === op.exSkip ? 600 : 0);
       if (d < bs) { bs = d; best = f; }
     }
     if (best) { op.exX = best.x; op.exZ = best.z; op.exFlag = best.id; }
@@ -1074,7 +1080,7 @@ export class SpecialOps {
       case SfStage.CONSIDERING: case SfStage.FINISHING: case SfStage.RETREATING: case SfStage.EXTRACTING: {
         const F = op.exX !== undefined && g.capture.flags.find((f) => f.id === op.exFlag);
         if (!F || F.owner !== q.team) this.exfil(q, op);
-        if (op.heli >= 0) { if (this.aboard(q)) break; this.releaseLift(q, op); }
+        if (op.heli >= 0) { const ride = this.aboard(q); if (ride) { this.steer(q, op, ride, time); break; } this.releaseLift(q, op); }
         if (op.exX !== undefined) go(op.exX, op.exZ, 30);
         break;
       }

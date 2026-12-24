@@ -17,6 +17,48 @@ Phone test this answers: `7d4c723`, MAX STEPS 2, up to minute 21. Nothing here w
 - **"Full GCs 4246":** my counter was wrong. It counted small collections too (39 of 40 small ones in the test). The line now reads `GCs full N small M`; in the test 60 small ones gave full 0, and 10 full with 60 small gave full 10.
 - An older browser engine may show too few full ones (2 of 10 in the test).
 
+## New operations no longer fall back at once
+
+A new operation took over the start strength of the one before in the same record. `tools/op-outcomes.mjs`, seeds 1 to 3, 900 s each, before and after (after: everything of this pass but the last two changes to special forces flights; the battles differ):
+
+| | Before | After |
+|---|---|---|
+| SECURE opened / done / failed / cancelled / open | 54 / 23 / 16 / 13 / 2 | 60 / 22 / 19 / 13 / 6 |
+| SECURE fell back | 1 | 1 |
+| AIR_ASSAULT opened / done / failed / cancelled / open | 56 / 18 / 5 / 20 / 13 | 65 / 24 / 8 / 20 / 13 |
+| AIR_ASSAULT fell back | 0 | 2 |
+| Fell back within 5 s of the order with nobody lost | 1 | **0** |
+
+The bug was rarer than expected, 1 in 110 SECURE and AIR_ASSAULT operations in these matches, so success rates do not move by it.
+
+## Special forces: still 0 raids done
+
+No stealth and no spotting bonus. Seeds 1 to 3, 1500 s each, after each step:
+
+| | Operations | Dropped off | At the target | Done | Men sent | Fell | Of them in the helicopter |
+|---|---|---|---|---|---|---|---|
+| Phase H | 10 | 2 | 0 | 0 | not counted | not counted | |
+| Quiet landing zones | 9 | 2 | 0 | 0 | 54 | 36 | 27 |
+| Flight plan round known enemies | 9 | 1 | 1 | 0 | 54 | 29 | 15 |
+| **Last: never over the target, there or home** | 6 | 1 | 1 | **0** | 36 | **8** | 6 |
+
+("Dropped off" of phase H counts teams within 250 m of the target. The last row also has the step in between: no start while watched.)
+
+How the last six ended:
+
+| Seed | Target | End |
+|---|---|---|
+| 1 | Self-propelled gun, 2264 m | Every landing zone watched, all 6 home |
+| 2 | Self-propelled gun, 2196 m | Every landing zone watched, still flying home at the end, all 6 alive |
+| 3 | Launcher, 660 m on foot | Fired on 626 m short, broke off, 2 lost |
+| 3 | Self-propelled gun, 1763 m | Helicopter shot down by a fighter 1040 m short, all 6 lost |
+| 3 | Prisoner, 162 m | Reached him, he was gone before they had freed him (not by them), all 6 alive |
+| 3 | Prisoner, 1026 m | Gone after 30 s, turned back |
+
+- What was asked works: it breaks off instead of trading fire, never closes with a fuse burning, comes home. In the staged raid (`tools/sf-bench.mjs`, seed 1) an unseen team blows up the launcher and all 6 come home; a team that is met breaks off and all 6 come home.
+- What does not: raids succeeding in a whole match. Teams now mostly turn back; fewer losses, no more kills. Six operations are too few to call the fall in losses proven.
+- Fewer raids start (6 against 9 or 10), partly because a watched team no longer sets out.
+
 ## `game` at minute 16
 
 `tools/frame-profile.mjs --minutes 16 --time night --weather clear --nvg`, 300 frames of 1/30 s (two physics steps, as with MAX STEPS 2), seeds 3 and 4, on the test machine, each timed alone.
@@ -33,7 +75,9 @@ Phone test this answers: `7d4c723`, MAX STEPS 2, up to minute 21. Nothing here w
 
 The rest is some 60 parts of 0.6 ms and less. Before and after are not the same battle (a change in the last digit sends a match another way), so the 2 to 3 ms are likely, not proven.
 
-**Done** (nothing in the battle changes but the last digit of some ship figures): ship contacts remember what kept a pair apart (identical in 12,000 steps with contacts), men who have not moved look up the ground once, less garbage from the ship code, vehicles past 350 m animate every second frame.
+**Done:** ship contacts remember what kept a pair apart, men who have not moved look up the ground once, an idle timer is not written. Each alone leaves a 240 s battle identical to the last bit (same fingerprint, seed 1). The ship code makes less garbage; that one changes the last digit of ship figures.
+
+**Taken out again:** vehicles past 350 m animating every second frame. Commit 20cafde says it changes nothing in the battle; that was wrong, the fingerprint differs: the battle reads something the visual update writes. The "after" columns above still have it in, so "Vehicles, looks" is back at about 1.8 ms.
 
 **What would get it to 20 to 24 ms.** Each changes how the game plays, so none is built:
 
@@ -86,7 +130,7 @@ One rocket man a squad walks round 40 to 60 m from a tank that keeps turning tow
 
 LOW exists already: resolution 0.85 to 1.25, no shadow maps, no post-processing, detailed ground to 480 m instead of 680 m, 512 particles instead of 2048. What it lacks:
 
-- **It does nothing for the processor**, which is what holds the phone at 23 to 30 fps. Levers: MAX STEPS 2 by default, fewer men a side (250 now; `?bots=N` already works), slower thinking for men not in a fight.
+- **It does nothing for the processor**, which is what holds the phone at 23 to 30 fps. Levers: MAX STEPS 2 by default, slower thinking for men not in a fight. Fewer men a side (`?bots=N`) did not help in the one match tried, see above.
 - Shadows are all or nothing. In between: one map of 512 or 1024 round the viewer (the first of three; how the 814k shadow triangles split over the three was not measured).
 - Model distances (men 32 m, vehicles 120 and 350 m) are the same in every tier.
 
