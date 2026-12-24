@@ -140,6 +140,8 @@ export class Operation {
   readonly vrole = new Uint8Array(6);
   nveh = 0;
   required = 0; enemyAtStart = 0; strengthAtStart = 0; lossMark = 0;
+  /** Most of its men stood in a pocket already when it was given (-1 not looked at yet): being cut off is then no news, and no reason to call it off. */
+  pocket = -1;
   /** Enemy losses around the objective when the operation opened (PRESSURE: what our fires achieved). */
   killMark = 0;
   progressAt = 0; bestV = 0; minDist = 1e9;
@@ -616,7 +618,8 @@ export class TheaterCommander implements VehicleTasking {
     const op = this.allocOp();
     if (!op) return null;
     op.active = true; op.id = this.nextOpId++; op.type = type; op.flag = f; op.start = time; op.phaseTime = time;
-    op.nsq = 0; op.nveh = 0; op.required = required; op.enemyAtStart = this.enemyEst[f];
+    // (the records are used again: what the last operation in this one started with is none of this one's business)
+    op.nsq = 0; op.nveh = 0; op.required = required; op.strengthAtStart = 0; op.pocket = -1; op.enemyAtStart = this.enemyEst[f];
     op.lossMark = this.myLoss[f]; op.killMark = this.enemyLoss[f]; op.progressAt = time; op.bestV = this.progress(f); op.minDist = 1e9; op.lossSeen = 0;
     op.prepUntil = 0; op.nextFireCall = 0; op.smoked = false; op.marchLimit = 0;
     op.heli = -1; op.airSquad = -1; op.airStart = -1; op.airDone = false; op.hasSbf = false; op.hq = -1;
@@ -709,7 +712,7 @@ export class TheaterCommander implements VehicleTasking {
     op.squads[op.nsq] = q.id; op.task[op.nsq] = task; op.nsq++;
     const bus = (this.game as any).bus;
     if (bus) bus.emit('radio:task', this.team, q, op.type, op.flag, task);
-    q.opId = op.id; q.garrison = -1; q.axisDone = task === Task.SUPPORT || task === Task.AIR;
+    q.opId = op.id; q.opMen = q.alive; q.garrison = -1; q.axisDone = task === Task.SUPPORT || task === Task.AIR;
     q.noLiftUntil = this.noLift[op.flag];
     return true;
   }
@@ -1111,18 +1114,26 @@ export class TheaterCommander implements VehicleTasking {
    */
   private checkFallback(op: Operation, time: number): boolean {
     const F = (this.game as any).ai && (this.game as any).ai.frontline;
-    let alive = 0, encircled = 0, ammo = 0;
+    // A lift under way answers for itself (updateOp: "the air lift fell through").
+    if (op.type === OpType.AIR_ASSAULT && !op.airDone) return false;
+    let alive = 0, encircled = 0, ammo = 0, brought = 0;
     for (let i = 0; i < op.nsq; i++) {
       const q = this.squadById(op.squads[i]);
+      if (q.opId === op.id) brought += q.opMen;
       if (q.opId !== op.id || q.alive === 0) continue;
       alive += q.alive; ammo += q.ammoAvg * q.alive;
       if (F && F.zoneAt(this.team, q.cx, q.cz) === 4) encircled += q.alive;
     }
+    // SECURE and AIR_ASSAULT go straight in, without an assembly to count heads at: they start with the men their squads joined with.
+    if (!op.major) op.strengthAtStart = brought;
     if (op.strengthAtStart <= 0 || alive === 0) return false;
+    // (landed behind their lines, or ordered forward out of a pocket: cut off from the start)
+    const cutOff = encircled * 2 > alive;
+    if (op.pocket < 0) op.pocket = !op.major && (cutOff || op.type === OpType.AIR_ASSAULT) ? 1 : 0;
     const est = Math.max(0.5, this.enemyEst[op.flag]);
     const ratio = op.phase === OpPhase.EXECUTE ? alive / est : 9;
     const shock = 100 * Math.max(0, 1 - alive / op.strengthAtStart);
-    const fb = fallbackPhase(ratio, op.phase === OpPhase.EXECUTE ? shock : 0, 100 * ammo / alive, encircled * 2 > alive);
+    const fb = fallbackPhase(ratio, op.phase === OpPhase.EXECUTE ? shock : 0, 100 * ammo / alive, cutOff && op.pocket !== 1);
     if (!fb) return false;
     const FO = (this.game as any).fieldOps;
     op.std = fb; op.pct[fb] = 1; op.fallback = fb;

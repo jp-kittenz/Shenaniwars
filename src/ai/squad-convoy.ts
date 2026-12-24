@@ -75,6 +75,8 @@ export class SquadBlackboard {
   // --- Commander tasking (src/ai/commander.ts) ---
   /** Operation this squad belongs to (-1 none) and its order. */
   opId = -1;
+  /** Men it had when it joined that operation. */
+  opMen = 0;
   order: number = Order.NONE;
   /** Where the order wants the squad (assembly area, attack position, support-by-fire position, flag). */
   destX = 0; destZ = 0; destR = 20;
@@ -192,7 +194,7 @@ export class SquadBlackboard {
   clearTransient(): void {
     this.cTarget.fill(-1);
     this.posture = Posture.ASSAULT; this.vehicle = -1; this.objective = null; this.objectiveTime = -100; this.play = 0; this.playCool = 0; this.playPeelT = -1e3; this.coverUntil = 0;
-    this.opId = -1; this.order = Order.NONE; this.garrison = -1; this.axisDone = true; this.planTime = -100; this.planMode = -1;
+    this.opId = -1; this.opMen = 0; this.order = Order.NONE; this.garrison = -1; this.axisDone = true; this.planTime = -100; this.planMode = -1;
     this.recoverUntil = 0; this.lastOpTarget = -1; this.lastOpEnd = -1e3; this.stagedFor = -1; this.noRideV = -1; this.noRideUntil = 0; this.garrisonT = -1e3; this.navFailT = -1e3; this.transportFailT = -1e3; this.noLiftUntil = 0;
     this.transport = -1; this.transportState = 'none'; this.transportWhy = ''; this.extractState = 'none'; this.extractMsg = null;
     for (const r of this.req) { r.msg = null; r.state = 'none'; r.why = ''; }
