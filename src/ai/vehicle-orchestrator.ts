@@ -1,4 +1,6 @@
 // @ts-ignore -- plain JS module
+import { along } from './flight-plan.js';
+// @ts-ignore -- plain JS module
 import { airfieldGraph, nearestNode, taxiInRoute, towRoute } from './airfield-graph.js';
 import { tntOf, targetValue, ordnanceProportionate } from './capability.ts';
 import { cepFor, DANGER_CLOSE_MUL } from '../systems/ballistics.ts';
@@ -208,6 +210,8 @@ export class VehicleManifest {
   /** Hoist over a boat (VMode.HOIST): the craft, steady over her hoist point, told the lift is done. */
   hoistCraft: any = null; hoistSteady = false; hoistDone = false;
   /** Milestone 4: MAYDAY declared (emergency landing site), helicopter convoy leader / escorted transport, hover-supply ticket, pre-flight prep done until. */
+  /** A planned way to the drop point (flight-plan.js: x, z, x, z, …), followed as long as that is where it goes. */
+  way: (number[] & { step?: number }) | null = null; wayX = 0; wayZ = 0; wayT = 0;
   noeT = -1; mayday = false; maydayX = 0; maydayZ = 0; convoyLead = -1; escortHeli = -1; hoverMsg: any = null; hoverMsgId = 0; prepUntil = 0; prepAsked = 0; refitAt = -1;
   /** Helicopter insertion: squad, method (Insert.*), drop zone, next jumper timer. */
   insertSquad = -1;
@@ -4361,7 +4365,11 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
         if (lead && lead.alive && d > 350) {
           const ly = lead.yaw, side = (v.id & 1) ? 1 : -1;
           this.drive(a, lead.pos.x - Math.sin(ly) * 95 + Math.cos(ly) * 55 * side, lead.pos.z - Math.cos(ly) * 95 - Math.sin(ly) * 55 * side);
-        } else this.drive(a, P2[0], P2[1]);
+        } else {
+          // (special forces: the way planned round what their side knows of)
+          if (man.way && man.wayX === man.dismountX && man.wayZ === man.dismountZ) along(man.way, v.pos.x, v.pos.z, 220, P2); else man.way = null;
+          this.drive(a, P2[0], P2[1]);
+        }
         if (d < 300 && d > 120) this.flares(v, time);
         // Hot LZ (purpose gate, Q3): the zone has filled with enemies, or we are taking fire on the approach:
         // wave off once to a secondary LZ 150–250 m away on the side away from the threat.

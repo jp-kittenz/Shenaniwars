@@ -35,7 +35,7 @@ try {
       g.bus.on('vehicle:destroyed', (v, a) => { for (const r of X.open.values()) if (r.vehicle === v.id && !r.gone) { r.gone = R(g.time); r.by = ofTeam(r, a) ? 'team' : 'other'; } });
       const launch = SO.launch.bind(SO), end = SO.end.bind(SO), dem = FO.demolishCheckpoint.bind(FO), free = FO._releasePow.bind(FO);
       SO.launch = (q, c, time, cmd) => { launch(q, c, time, cmd); const men = []; for (let i = 0; i < q.count; i++) if (S[q.members[i]].alive) men.push(q.members[i]);
-        const r = { seed, t: R(time), q: q.id, name: q.sfName, side: q.team, type: c.type, kind: TYPES[c.type], target: c.label, imp: +c.imp.toFixed(2), d0: R(Math.hypot(q.cx - c.x, q.cz - c.z)), men, stages: [], minD: 1e9, near: 0, kills: 0, victim: c.victim, vehicle: c.vehicle, pow: c.pow, checkpoint: c.checkpoint, flag: c.flag, rides: [], fell: [], was: {} };
+        const r = { seed, t: R(time), q: q.id, name: q.sfName, side: q.team, type: c.type, kind: TYPES[c.type], target: c.label, imp: +c.imp.toFixed(2), d0: R(Math.hypot(q.cx - c.x, q.cz - c.z)), men, stages: [], minD: 1e9, near: 0, kills: 0, victim: c.victim, vehicle: c.vehicle, pow: c.pow, checkpoint: c.checkpoint, flag: c.flag, rides: [], fell: [], was: {}, ride: [] };
         X.ops.push(r); X.open.set(q.id, r); };
       SO.end = (q, time, why, aborted) => { const r = X.open.get(q.id); if (r) { const live = crew(r).filter((s) => s.alive && !r.fell.some((f) => f.id === s.id)); r.alive = live.length; r.homeN = live.filter((s) => SO.home(q, s.pos.x, s.pos.z)).length; if (r.by === 'team') r.out = r.homeN > 0; close(r, why, time); } end(q, time, why, aborted); };
       FO.demolishCheckpoint = (c, why) => { for (const r of X.open.values()) if (r.checkpoint === c.id && why === 'SF raid') { r.gone = R(g.time); r.by = 'team'; } dem(c, why); };
@@ -48,6 +48,7 @@ try {
         const time = g.time; if (time < next) return; next = time + 1;
         for (const r of X.open.values()) {
           const q = FO.squads[r.q], op = q.sfOp; if (!op) { close(r, 'dropped', time); continue; } if (r.opT === undefined) r.opT = op.t; aim(r, op); r.tx = op.x; r.tz = op.z;
+          if (R(time) % 10 === 0) { const s = crew(r).find((m) => m.alive && m.vehicle), v = s && s.vehicle; if (v) { const M = O.manifests[v.id]; r.ride.push(`t${R(time)} ${v.def.type} mode ${M.mode} ${R(v.altitude || 0)} m up, ${R(v.airspeed || 0)} m/s, ${R(Math.hypot(v.pos.x - op.x, v.pos.z - op.z))} m off, hull ${R(100 * v.health / v.def.health)}%${M.insertSquad === r.q ? '' : ', not its squad'}`); } }
           for (const s of crew(r)) if (s.alive) r.was[s.id] = s.vehicle ? { in: s.vehicle.def.type, alt: R(s.vehicle.altitude || 0) } : null;
           const last = r.stages[r.stages.length - 1], ds = [];
           for (const s of crew(r)) if (s.alive && s.squad === q) ds.push(Math.hypot(s.pos.x - op.x, s.pos.z - op.z));
@@ -73,6 +74,7 @@ try {
     for (const o of r.ops) { console.log(`  t${o.t} ${o.name} ${o.kind} ${o.target} (${o.imp}), ${o.men.length} men, ${o.d0} m → nearest ${o.minD} m${o.in ? `, in at t${o.in}` : ''}${o.at ? `, at target t${o.at}` : ''}; target ${o.gone ? `gone t${o.gone} by ${o.by}` : 'stands'}; kills ${o.kills}; ${o.end ? `ended t${o.tEnd}: ${o.end}, ${o.alive} alive, ${o.homeN} home` : `still under way, ${o.lastD} m, ${o.lastN} men`}; rides ${o.rides.join('+') || 'none'}`);
       if (o.fell.length) console.log(`      fell: ${o.fell.map((f) => `t${f.t} ${f.in}${f.alt > 3 ? ` ${f.alt} m up` : ''}, ${f.d} m off, by ${f.by}`).join(' | ')}`);
       console.log(`      ${o.stages.map((s) => `${s.s}@${s.t}(${s.d}m,${s.n})`).join(' ')}`); }
+    if (args.includes('--log')) for (const o of r.ops) for (const l of o.ride) console.log(`   | ${o.name} ${o.t}:`, l);
     if (args.includes('--log')) for (const l of r.log) console.log('   |', l);
     await page.close();
   }

@@ -12,6 +12,7 @@ import { ARCHETYPE_NAMES, Order, RadioType } from '../ai/types.ts';
 import { Profile } from '../ai/roles.ts';
 import { ObsCat } from '../ai/intel.ts';
 import { VMode } from '../ai/vehicle-orchestrator.ts';
+import { FlightPlan, HOT_WAY } from '../ai/flight-plan.js';
 
 /** A vehicle that has stood within PARK_R m for PARK_T s counts as parked: one on the move is gone when the team gets there. */
 const PARK_R = 40, PARK_T = 40;
@@ -62,6 +63,8 @@ const SF_LEFT = 700;   // m behind the front men of his team on its way: he has 
 const SF_DROP = 480, SF_DROP_FAR = 800, SF_NEAR = 150;
 /** Known enemies within SF_LZ_R m of a landing zone: from SF_LZ_HOT on (a vehicle counts 3) it is none. Air defence known over it, and on the flight there, costs it too. */
 const SF_LZ_R = 220, SF_LZ_HOT = 3;
+/** How often the way is planned anew in the air (s). */
+const SF_REWAY = 12;
 /** How often a team on its way home tries another way before it asks to be fetched. */
 const SF_EXFIL_TRIES = 3;
 /** Stages in which it must not be seen: weapons tight, and round everything the enemy watches (navigation setWatched). */
@@ -106,7 +109,7 @@ export class SpecialOps {
     /** Where each likely target has been standing, and since when (vehicle id → {x, z, t}). @type {Map<number, {x: number, z: number, t: number}>} */
     this.parked = new Map();
     this._watchT = 0; this._spots = new Float32Array(64 * 4);
-    Object.assign(this.stats, { struck: 0, charges: 0, homeAfter: 0, exfilReroutes: 0, noRide: 0, retasked: 0, overtaken: 0, followed: 0, brokeOff: 0, blocked: 0, hotLz: 0, noLz: 0, guarded: 0, standoffs: 0, fallen: 0, putOut: 0 });
+    Object.assign(this.stats, { struck: 0, charges: 0, homeAfter: 0, exfilReroutes: 0, noRide: 0, retasked: 0, overtaken: 0, followed: 0, brokeOff: 0, blocked: 0, hotLz: 0, noLz: 0, noWay: 0, guarded: 0, standoffs: 0, fallen: 0, putOut: 0 });
     const bus = fo.game.bus;
     bus.on('kill', (by, v) => { const op = by && by.squad && by.squad.sfOp; if (op && v && op.victim === v.id) this.struck(by.squad, op); });
     bus.on('spawn', (s) => { const q = s.squad; if (q && q.sfOp && q.sfName && !s.isPlayer) this.fallen(s, q); });
@@ -447,6 +450,7 @@ export class SpecialOps {
       c.t = time; c.heli = -1;
       this.route(q, c);
       if (c.lzHeat >= SF_LZ_HOT) { this.stats.noLz++; continue; }
+      if (c.wayHeat >= HOT_WAY) { this.stats.noWay++; continue; }
       if (Math.hypot(q.cx - c.dropX, q.cz - c.dropZ) > SF_WALK && !this.book(q, c, time, cmd)) { this.stats.noRide++; continue; }
       D.choose(k);
       this.launch(q, c, time, cmd);
@@ -812,6 +816,11 @@ export class SpecialOps {
   riding(q, op, time, dist) {
     if (op.heli < 0) return false;
     const ride = this.aboard(q);
+    // In the air, or the landing zone changed: the way there is planned from where it is, by what is known now.
+    if (ride && ride.id === op.heli && ride.altitude > 5) {
+      const man = this.fo.game.ai.orchestrator.manifests[op.heli];
+      if (man.insertSquad === q.id && man.mode === VMode.TRANSIT && (!man.way || man.wayX !== man.dismountX || man.wayZ !== man.dismountZ || time - man.wayT > SF_REWAY)) this.planWay(q, op, ride, man, time);
+    }
     // The target has moved on: the drop follows it (until the helicopter is nearly there).
     if (Math.hypot(op.x - op.planX, op.z - op.planZ) > SF_REPLAN && !(op.flown && ride && Math.hypot(ride.pos.x - op.dropX, ride.pos.z - op.dropZ) < 200)) { this.route(q, op); this.redirect(q, op); }
     // Enemies where they are to get out: another side of the target once, else straight home with the helicopter.
@@ -845,6 +854,12 @@ export class SpecialOps {
     if (far) { op.stage = SfStage.FINISHING; op.stalled = 'no lift to the target'; }
     this.note(`${q.sfName}: on the ground, ${dist.toFixed(0)} m to go${far ? ' — called off' : ''}`);
     return false;
+  }
+
+  /** Round the enemies and the air defence known of, not over them. */
+  planWay(q, op, ride, man, time) {
+    const F = (this.flight || (this.flight = new FlightPlan(this.fo.game))).from(q.team, ride.pos.x, ride.pos.z, op.x, op.z);
+    man.way = F.way(man.dismountX, man.dismountZ); man.wayX = man.dismountX; man.wayZ = man.dismountZ; man.wayT = time;
   }
 
   /** The helicopter is told the drop point there is now. */
@@ -911,14 +926,10 @@ export class SpecialOps {
     this.watch(q.team, g.time);
     const cover = (x, z) => (fol ? fol.at(x, z) : 0) + (urb ? urb.at(x, z) * 0.8 : 0) - g.nav.watchedAt(q.team, x, z) * 0.12;
     const ok = (x, z) => g.map.terrain.inBounds(x, z, 10) && !g.nav.blocked(x, z) && (!g.nav.sameLandmass || g.nav.sameLandmass(op.x, op.z, x, z));
-    const AS = g.airspace, B = g.ai.board, from = op.flown && op.heli >= 0 ? g.vehicles.list[op.heli].pos : { x: q.cx, z: q.cz };
-    // The landing zone as known now: who is near it, and the air defence over it and along the straight flight to it.
-    const heat = (x, z) => {
-      let u = B.strengthNear(q.team, x, z, SF_LZ_R, g.time, 60) / SF_LZ_HOT;
-      if (AS) { u += AS.threatAt(q.team, x, z) * 0.5; for (let i = 1; i < 6; i++) u += AS.threatAt(q.team, from.x + (x - from.x) * i / 6, from.z + (z - from.z) * i / 6) * 0.15; }
-      return u;
-    };
-    const fly = Math.hypot(q.cx - op.x, q.cz - op.z) > SF_WALK;
+    const B = g.ai.board, up = op.flown && op.heli >= 0 ? g.vehicles.list[op.heli].pos : null, fly = !!up || Math.hypot(q.cx - op.x, q.cz - op.z) > SF_WALK;
+    // By air: every landing zone by who is known near it and by what the flight there costs, round what is known on the way.
+    const F = fly ? (this.flight || (this.flight = new FlightPlan(g))).from(q.team, up ? up.x : q.cx, up ? up.z : q.cz, op.x, op.z) : null;
+    const heat = (x, z) => B.strengthNear(q.team, x, z, SF_LZ_R, g.time, 60) / SF_LZ_HOT * 1.5 + F.cost(x, z) / 1500;
     let best = -1e9;
     op.lzHeat = 0;
     op.routeX = op.planX = op.x; op.routeZ = op.planZ = op.z; op.dropX = undefined;
@@ -928,10 +939,11 @@ export class SpecialOps {
       if (!ok(x, z) || (not !== undefined && Math.cos(a - not) > 0.7)) continue;
       const out = ok(dx, dz); if (!out && r === SF_DROP_FAR) continue;
       const h = fly ? heat(out ? dx : x, out ? dz : z) : 0;
-      const u = cover(x, z) + (out ? cover(dx, dz) : -0.5) - Math.hypot(x - q.cx, z - q.cz) / 1500 - h * 1.5 - (r === SF_DROP_FAR ? 0.3 : 0);
+      const u = cover(x, z) + (out ? cover(dx, dz) : -0.5) - (fly ? h : Math.hypot(x - q.cx, z - q.cz) / 1500) - (r === SF_DROP_FAR ? 0.3 : 0);
       if (u > best) { best = u; op.routeX = x; op.routeZ = z; op.dropX = out ? dx : x; op.dropZ = out ? dz : z; op.lzHeat = fly ? B.strengthNear(q.team, op.dropX, op.dropZ, SF_LZ_R, g.time, 60) : 0; }
     }
     if (op.dropX === undefined) { op.dropX = op.routeX; op.dropZ = op.routeZ; }
+    op.wayHeat = fly ? F.worst(op.dropX, op.dropZ) : 0;
     return true;
   }
 
