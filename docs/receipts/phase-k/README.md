@@ -31,33 +31,31 @@ A new operation took over the start strength of the one before in the same recor
 
 The bug was rarer than expected, 1 in 110 SECURE and AIR_ASSAULT operations in these matches, so success rates do not move by it.
 
-## Special forces: still 0 raids done
+## Special forces: still no raid carried through
 
-No stealth and no spotting bonus. Seeds 1 to 3, 1500 s each, after each step:
+No stealth and no spotting bonus. `tools/sf-funnel.mjs`, seeds 1 to 3, 1500 s each, after each step (every build is another battle):
 
 | | Operations | Dropped off | At the target | Done | Men sent | Fell | Of them in the helicopter |
 |---|---|---|---|---|---|---|---|
 | Phase H | 10 | 2 | 0 | 0 | not counted | not counted | |
 | Quiet landing zones | 9 | 2 | 0 | 0 | 54 | 36 | 27 |
 | Flight plan round known enemies | 9 | 1 | 1 | 0 | 54 | 29 | 15 |
-| **Last: never over the target, there or home** | 6 | 1 | 1 | **0** | 36 | **8** | 6 |
+| Never over the target, there or home | 6 | 1 | 1 | 0 | 36 | 8 | 6 |
+| Same rules, ef2da3a | 7 | 0 | 0 | 0 | 41 | 15 | 12 |
+| **Pickup fixed, final (438ae30)** | 9 | 0 | 0 | **0** | 53 | 18 | 18 |
 
-("Dropped off" of phase H counts teams within 250 m of the target. The last row also has the step in between: no start while watched.)
+("Dropped off" of phase H counts teams within 250 m of the target.) The last rows swing between battles, so fewer losses are likely, not proven.
+In the final run one target did die by a man of the team: shot 23 s after the order, while the team was still planning. That is a lucky shot, not a raid, and is not counted.
+Of the final nine, three teams were shot down whole, four came home without a man lost (one never got a lift), two were still out at the end. None was given up in the field.
 
-How the last six ended:
+**The two faults named:**
 
-| Seed | Target | End |
-|---|---|---|
-| 1 | Self-propelled gun, 2264 m | Every landing zone watched, all 6 home |
-| 2 | Self-propelled gun, 2196 m | Every landing zone watched, still flying home at the end, all 6 alive |
-| 3 | Launcher, 660 m on foot | Fired on 626 m short, broke off, 2 lost |
-| 3 | Self-propelled gun, 1763 m | Helicopter shot down by a fighter 1040 m short, all 6 lost |
-| 3 | Prisoner, 162 m | Reached him, he was gone before they had freed him (not by them), all 6 alive |
-| 3 | Prisoner, 1026 m | Gone after 30 s, turned back |
+- An operation is never closed while a fuse burns: staged raid (`tools/sf-bench.mjs`, seed 1), charge at 202 s, launcher gone at 217 s by the team, closed at 276 s with all 6 home.
+- Coming home: two teams of ef2da3a were still given up in the field. A team that asked to be fetched was dropped after 75 s for "no progress", helicopters more than 1,800 m off did not hear it, a ship's helicopter set men down in the sea beside its deck, and one flew into a 28 m hall of its own base.
+  `tools/sf-pickup.mjs`, a team 2,340 to 2,440 m out, no enemy: before, given up after 87 and 88 s, nobody home (2 of 2). Now fetched and home with all 6 men after 231 to 240 s (3 of 3).
+- Clearing roofs holds for every helicopter. In two whole matches of 600 s it shows no clear effect: 42 helicopters lost before, 38 after; 7 and 4 of them without an attacker.
 
-- What was asked works: it breaks off instead of trading fire, never closes with a fuse burning, comes home. In the staged raid (`tools/sf-bench.mjs`, seed 1) an unseen team blows up the launcher and all 6 come home; a team that is met breaks off and all 6 come home.
-- What does not: raids succeeding in a whole match. Teams now mostly turn back; fewer losses, no more kills. Six operations are too few to call the fall in losses proven.
-- Fewer raids start (6 against 9 or 10), partly because a watched team no longer sets out.
+**Why raids still fail:** the target is self-propelled guns and launchers 2 km behind the front. Either every landing zone is watched and they turn back, or fighters, ships and men on the ground shoot the helicopter down, or they are seen on the last 400 to 900 m.
 
 ## `game` at minute 16
 
@@ -100,6 +98,35 @@ Single frames of 21 to 44 ms in `vehicles.update` in the runs after the change c
 
 Inside 30 m a vehicle is drawn part by part, and every part threw its own shadow into all three maps: 6 x 3 = 18 calls. The shadow now comes from the batches that are drawn anyway, same geometry and pose.
 `tools/vehicle-batch-test.mjs`, 4 vehicles near by: 18 shadow calls to 0 for vehicles, 29.5 to 11.5 in all; 0.009 % of the pixels differ.
+
+## Tactics after this pass
+
+The 18 matches of phase I again, on ef2da3a (with the landing craft fix, before the pickup fix):
+
+| | Phase I | Now |
+|---|---|---|
+| Bounding Overwatch | 65 % | 121 of 179 (68 %) |
+| Marching Fire | 60 % | 40 of 64 (63 %) |
+| Center Peel | 70 % | 117 of 158 (74 %) |
+| Recon by Fire | 90 % | 95 of 112 (85 %) |
+| Shoot and Scoot | 71 % | 70 of 88 (80 %) |
+| Tank Desant | 51 of 106 (48 %) | 51 of 109 (47 %) |
+
+Nothing shifted beyond the usual swing.
+
+## Soak test
+
+600 s a match. A match fails on a single breach of its rules, nearly always something stuck for more than 120 s.
+
+| | Failed |
+|---|---|
+| Before this pass, seeds 1 to 9 | 2 of 9 |
+| ef2da3a, seeds 1 to 3 | 1 of 3 (two supply trucks against each other) |
+| Final (438ae30), seeds 1 to 3 | 1 of 3 (one man for a moment "swims on dry land") |
+
+The places are older than this pass: tanks at the hangar of the eastern base, men by its garages. Not fixed (bases and logistics are frozen).
+
+`tools/vehicle-occupants-test.mjs` fails 2 of 23 checks (climbing in and out of the jeep). It fails the same way on the code before this pass; not looked into.
 
 ## Tank Desant 54 % to 48 % (looked at only)
 
