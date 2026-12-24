@@ -242,10 +242,7 @@ export class LogisticsSystem {
     }
     for (let i = 0; i < L.slots.length; i += 2) { const sl = L.slots[i], sn = L.slots[i + 1] || sl; put(pallets, G.palletGeo, (sl.x + sn.x) / 2, (sl.z + sn.z) / 2, L.bay2.yaw); }
     const merged = mergeGeometries([...strips, ...pallets, ...bollards]);
-    const mesh = new THREE.Mesh(merged, this._crateMat);
-    mesh.name = 'supply-point pads';
-    mesh.receiveShadow = true; mesh.castShadow = true;
-    scene.add(mesh);
+    this.game.chunks.addFixed(merged, 'supply-point pads');
   }
 
   _ammoMaterial(label) {

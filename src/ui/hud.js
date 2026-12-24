@@ -388,6 +388,25 @@ export class Hud {
     F.n = 0; F.since = now; F.resizes = 0;
   }
 
+  /**
+   * Debug readout, once a frame: where the frame before went. `gap` ms from its start to the start of this one, of which the
+   * game's own steps took `sim` and handing the picture over `draw`; the rest is waiting (for the graphics chip, the screen,
+   * or the browser clearing memory between frames). The slowest of the last two seconds is kept apart.
+   */
+  timed(gap, sim, draw) {
+    const T = this._tm || (this._tm = { n: 0, gap: 0, sim: 0, draw: 0, worst: [0, 0, 0], since: performance.now(), line: '', gc: 0 }), now = performance.now();
+    if (!this._gc && typeof FinalizationRegistry !== 'undefined') {
+      // (an object nobody holds is reported gone after a full clearing of the memory; the next one is then laid out)
+      const R = this._gc = new FinalizationRegistry(() => { T.gc++; R.register({}, 0); });
+      R.register({}, 0);
+    }
+    if (gap > 0 && gap < 1500) { T.n++; T.gap += gap; T.sim += sim; T.draw += draw; if (gap > T.worst[0]) T.worst = [gap, sim, draw]; }
+    if (now - T.since < 2000 || !T.n) return;
+    const f = (g, s, d) => `game ${s.toFixed(0)} draw ${d.toFixed(0)} wait ${Math.max(0, g - s - d).toFixed(0)}`, W = T.worst, G = this.game.gpuTimer;
+    T.line = `${f(T.gap / T.n, T.sim / T.n, T.draw / T.n)}  GPU ${G.ms < 0 ? '?' : G.ms.toFixed(0)}  slowest ${W[0].toFixed(0)}: ${f(W[0], W[1], W[2])}  full GCs ${T.gc}\n`;
+    T.n = 0; T.gap = T.sim = T.draw = 0; T.worst = [0, 0, 0]; T.since = now;
+  }
+
   /** Debug readout: play by the clock on the wall and by the game's own (it lags when frames are too slow to catch up), physics steps a frame since the last text, light and weather. */
   _clock(g) {
     const C = g.clock, L = this._clockWas || (this._clockWas = { steps: 0, frames: 0 }), E = g.environment, n = C.frames - L.frames;
@@ -403,14 +422,15 @@ export class Hud {
     if (now - (this._gpuAt || -1e9) > 2000) { this._gpuAt = now; S.begin(); }   // (summed up after this frame's render)
     const s = S.last, k = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${(n / 1000).toFixed(0)}k`);
     const head = `${g.fps || this._fps.toFixed(0)} fps${g.fpsCap ? ` (cap ${g.fpsCap})` : g._lock30 ? ' (locked to 30)' : ''}  ${R.qualityName}${R.mobile ? ' mobile' : ' desktop'}  multi_draw ${S.device.multiDraw ? 'YES' : 'NO'}${g.vehicles.batches ? '' : ' (vehicles unbatched)'}\n`
-      + ((this._ft && this._ft.line) || 'frame ms: sampling…\n');
+      + ((this._ft && this._ft.line) || 'frame ms: sampling…\n') + ((this._tm && this._tm.line) || '');
     if (!s) return `${head}${this._clock(g)}sampling…`;
     const P = s.passes, L = s.lights;
     // (the longest lines first: on a phone the lower ones have the medical buttons beside them)
     return `${head}${this._clock(g)}DPR ${(R.devicePixelRatio * R.resScale).toFixed(2)} (${s.dprMin.toFixed(2)}-${s.dprMax.toFixed(2)} of ${(window.devicePixelRatio || 1).toFixed(2)}) ${s.width}x${s.height}${s.outWidth !== s.width ? ` > ${s.outWidth}x${s.outHeight}` : ''}  geo ${s.geometries} tex ${s.textures} prog ${s.programs}\n`
       + `AA ${[s.msaa ? `${s.msaa}x` : S.device.canvasAA ? 'canvas' : '', s.fxaa ? 'FXAA' : ''].filter(Boolean).join('+') || 'off'}  sharp ${s.sharp || 'off'}  SSAO ${s.ssao ? 'on' : 'off'}  lights ${L.total}: ${L.dir} sun ${L.hemi} sky ${L.point} point ${L.spot} spot\n`
       + `calls ${s.calls}: main ${P.main} shadow ${P.shadow} post ${P.post} other ${P.viewmodel + P.smoke + P.other}  tris ${k(s.tris)} (shadow ${k(s.shadowTris)})\n`
-      + ` tris call  models\n${s.owners.slice(0, 9).map((o) => `${k(o.tris).padStart(5)} ${String(o.calls).padStart(3)} ${String(o.draws).padStart(4)} ${o.owner}`).join('\n')}`;
+      // (triangles and pieces count every pass: a model that also casts into two shadow maps stands three times in them)
+      + ` tris main+shadow pieces\n${s.owners.slice(0, 9).map((o) => `${k(o.tris).padStart(5)} ${String(o.calls - o.shadow).padStart(3)}+${String(o.shadow).padEnd(2)} ${String(o.draws).padStart(4)} ${o.owner}`).join('\n')}`;
   }
 
   /** ?debug: what the AI knows about the soldier or vehicle under the crosshair (refreshed twice a second). */

@@ -31,6 +31,43 @@ const GREY = 0xafc4c9;
 /** The role mask of the named jobs. */
 const crewMask = (...roles) => roles.reduce((acc, q) => acc | 1 << CREW_INDEX[q], 0);
 
+/** Jacket and trousers of the crewmen far off, by job: the far figure is one body in white, tinted by this (soldier-renderer.js). */
+export function crewTints(team) {
+  const cloth = team ? 0x394859 : 0x304e70, own = { DOCTOR: WHITE, NURSE: 0x42858a, ORDERLY: 0x42858a, CLERK: 0xb0c7d2, CAPTAIN: 0xb0c7d2, PILOT: 0x636f54, AVIATOR: 0x636f54, FIRE: 0x9e6432 };
+  return CREW_ROLES.map((role) => own[role] ?? cloth);
+}
+
+/**
+ * A crewman from FAR_DIST on: a few open boxes, as the infantry's far body. Arms and legs are shared by all jobs (`tinted`),
+ * the chest and what is on the head are what tells the jobs apart.
+ */
+export function crewFar({ add, part, tube, skin, team }) {
+  const ALL = (1 << CREW_ROLES.length) - 1, cloth = team ? 0x394859 : 0x304e70, dark = team ? 0x222934 : 0x1e304b;
+  const pale = crewMask('DOCTOR', 'CLERK', 'CAPTAIN');
+  add(PELVIS, part(tube(0.34, 0.24, 0.22), 0xffffff, 0, 0, 0), ALL & ~pale, true);
+  add(PELVIS, part(tube(0.34, 0.24, 0.22), 0x446876, 0, 0, 0), crewMask('DOCTOR'));
+  add(PELVIS, part(tube(0.34, 0.24, 0.22), cloth, 0, 0, 0), crewMask('CLERK', 'CAPTAIN'));
+  for (const s of [-1, 1]) {
+    const upper = s > 0 ? BONE.UARM_L : BONE.UARM_R, thigh = s > 0 ? BONE.THIGH_L : BONE.THIGH_R;
+    add(upper, part(tube(0.125, 0.32, 0.13), 0xffffff, 0, -0.13, 0), ALL, true);
+    add(upper + 1, part(tube(0.105, 0.33, 0.105), 0xffffff, 0, -0.15, 0), ALL, true);
+    for (const [mask, color, tinted] of [[ALL & ~pale, 0xffffff, true], [crewMask('DOCTOR'), 0x446876, false], [crewMask('CLERK', 'CAPTAIN'), cloth, false]]) {
+      add(thigh, part(tube(0.155, 0.42, 0.17), color, 0, -0.2, 0), mask, tinted);
+      add(thigh + 1, part(tube(0.125, 0.41, 0.15), color, 0, -0.2, 0), mask, tinted);
+    }
+  }
+  const chest = [[crewMask('ORDERLY', 'MED_NAV', 'AMBULANCE', 'DOCTOR'), WHITE], [crewMask('FDO'), YELLOW], [crewMask('DECKOP'), 0x45805f], [crewMask('MECH_AIR'), 0xb45638],
+    [crewMask('GUNNER'), 0x475660], [crewMask('SPOTTER'), 0x997548], [crewMask('PILOT', 'AVIATOR'), 0x41473b], [crewMask('MECH_NAV'), 0x436991], [crewMask('MECH_GND'), 0x596248]];
+  const own = chest.reduce((m, c) => m | c[0], 0);
+  add(TORSO, part(tube(0.38, 0.5, 0.24, true), 0xffffff, 0, 0.23, 0), ALL & ~own, true);
+  for (const [mask, color] of chest) add(TORSO, part(tube(0.38, 0.5, 0.24, true), color, 0, 0.23, 0), mask);
+  add(HEAD, part(tube(0.2, 0.22, 0.23), skin, 0, 0.1, 0), ALL);
+  const caps = [[crewMask('DOCTOR', 'NURSE'), 0x63adb1], [crewMask('CAPTAIN', 'AMBULANCE', 'MED_NAV'), WHITE], [crewMask('PILOT', 'AVIATOR'), 0x656d61], [crewMask('FIRE'), RED],
+    [crewMask('DECKOP'), 0x478d68], [crewMask('FDO'), YELLOW], [crewMask('MECH_AIR'), 0xc16143], [crewMask('MECH_GND'), 0x626d4e]];
+  const worn = caps.reduce((m, c) => m | c[0], 0);
+  for (const [mask, color] of [...caps, [ALL & ~worn, dark]]) add(HEAD, part(tube(0.27, 0.12, 0.3, true), color, 0, 0.25, 0), mask);
+}
+
 /**
  * Doctors, nurses, clerks, pilots, ambulance crews, deck crews and sailors: one body, one set of clothes per job (role
  * masks).

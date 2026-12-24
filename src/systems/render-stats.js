@@ -13,6 +13,34 @@
 /** How deep the scan for owners looks into a game system's fields. */
 const SCAN_DEPTH = 2;
 
+/** How long the graphics chip itself works on a frame, where the browser tells (EXT_disjoint_timer_query_webgl2): one frame at a time, read when it is ready. */
+export class GpuTimer {
+  /** @param {any} gl */
+  constructor(gl) {
+    this.gl = gl; this.ext = gl.createQuery ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
+    this.query = null; this.asked = false; this.wait = 0;
+    /** Milliseconds of the last frame measured; -1: none yet. */
+    this.ms = -1;
+  }
+
+  /** True when this frame is measured (`end` it then). */
+  begin() {
+    const { gl, ext } = this;
+    if (!ext) return false;
+    if (this.asked) {
+      if (!gl.getQueryParameter(this.query, gl.QUERY_RESULT_AVAILABLE)) return false;
+      if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) this.ms = gl.getQueryParameter(this.query, gl.QUERY_RESULT) / 1e6;
+      this.asked = false; this.wait = 8;
+    }
+    if (this.wait-- > 0) return false;
+    this.query = this.query || gl.createQuery();
+    gl.beginQuery(ext.TIME_ELAPSED_EXT, this.query);
+    return true;
+  }
+
+  end() { this.gl.endQuery(this.ext.TIME_ELAPSED_EXT); this.asked = true; }
+}
+
 export class RenderStats {
   /** @param {any} game */
   constructor(game) {
@@ -52,7 +80,7 @@ export class RenderStats {
       const pass = scene === null ? 'shadow' : scene === R.scene ? 'main' : scene === R.fxScene ? 'smoke' : scene === R.vmScene ? 'viewmodel'
         : R.post && object === R.post.quad ? 'post' : 'other';
       // (one instanced call draws many: the men of a soldier batch, the crates of a pile)
-      const n = object.isInstancedMesh ? object.count : geometry.isInstancedBufferGeometry && geometry.instanceCount < 1e6 ? geometry.instanceCount : 1;
+      const n = object.isBatchedMesh ? object._multiDrawCount : object.isInstancedMesh ? object.count : geometry.isInstancedBufferGeometry && geometry.instanceCount < 1e6 ? geometry.instanceCount : 1;
       draws.push({ o: object, pass, models: n * (info.calls - calls), calls: info.calls - calls, tris: info.triangles - tris, parts: object.isBatchedMesh && object.userData.page ? batchParts(object) : null });
     };
   }

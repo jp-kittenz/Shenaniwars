@@ -453,7 +453,10 @@ export class AtmosphereSystem {
       if (lit !== h.lit) { h.lit = lit; h.lenses.material = lit ? HEADLIGHT.lensOn : HEADLIGHT.lensOff; }
       const far = h.far || 450;
       const near = lit && (v.pos.x - cam.x) ** 2 + (v.pos.z - cam.z) ** 2 < far * far;
-      h.beams.visible = near;
+      // (drawn with the torches' beams, all in one call)
+      let own = near && !g.flashlights;
+      if (near && g.flashlights) for (const b of h.beams.children) { b.updateWorldMatrix(true, false); if (!g.flashlights.lamp(b.matrixWorld)) own = true; }
+      h.beams.visible = own;
       if (near && n + 2 <= cap) {
         // a soft glow sprite on each lens (the lamp seen through the haze)
         for (const b of h.beams.children) {

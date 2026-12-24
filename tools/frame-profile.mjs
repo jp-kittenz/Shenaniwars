@@ -6,6 +6,8 @@
 // the state of every man and vehicle.
 //   npx vite build --minify false --outDir X && node tools/frame-profile.mjs --dist X [--seed 3] [--minutes 10] [--frames 300]
 //     [--time night] [--weather rain] [--nvg] [--port 4990] [--json FILE] [--profile FILE.cpuprofile] [--heap FILE] [--lock DIR --of N] [--draw]
+//     [--survey FILE]  what the picture costs instead of the time: at every flag and both bases, at eye height, eight ways round:
+//     calls, triangles and shadow calls by owner (the worst frame of each view), and what made each new texture
 // --lock DIR --of N: N runs share a machine; all play up to the battle side by side, then each is timed alone (DIR: new, empty).
 import { createRequire } from 'node:module'; import { writeFileSync, mkdirSync, readdirSync, rmdirSync } from 'node:fs'; import { preview } from 'vite';
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -14,7 +16,7 @@ const port = +opt('port', 4990), seed = +opt('seed', 3), minutes = +opt('minutes
 const server = await preview({ configFile: false, root: process.cwd(), base: './', build: { outDir: opt('dist', 'dist') }, preview: { port, strictPort: true }, logLevel: 'error' });
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info', '--js-flags=--expose-gc'] });
 let locked = false;
-try {
+run: try {
   const page = await browser.newPage({ viewport: { width: 780, height: 360 }, deviceScaleFactor: 3 }); page.setDefaultTimeout(1800000);
   page.on('pageerror', (e) => console.log('page error', e.message));
   await page.addInitScript((seed) => {
@@ -65,6 +67,42 @@ try {
   for (let t = 0; t < minutes * 60; t += 5) await page.evaluate(() => { const g = __game; for (let i = 0; i < 150; i++) g._simulate(1 / 30); __due(); });
   const warm = await page.evaluate(() => __X.print());
   const at = await page.evaluate(([nvg, warm]) => { const g = __game, X = __X, where = X.cam(); if (nvg && g.optics) { g.optics.toggleGoggles && g.optics.toggleGoggles(); } for (let i = 0; i < 30; i++) { g._simulate(1 / 30); X.at(); g.render.render(1 / 30); } X.wrap(); for (let i = 0; i < 20; i++) { g._simulate(1 / 30); X.at(); g.render.render(1 / 30); } return { where, print: warm }; }, [nvg, warm]);
+  const survey = opt('survey', ''), pictures = opt('pictures', '');
+  // (--pictures PREFIX, with --draw: the phone's whole picture at both bases and two flags, every build from the same moment;
+  // the match runs on for one step per picture only)
+  if (pictures) {
+    const spots = await page.evaluate(() => { const g = __game, B = g.map.bases, F = g.capture.flags; g.render.devicePixelRatio = 1.5; g.render.resize(); __X.cam(); __X.at(); const c = g.render.camera; return [['crowd', c.position.x, c.position.z, c.rotation.y, 4], ['base0', B[0].x, B[0].z, 0.6, 1.7], ['base0-high', B[0].x + 30, B[0].z + 20, 2.2, 14], ['base1', B[1].x, B[1].z, 3.6, 1.7], ['base1-high', B[1].x + 30, B[1].z + 20, 5.4, 14], ...F.slice(0, 2).map((f) => [f.name, f.x + 14, f.z + 14, 0.8, 1.7])]; });
+    for (const v of spots) {
+      const r = await page.evaluate(([, x, z, yaw, h]) => { const g = __game, R = g.render, c = R.camera, F = g.freecam, y = g.map.terrain.height(x, z) + h;
+        const look = () => { if (F.pos) F.pos.set(x, y, z); if (F.vel) F.vel.set(0, 0, 0); F.yaw = F.tYaw = yaw; F.pitch = F.tPitch = -0.04; c.position.set(x, y, z); c.rotation.set(-0.04, yaw, 0, 'YXZ'); c.updateMatrixWorld(true); };
+        look(); g.chunks.update(0, c.position, true); g._simulate(1 / 30); look(); for (let i = 0; i < 5; i++) { if (i === 4) g.renderStats.begin(); R.render(1 / 30); } const s = g.renderStats.end();
+        return { line: `calls ${s.calls} main ${s.passes.main} shadow ${s.passes.shadow} tris ${s.tris} (${s.shadowTris}) geo ${s.geometries} tex ${s.textures} prog ${s.programs}`, own: s.owners.slice(0, 9).map((o) => `${o.owner} ${o.main}+${o.shadow} ${Math.round(o.tris / 1000)}k (${Math.round(o.shadowTris / 1000)}k)`).join('; '), url: R.renderer.domElement.toDataURL('image/png') }; }, v);
+      writeFileSync(`${pictures}-${v[0].replace(/\W+/g, '_')}.png`, Buffer.from(r.url.split(',')[1], 'base64')); console.log(`${v[0]}: ${r.line}\n    ${r.own}`);
+    }
+    break run;
+  }
+  if (survey) {
+    const out = await page.evaluate(() => {
+      const g = __game, R = g.render, st = g.renderStats, T = g.map.terrain, F = g.freecam, c = R.camera, gl = R.renderer.getContext(), made = {}, views = [], mk = gl.createTexture.bind(gl);
+      gl.createTexture = () => { const w = new Error().stack.split('\n').slice(2, 14).map((l) => (l.match(/at (\S+)/) || [])[1]).filter(Boolean).join(' < '); made[w] = (made[w] || 0) + 1; return mk(); };
+      const spots = [...g.capture.flags.map((f) => [f.name, f.x + 14, f.z + 14]), ...g.map.bases.map((b, i) => ['base ' + i, b.x, b.z])], tex0 = R.renderer.info.memory.textures;
+      for (const [name, x, z] of spots) for (let k = 0; k < 8; k++) {
+        const y = T.height(x, z) + 1.7, yaw = k * Math.PI / 4, look = () => { if (F.pos) F.pos.set(x, y, z); if (F.vel) F.vel.set(0, 0, 0); F.yaw = F.tYaw = yaw; F.pitch = F.tPitch = 0; c.position.set(x, y, z); c.rotation.set(0, yaw, 0, 'YXZ'); c.updateMatrixWorld(true); };
+        look(); if (!k) g.chunks.update(0, c.position, true);
+        let best = null, sh = 0;
+        for (let i = 0; i < 9; i++) { g._simulate(1 / 30); look(); if (i > 2) st.begin(); R.render(1 / 30); if (i > 2) { const q = st.end(); sh += q.passes.shadow; if (!best || q.calls > best.calls) best = q; } }
+        views.push({ name, k, calls: best.calls, main: best.passes.main, shadow: best.passes.shadow, shadowMean: sh / 6, tris: best.tris, shadowTris: best.shadowTris, geo: best.geometries, tex: best.textures, prog: best.programs, owners: best.owners.map((o) => [o.owner, o.main, o.shadow, o.tris, o.shadowTris, o.draws]) });
+      }
+      gl.createTexture = mk;
+      return { t: g.time, tex0, made, views };
+    });
+    writeFileSync(survey, JSON.stringify(out));
+    const V = out.views, k = (n) => `${(n / 1000).toFixed(0)}k`, mean = (f) => V.reduce((a, v) => a + f(v), 0) / V.length, most = (f) => Math.max(...V.map(f));
+    console.log(`survey, seed ${seed}, ${out.t.toFixed(0)} s: ${V.length} views; calls mean ${mean((v) => v.calls).toFixed(0)} most ${most((v) => v.calls)}; shadow calls mean ${mean((v) => v.shadowMean).toFixed(0)} most ${most((v) => v.shadow)}; triangles mean ${k(mean((v) => v.tris))} most ${k(most((v) => v.tris))}, shadow ${k(mean((v) => v.shadowTris))} most ${k(most((v) => v.shadowTris))}; geo ${most((v) => v.geo)} tex ${out.tex0} -> ${most((v) => v.tex)} prog ${most((v) => v.prog)}`);
+    for (const v of [...V].sort((a, b) => b.shadow - a.shadow).slice(0, 3)) { console.log(` ${v.name} ${v.k * 45} deg: ${v.calls} calls, main ${v.main}, shadow ${v.shadow}, ${k(v.tris)} (${k(v.shadowTris)} shadow)`); for (const o of v.owners.slice(0, 14)) console.log(`   ${o[0].padEnd(34)} main ${String(o[1]).padStart(3)}  shadow ${String(o[2]).padStart(3)}  ${k(o[3]).padStart(5)} (${k(o[4])} shadow)  ${o[5]} drawn`); }
+    for (const [w, n] of Object.entries(out.made).sort((a, b) => b[1] - a[1])) console.log(`  textures made ${n}: ${w.slice(0, 260)}`);
+    break run;
+  }
   if (lock) { mkdirSync(lock, { recursive: true }); writeFileSync(`${lock}/ready-${port}`, ''); while (readdirSync(lock).filter((f) => f.startsWith('ready')).length < of) await new Promise((r) => setTimeout(r, 1000)); for (;;) { try { mkdirSync(`${lock}/turn`); locked = true; break; } catch { await new Promise((r) => setTimeout(r, 2000)); } } }
   const cdp = await page.context().newCDPSession(page), gcs = [];
   cdp.on('Tracing.dataCollected', ({ value }) => { for (const e of value) if (e.ph === 'X' && /^(MinorGC|MajorGC|V8\.GC(Scavenger|MarkCompactor|IncrementalMarking|FinalizeMC|MinorMS)?)$/.test(e.name)) gcs.push([e.name, e.dur / 1000]); });

@@ -17,11 +17,12 @@ import { levelAt } from '../world/mesh-lod.js';
 export class LevelBatch {
   /** `room`: the vertices it has room for from the start (more than that opens another page: a hitch, and more calls).
    *  @param {any} render @param {THREE.Material} material @param {string} name @param {number} room @param {boolean} [shadow] it casts shadows
-   *  @param {() => boolean} [spare] gives up the least of them when that room is full; false: nothing left to give up */
-  constructor(render, material, name, room, shadow = true, spare = undefined) {
+   *  @param {() => boolean} [spare] gives up the least of them when that room is full; false: nothing left to give up
+   *  @param {boolean} [still] none of them is ever moved (`place`) */
+  constructor(render, material, name, room, shadow = true, spare = undefined, still = true) {
     this.group = new THREE.Group(); this.group.name = name; this.group.matrixAutoUpdate = false;
     render.scene.add(this.group);
-    this.draw = canBatch(render) ? new ChunkBatch(this.group, material, name, { verts: room, corners: room * 9 / 4, shadow, more: 1 << 15, spare }) : new Meshes(this.group, material, shadow);
+    this.draw = canBatch(render) ? new ChunkBatch(this.group, material, name, { verts: room, corners: room * 9 / 4, shadow, more: 1 << 15, spare, still }) : new Meshes(this.group, material, shadow);
     /** @type {Set<Levelled>} */
     this.all = new Set();
   }
@@ -89,7 +90,7 @@ export function fieldWorks(game) {
   if (!R || !R.scene) return null;
   if (!game._fieldWorks) {
     const mat = () => { const m = new THREE.MeshLambertMaterial({ vertexColors: true }); return R.setupMaterial ? R.setupMaterial(m) : m; };
-    game._fieldWorks = { works: new LevelBatch(R, mat(), 'field works', 1 << 16), trenches: new LevelBatch(R, mat(), 'trenches', 1 << 14, false) };
+    game._fieldWorks = { works: new LevelBatch(R, mat(), 'field works', 1 << 16, true, undefined, false), trenches: new LevelBatch(R, mat(), 'trenches', 1 << 14, false) };
   }
   return game._fieldWorks;
 }

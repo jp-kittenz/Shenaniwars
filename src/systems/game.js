@@ -9,7 +9,7 @@ import { WEAPONS as _WDEFS } from '../entities/weapons.js';
 applyNamingRegistry(_VDEFS, _WDEFS);
 import { IndirectFire, AmmoPools, GearPickups } from './ballistics.ts';
 import { tierKey } from '../core/quality.js';
-import { RenderStats } from './render-stats.js';
+import { RenderStats, GpuTimer } from './render-stats.js';
 import { VoxelDestruction } from '../world/voxel-destruction.ts';
 import { DynamicCoverGrid } from './navigation.js';
 import { ProceduralTrenchBuilder } from './trenches.js';
@@ -392,6 +392,7 @@ export class Game {
     this.staging = new RespawnStaging(this);
     /** One frame's draw calls and triangles by owner, sampled on request (debug HUD, tools/render-audit.mjs). */
     this.renderStats = new RenderStats(this);
+    this.gpuTimer = new GpuTimer(this.render.renderer.getContext());
     this.hud = new Hud(this);
     this.conditionHud = new ConditionHud(this);
     /** G2 / G3: kits, the bag and looting; the loadout / bag / loot panels. */
@@ -741,14 +742,19 @@ export class Game {
     // (from here, not from `now`: the callback often runs late — the browser waits for the screen or the GPU — and that
     // wait is no work of the main thread)
     const t0 = performance.now();
+    if (this.hud && this.hud.debug) this.hud.timed(t0 - (this._t0 || t0), this._simMs || 0, this._drawMs || 0);
+    this._t0 = t0;
     try {
       // (set again by the player's camera when it is at a vehicle seat this frame)
       this.render.seatCamera = false;
       if (this.mode === 'replay') this.theater.view(dt);
       else if (this.mode === 'playing' || this.mode === 'menu') this._simulate(dt);
       else if (this.mode === 'over') this._simulate(dt * 0.25); // slow-motion epilogue
+      const t1 = performance.now(), G = this.gpuTimer, timed = this.hud && this.hud.debug && G.begin();
       this.render.render(dt);
+      if (timed) G.end();
       this.renderStats.end();
+      this._simMs = t1 - t0; this._drawMs = performance.now() - t1;
       // (main-thread work of the frame: the resolution governor sheds pixels only when the GPU is what is slow)
       const R = this.render, w = performance.now() - t0;
       R.cpuAvg += (Math.min(w, 100) - R.cpuAvg) * 0.05;

@@ -183,6 +183,8 @@ export class RenderSystem {
     this.cpuAvg = 8; this.cpuBound = false;
     /** Model lists culled whole (_cullHide); the game sets them. */
     this.cullLists = null; this._culled = [];
+    /** @type {THREE.Mesh | null} */
+    this._plain = null;
     /** Shadow materials compiled already (warmShaders). */
     this._warmDepth = new WeakMap();
     this._resTimer = 0;
@@ -524,6 +526,18 @@ gl_FragColor.a = HEAT_A;`);
 
   _zoomTick() { if (this._zoomRest > 0 && --this._zoomRest === 0) this._fitShadows(); }
 
+  /**
+   * Whether things between `from` and `to` metres ahead, standing on the ground or no more than three floors above it, can
+   * throw a shadow on what shadow map `i` is for. @param {number|undefined} i @param {number} from @param {number} to
+   */
+  casts(i, from, to) {
+    const M = this.csm;
+    if (!M || i === undefined) return true;
+    const B = M.breaks, far = M.maxFar, L = M.lightDirection, reach = 12 * Math.hypot(L.x, L.z) / Math.max(0.05, Math.abs(L.y)) + 1 + 12 * Math.abs(this.camera.matrixWorld.elements[9]);
+    // (neighbouring maps blend into one another over the last part of each)
+    return to + reach > (i ? B[i - 1] * far * 0.8 : 0) && from - reach < (B[i] + 0.125 * B[i] * B[i]) * far;
+  }
+
   /** Something that casts a shadow and moves fast, `d` metres away: the shadow map it is in may not skip frames. */
   fastCaster(d) {
     const M = this.csm;
@@ -641,7 +655,7 @@ gl_FragColor.a = HEAT_A;`);
         r.shadowMap.needsUpdate = true;
       }
       const map = sun && sun.shadow && sun.shadow.map;
-      if (map) this.scene.traverse((o) => {
+      const cast = (o) => {
         const D = o.customDepthMaterial, M = o.material;
         if (!D || !o.castShadow) return;
         // (as the shadow pass sets it: one shadow material may serve models seen from one side and from both)
@@ -654,7 +668,17 @@ gl_FragColor.a = HEAT_A;`);
         // (the shadow pass knows no fog, and fog is part of a shader's variant)
         const fog = this.scene.fog; this.scene.fog = null;
         try { r.compile(o, this.camera, this.scene); } finally { o.material = M; this.scene.fog = fog; }
-      });
+      };
+      if (map) {
+        // (and one plain model, for whatever is drawn neither in batches nor many at once: with the map's props in batches
+        // there may be none about until the match is under way. Kept: a shader nobody holds is thrown away)
+        if (!this._plain) {
+          this._plain = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), new THREE.MeshLambertMaterial());
+          this._plain.customDepthMaterial = new THREE.MeshDepthMaterial(); this._plain.castShadow = true;
+          cast(this._plain);
+        }
+        this.scene.traverse(cast);
+      }
       for (const sc of [this.scene, this.fxScene, this.vmScene]) if (sc) this._warmTextures(sc);
     } catch (e) { console.warn('shader warm-up skipped', e); } finally { for (const o of hid) o.visible = false; r.setRenderTarget(null); }
   }

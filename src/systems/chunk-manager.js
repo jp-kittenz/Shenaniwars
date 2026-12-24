@@ -24,6 +24,9 @@ const _pl = { sx: 1, sy: 1, sz: 1, oy: 0 };
 
 const SEGS = [32, 8];
 const _gc = [0, 0, 0]; // grid resolution per LOD (hi, lo)
+/** How much brighter than its paint a flag's cloth is at most (never so bright that its colour turns). */
+const CLOTH = 2.4;
+const _c = new THREE.Color();
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _p = new THREE.Vector3();
@@ -72,14 +75,17 @@ export class ChunkManager {
       m.onBeforeCompile = (sh, gl) => {
         if (base) base.call(m, sh, gl);
         sh.fragmentShader = sh.fragmentShader
-          .replace('#include <color_fragment>', '#if defined( USE_COLOR )\n  vec3 vEmit = max(vColor.rgb - 1.0, 0.0);\n  diffuseColor.rgb *= min(vColor.rgb, vec3(1.0));\n#endif')
-          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n#if defined( USE_COLOR )\n  totalEmissiveRadiance += vEmit * 2.4;\n#endif');
+          .replace('#include <color_fragment>', '#if defined( USE_COLOR_ALPHA )\n  vec3 vEmit = vColor.a < 0.5 ? vColor.rgb : vec3(0.0);\n  diffuseColor.rgb *= vColor.a < 0.5 ? vec3(1.0) : vColor.rgb;\n#elif defined( USE_COLOR )\n  vec3 vEmit = max(vColor.rgb - 1.0, 0.0);\n  diffuseColor.rgb *= min(vColor.rgb, vec3(1.0));\n#endif')
+          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )\n  totalEmissiveRadiance += vEmit * 2.4;\n#endif');
       };
       m.customProgramCacheKey = () => (key ? key.call(m) : '') + '|lampEmit';
     }
 
     /** The far chunks in shared buffers (null: a mesh each, where one call cannot draw many). */
     this.farBatch = canBatch(render) ? new ChunkBatch(this.group, render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), 'chunks: far') : null;
+    /** The near ones likewise: their ground, and what stands on it (which casts shadows). One draw each, and one a shadow map, instead of one a chunk. */
+    this.groundBatch = canBatch(render) ? new ChunkBatch(this.group, this.nearTerrainMat, 'chunks: near ground', { verts: 1 << 17, corners: 3 << 18, shadow: false, still: true, more: 1 << 16 }) : null;
+    this.propBatch = canBatch(render) ? new ChunkBatch(this.group, this.propMat, 'chunks: props and buildings', { verts: 1 << 18, corners: 1 << 19, shadow: true, still: true, more: 1 << 17, glow: true }) : null;
 
     /** @type {Chunk[]} */
     this.chunks = [];
@@ -373,7 +379,7 @@ export class ChunkManager {
 
   /** @param {Chunk} c @param {0|1} lod */
   _build(c, lod) {
-    const batch = lod === 1 ? this.farBatch : null;
+    const batch = lod === 1 ? this.farBatch : this.groundBatch;
     if (!c.terrain[lod]) {
       c.terrain[lod] = this._buildTerrain(c, lod);
       if (!batch) this.group.add(c.terrain[lod]);
@@ -387,11 +393,16 @@ export class ChunkManager {
       if (bgeo) mesh.geometry = this._fold(mesh.geometry, bgeo);
       if (batch) c.terrain[1] = batch.add(mesh.geometry);
       geo = null;
-    } else if (bgeo) {
+    } else {
+      const mesh = /** @type {any} */ (c.terrain[0]);
+      if (batch && mesh.isMesh) c.terrain[0] = batch.add(mesh.geometry);
+    }
+    if (lod === 0 && bgeo) {
       // Near LOD: buildings share the prop batch (one draw call, one shadow caster per chunk).
       geo = geo ? this._concat(geo, bgeo) : bgeo;
     }
-    if (geo) {
+    if (geo && this.propBatch) c.propMesh[lod] = /** @type {any} */ (this.propBatch.add(geo));
+    else if (geo) {
       const mesh = new THREE.Mesh(geo, this.propMat);
       mesh.name = 'chunks: props and buildings';
       mesh.castShadow = lod === 0;
@@ -446,7 +457,7 @@ export class ChunkManager {
   _dispose(c, lod, keepTerrain = false) {
     for (const mesh of [keepTerrain ? null : c.terrain[lod], c.propMesh[lod], c.bldMesh[lod]]) {
       if (!mesh) continue;
-      if (mesh.page) { this.farBatch.remove(mesh); continue; }
+      if (mesh.page) { mesh.owner.remove(mesh); continue; }
       this.group.remove(mesh);
       mesh.geometry.dispose();
     }
@@ -460,10 +471,7 @@ export class ChunkManager {
     this._markShown(c);
     for (let lod = 0; lod < 2; lod++) {
       const on = c.lod === lod;
-      const t = c.terrain[lod];
-      if (t) { if (t.page) this.farBatch.show(t, on); else t.visible = on; }
-      if (c.propMesh[lod]) c.propMesh[lod].visible = on;
-      if (c.bldMesh[lod]) c.bldMesh[lod].visible = on;
+      for (const t of [c.terrain[lod], c.propMesh[lod], c.bldMesh[lod]]) if (t) { if (t.page) t.owner.show(t, on); else t.visible = on; }
     }
   }
 
@@ -473,7 +481,7 @@ export class ChunkManager {
    * @param {boolean} [sync] build everything needed immediately (loading screen)
    */
   update(dt, cam, sync = false) {
-    if (this.hosted && this.hosted.length) this.syncHostedFlags();
+    if (this.flags) this.syncHostedFlags();
     if (this.treeMotion) this.treeMotion.update(dt, cam);
     this.grass.update(dt, cam);
     this._timer -= dt;
@@ -588,44 +596,57 @@ export class ChunkManager {
     }
   }
 
+  /**
+   * Something small that stands by itself anywhere on the map and always shows (a flag, the marks of a supply point), in
+   * world space with coloured corners: drawn in one call with what stands on the near chunks. `remove` it to change it.
+   * @param {THREE.BufferGeometry} geo @param {string} name
+   */
+  addFixed(geo, name) {
+    const B = this.propBatch;
+    geo.deleteAttribute('uv');
+    if (B) { const p = B.add(geo); B.show(p, true); return { remove: () => B.remove(p) }; }
+    const mesh = new THREE.Mesh(geo, this.propMat);
+    mesh.name = name; mesh.castShadow = mesh.receiveShadow = true;
+    this.render.scene.add(mesh);
+    return { remove: () => { mesh.removeFromParent(); geo.dispose(); } };
+  }
+
   _buildFlags() {
     const poles = [];
-    /** @type {THREE.Mesh[]} */
-    this.banners = [];
-    /** Rooftop flags (MIKE): their own pole mesh, moved down to the rubble when the host building collapses. */
-    this.hosted = [];
+    /** The flags' cloths, and the poles of those on a roof (MIKE), which come down to the rubble when their building falls. @type {any[]} */
+    this.flags = [];
     for (const f of this.map.flags) {
-      const k = f.base ? 1.6 : 1, y = flagBaseY(f);
-      const banner = new THREE.Mesh(new THREE.BoxGeometry(3.2 * k, 1.9 * k, 0.06), new THREE.MeshLambertMaterial({ color: f.base ? CONFIG.teams[f.owner].color : 0xdddddd }));
-      banner.position.set(f.x + 1.7 * k, y + 9.8 * k, f.z);
-      if (f.host) {
-        const pole = new THREE.Mesh(merge([cyl(0.09, 0.12, 11, 6, 0, 5.5, 0, 0xcfd2d4), box(1.4, 0.3, 1.4, 0, 0.15, 0, 0x5a5d60)]), this.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })));
-        pole.position.set(f.x, y, f.z);
-        pole.name = 'flag poles';
-        this.render.scene.add(pole);
-        this.hosted.push({ f, pole, banner, y });
-      } else poles.push(cyl(0.09 * k, 0.12 * k, 11 * k, 6, f.x, f.y + 5.5 * k, f.z, 0xcfd2d4), box(1.4 * k, 0.3, 1.4 * k, f.x, f.y + 0.15, f.z, 0x5a5d60));
-      banner.name = 'flag banners';
-      this.render.scene.add(banner);
-      this.banners.push(banner);
+      const k = f.base ? 1.6 : 1, own = { f, k, y: flagBaseY(f), color: f.base ? CONFIG.teams[f.owner].color : 0xdddddd, cloth: null, pole: null };
+      if (!f.host) poles.push(cyl(0.09 * k, 0.12 * k, 11 * k, 6, f.x, f.y + 5.5 * k, f.z, 0xcfd2d4), box(1.4 * k, 0.3, 1.4 * k, f.x, f.y + 0.15, f.z, 0x5a5d60));
+      this.flags.push(own);
+      this._raise(own);
     }
-    const mesh = new THREE.Mesh(merge(poles), this.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })));
-    mesh.castShadow = true;
-    mesh.name = 'flag poles';
-    this.render.scene.add(mesh);
+    this.addFixed(merge(poles), 'flag poles');
+  }
+
+  _raise(own) {
+    const { f, k, y } = own;
+    if (own.cloth) own.cloth.remove();
+    // (bright cloth, to be told from afar)
+    const c = _c.set(own.color); c.multiplyScalar(Math.min(CLOTH, 1 / Math.max(c.r, c.g, c.b, 0.01)));
+    own.cloth = this.addFixed(merge([box(3.2 * k, 1.9 * k, 0.06, f.x + 1.7 * k, y + 9.8 * k, f.z, c.getHex())]), 'flag banners');
+    if (!f.host) return;
+    if (own.pole) own.pole.remove();
+    own.pole = this.addFixed(merge([cyl(0.09, 0.12, 11, 6, f.x, y + 5.5, f.z, 0xcfd2d4), box(1.4, 0.3, 1.4, f.x, y + 0.15, f.z, 0x5a5d60)]), 'flag poles');
   }
 
   /** Rooftop flags follow their host building: on the roof while it stands, on the rubble once it falls. */
   syncHostedFlags() {
-    for (const h of this.hosted) {
-      const y = flagBaseY(h.f);
-      if (y === h.y) continue;
-      h.y = y; h.pole.position.y = y; h.banner.position.y = y + 9.8;
+    for (const own of this.flags) {
+      if (!own.f.host) continue;
+      const y = flagBaseY(own.f);
+      if (y !== own.y) { own.y = y; this._raise(own); }
     }
   }
 
   /** @param {number} flagId @param {number} owner -1 neutral */
   setFlagOwner(flagId, owner) {
-    /** @type {THREE.MeshLambertMaterial} */ (this.banners[flagId].material).color.set(owner < 0 ? 0xdddddd : CONFIG.teams[owner].color);
+    const own = this.flags[flagId], color = owner < 0 ? 0xdddddd : CONFIG.teams[owner].color;
+    if (own.color !== color) { own.color = color; this._raise(own); }
   }
 }

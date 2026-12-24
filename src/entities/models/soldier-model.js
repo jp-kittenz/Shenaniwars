@@ -11,7 +11,7 @@ import { DRONE_ITEMS, carriedDrone } from './drone-models.js';
 import { pampalonaSoldier } from './pampalona-soldier.js';
 import { torsaSoldier } from './torsa-soldier.js';
 import { loft } from './soldier-shapes.js';
-import { crewUniform } from './crew-uniforms.js';
+import { crewUniform, crewFar } from './crew-uniforms.js';
 
 /**
  * Soldier geometry. Every body part, weapon, magazine and accessory is a
@@ -140,6 +140,15 @@ function carriedDrones(add, hi, teamHex, strap) {
   }
 }
 
+/** A box open below, and above unless `top`: the ends of a far figure's limbs are never seen. */
+function tube(w, h, d, top = false) {
+  const g = bx(w, h, d), ix = /** @type {THREE.BufferAttribute} */ (g.index).array, keep = [];
+  // (faces in the order +x, -x, +y, -y, +z, -z)
+  for (let f = 0; f < 6; f++) if (f !== 3 && (f !== 2 || top)) for (let k = 0; k < 6; k++) keep.push(ix[f * 6 + k]);
+  g.setIndex(keep); g.clearGroups();
+  return g;
+}
+
 /**
  * Per-bone geometry lists for a faction.
  * @param {string} factionId @param {number} team @param {number} lod 0 near, 1 mid, 2 far
@@ -168,20 +177,20 @@ export function buildSoldierParts(factionId, team, lod, common = false) {
 
   // --- Far body: a box per limb, a helmet and the team colour -------------------------------
   if (lod === 2) {
-    add(BONE.PELVIS, part(bx(0.38, 0.24, 0.27), camo, 0, 0, 0));
-    add(BONE.TORSO, part(bx(0.49, 0.51, 0.38), vest, 0, 0.25, -0.035));
-    add(BONE.HEAD, part(bx(0.32, 0.23, 0.32), factionId === 'torsa' ? 0x272d2b : skin, 0, 0.13, 0));
-    add(BONE.HEAD, part(cyl(0.14, 0.2, 0.14, 5), helmet, 0, 0.26, 0));
+    add(BONE.PELVIS, part(tube(0.38, 0.24, 0.27), camo, 0, 0, 0));
+    add(BONE.TORSO, part(tube(0.49, 0.51, 0.38, true), vest, 0, 0.25, -0.035));
+    add(BONE.HEAD, part(tube(0.32, 0.23, 0.32), factionId === 'torsa' ? 0x272d2b : skin, 0, 0.13, 0));
+    add(BONE.HEAD, part(tube(0.31, 0.14, 0.31, true), helmet, 0, 0.26, 0));
     if (factionId === 'torsa') {
-      add(BONE.HEAD, part(bx(0.38, 0.04, 0.38), strap, 0, 0.2, 0));
-      add(BONE.UARM_L, part(bx(0.18, 0.05, 0.18), teamHex, 0, -0.14, 0), ALL_SKINS ^ only(Role.SF, 13));
-      add(BONE.UARM_L, part(bx(0.18, 0.08, 0.18), 0xe8d841, 0, -0.14, 0), only(13));
-    } else add(BONE.HEAD, part(bx(0.38, 0.055, 0.38), teamHex, 0, 0.21, 0));
+      add(BONE.HEAD, part(tube(0.38, 0.04, 0.38, true), strap, 0, 0.2, 0));
+      add(BONE.UARM_L, part(tube(0.18, 0.05, 0.18), teamHex, 0, -0.14, 0), ALL_SKINS ^ only(Role.SF, 13));
+      add(BONE.UARM_L, part(tube(0.18, 0.08, 0.18), 0xe8d841, 0, -0.14, 0), only(13));
+    } else add(BONE.HEAD, part(tube(0.38, 0.055, 0.38, true), teamHex, 0, 0.21, 0));
     for (const x of [0, 1]) { // (left, right: two bones per limb)
-      add(BONE.UARM_L + 2 * x, part(bx(0.16, 0.31, 0.16), camo, 0, -0.15, 0));
-      add(BONE.FARM_L + 2 * x, part(bx(0.14, 0.33, 0.14), camo, 0, -0.16, 0));
-      add(BONE.THIGH_L + 2 * x, part(bx(0.19, 0.41, 0.19), camo, 0, -0.2, 0));
-      add(BONE.SHIN_L + 2 * x, part(bx(0.16, 0.4, 0.18), cloth, 0, -0.2, 0));
+      add(BONE.UARM_L + 2 * x, part(tube(0.16, 0.31, 0.16), camo, 0, -0.15, 0));
+      add(BONE.FARM_L + 2 * x, part(tube(0.14, 0.33, 0.14), camo, 0, -0.16, 0));
+      add(BONE.THIGH_L + 2 * x, part(tube(0.19, 0.41, 0.19), camo, 0, -0.2, 0));
+      add(BONE.SHIN_L + 2 * x, part(tube(0.16, 0.4, 0.18), cloth, 0, -0.2, 0));
     }
     add(BONE.RIFLE_A, part(bx(0.075, 0.12, 0.86), gloves, 0, 0, 0.14));
     add(BONE.RIFLE_B, part(bx(0.075, 0.11, 0.33), gloves, 0, 0, 0.05));
@@ -249,7 +258,9 @@ const PK = { PLATE_CARRIER: 1, BALL_CAP: 2, BOONIE: 3, HIGH_CUT: 4, ROLLED_SLEEV
 /** Bone parts of the crew uniforms (crew-uniforms.js); `common` leaves out what only the jobs ashore wear. */
 export function crewParts(team, lod, common = false) {
   const bones = Array.from({ length: 19 }, () => []), { faction, color } = CONFIG.teams[team], skin = FACTIONS[faction].uniform.skin[0];
-  crewUniform({ add: (bone, g, mask) => { g.userData.roles = mask; bones[bone].push(g); }, part, bx, cyl, skin, teamHex: color, team, lod, common });
+  // (cloth in white: the shader gives it the colour of his job)
+  if (lod === 2 && !common) crewFar({ add: (bone, g, mask, tinted = false) => { g.userData.roles = mask | (tinted ? CLOTH : 0); bones[bone].push(g); }, part, tube, skin, team });
+  else crewUniform({ add: (bone, g, mask) => { g.userData.roles = mask; bones[bone].push(g); }, part, bx, cyl, skin, teamHex: color, team, lod, common });
   return bones;
 }
 

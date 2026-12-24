@@ -185,7 +185,7 @@ class Page {
     const any = /** @type {any} */ (M), page = this;
     any.onBeforeRender = function (r, scene, camera) { page.sent(); mgr._tick(r); cullBatch(M, camera, M.sortObjects, page.pick(0, null)); };
     // (a shadow never needs the finest version, and parts that cast none are left out)
-    any.onBeforeShadow = function (r, o, camera, shadowCamera) { page.sent(); mgr._tick(r); cullBatch(M, shadowCamera, false, page.pick(1, page.cast)); };
+    any.onBeforeShadow = function (r, o, camera, shadowCamera) { page.sent(); mgr._tick(r); cullBatch(M, shadowCamera, false, page.pick(shadowCamera.userData.map > 1 ? 2 : 1, page.cast)); };
     // (an unseen instance: the page has its buffers and colour texture, so its shaders compile behind the loading screen)
     const unseen = pack(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3))
       .setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3)), cls.vc, cls.hdr);

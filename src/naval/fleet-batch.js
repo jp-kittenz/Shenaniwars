@@ -74,7 +74,8 @@ export class FleetBatch {
     let sent = false;
     const tick = (r) => { if (!sent) { sent = true; forgetRanges(M); } fleet._tick(r); };
     any.onBeforeRender = (r, scene, camera) => { tick(r); cullBatch(M, camera, clear, seen); };
-    any.onBeforeShadow = (r, o, camera, shadowCamera) => { tick(r); cullBatch(M, shadowCamera, false, shade); };
+    // (the outermost shadow map has a dot of some 15 cm: the third version, 5 cm off at most, casts the same shadow)
+    any.onBeforeShadow = (r, o, camera, shadowCamera) => { tick(r); shade.least = shadowCamera.userData.map > 1 ? 2 : 1; cullBatch(M, shadowCamera, false, shade); };
     this.sys.game.render.scene.add(M);
     return { M, items, level };
   }

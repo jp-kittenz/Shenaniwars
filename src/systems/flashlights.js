@@ -15,6 +15,8 @@ import { HEADLIGHT, BEAM_GEO } from '../entities/vehicle-visual.js';
  */
 
 const MAX = 40;
+/** Beams of vehicles and searchlights drawn with them. */
+const LAMPS = 256;
 const LEN = 16;
 const BEAM_VERT = /* glsl */ `
 varying float vAlong;
@@ -56,8 +58,8 @@ export class FlashlightSystem {
     const B = HEADLIGHT.beam, mat = B.clone();
     mat.uniforms = B.uniforms;
     mat.vertexShader = B.vertexShader.replaceAll('modelMatrix', '(modelMatrix * instanceMatrix)');
-    this.beams = new THREE.InstancedMesh(BEAM_GEO, mat, MAX);
-    this.beams.name = 'flashlight beams';
+    this.beams = new THREE.InstancedMesh(BEAM_GEO, mat, MAX + LAMPS);
+    this.beams.name = 'light beams';
     this.beams.renderOrder = 7; this.beams.frustumCulled = false; this.beams.count = 0; this.beams.visible = false;
     game.render.scene.add(this.beams);
     // The player's own light: a real spot light (created once with zero intensity, so toggling it never
@@ -75,6 +77,19 @@ export class FlashlightSystem {
   }
 
   toggle() { this.playerOn = !this.playerOn; return this.playerOn; }
+
+  /**
+   * The beam of a vehicle's lamp or a searchlight, for this frame (atmosphere.js, after `update`): in the same call as the
+   * torches'; each of them was a call of its own, some fifty at a base at night. False: no room left.
+   * @param {THREE.Matrix4} M
+   */
+  lamp(M) {
+    const B = this.beams;
+    if (B.count >= MAX + LAMPS) return false;
+    B.setMatrixAt(B.count++, M);
+    B.visible = true; B.instanceMatrix.needsUpdate = true;
+    return true;
+  }
 
   /** @param {number} dt @param {THREE.Camera} cam */
   update(dt, cam) {
