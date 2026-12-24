@@ -154,7 +154,7 @@ export const SfStage = {
   IDENTIFYING_PARAMETERS: 7, EXECUTING: 8, CONSIDERING: 9, FINISHING: 10, HOLDING: 11, RETREATING: 12, EXTRACTING: 13, REPLANNING: 14,
 } as const;
 export const SF_STAGE_NAMES = ['planning', 'assembling', 'research', 'locating', 'request intel', 'onsite contemplating', 'indepth planning',
-  'identifying parameters', 'executing', 'considering', 'finishing', 'holding', 'retreating', 'extracting', 'replanning'];
+  'identifying parameters', 'executing', 'considering', 'exfil', 'holding', 'retreating', 'extracting', 'replanning'];
 export const SF_STAGE_COUNT = 15;
 export const SF_MAIN_STAGES = 11;
 /** Operating status by stage. */

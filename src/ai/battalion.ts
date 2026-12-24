@@ -90,6 +90,8 @@ export function reserveImportance(ownFlags: number, theirFlags: number, ownExpos
 
 
 const A = Archetype;
+/** A battalion whose commander was struck down is without orders for this long, and this much longer for each of its squads (s). */
+const REORG_KILLED = 25, REORG_SQUAD = 5;
 const RD = new Float32Array(4);
 
 /**
@@ -130,16 +132,17 @@ export class BattalionManager {
   /** Seconds each pair of independent squads has kept a formation-grade affinity. */
   readonly pairT = new Float32Array(MAX_SQUADS * MAX_SQUADS);
   readonly names: string[] = new Array(MAX_BATTALIONS).fill('');
-  readonly stats = { formed: 0, formedByDraft: 0, joined: 0, joinDeclined: 0, splinters: 0, amalgamated: 0, dissolved: 0, successions: 0, reclassified: 0, supplyRequests: 0, repairRequests: 0, sectionsAttached: 0 };
+  readonly stats = { formed: 0, formedByDraft: 0, joined: 0, joinDeclined: 0, splinters: 0, amalgamated: 0, dissolved: 0, successions: 0, decapitated: 0, reclassified: 0, supplyRequests: 0, repairRequests: 0, sectionsAttached: 0 };
   readonly log: string[] = [];
   private readonly D = new Deliberation(Domain.COMMANDER);
   private readonly game: GameLike;
   private readonly sq: () => any[];
   private readonly moraleOf: (qid: number) => number;
+  private readonly shake: (q: any, by: number) => void;
   private seq = [0, 0];
 
-  constructor(game: GameLike, squads: () => any[], morale: (qid: number) => number) {
-    this.game = game; this.sq = squads; this.moraleOf = morale;
+  constructor(game: GameLike, squads: () => any[], morale: (qid: number) => number, shake: (q: any, by: number) => void = () => {}) {
+    this.game = game; this.sq = squads; this.moraleOf = morale; this.shake = shake;
   }
 
   private note(t: string): void { this.log.push(`${this.game.time.toFixed(0)}s ${t}`); if (this.log.length > 80) this.log.shift(); }
@@ -264,6 +267,26 @@ export class BattalionManager {
     return s ? `${this.nsq[b] >= 3 ? 'Lt. Col.' : 'Maj.'} (${s.callsign} ${s.id})` : 'none';
   }
 
+  /**
+   * Its commander was killed, or lies wounded (most are hit that way first and die of it). Until his successor has the squads on the net again (the longer the more of them there are)
+   * they start no attack and go on with none (commander.ts setOrder), join no operation and call for no fires; and the men who
+   * were near him are shaken.
+   */
+  private decapitate(b: number, time: number): void {
+    const g = this.game, sqs = this.sq(), until = time + REORG_KILLED + REORG_SQUAD * this.nsq[b], dead: any = g.soldiers[this.cmdSoldier[b]];
+    this.reorgUntil[b] = until;
+    this.cohesionShock[b] = Math.min(40, this.cohesionShock[b] + 25);
+    for (let k = 0; k < this.nsq[b]; k++) {
+      const q = sqs[this.squads[b * MAX_BN_SQUADS + k]];
+      if (!q) continue;
+      q.reorgUntil = until;
+      const near = Math.hypot(this.sx[q.id] - dead.pos.x, this.sz[q.id] - dead.pos.z);
+      if (near < 250) this.shake(q, 0.25 * (1 - near / 500));
+    }
+    this.stats.decapitated++;
+    this.note(`${this.names[b]}: commander ${dead.callsign} ${dead.id} struck down; ${this.nsq[b]} squads without orders for ${(until - time).toFixed(0)} s`);
+  }
+
   /** Highest-ranking surviving squad leader: kills, survival and seniority; succession costs a radio re-org. */
   private elect(b: number, succession: boolean): void {
     const g = this.game, sqs = this.sq();
@@ -280,7 +303,7 @@ export class BattalionManager {
     this.cmdSoldier[b] = best; this.cmdSquad[b] = bq;
     if (succession && best >= 0 && best !== was) {
       this.stats.successions++;
-      this.reorgUntil[b] = g.time + 4 + 4 * hash01(b, Math.floor(g.time));
+      this.reorgUntil[b] = Math.max(this.reorgUntil[b], g.time + 4 + 4 * hash01(b, Math.floor(g.time)));
       this.cohesionShock[b] = Math.min(30, this.cohesionShock[b] + 10);
       this.note(`${this.names[b]}: commander lost; ${this.cmdName(b)} takes command after a radio re-org`);
     }
@@ -356,7 +379,7 @@ export class BattalionManager {
       this.strengthPct[b] = RD[0]; this.cohesionPct[b] = Math.max(0, RD[1] - this.cohesionShock[b]); this.supplyPct[b] = RD[2]; this.armorReadinessPct[b] = vn ? RD[3] : 100;
       // Command succession.
       const c: any = this.cmdSoldier[b] >= 0 ? g.soldiers[this.cmdSoldier[b]] : null;
-      if (!c || !c.alive || c.pow || c.downed || (c.vehicle && c.vehicle.def.medical)) this.elect(b, true);
+      if (!c || !c.alive || c.pow || c.downed || (c.vehicle && c.vehicle.def.medical)) { if (c && (!c.alive || c.downed)) this.decapitate(b, time); this.elect(b, true); }
       this.reclassify(b);
       // Telemetry thresholds file routine duties with logistics (radio tickets, no theater slot).
       if (radio && this.supplyPct[b] < 45 && time > this.nextSupplyReq[b]) {

@@ -1707,9 +1707,13 @@ export class FieldOps {
     // A rescue team of his side within 15 m.
     for (const q of this.squads) {
       if (q.team !== s.team || !q.sfOp || q.sfOp.pow !== s.id || q.alive === 0) continue;
-      if ((q.cx - s.pos.x) ** 2 + (q.cz - s.pos.z) ** 2 < 15 * 15) {
+      // (one of them at his side is enough: the middle of a spread-out team may never come near)
+      let there = false;
+      for (let i = 0; i < q.count && !there; i++) { const m = this.game.soldiers[q.members[i]]; there = m.alive && !m.downed && !m.vehicle && (m.pos.x - s.pos.x) ** 2 + (m.pos.z - s.pos.z) ** 2 < 5 * 5; }
+      if (there || (q.cx - s.pos.x) ** 2 + (q.cz - s.pos.z) ** 2 < 15 * 15) {
         this._releasePow(s, 'rescued'); this.stats.powRescued = (this.stats.powRescued || 0) + 1;
         this.note(`${q.sfName} rescued ${this._who(s)} (RESCUE_POW, exfil at 0.65×)`);
+        this.special.struck(q, q.sfOp);
         q.sfOp.done = true; // (special-ops moves the team on to break contact and exfil)
         return;
       }
@@ -1746,7 +1750,8 @@ export class FieldOps {
       return p;
     }
     const s = g.soldiers[o];
-    if (!this.pows.length || s.pow || s.downed || s.role === Role.OPERATOR) return -1;
+    // (nor a team on a special operation: one man stayed at the wreck with its crew for minutes while the others were on the way home)
+    if (!this.pows.length || s.pow || s.downed || s.role === Role.OPERATOR || (s.squad && s.squad.sfOp)) return -1;
     for (const id of this.pows) {
       const v = g.soldiers[id];
       if (!v || v.team === s.team || v.pow !== 1 || this.escortBy[id] >= 0) continue;

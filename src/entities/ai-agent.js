@@ -1,5 +1,5 @@
 import { suppressionSpread, allyInCone, ammoOf, propArmour, buildingArmour } from '../systems/ballistics.ts';
-import { MODULE_AIM, moduleAimPoint, canWallBang, capabilityStats } from '../ai/capability.ts';
+import { MODULE_AIM, FLANK_AIM, flankAimPoint, moduleAimPoint, canWallBang, capabilityStats } from '../ai/capability.ts';
 import { MASK_LOS } from '../systems/physics.js';
 const FF_IDS = new Int32Array(96);
 import { AA_SHOULDER_SLEW, aaTrack, isAircraft } from '../ai/aa-aim.js';
@@ -99,6 +99,8 @@ export class AIAgent {
     this.artyX = 0; this.artyY = 0; this.artyZ = 0; this.artyUntil = 0; this.artySpread = 0;
     /** Endgame siege: point on an exposed enemy HQ to hit with explosives while no enemy is in sight. */
     this.siegeX = 0; this.siegeY = 0; this.siegeZ = 0; this.siegeUntil = 0;
+    /** Until then that rocket comes before anything but an enemy close by: he stands still for it (special-ops.js standoff). */
+    this.siegeFirst = 0;
     /** Milestone 5 reconnaissance by fire (a suspected position, no target in sight). */
     /** When his route was last planned, and when bending it is next worth trying. */
     this._planT = -1e9; this._shiftT = 0;
@@ -160,6 +162,7 @@ export class AIAgent {
     if (this.fireMode === 2 || !t) return out.set(this.lastSeenX, this.lastSeenY + 1.1, this.lastSeenZ);
     // MM1 module hunting (0.65 ≤ ρ < 1.05): running gear, rear deck or optics instead of the plate (ai/capability.ts).
     if (t.kind === 'vehicle' && MODULE_AIM[this.s.id] && !t.isAircraft) { moduleAimPoint(t, this.s.pos.x, this.s.pos.z, _map); return out.set(_map[0], _map[1], _map[2]); }
+    if (t.kind === 'vehicle' && FLANK_AIM[this.s.id] && !t.isAircraft && this.s.weapon === this.s.launcher) { flankAimPoint(t, FLANK_AIM[this.s.id] === 2, _map); return out.set(_map[0], _map[1], _map[2]); }
     const h = t.kind === 'vehicle' ? 0.2 : t.stance === 2 ? 0.3 : t.stance === 1 || t.stance === 3 ? 0.85 : 1.15;
     return out.set(t.pos.x, t.pos.y + h, t.pos.z);
   }
@@ -257,6 +260,7 @@ export class AIAgent {
     // Upper floors: on the stairs / upstairs the soldier walks the stair route directly; on the ground with a goal
     // upstairs, the ground grid takes the soldier to the foot of the stairs first.
     let gx = this.goalX, gz = this.goalZ;
+    if (this.siegeFirst > g.time && this._rocketFirst()) { this.hasGoal = false; s.stance = 1; }
     if (this.hasGoal && g.floors) {
       const fm = g.floors.steer(this, FT);
       if (fm === 1) {
@@ -305,6 +309,7 @@ export class AIAgent {
       const hopEnd = nav.hop && !nav.done && nav.len > 0 && Math.hypot(nav.path[nav.len * 2 - 2] - s.pos.x, nav.path[nav.len * 2 - 1] - s.pos.z) < 45;
       if ((stale || (nav.done && direct > 6) || hopEnd) && !nav.pending && this.repath <= 0) {
         nav.team = s.team; // (its side's minefields cost extra on the route)
+        nav.quiet = !!(s.squad && s.squad.quiet); // (not to be seen on the way: special-ops)
         if (g.learning) g.learning.pathFlags(s, gx, gz, nav); // learned danger / opportunity memory per sector
         g.nav.request(nav, s.pos.x, s.pos.z, gx, gz, false);
         this._planT = g.time;
@@ -682,11 +687,27 @@ export class AIAgent {
     return s.weapons.indexOf(sec);
   }
 
+  /** He has a rocket to put into what he was sent for, and nobody near enough to stop him. */
+  _rocketFirst() {
+    const L = this.s.launcher, t = this.target, time = this.game.time;
+    return this.siegeFirst > time && this.siegeUntil > time && L !== null && L.ammo + L.reserve > 0 && !this.s.vehicle &&
+      !(t && this.targetVisible && this._distTo(t.pos.x, t.pos.z) < 25);
+  }
+
   _aimAndFire(dt) {
     const s = this.s, g = this.game;
     const t = this.target;
+    // An AT gunner with a tank to deal with and an empty launcher keeps it in his hands and loads the next rocket (a weapon is only
+    // loaded while it is held: he used to change back to his rifle after the first shot, and never had a second).
+    const L = s.launcher;
+    if (s.cls === 2 && L !== null && L.ammo <= 0 && L.reserve > 0 && t && t.kind === 'vehicle' && t.def.armor !== 'soft' && !t.isAircraft) {
+      s.weaponIdx = s.weapons.indexOf(L);
+      s.yaw = turnToward(s.yaw, Math.atan2(this.lastSeenX - s.pos.x, this.lastSeenZ - s.pos.z), 7.5 * dt);
+      s.pitch += clamp(-s.pitch, -3 * dt, 3 * dt);
+      return;
+    }
     let wantYaw = s.yaw, wantPitch = 0, turnRate = 7.5;
-    if (t && (this.fireMode !== 0 || this.targetVisible)) {
+    if (t && (this.fireMode !== 0 || this.targetVisible) && !this._rocketFirst()) {
       s.weaponIdx = this._pickWeapon(t);
       const def = s.weapon.def;
       s.eye(_eye);

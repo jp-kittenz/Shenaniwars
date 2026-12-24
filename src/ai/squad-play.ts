@@ -33,6 +33,8 @@ export const PLAY = {
   armour: 100,
   /** A withdrawal under fire this heavy (mean over the men in it, 0..1) for this long (s) is no withdrawal any more: into cover, for this long (s). */
   pinned: 0.75, pinnedFor: 2, cover: 8,
+  /** How much the way to its own side's ground counts in a withdrawal, against the way from the enemy (1). */
+  home: 0.8,
 } as const;
 
 /** Per soldier: his element in the squad's play (0 or 1; -1 not in it), his lane across the axis (m), his turn's spot and whether he is there. */
@@ -121,6 +123,7 @@ export class SquadPlays {
     for (let i = 0; i < q.cTarget.length; i++) {
       const t = q.cTarget[i]; if (t < 0) continue;
       const age = time - q.cT[i]; if (age > 8) continue;
+      if (t < S.length ? !S[t].alive : !V[t - S.length].alive) continue;     // (nobody falls back from a dead man)
       const v = t < S.length ? S[t].vehicle : V[t - S.length];
       if (v && v.isAircraft) continue;
       if (v && v.def.armor !== 'soft') { if (v.alive && age < 5) this.ad = Math.min(this.ad, Math.hypot(q.cX[i] - this.fx, q.cZ[i] - this.fz)); continue; }
@@ -229,12 +232,31 @@ export class SquadPlays {
   private aim(q: SquadBlackboard): void {
     if (this.ed > 1e8) return;
     let dx = this.ex - this.fx, dz = this.ez - this.fz;
-    if (q.play === Play.PEEL) { dx = this.mx - this.fx; dz = this.mz - this.fz; }
+    if (q.play === Play.PEEL) { this.backward(q); this.mark(q); return; }
     if (q.play === Play.MARCH && q.objective) {               // (onto the flag, or through the enemy when he is well short of it)
       const x = q.objective.x - this.fx, z = q.objective.z - this.fz; if (Math.hypot(x, z) < this.ed + 25) { dx = x; dz = z; }
     }
     const d = Math.hypot(dx, dz) || 1;
     q.playAX = dx / d; q.playAZ = dz / d; this.mark(q);
+  }
+
+  /**
+   * Which way to fall back: away from the enemies it knows of, turned toward the ground its own side holds (on the island there
+   * is an enemy on more than one side as a rule, and straight away from one was often straight at the next), but never so far
+   * round that it no longer leads away from the nearest one. The play's axis is the opposite way, as for the other plays.
+   */
+  private backward(q: SquadBlackboard): void {
+    let dx = this.fx - this.mx, dz = this.fz - this.mz; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
+    const F = this.game.ai && this.game.ai.frontline;
+    if (F) {
+      const at = (x: number, z: number) => F.field[F.index(x, z)] * (q.team === 1 ? 1 : -1), c = F.cell;
+      const gx = at(this.fx + c, this.fz) - at(this.fx - c, this.fz), gz = at(this.fx, this.fz + c) - at(this.fx, this.fz - c), g = Math.hypot(gx, gz);
+      if (g > 0.05) { dx += (gx / g) * PLAY.home; dz += (gz / g) * PLAY.home; }
+    }
+    const nx = (this.fx - this.ex) / (this.ed || 1), nz = (this.fz - this.ez) / (this.ed || 1), L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
+    const k = dx * nx + dz * nz;
+    if (k < 0.5) { dx += nx * (0.7 - k); dz += nz * (0.7 - k); const m = Math.hypot(dx, dz) || 1; dx /= m; dz /= m; }
+    q.playAX = -dx; q.playAZ = -dz;
   }
 
   /** Where the squad and the enemy are now. */

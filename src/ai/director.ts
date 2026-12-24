@@ -232,7 +232,8 @@ export class AIDirector {
     const squelch = (x: number, z: number) => game.bus.emit('sound', 'squelch', x, game.map.terrain.height(x, z) + 2, z);
     this.airNet.squelch = squelch; this.groundNet.squelch = squelch;
     // Emergent battalions (both sides; 16 slots, 4 active per side).
-    this.battalions = new BattalionManager(game, () => this.squads.squads, (qid) => { const F = (game as any).fieldOps; return F && F.morale ? F.morale[qid] : 0.7; });
+    this.battalions = new BattalionManager(game, () => this.squads.squads, (qid) => { const F = (game as any).fieldOps; return F && F.morale ? F.morale[qid] : 0.7; },
+      (q, by) => { const F = (game as any).fieldOps; if (F && F.morale) F.morale[q.id] = Math.max(0, F.morale[q.id] - by); for (let i = 0; i < q.count; i++) { const m = q.members[i]; this.st.morale[m] = Math.max(0, this.st.morale[m] - by); } });
     this.commanders = [0, 1].map((team) =>
       new TheaterCommander(game, team, this.st, this.squads, this.orchestrator, this.radio, this.cover, this.foliage, this.smoke));
     for (const c of this.commanders) c.emit = (team, text) => game.bus.emit('ai:op', team, text);

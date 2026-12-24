@@ -530,7 +530,9 @@ export class VehicleSystem {
         if (v.idleTime > (v.airdropped ? 240 : 55)) {
           const p = this.game.player;
           const nearPlayer = p.alive && (p.pos.x - v.pos.x) ** 2 + (p.pos.z - v.pos.z) ** 2 < 40 * 40;
-          if (!nearPlayer) { v.idleTime = 0; this._parkFor(v); v.reset(); }
+          // (nor from under the hands of enemies who have just driven its crew off: it went back to its pad with their charge half set)
+          const taken = nearPlayer || this.game.soldiers.some((s) => s.alive && !s.pow && !s.vehicle && s.team !== v.spawn.team && (s.pos.x - v.pos.x) ** 2 + (s.pos.z - v.pos.z) ** 2 < 60 * 60);
+          if (!taken) { v.idleTime = 0; this._parkFor(v); v.reset(); }
         }
         continue;
       }

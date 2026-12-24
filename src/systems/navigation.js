@@ -17,6 +17,8 @@ const RCOMP = 16;
  * a search, every few seconds per moving squad).
  */
 const HOP = 18;
+/** Cells across one square of the watched layer (setWatched). */
+const WATCH_BITS = 3, WATCH_CELL = 1 << WATCH_BITS;
 /** The 8 neighbours in search order (dz −1..1 outer, dx −1..1 inner). */
 const NDX = [-1, 0, 1, -1, 1, -1, 0, 1], NDZ = [-1, -1, -1, 0, 0, 1, 1, 1];
 /** Searches longer than this (cells, Chebyshev) are routed through the region graph first. */
@@ -72,6 +74,8 @@ export class NavState {
     this.team = -1;
     /** Logistics traffic (OST): routes also pay the side's frontline penalty (contested / breach cells). */
     this.logistics = false;
+    /** Goes round where the enemy would see him (setWatched). */
+    this.quiet = false;
   }
   clear() { this.len = 0; this.idx = 0; this.failed = false; this.partial = false; this.hop = false; }
   get done() { return this.idx >= this.len; }
@@ -155,6 +159,8 @@ export class NavigationSystem {
     /** Side whose danger layer the current search uses (-1 none). */
     this._team = -1;
     /** Per side: frontline route penalty per frontline cell (logistics traffic), its grid size and cell ratio. */
+    /** @type {(Float32Array | null)[]} */
+    this._watched = [null, null]; this._watchN = 0; this._quiet = false;
     this.frontPen = [null, null]; this._frontN = 0; this._frontRatio = 50; this._logi = false;
     /** Per side: route cost round its own logged minefields (Milestone 3), for vehicles and infantry alike. */
     this.mineCost = [new Uint8Array(count), new Uint8Array(count)];
@@ -335,7 +341,7 @@ export class NavigationSystem {
     const cs = lab[sc], cg = lab[gc];
     if (cs === 0 || cg === 0) return false;
     const ns = rs * RCOMP + cs, ng0 = rg * RCOMP + cg;
-    const search = ++this._rsearch;
+    const search = ++this._rsearch, seenBy = this._quiet && this._team >= 0 ? this._watched[this._team] : null, wn = this._watchN;
     const g = this._rg, f = this._rf, from = this._rfrom, stamp = this._rstamp, closed = this._rclosed, heap = this._rheap;
     const gx = rg % rn, gz = (rg / rn) | 0;
     let len = 0;
@@ -374,7 +380,7 @@ export class NavigationSystem {
           seen |= 1 << c2;
           const ni = r2 * RCOMP + c2;
           if (closed[ni] === search) continue;
-          const ng = g[cur] + 1;
+          const ng = g[cur] + 1 + (seenBy ? seenBy[(((z2 << REG_BITS) + (REG >> 1)) >> WATCH_BITS) * wn + (((x2 << REG_BITS) + (REG >> 1)) >> WATCH_BITS)] : 0);
           if (stamp[ni] === search && ng >= g[ni]) continue;
           stamp[ni] = search; g[ni] = ng; from[ni] = cur;
           f[ni] = ng + Math.abs(x2 - gx) + Math.abs(z2 - gz);
@@ -712,6 +718,28 @@ export class NavigationSystem {
    */
   setFrontPenalty(team, pen, n, ratio) { this.frontPen[team] = pen; this._frontN = n; this._frontRatio = ratio; }
 
+  /**
+   * Where the enemy would see men pass, per side: circles [x, z, r, weight, ...]. Only routes that ask for it (NavState.quiet,
+   * a team that must not be seen) pay for it: up to `weight` more a cell in the middle, nothing at the rim.
+   */
+  setWatched(team, circles, count) {
+    const c = WATCH_CELL, n = this._watchN || (this._watchN = Math.ceil(this.n / c)), size = this.cell * c, L = this._watched[team] || (this._watched[team] = new Float32Array(n * n));
+    L.fill(0);
+    for (let k = 0; k < count * 4; k += 4) {
+      const x = circles[k], z = circles[k + 1], rad = circles[k + 2], w = circles[k + 3], at = (v) => clamp(Math.floor((v + this.half) / size), 0, n - 1);
+      for (let cz = at(z - rad); cz <= at(z + rad); cz++) for (let cx = at(x - rad); cx <= at(x + rad); cx++) {
+        const d = Math.hypot(-this.half + (cx + 0.5) * size - x, -this.half + (cz + 0.5) * size - z);
+        if (d < rad) { const i = cz * n + cx; L[i] = Math.min(24, L[i] + w * (1 - d / rad)); }
+      }
+    }
+  }
+
+  /** What setWatched says of a place (0: nobody looks there). */
+  watchedAt(team, x, z) {
+    const L = this._watched[team];
+    return L ? L[(this.toCell(z) >> WATCH_BITS) * this._watchN + (this.toCell(x) >> WATCH_BITS)] : 0;
+  }
+
   /** Logs (sign 1) or clears (sign -1) a mine of `team` at (x, z): friendly routes pay +30 per cell within r. */
   stampMine(team, x, z, r, sign) {
     const L = this.mineCost[team];
@@ -909,6 +937,7 @@ export class NavigationSystem {
     W.sx = nav.sx; W.sz = nav.sz; W.tx = nav.tx; W.tz = nav.tz; W.vehicle = nav.vehicle;
     W.ignore = nav.ignore; W.team = nav.team ?? -1; W.logi = !!nav.logistics;
     W.memD = !!(/** @type {any} */ (nav).memDanger); W.memO = !!(/** @type {any} */ (nav).memOpp);
+    W.quiet = !!(/** @type {any} */ (nav).quiet);
   }
 
   /** The grid as this search sees it, and whose it is. */
@@ -921,12 +950,12 @@ export class NavigationSystem {
     // the next bay — and the search flooded 40 000 cells for a route that does not exist (10–35 ms each time).
     const tgt = W.tgt = !W.vehicle && this.dynI[this.toCell(W.tz) * this.n + this.toCell(W.tx)] > 0 ? this._dynIAt(W.tx, W.tz) : null;
     if (tgt) this._stampDynI(tgt, -1, true);
-    this._team = W.team; this._logi = W.logi; this._memD = W.memD; this._memO = W.memO;
+    this._team = W.team; this._logi = W.logi; this._memD = W.memD; this._memO = W.memO; this._quiet = W.quiet && !!this._watched[W.team];
   }
 
   _leave(W, fresh) {
     const own = W.own, tgt = W.tgt;
-    this._team = -1; this._logi = false; this._memD = false; this._memO = false;
+    this._team = -1; this._logi = false; this._memD = false; this._memO = false; this._quiet = false;
     if (own) this._stampDyn(own.x, own.z, own.yaw, own.hx, own.hz, 1, this.dynV, !fresh);
     if (tgt) this._stampDynI(tgt, 1, true);
   }
@@ -957,7 +986,7 @@ export class NavigationSystem {
     const n = this.n, inv = 1 / this.cell;
     const sx = Math.floor((nav.sx + this.half) * inv) >> 1, sz = Math.floor((nav.sz + this.half) * inv) >> 1;
     const tx = Math.floor((nav.tx + this.half) * inv), tz = Math.floor((nav.tz + this.half) * inv);
-    const flags = (nav.vehicle ? 1 : 0) | ((this._team + 1) << 1) | (this._logi ? 8 : 0) | (this._memD ? 16 : 0) | (this._memO ? 32 : 0);
+    const flags = (nav.vehicle ? 1 : 0) | ((this._team + 1) << 1) | (this._logi ? 8 : 0) | (this._memD ? 16 : 0) | (this._memO ? 32 : 0) | (this._quiet ? 64 : 0);
     return ((((sz * (n >> 1) + sx) * 2654435761) ^ ((tz * n + tx) * 40503) ^ (flags * 97)) >>> 0);
   }
 
@@ -1095,7 +1124,7 @@ export class NavigationSystem {
     const mines = this._team >= 0 ? this.mineCost[this._team] : null;
     const mem = !vehicle && this._mem && this._team >= 0 && (this._memD || this._memO) ? this._mem : null;
     const dOff = mem && this._memD ? this._team * 2 * this._memSec : -1, oOff = mem && this._memO ? (this._team * 2 + 1) * this._memSec : -1;
-    const mcol = this._memCol, msn = this._memN;
+    const mcol = this._memCol, msn = this._memN, seen = this._quiet && this._team >= 0 ? this._watched[this._team] : null, wn = this._watchN;
     const gx = goal % n, gz = (goal / n) | 0;
     let { expansions, bestNode, bestH } = J, found = false, over = true;
     const heapCap = this._heap.length - 9;
@@ -1122,6 +1151,7 @@ export class NavigationSystem {
         if (vehicle) c = cost[ni] + CLR_PEN[clr[ni]] + (danger ? danger[ni] : 0) + (front ? front[Math.min(fn - 1, (z2 / fr) | 0) * fn + Math.min(fn - 1, (x2 / fr) | 0)] : 0) + (mines ? mines[ni] : 0);
         else if (mem) c = this._memCost(ni, n, cost[ni] + (mines ? mines[ni] : 0), cost[ni], mem, dOff, oOff, mcol, msn);
         else c = cost[ni] + (mines ? mines[ni] : 0);
+        if (seen !== null) c += seen[(z2 >> WATCH_BITS) * wn + (x2 >> WATCH_BITS)];
         const ng = gc + (diag ? SQRT2 : 1) * c;
         if (stamp[ni] === s2 && ng >= g[ni]) continue;
         stamp[ni] = s2;

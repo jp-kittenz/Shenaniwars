@@ -220,7 +220,7 @@ export class TheaterCommander implements VehicleTasking {
   /** Current priorities, most important first (assessment output, shown in the debug overlay). */
   priorities: string[] = [];
   readonly stats = {
-    planned: 0, extended: 0, standbyWindows: 0, succeeded: 0, failed: 0, cancelled: 0, declined: 0, airInsertions: 0, sharedLifts: 0, defences: 0, planeOps: 0, reinforcements: 0, staged: 0,
+    planned: 0, extended: 0, standbyWindows: 0, succeeded: 0, failed: 0, cancelled: 0, declined: 0, airInsertions: 0, sharedLifts: 0, leaderless: 0, defences: 0, planeOps: 0, reinforcements: 0, staged: 0,
     vehiclesCommitted: 0, vehiclesNotNeeded: 0, retargeted: 0, byPurpose: [0, 0, 0],
     /** Major operations that formed up at their venue, and the total time it took. */
     formed: 0, formTime: 0,
@@ -603,7 +603,7 @@ export class TheaterCommander implements VehicleTasking {
 
   /** Free infantry squads: not in an operation and not garrisoning. */
   private isFree(q: SquadBlackboard): boolean {
-    return q.team === this.team && q.kind === SquadKind.INFANTRY && q.opId < 0 && q.garrison < 0 && q.alive >= 2 && q.order !== Order.AIRLIFT && !(q as any).held;
+    return q.team === this.team && q.kind === SquadKind.INFANTRY && q.opId < 0 && q.garrison < 0 && q.alive >= 2 && q.order !== Order.AIRLIFT && !(q as any).held && !(q as any).sfName && !(q.reorgUntil > this.game.time);
   }
 
   private freeStrength(): number {
@@ -2257,7 +2257,7 @@ export class TheaterCommander implements VehicleTasking {
   /** Squads that can man flag f: its garrison, whoever is there already (in contact or not), then free ones near, nearest first. */
   private defenders(f: number, time: number): SquadBlackboard[] {
     const fl = this.game.capture.flags[f], near = (q: SquadBlackboard) => (q.cx - fl.x) ** 2 + (q.cz - fl.z) ** 2;
-    return this.squads.squads.filter((q) => q.team === this.team && q.kind === SquadKind.INFANTRY && q.opId < 0 && q.alive >= 2 && q.vehicle < 0 && !(q as any).held && q.order !== Order.AIRLIFT &&
+    return this.squads.squads.filter((q) => q.team === this.team && q.kind === SquadKind.INFANTRY && q.opId < 0 && q.alive >= 2 && q.vehicle < 0 && !(q as any).held && !(q as any).sfName && q.order !== Order.AIRLIFT &&
       near(q) < 600 * 600 && (q.garrison === f || (this.isFree(q) && (near(q) < 150 * 150 || (!this.inContact(q, time) && time >= q.recoverUntil)) && (this.game.nav as any).sameLandmass(q.cx, q.cz, fl.x, fl.z))))
       .sort((a, b) => (b.garrison === f ? 1 : 0) - (a.garrison === f ? 1 : 0) || near(a) - near(b));
   }
@@ -2916,7 +2916,7 @@ export class TheaterCommander implements VehicleTasking {
       if (this.breachSquads.includes(q.id)) continue;
       // Held out of routine tasking (special forces on standby / on a special operation; a squad baiting a flag,
       // escorting prisoners or building): field-ops drives it (src/systems/field-ops.js).
-      if ((q as any).held) continue;
+      if ((q as any).held || (q as any).sfName) continue;
       // Mid-insertion (boarding, flying, on the rope / canopy): leave it alone until everyone is down.
       if (q.order === Order.AIRLIFT) {
         if (q.vehicle >= 0 || this.squadAboard(q)) continue;
@@ -3202,6 +3202,11 @@ export class TheaterCommander implements VehicleTasking {
   }
 
   private setOrder(q: SquadBlackboard, order: number, x: number, z: number, r: number, yaw: number): void {
+    // Its battalion's commander is dead and nobody has taken over yet: no going forward, it stands where the word reached it.
+    if (q.reorgUntil > this.game.time && (order === Order.ATTACK || order === Order.MOVE)) {
+      if (Number.isNaN(q.reorgX)) { q.reorgX = q.cx; q.reorgZ = q.cz; this.stats.leaderless++; }
+      order = Order.HOLD; x = q.reorgX; z = q.reorgZ; r = 25;
+    } else if (!Number.isNaN(q.reorgX)) q.reorgX = q.reorgZ = NaN;
     if (q.order !== order || (q.destX - x) ** 2 + (q.destZ - z) ** 2 > 16) q.planTime = -100;
     q.order = order; q.destX = x; q.destZ = z; q.destR = r; q.threatYaw = yaw;
   }

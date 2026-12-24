@@ -48,6 +48,8 @@ export function resetCapabilityStats(): void { for (const k in capabilityStats) 
 /** Per soldier (MM1 capacity): small-arms hold on futile armour until this time, and module-hunting aim. */
 export const FUTILE_UNTIL = new Float32Array(SOLDIER_CAPACITY);
 export const MODULE_AIM = new Uint8Array(SOLDIER_CAPACITY);
+/** This soldier's rocket goes through the flank he sees: he aims at the hull's plate (1) or the turret's (2) (flankAimPoint). */
+export const FLANK_AIM = new Uint8Array(SOLDIER_CAPACITY);
 
 export function capClass(rho: number): number { return rho < RHO_INEFFECTIVE ? Cap.INEFFECTIVE : rho < RHO_DECISIVE ? Cap.MODULE_HUNT : Cap.DECISIVE; }
 
@@ -79,6 +81,36 @@ export function rhoPen(weaponId: string, dist: number, v: any, sx: number, sz: n
   capabilityStats.checks++;
   const p = penetrationAt(a, dist);
   return p / teff(v.def, aspectZone(v, sx, sz), isChemical(a.kind), roof);
+}
+
+/** From this far off the nose or tail (cosine, 33 degrees) a shot at a vehicle's middle goes in through its flank. */
+const FLANK_COS = 0.84;
+
+/**
+ * ρ_pen through the weaker plate of the flank a shooter at (sx, sz) sees, hull or turret, as the damage code reckons it:
+ * the plate is met at a slant, so its thickness counts divided by the sine of his angle off the nose, and reactive
+ * blocks still on it count in full (an MBT's turret flank carries none). `out.turret` says which plate. 0 when he sees
+ * too little of the flank.
+ */
+export function rhoFlank(weaponId: string, dist: number, v: any, sx: number, sz: number, out: { turret: number }): number {
+  const dx = sx - v.pos.x, dz = sz - v.pos.z, d = Math.sqrt(dx * dx + dz * dz) || 1;
+  const c = (Math.sin(v.yaw) * dx + Math.cos(v.yaw) * dz) / d;
+  if (c > FLANK_COS || c < -FLANK_COS) return 0;
+  const a = ammoOf(weaponId), p = armourOfDef(v.def), chem = isChemical(a.kind), S = v.dmgState;
+  const mul = (chem ? MAT_CE[p.mat] : MAT_KE[p.mat]) / Math.sqrt(1 - c * c), era = chem ? ERA_CE : ERA_KE;
+  let t = p.hull[1] * mul + ((S ? S.era[1] : p.era[1]) > 0 ? era : 0);
+  out.turret = 0;
+  if (p.turret) { const u = p.turret[1] * mul + ((S ? S.era[5] : p.era[3]) > 0 ? era : 0); if (u < t) { t = u; out.turret = 1; } }
+  return penetrationAt(a, dist) / Math.max(0.5, t);
+}
+
+/**
+ * Aim point for a rocket through the flank: the middle of the vehicle (its crew and ammunition), at the height of the turret
+ * (above the hull line) or of the hull. Aimed at the middle of the plate instead, a slanting jet passes behind the crew.
+ */
+export function flankAimPoint(v: any, turret: boolean, out: Float32Array): void {
+  const h = v.def.half, along = -0.15 * h[2];
+  out[0] = v.pos.x + Math.sin(v.yaw) * along; out[1] = v.pos.y + (turret ? 0.68 * h[1] : 0); out[2] = v.pos.z + Math.cos(v.yaw) * along;
 }
 
 /** Q5 multiplier on a weapon's utility from ρ: 0 futile, 0.55 module hunting, 1.15 decisive. */

@@ -71,7 +71,7 @@ export class SquadBlackboard {
   /** Vehicle id the squad is mounted in / boarding (-1 none). */
   vehicle = -1;
   suppressionAvg = 0; ammoAvg = 1;
-  nextFireMission = 0; nextCas = 0; nextLogistics = 0; nextExtract = 0; nextSmoke = 0;
+  nextFireMission = 0; nextCas = 0; nextLogistics = 0; nextExtract = 0; nextSmoke = 0; runSmoke = 0;
   // --- Commander tasking (src/ai/commander.ts) ---
   /** Operation this squad belongs to (-1 none) and its order. */
   opId = -1;
@@ -86,6 +86,8 @@ export class SquadBlackboard {
   garrison = -1;
   /** After a failed / cancelled operation: regroup at (recoverX, recoverZ) until this time; the target it failed on and when. */
   recoverUntil = 0; recoverX = 0; recoverZ = 0;
+  /** Its battalion commander was killed: without orders until then (battalion.ts), standing fast at this place. */
+  reorgUntil = 0; reorgX = NaN; reorgZ = NaN;
   lastOpTarget = -1; lastOpEnd = -1e3;
   /** Operation it reached the staging venue for (-1 none). */
   stagedFor = -1;
@@ -396,7 +398,7 @@ export class SquadAndConvoyManager {
     for (let i = 0; i < 12; i++) this.convoys.push(new ConvoyGroup(i));
     // Infantry fire teams follow the class template order; crews group separately.
     for (let team = 0; team < 2; team++) {
-      let inf: SquadBlackboard | null = null, crew: SquadBlackboard | null = null;
+      let inf: SquadBlackboard | null = null, crew: SquadBlackboard | null = null, sf = -1;
       for (const s of game.soldiers) {
         if (s.team !== team || (s as any).ncu || (s as any).naval) continue;
         const isCrew = s.cls === SoldierClass.CREWMAN || s.cls === SoldierClass.PILOT;
@@ -404,7 +406,10 @@ export class SquadAndConvoyManager {
           if (!crew || crew.count >= 6) { crew = new SquadBlackboard(this.squads.length, team, SquadKind.CREW); this.squads.push(crew); }
           this.join(s, crew);
         } else {
-          if (!inf || (inf.count >= 6 && s.cls === SoldierClass.LEADER) || (s as any).squadBreak) {
+          // (a special forces team is its own six men: cut by the leader rule alone it came out at anything from one man to nine)
+          const team6 = (s as any).sfTeam ?? -1;
+          if (!inf || (inf.count >= 6 && s.cls === SoldierClass.LEADER) || (s as any).squadBreak || team6 !== sf) {
+            sf = team6;
             inf = new SquadBlackboard(this.squads.length, team, SquadKind.INFANTRY);
             inf.defensive = this.squads.filter((q) => q.team === team && q.kind === SquadKind.INFANTRY).length % 4 === 2;
             this.squads.push(inf);
@@ -934,7 +939,8 @@ export class SquadAndConvoyManager {
     // guns crewed, enemy too close for artillery...) Q6 tries the other support before giving up.
     const H = this.hooks;
     const pressed = contacts >= 2 && q.suppressionAvg > 0.35, heavy = contacts >= 4;
-    if ((pressed && time > q.nextFireMission && !pending(q.req[0])) || (heavy && time > q.nextCas && !pending(q.req[1]))) {
+    // (its battalion's commander dead and the net in pieces: nobody passes the call on)
+    if (time >= q.reorgUntil && ((pressed && time > q.nextFireMission && !pending(q.req[0])) || (heavy && time > q.nextCas && !pending(q.req[1])))) {
       q.contactCentroid(time, 8, _c2);
       const close = Math.hypot(_c2[0] - q.cx, _c2[1] - q.cz);
       const D = this.delib.begin(q.id, time, hash01(q.id, 77), q.suppressionAvg);
@@ -1039,11 +1045,11 @@ export class SquadAndConvoyManager {
     const soldiers = this.game.soldiers;
     for (let a = 0; a < this.squads.length; a++) {
       const q = this.squads[a];
-      if (q.kind !== SquadKind.INFANTRY || q.vehicle >= 0 || q.dismounted === 0 || q.dismounted > 2 || q.count - q.alive < 2) continue;
+      if (q.kind !== SquadKind.INFANTRY || q.vehicle >= 0 || q.dismounted === 0 || q.dismounted > 2 || q.count - q.alive < 2 || (q as any).sfName) continue;
       let best: SquadBlackboard | null = null, bd = 90 * 90;
       for (let b = 0; b < this.squads.length; b++) {
         const o = this.squads[b];
-        if (o === q || o.team !== q.team || o.kind !== SquadKind.INFANTRY || o.dismounted < 2 || o.count + q.dismounted > MAX_MEMBERS) continue;
+        if (o === q || o.team !== q.team || o.kind !== SquadKind.INFANTRY || o.dismounted < 2 || o.count + q.dismounted > MAX_MEMBERS || (o as any).sfName) continue;
         const d = (o.cx - q.cx) ** 2 + (o.cz - q.cz) ** 2;
         if (d < bd) { bd = d; best = o; }
       }
