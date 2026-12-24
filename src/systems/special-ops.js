@@ -64,7 +64,7 @@ const SF_DROP = 480, SF_DROP_FAR = 800, SF_NEAR = 150;
 /** Known enemies within SF_LZ_R m of a landing zone: from SF_LZ_HOT on (a vehicle counts 3) it is none. Air defence known over it, and on the flight there, costs it too. */
 const SF_LZ_R = 220, SF_LZ_HOT = 3;
 /** How often the way is planned anew in the air (s). */
-const SF_REWAY = 12;
+const SF_REWAY = 12, SF_WAY_KEEP = 0.7;
 /** How often a team on its way home tries another way before it asks to be fetched. */
 const SF_EXFIL_TRIES = 3;
 /** Stages in which it must not be seen: weapons tight, and round everything the enemy watches (navigation setWatched). */
@@ -152,6 +152,8 @@ export class SpecialOps {
       } else op.rideV = -1;
     }
     if (op.heli >= 0) return;   // (not down yet)
+    // (one who has stayed in the helicopter it came with, or took its controls: he too)
+    if (op.stage >= SfStage.LOCATING) for (let i = 0; i < q.count; i++) { const s = S[q.members[i]], v = s.alive && s.vehicle; if (v && v.isAircraft && v.id !== op.vehicle && v.altitude < 1.5 && !this.carried(q)) { v.exit(s); this.stats.putOut++; } }
     D.length = 0;
     for (let i = 0; i < q.count; i++) { const s = S[q.members[i]]; if (s.alive) D.push(d(s)); }
     if (D.length < 3) return;
@@ -585,7 +587,7 @@ export class SpecialOps {
     if (tgtV && tgtV.alive && !op.steal && !op.ambush && !op.charge) { op.x = tgtV.pos.x; op.z = tgtV.pos.z; }
     if (victim && victim.alive) { op.x = victim.pos.x; op.z = victim.pos.z; }
     // (the squad's own centre stays where it got in)
-    const ride = this.aboard(q), dist = Math.hypot((ride ? ride.pos.x : q.cx) - op.x, (ride ? ride.pos.z : q.cz) - op.z);
+    const ride = op.heli >= 0 ? this.aboard(q) : this.carried(q), dist = Math.hypot((ride ? ride.pos.x : q.cx) - op.x, (ride ? ride.pos.z : q.cz) - op.z);
     if (tgtV && !tgtV.alive && !op.charge) op.gone = true;   // (a new one off the ramp is not the same target)
     let done = op.done, valid = true;
     const cpOf = () => this.fo.checkpoints && this.fo.checkpoints.find((k) => k.id === op.checkpoint);
@@ -801,6 +803,13 @@ export class SpecialOps {
     }
   }
 
+  /** The vehicle most of the team is in, or null: where the team is, is where most of it is, not where one man was left sitting. */
+  carried(q) {
+    const S = this.fo.game.soldiers; let n = 0, best = null, bn = 0;
+    for (let i = 0; i < q.count; i++) { const s = S[q.members[i]]; if (!s || !s.alive) continue; n++; if (!s.vehicle) continue; let k = 0; for (let j = 0; j < q.count; j++) { const o = S[q.members[j]]; if (o && o.alive && o.vehicle === s.vehicle) k++; } if (k > bn) { bn = k; best = s.vehicle; } }
+    return bn * 2 > n ? best : null;
+  }
+
   /** The vehicle anyone of the team is in, or null. */
   aboard(q) {
     const g = this.fo.game;
@@ -859,6 +868,9 @@ export class SpecialOps {
   /** Round the enemies and the air defence known of, not over them. */
   planWay(q, op, ride, man, time) {
     const F = (this.flight || (this.flight = new FlightPlan(this.fo.game))).from(q.team, ride.pos.x, ride.pos.z, op.x, op.z);
+    // (the way it is on is kept unless the new one is plainly better: every new sighting turned it round, for minutes over the enemy)
+    man.wayT = time;
+    if (man.way && man.wayX === man.dismountX && man.wayZ === man.dismountZ && F.cost(man.dismountX, man.dismountZ) > F.costOf(man.way, ride.pos.x, ride.pos.z) * SF_WAY_KEEP) return;
     man.way = F.way(man.dismountX, man.dismountZ); man.wayX = man.dismountX; man.wayZ = man.dismountZ; man.wayT = time;
   }
 

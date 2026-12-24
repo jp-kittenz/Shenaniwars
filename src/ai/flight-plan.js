@@ -7,9 +7,10 @@
 import { ObsCat } from './intel.ts';
 
 const CELL = 125, HALF = 2750, N = Math.ceil((2 * HALF) / CELL);
-/** Metres of detour a metre through each is worth: air defence (full cover), each known man (a vehicle 3) up to MEN_TOP, an enemy flag, the target. */
-const C_AIR = 9, C_MAN = 1.1, MEN_TOP = 8, C_FLAG = 4, C_TARGET = 6;
-const MAN_R = 260, FLAG_R = 330, TARGET_R = 420;
+/** Metres of detour a metre through each is worth: air defence (full cover), each known man (a vehicle 3) up to MEN_TOP, an enemy flag, the target, a warship (she is in plain sight on the water). */
+const C_AIR = 9, C_MAN = 1.1, MEN_TOP = 8, C_FLAG = 4, C_TARGET = 6, C_SHIP = 4;
+const UNARMED = new Set(['landing', 'lcraft', 'lifeboat', 'rhib']);
+const MAN_R = 260, FLAG_R = 330, TARGET_R = 420, SHIP_R = 1000;
 /** From here on a stretch of the way counts as no way for a helicopter full of men. */
 export const HOT_WAY = 5;
 
@@ -35,6 +36,7 @@ export class FlightPlan {
     R.fill(0); M.fill(0); D.fill(1e9); P.fill(-1); H.length = 0;
     B.each(team, g.time, 60, (i) => this._disc(M, B.x[i], B.z[i], MAN_R, B.idN[i] * (B.cat[i] >= ObsCat.LIGHT_VEHICLE ? 3 : 1)));
     for (const f of g.capture.flags) if (f.owner === 1 - team) this._disc(R, f.x, f.z, FLAG_R, C_FLAG);
+    if (g.ships) for (const s of g.ships.list) if (s.alive && s.team === 1 - team && !s.abandon && !UNARMED.has(s.def.cls)) this._disc(R, s.pos.x, s.pos.z, SHIP_R, C_SHIP);
     this._disc(R, tx, tz, TARGET_R, C_TARGET);
     for (let k = 0; k < N * N; k++) R[k] += Math.min(MEN_TOP, M[k]) * C_MAN + (AS ? AS.threatAt(team, this.cx(k), this.cz(k)) * C_AIR : 0);
     const put = (k, d) => { let i = H.length; H.push(k); K[k] = d; while (i > 0) { const p = (i - 1) >> 1; if (K[H[p]] <= d) break; H[i] = H[p]; i = p; } H[i] = k; };
@@ -63,6 +65,17 @@ export class FlightPlan {
     let w = 0; const sx = this.cx(this.start), sz = this.cz(this.start);
     for (let k = this.cell(x, z); k >= 0; k = this.prev[k]) if (Math.hypot(this.cx(k) - sx, this.cz(k) - sz) > 300) w = Math.max(w, this.risk[k]);
     return w;
+  }
+
+  /** What the rest of a way planned earlier costs from (x, z) by what is known now. */
+  costOf(way, x, z) {
+    let c = 0;
+    for (let i = way.step || 0; i < way.length / 2; i++) {
+      const tx = way[i * 2], tz = way[i * 2 + 1], d = Math.hypot(tx - x, tz - z), n = Math.max(1, Math.ceil(d / CELL));
+      for (let k = 1; k <= n; k++) c += d / n * (1 + this.risk[this.cell(x + (tx - x) * k / n, z + (tz - z) * k / n)]);
+      x = tx; z = tz;
+    }
+    return c;
   }
 
   /** The way to (x, z): [x, z, x, z, …], ending at (x, z) itself. */
