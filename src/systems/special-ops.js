@@ -109,7 +109,7 @@ export class SpecialOps {
     /** Where each likely target has been standing, and since when (vehicle id → {x, z, t}). @type {Map<number, {x: number, z: number, t: number}>} */
     this.parked = new Map();
     this._watchT = 0; this._spots = new Float32Array(64 * 4);
-    Object.assign(this.stats, { struck: 0, charges: 0, homeAfter: 0, exfilReroutes: 0, noRide: 0, retasked: 0, overtaken: 0, followed: 0, brokeOff: 0, blocked: 0, hotLz: 0, noLz: 0, noWay: 0, guarded: 0, standoffs: 0, fallen: 0, putOut: 0 });
+    Object.assign(this.stats, { struck: 0, charges: 0, homeAfter: 0, exfilReroutes: 0, noRide: 0, retasked: 0, overtaken: 0, followed: 0, brokeOff: 0, blocked: 0, hotLz: 0, noLz: 0, noWay: 0, watched: 0, guarded: 0, standoffs: 0, fallen: 0, putOut: 0 });
     const bus = fo.game.bus;
     bus.on('kill', (by, v) => { const op = by && by.squad && by.squad.sfOp; if (op && v && op.victim === v.id) this.struck(by.squad, op); });
     bus.on('spawn', (s) => { const q = s.squad; if (q && q.sfOp && q.sfName && !s.isPlayer) this.fallen(s, q); });
@@ -436,6 +436,8 @@ export class SpecialOps {
 
   /** A team on standby looks for something worth it. */
   contemplate(q, time, cmd) {
+    // (watched where it stands by, or shot at: it does not set out under the enemy's eyes, to be called back at the first step)
+    if (this.situation(q, time, this._s2 || (this._s2 = new Float32Array(2)))[1] > 0) { this.stats.watched++; return; }
     const g = this.fo.game, team = q.team, cand = this.candidates(q, time, cmd, q.cx, q.cz, this.lift(team) >= 0 ? SF_REACH_LIFT : SF_REACH);
     const D = this.D.begin(q.id + 3100, time, 0.7, 0);
     for (let k = 0; k < cand.length && k < 24; k++) D.propose(k, cand[k].worth);
@@ -658,7 +660,7 @@ export class SpecialOps {
     // Nothing there to be seen: the target was not where we thought. (A vehicle that has not moved is there, behind something: on to the last cover.)
     if (prev === SfStage.REQUEST_INTEL && op.stage === SfStage.REPLANNING) { if (tgtV && tgtV.alive) op.stage = SfStage.LOCATING; else op.lost = true; }
     // Met on the way in, on foot and not yet at the target.
-    if (!ride && op.heli < 0 && !op.charge && !op.struck && !(time - op.rocketT < 5) && reach > SF_COMMIT && ((prev >= SfStage.LOCATING && prev <= SfStage.IDENTIFYING_PARAMETERS) || prev === SfStage.REPLANNING || prev === SfStage.HOLDING)) {
+    if (!ride && op.heli < 0 && !sit.home && !op.charge && !op.struck && !(time - op.rocketT < 5) && reach > SF_COMMIT && ((prev >= SfStage.LOCATING && prev <= SfStage.IDENTIFYING_PARAMETERS) || prev === SfStage.REPLANNING || prev === SfStage.HOLDING)) {
       const hit = q.suppressionAvg > 0.25 || q.alive < (op.aliveWas ?? q.alive);
       if (hit || (detected && B.strengthNear(q.team, q.cx, q.cz, SF_MET, time, 8) >= 2)) { this.stats.brokeOff++; this.breakOff(q, op, time, hit ? 'under fire on the way in' : 'seen on the way in'); }
     }

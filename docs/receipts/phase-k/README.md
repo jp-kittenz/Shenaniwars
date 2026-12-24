@@ -17,6 +17,41 @@ Phone test this answers: `7d4c723`, MAX STEPS 2, up to minute 21. Nothing here w
 - **"Full GCs 4246":** my counter was wrong. It counted small collections too (39 of 40 small ones in the test). The line now reads `GCs full N small M`; in the test 60 small ones gave full 0, and 10 full with 60 small gave full 10.
 - An older browser engine may show too few full ones (2 of 10 in the test).
 
+## `game` at minute 16
+
+`tools/frame-profile.mjs --minutes 16 --time night --weather clear --nvg`, 300 frames of 1/30 s (two physics steps, as with MAX STEPS 2), seeds 3 and 4, on the test machine, each timed alone.
+
+| ms a frame, mean | Seed 3 before | Seed 4 before | Seed 3 after | Seed 4 after |
+|---|---|---|---|---|
+| **Simulation (`game`)** | **32.5** | **32.4** | **29.8** | **30.5** |
+| AI | 7.9 | 7.7 | 7.3 | 7.1 |
+| Physics step (2x) | 3.4 | 4.2 | 3.0 | 4.0 |
+| Vehicles, fixed step (2x) | 2.0 | 2.1 | 2.0 | 2.2 |
+| Vehicles, looks | 1.9 | 1.8 | 1.2 | 1.5 |
+| Ships, fixed step (2x) | 2.0 | 1.8 | 1.6 | 1.5 |
+| Path searches | 1.2 | 1.0 | 1.0 | 1.8 |
+
+The rest is some 60 parts of 0.6 ms and less. Before and after are not the same battle (a change in the last digit sends a match another way), so the 2 to 3 ms are likely, not proven.
+
+**Done** (nothing in the battle changes but the last digit of some ship figures): ship contacts remember what kept a pair apart (identical in 12,000 steps with contacts), men who have not moved look up the ground once, less garbage from the ship code, vehicles past 350 m animate every second frame.
+
+**What would get it to 20 to 24 ms.** Each changes how the game plays, so none is built:
+
+1. **One physics step a frame of 1/30 s instead of two of 1/60 s.** Physics, vehicles and ships in their fixed steps are about 8 ms, so about 4 ms. Measured side by side in the same battle, frames with one step took 24.2 and 22.7 ms against 32.0 and 30.6; that overstates it, because those frames also let half as much time pass. Vehicles would handle and collide a little differently.
+2. **AI every second frame.** 7 to 8 ms now, so up to 3 to 4 ms (reckoned, not measured). Men would react up to 33 ms later.
+3. **The small parts every second frame** (crowd spacing, run-over checks, rocket smoke, utilities, sky): together about 3 ms, so about 1.5 ms (reckoned).
+
+**Fewer men does not help:** 180 a side instead of 250 gave 31.6 ms against 29.8 (seed 3, one match).
+
+Single frames of 21 to 44 ms in `vehicles.update` in the runs after the change come from the profiler: it replaces the clock, so the 1 ms limit on rebuilding a parked vehicle's model does not bite there.
+
+## Garbage collection
+
+- Full collections that stop the game are real here: 2 in 300 frames in each of the two runs before, the longest 173 and 176 ms. In the two runs after there was none, which 300 frames are too few to count as a success.
+- Garbage: 1,127 and 1,256 KB a frame before, 1,685 and 1,130 after: no gain shown.
+- Where it comes from (seed 3, KB a frame of 1,565 sampled): men's movement 125, vehicle wheels 80, `Math.hypot` mostly in ship steering and decks 64 (taken out since), ship movement 40, reading an aircraft's height 40, soldiers' learning 39, vectors handed to the physics engine 38, bullets 33, shader look-ups in drawing 24. No single source dominates.
+- The phone's pauses are still unknown: the corrected `GCs full N small M` line will show them.
+
 ## Shadows of vehicles near by
 
 Inside 30 m a vehicle is drawn part by part, and every part threw its own shadow into all three maps: 6 x 3 = 18 calls. The shadow now comes from the batches that are drawn anyway, same geometry and pose.
