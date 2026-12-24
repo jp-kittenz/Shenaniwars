@@ -1116,7 +1116,7 @@ export class Vehicle {
         let jS = -vS * (this.mass / nW) * def.lateralGrip;
         // Friction circle: the tyre can only transmit what its normal load allows.
         const budget = def.grip * load * dt;
-        const want = Math.hypot(jF, jS);
+        const want = Math.sqrt(jF * jF + jS * jS);   // (not Math.hypot, which makes garbage: this is every wheel at every step)
         if (want > budget) { const k = budget / want; jF *= k; jS *= k; }
         _imp.x = _wf.x * jF + _ws.x * jS; _imp.y = _wf.y * jF + _ws.y * jS; _imp.z = _wf.z * jF + _ws.z * jS;
         // Apply most of the way up toward the CoM plane: keeps some body roll without flipping.
@@ -1275,7 +1275,7 @@ export class Vehicle {
     this.vel.set(lx, ly, lz);
     this.airspeed = this.vel.length();
     if (this.alive && this.body.isEnabled()) {
-      const dv = Math.hypot(lx - this._lastVel.x, ly - this._lastVel.y, lz - this._lastVel.z);
+      const dv = Math.sqrt((lx - this._lastVel.x) ** 2 + (ly - this._lastVel.y) ** 2 + (lz - this._lastVel.z) ** 2);
       if (dv > 0.8) this._jolt = this.ctx.time || 0;
       const threshold = this.def.kind === 'heli' ? 3.2 : this.def.kind === 'jet' ? 5 : 5.5;
       if (dv > threshold) {

@@ -327,7 +327,7 @@ export class Soldier {
     // Acceleration: the body speeds up, slows down and turns over a few tenths of a second instead of snapping to
     // the commanded velocity (walk → run, stop, about-turn); the human is quicker on his feet than the bots' ease-in.
     {
-      const dvx = this.moveX - this.vx, dvz = this.moveZ - this.vz, dv = Math.hypot(dvx, dvz);
+      const dvx = this.moveX - this.vx, dvz = this.moveZ - this.vz, dv = Math.sqrt(dvx * dvx + dvz * dvz);   // (Math.hypot makes garbage at every call, here for every man at every step)
       if (dv > 1e-4) {
         const speeding = this.moveX * this.moveX + this.moveZ * this.moveZ > this.vx * this.vx + this.vz * this.vz;
         const acc = (this.isPlayer ? (speeding ? 16 : 22) : (speeding ? 6.5 : 9)) * (this.stance === 2 ? 0.6 : 1);
@@ -336,7 +336,7 @@ export class Soldier {
       }
     }
     let nx = this.rappel ? pos.x : pos.x + this.vx * dt * wade, nz = this.rappel ? pos.z : pos.z + this.vz * dt * wade;
-    const step = Math.hypot(nx - pos.x, nz - pos.z);
+    const step = Math.sqrt((nx - pos.x) ** 2 + (nz - pos.z) ** 2);
     if (step > 1e-5 && this.grounded) {
       const h1 = groundAt(terrain, st, nx, nz, pos.y);
       // Refuse terrain cliffs (stairs, ladders and floors are fine; a swimmer climbs out where the bank is low).
@@ -393,7 +393,7 @@ export class Soldier {
       else if (this.stance === 2 && this._preSwim !== 2) this.stance = this._preSwim | 0;
     }
     if (swimming) this.stance = 2;
-    this.speed = Math.hypot(this.vx, this.vz);
+    this.speed = Math.sqrt(this.vx * this.vx + this.vz * this.vz);
     this.walkPhase += this.speed * dt * 2.1;
     return damage;
   }

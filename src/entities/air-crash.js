@@ -16,6 +16,7 @@ import { clamp } from '../core/math.js';
 
 const _q = new THREE.Quaternion(), _f = new THREE.Vector3(), _u = new THREE.Vector3(), _l = new THREE.Vector3(), _w = new THREE.Vector3();
 const _imp = { x: 0, y: 0, z: 0 }, _av = { x: 0, y: 0, z: 0 };
+const _bQ = { x: 0, y: 0, z: 0, w: 1 }, _bV = { x: 0, y: 0, z: 0 }, _bW = { x: 0, y: 0, z: 0 };
 const rnd = (a, b) => a + Math.random() * (b - a);
 const sgn = () => (Math.random() < 0.5 ? -1 : 1);
 
@@ -46,7 +47,7 @@ export function startCrash(v, kind) {
 export function stepCrash(v, dt) {
   const C = v.crashing, body = v.body, def = v.def, m = v.mass;
   C.t += dt;
-  const q = body.rotation(), lv = body.linvel(), av = body.angvel();
+  const q = body.rotation(_bQ), lv = body.linvel(_bV), av = body.angvel(_bW);
   _q.set(q.x, q.y, q.z, q.w);
   _f.set(0, 0, 1).applyQuaternion(_q);
   _u.set(0, 1, 0).applyQuaternion(_q);

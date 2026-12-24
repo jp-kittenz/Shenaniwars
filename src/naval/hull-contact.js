@@ -104,10 +104,11 @@ export function separatePair(a, b, dt) {
   // separating-axis test over both outlines' edge normals; keep the axis of least overlap
   const A = worldOutline(a), B = worldOutline(b);
   let depth = Infinity, nx = 0, nz = 0;
-  for (const poly of [A, B]) {
+  for (let side = 0; side < 2; side++) {
+    const poly = side ? B : A;
     for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
       let ex = poly[i + 1] - poly[j + 1], ez = poly[j] - poly[i];
-      const len = Math.hypot(ex, ez);
+      const len = Math.sqrt(ex * ex + ez * ez);
       if (len < 1e-8) continue;
       ex /= len; ez /= len;
       let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;

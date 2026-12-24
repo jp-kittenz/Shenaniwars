@@ -49,7 +49,8 @@ export function airMissileStep(p, dt, game) {
   const burn = def.burn || 3, vmax = def.vmax || def.speed * 2;
   // Motor and drag.
   if (p.age < RAIL + burn) speed += ((vmax - (def.speed || 170)) / burn) * dt;
-  const drag = (K0 + KG * p.gLoad * p.gLoad) * speed * speed * dt;
+  const load = p.gLoad || 0;      // (a stray thrown out of a burning magazine was never launched: it has none yet)
+  const drag = (K0 + KG * load * load) * speed * speed * dt;
   speed = Math.max(0, speed - drag);
   if (p.age > RAIL + burn && speed < STALL && !p.stalled) { p.stalled = true; if (p.target) p.lostWhy = 'stall'; p.target = null; STATS.stalls++; }
   p.gLoad = 0;

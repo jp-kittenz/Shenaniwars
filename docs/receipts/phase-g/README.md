@@ -31,3 +31,19 @@ MIKE's 1.1M triangles are the city buildings with their rooms. That belongs to t
 - `crowd-before-after.png`: 2340 x 1080, FXAA on, the same moment. The flag is the side's own orange now; before it was lit three times over and looked yellow. Flag poles and supply pads have hard edges like all other props.
 - `flags-and-props.png`: a flag taken by one side, then the other; concrete blocks before and after they are destroyed.
 - `overlay.png`: the new overlay line.
+
+## Garbage collection
+
+Were Phase D's longer collections (minor 82 -> 133 ms, major 7.8 -> 12.5 ms) caused by the new systems? **No.** Seed 3, night rain, garbage made per frame:
+
+| | Phase C | Phase D (b02d160) |
+|---|---|---|
+| minute 1.4 (the same battle in both) | 1,435 KB | 1,368 KB |
+| minute 8 (the battles have drifted apart) | 1,641 KB | 1,644 KB |
+
+- Recon reports, the spatial grid and the batches do not stand out among the places that make garbage. The jump was a different battle.
+- Real offenders, all older: `Math.hypot` in the per-wheel, per-man and hull loops, and a new vector for every reading of a flying hull. Fixed. Minute 1.4, on top of the
+  drawing work above: 1,654 -> 1,526 KB a frame (-8 %).
+- **Not solved:** about once in 300 to 600 frames a full collection stops everything, 250 to 430 ms on the test computer, on every build back to Phase C. That fits the 227 ms frames
+  on the phone, but it is not proven there. The overlay line `full GCs` on the phone decides it.
+- A missile thrown out of a ship's burning magazine had no starting values and vanished with a warning ("non-finite position navsam"). It flies now. Old fault, no effect on the battle otherwise.

@@ -7,6 +7,7 @@ const _qC = new THREE.Quaternion();
 const _e = new THREE.Euler(0, 0, 0, 'YXZ');
 const _up = new THREE.Vector3();
 const _imp = { x: 0, y: 0, z: 0 };
+const _bT = { x: 0, y: 0, z: 0 }, _bQ = { x: 0, y: 0, z: 0, w: 1 }, _bV = { x: 0, y: 0, z: 0 }, _bW = { x: 0, y: 0, z: 0 };
 
 const MAX_TILT = 0.5;      // rad at full stick
 const CLIMB_RATE = 10;     // m/s at full collective
@@ -40,7 +41,7 @@ export function stepHelicopter(v, dt) {
   if (c.pitch !== null && !Number.isFinite(c.pitch)) c.pitch = 0;
   if (c.roll !== null && !Number.isFinite(c.roll)) c.roll = 0;
 
-  const t = body.translation(), q = body.rotation(), lv = body.linvel(), av = body.angvel();
+  const t = body.translation(_bT), q = body.rotation(_bQ), lv = body.linvel(_bV), av = body.angvel(_bW);
   _qC.set(q.x, q.y, q.z, q.w);
   _up.set(0, 1, 0).applyQuaternion(_qC);
   const mass = v.mass;

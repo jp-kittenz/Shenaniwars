@@ -8,6 +8,7 @@ const _l = new THREE.Vector3();
 const _w = new THREE.Vector3();
 const _imp = { x: 0, y: 0, z: 0 };
 const _av = { x: 0, y: 0, z: 0 };
+const _bQ = { x: 0, y: 0, z: 0, w: 1 }, _bV = { x: 0, y: 0, z: 0 }, _bW = { x: 0, y: 0, z: 0 };
 const _e = new THREE.Euler(0, 0, 0, 'YXZ');
 const _qa = new THREE.Quaternion();
 
@@ -117,7 +118,7 @@ export function stepJet(v, dt) {
     if (hs > 1) { const dv = Math.min(hs, 8 * dt) / hs, m0 = v.mass; body.applyImpulse({ x: -rx * dv * m0, y: 0, z: -rz * dv * m0 }, true); }
   }
 
-  const q = body.rotation(), lv = body.linvel(), av = body.angvel();
+  const q = body.rotation(_bQ), lv = body.linvel(_bV), av = body.angvel(_bW);
   _q.set(q.x, q.y, q.z, q.w);
   _f.set(0, 0, 1).applyQuaternion(_q);
   _u.set(0, 1, 0).applyQuaternion(_q);
