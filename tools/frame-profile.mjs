@@ -6,6 +6,7 @@
 // the state of every man and vehicle.
 //   npx vite build --minify false --outDir X && node tools/frame-profile.mjs --dist X [--seed 3] [--minutes 10] [--frames 300]
 //     [--time night] [--weather rain] [--nvg] [--port 4990] [--json FILE] [--profile FILE.cpuprofile] [--heap FILE] [--lock DIR --of N] [--draw]
+//     [--query '&bots=180'] (added to the page's address) [--onestep]
 //     [--survey FILE]  what the picture costs instead of the time: at every flag and both bases, at eye height, eight ways round:
 //     calls, triangles and shadow calls by owner (the worst frame of each view), and what made each new texture
 // --lock DIR --of N: N runs share a machine; all play up to the battle side by side, then each is timed alone (DIR: new, empty).
@@ -40,7 +41,7 @@ run: try {
   // or one made a moment later, would make another battle of it)
   await page.route(/assets\/three-.*\.js$/, async (route) => { const r = await route.fetch(), t = await r.text(), at = t.indexOf('function generateUUID()'), end = t.indexOf('toLowerCase()', at); if (at < 0 || end < 0) throw new Error('generateUUID not found: build with --minify false'); await route.fulfill({ response: r, body: t.slice(0, at) + t.slice(at, end).replaceAll('Math.random()', 'window.__name()') + t.slice(end) }); });
   await page.addInitScript(() => { let n = 7; window.__name = () => { n = (Math.imul(n, 1103515245) + 12345) >>> 0; return n / 4294967296; }; });
-  await page.goto(`http://localhost:${port}/?q=high&profile=mobile&simseed=${seed}&time=${opt('time', 'night')}&weather=${opt('weather', 'rain')}`);
+  await page.goto(`http://localhost:${port}/?q=high&profile=mobile&simseed=${seed}&time=${opt('time', 'night')}&weather=${opt('weather', 'rain')}${opt('query', '')}`);
   await page.waitForFunction(() => window.__game && window.__game.mode === 'menu'); await page.evaluate(() => document.getElementById('btn-deploy').click()); await page.waitForFunction(() => window.__game.mode === 'playing');
   await page.evaluate(({ seed, nodraw }) => {
     __dice(seed * 7919 + 1); const g = __game, R = g.render, rr = R.renderer, X = window.__X = { P: {}, gc: 0 }; R._govern = () => {};
@@ -105,6 +106,9 @@ run: try {
   }
   if (lock) { mkdirSync(lock, { recursive: true }); writeFileSync(`${lock}/ready-${port}`, ''); while (readdirSync(lock).filter((f) => f.startsWith('ready')).length < of) await new Promise((r) => setTimeout(r, 1000)); for (;;) { try { mkdirSync(`${lock}/turn`); locked = true; break; } catch { await new Promise((r) => setTimeout(r, 2000)); } } }
   const cdp = await page.context().newCDPSession(page), gcs = [];
+  // --onestep: before the timed run, 200 frames by turns with two physics steps and with one, side by side in the same battle.
+  if (args.includes('--onestep')) { const q = await page.evaluate(() => { const g = __game, now = __now, a = [[], []]; for (let i = 0; i < 200; i++) { const t0 = now(); g._simulate(i & 1 ? 1 / 60 : 1 / 30); a[i & 1].push(now() - t0); __X.at(); g.render.render(1 / 30); } return a.map((v) => { v.sort((x, y) => x - y); return [v.reduce((x, y) => x + y, 0) / v.length, v[50]]; }); });
+    console.log(`simulation with two physics steps ${q[0].map((v) => v.toFixed(2)).join(' (median ')}), with one ${q[1].map((v) => v.toFixed(2)).join(' (median ')}) ms, 100 frames each`); }
   cdp.on('Tracing.dataCollected', ({ value }) => { for (const e of value) if (e.ph === 'X' && /^(MinorGC|MajorGC|V8\.GC(Scavenger|MarkCompactor|IncrementalMarking|FinalizeMC|MinorMS)?)$/.test(e.name)) gcs.push([e.name, e.dur / 1000]); });
   await cdp.send('Tracing.start', { transferMode: 'ReportEvents', categories: 'devtools.timeline,v8' });
   if (prof) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 200 }); await cdp.send('Profiler.start'); }

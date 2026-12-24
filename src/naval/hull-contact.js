@@ -89,8 +89,24 @@ function clearAbeam(a, b, dx, dz) {
   return across > halfBeam(a) + halfBeam(b) + Math.abs(Math.sin(a.yaw - b.yaw)) * (b.def.L * 0.5 + 4);
 }
 
-/** Separates two hulls that overlap. Returns whether they were in contact. */
-export function separatePair(a, b, dt) {
+/** Do the two outlines overlap along the normal of edge i of `poly`? (the same sums as in the full test below) */
+function apartAlong(poly, i, A, B) {
+  const j = i ? i - 2 : poly.length - 2;
+  let ex = poly[i + 1] - poly[j + 1], ez = poly[j] - poly[i];
+  const len = Math.sqrt(ex * ex + ez * ez);
+  if (len < 1e-8) return false;
+  ex /= len; ez /= len;
+  let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
+  for (let k = 0; k < A.length; k += 2) { const p = A[k] * ex + A[k + 1] * ez; if (p < minA) minA = p; if (p > maxA) maxA = p; }
+  for (let k = 0; k < B.length; k += 2) { const p = B[k] * ex + B[k + 1] * ez; if (p < minB) minB = p; if (p > maxB) maxB = p; }
+  return maxA - minB <= 0 || maxB - minA <= 0;
+}
+
+/**
+ * Separates two hulls that overlap. Returns whether they were in contact.
+ * @param {Uint16Array} [seen] @param {number} [at] where the edge that kept this pair apart last time is remembered: it nearly always still does
+ */
+export function separatePair(a, b, dt, seen, at = 0) {
   if (!(dt > 0) || a.sunk || b.sunk || a.stowedIn || b.stowedIn) return false;
   // (a craft backing out of her mother's dock is inside the mother's outline until she is clear)
   if (a.launchHost === b || b.launchHost === a) return false;
@@ -103,6 +119,7 @@ export function separatePair(a, b, dt) {
   if (clearAbeam(a, b, dx, dz) || clearAbeam(b, a, dx, dz)) return false;
   // separating-axis test over both outlines' edge normals; keep the axis of least overlap
   const A = worldOutline(a), B = worldOutline(b);
+  if (seen && seen[at]) { const e = seen[at] - 1, inA = e < A.length, k = inA ? e : e - A.length; if (k < (inA ? A : B).length && apartAlong(inA ? A : B, k, A, B)) return false; }
   let depth = Infinity, nx = 0, nz = 0;
   for (let side = 0; side < 2; side++) {
     const poly = side ? B : A;
@@ -112,10 +129,10 @@ export function separatePair(a, b, dt) {
       if (len < 1e-8) continue;
       ex /= len; ez /= len;
       let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
-      for (let k = 0; k < A.length; k += 2) { const p = A[k] * ex + A[k + 1] * ez; minA = Math.min(minA, p); maxA = Math.max(maxA, p); }
-      for (let k = 0; k < B.length; k += 2) { const p = B[k] * ex + B[k + 1] * ez; minB = Math.min(minB, p); maxB = Math.max(maxB, p); }
+      for (let k = 0; k < A.length; k += 2) { const p = A[k] * ex + A[k + 1] * ez; if (p < minA) minA = p; if (p > maxA) maxA = p; }
+      for (let k = 0; k < B.length; k += 2) { const p = B[k] * ex + B[k + 1] * ez; if (p < minB) minB = p; if (p > maxB) maxB = p; }
       const aBelow = maxA - minB, bBelow = maxB - minA;
-      if (aBelow <= 0 || bBelow <= 0) return false;
+      if (aBelow <= 0 || bBelow <= 0) { if (seen) seen[at] = 1 + i + (side ? A.length : 0); return false; }
       // (n points from a to b)
       if (Math.min(aBelow, bBelow) < depth) { depth = Math.min(aBelow, bBelow); nx = aBelow < bBelow ? ex : -ex; nz = aBelow < bBelow ? ez : -ez; }
     }
@@ -129,7 +146,7 @@ export function separatePair(a, b, dt) {
   return true;
 }
 
-let X = new Float64Array(0), Z = new Float64Array(0), still = new Uint8Array(0);
+let X = new Float64Array(0), Z = new Float64Array(0), still = new Uint8Array(0), apart = new Uint16Array(0);
 
 /** One fixed step of hull contact over the whole fleet. */
 export function resolveShipContacts(list, dt) {
@@ -145,7 +162,7 @@ export function resolveShipContacts(list, dt) {
   // a few passes: a push out of one contact can make another
   // (places and radii side by side: nearly every one of the thousands of pairs is told apart by them alone)
   const n = list.length;
-  if (X.length < n) { X = new Float64Array(n); Z = new Float64Array(n); still = new Uint8Array(n); }
+  if (X.length < n) { X = new Float64Array(n); Z = new Float64Array(n); still = new Uint8Array(n); apart = new Uint16Array(n * n); }
   // (one lying still is not moved by a contact, so it stays so for the step: two such have nothing to settle)
   for (let i = 0; i < n; i++) { X[i] = list[i].pos.x; Z[i] = list[i].pos.z; still[i] = contactMobility(list[i]) ? 0 : 1; }
   for (let pass = 0; pass < 4; pass++) {
@@ -155,7 +172,7 @@ export function resolveShipContacts(list, dt) {
       if (a.sunk || a.stowedIn) continue;
       for (let j = 0; j < i; j++) {
         const dx = X[j] - X[i], dz = Z[j] - Z[i], reach = a.radius + list[j].radius;
-        if (dx * dx + dz * dz > reach * reach || (still[i] && still[j]) || !separatePair(a, list[j], dt)) continue;
+        if (dx * dx + dz * dz > reach * reach || (still[i] && still[j]) || !separatePair(a, list[j], dt, apart, i * X.length + j)) continue;
         any = true;
         X[i] = a.pos.x; Z[i] = a.pos.z; X[j] = list[j].pos.x; Z[j] = list[j].pos.z;
       }

@@ -314,7 +314,7 @@ export class Soldier {
     }
 
     const pos = this.pos, st = physics.structures;
-    const ground0 = groundAt(terrain, st, pos.x, pos.z, pos.y);
+    const ground0 = groundAt(terrain, st, pos.x, pos.z, pos.y), x0 = pos.x, y0 = pos.y, z0 = pos.z, struct0 = _onStructure, ship0 = _onShip;
     // On the rope the soldier slides straight down; under a canopy he steers.
     // Milestone 5 littoral layer: the wet tidal surf (down to 0.8 m) slows him to 0.75×, the shallow shelf to 0.45×;
     // chest deep and deeper he swims (no invisible wall: the whole sea is open to him).
@@ -364,7 +364,9 @@ export class Soldier {
     if (st) st.pushOut(pos, S.radius);
     if (SHIPS.sys) SHIPS.sys.pushOut(pos, S.radius, this.swimming);
 
-    let ground = groundAt(terrain, st, pos.x, pos.z, pos.y);
+    // (not moved, not pushed: the ground is the ground of a moment ago)
+    let ground = ground0;
+    if (pos.x !== x0 || pos.z !== z0 || pos.y !== y0) ground = groundAt(terrain, st, pos.x, pos.z, pos.y); else { _onStructure = struct0; _onShip = ship0; }
     const onShip = _onShip;
     // Deep water: the surface holds him up (a fall into it costs nothing below ~25 m/s).
     const deep = !_onStructure && wl - ground > SWIM_DEPTH;

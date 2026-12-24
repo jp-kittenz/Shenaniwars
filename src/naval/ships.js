@@ -96,6 +96,9 @@ const _o = { x: 0, z: 0 }, _sv = new THREE.Vector3();
 
 // =====================================================================================================================
 
+/** Length of (x, z): Math.hypot makes garbage at every call. */
+const dist2 = (x, z) => Math.sqrt(x * x + z * z);
+
 export class Ship {
   constructor(sys, def, x, z, yaw, id) {
     this.sys = sys; this.def = def; this.id = id; this.team = def.team; this.kind = 'ship';
@@ -364,7 +367,7 @@ export class ShipSystem {
   }
 
   _lineClear(ax, az, bx, bz, C, need) {
-    const N = this.nav, n = N.n, half = N.half, d = Math.hypot(bx - ax, bz - az), steps = Math.ceil(d / (NAV * 0.5));
+    const N = this.nav, n = N.n, half = N.half, d = dist2(bx - ax, bz - az), steps = Math.ceil(d / (NAV * 0.5));
     for (let i = 0; i <= steps; i++) {
       const t = i / steps, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
       const ii = Math.floor((x + half) / NAV), jj = Math.floor((z + half) / NAV);
@@ -520,7 +523,7 @@ export class ShipSystem {
       // the pier point: across to the edge line, then landward (−seaward) by da
       const ex = tx + B.lx * ((edgeV - B.v) - ((tx - B.x) * B.lx + (tz - B.z) * B.lz)), ez = tz + B.lz * ((edgeV - B.v) - ((tx - B.x) * B.lx + (tz - B.z) * B.lz));
       const bx = ex - B.sx * da, bz = ez - B.sz * da;
-      const hx = tx - bx, hz = tz - bz, hlen = Math.hypot(hx, hz), len = Math.hypot(hlen, dy);
+      const hx = tx - bx, hz = tz - bz, hlen = dist2(hx, hz), len = dist2(hlen, dy);
       const rot = Math.atan2(hx, hz), pitch = Math.atan2(dy, hlen);
       // the brow's mesh, built flat along +z from its hinge on the pier
       const P = [box(1.3, 0.08, len, 0, 0.04, len / 2, 0x8b9196)];
@@ -599,7 +602,7 @@ export class ShipSystem {
     if (o.phase === 'transit') {
       s.tug = false;
       this._steer(s, o, dt);
-      const d = Math.hypot(o.x - s.pos.x, o.z - s.pos.z);
+      const d = dist2(o.x - s.pos.x, o.z - s.pos.z);
       if (d < Math.max(def.small ? 25 : 70, def.L * 0.55) && Math.abs(s.speed) < (def.small ? 2.5 : 1.6)) o.phase = 'turn';
       return;
     }
@@ -765,7 +768,7 @@ export class ShipSystem {
     }
     for (const d of s.decks) {
       s.toWorld(d.lx, (d.ly0 + d.ly1) / 2, d.lz, _v);
-      const r = Math.hypot(d.hw, d.hl) + 1;
+      const r = dist2(d.hw, d.hl) + 1;
       // (the deck's own slope plus the ship's pitch along it)
       // (positive pitch puts the bow down)
       const dp = sp * d.hl;
@@ -912,7 +915,7 @@ export class ShipSystem {
       for (const di of s.I.D[k]) {
         const d = s.L.doors[di];
         if (Math.abs(_l.y - d.y) > 1.2) continue;
-        const dd = Math.hypot(_l.x - d.x, _l.z - d.z);
+        const dd = dist2(_l.x - d.x, _l.z - d.z);
         if (dd < bd) { bd = dd; best = { ship: s, i: di, d: dd }; }
       }
     }
@@ -954,7 +957,7 @@ export class ShipSystem {
       s.toLocal(sol.pos.x, sol.pos.y, sol.pos.z, _l);
       for (const d of s.docs) {
         if (d.taken >= 0) continue;
-        if (Math.abs(_l.y - d.y) < 1.2 && Math.hypot(_l.x - d.x, _l.z - d.z) < r) return { ship: s, i: d.i };
+        if (Math.abs(_l.y - d.y) < 1.2 && dist2(_l.x - d.x, _l.z - d.z) < r) return { ship: s, i: d.i };
       }
     }
     return null;
@@ -1023,7 +1026,7 @@ export class ShipSystem {
       this._wreckRoom(s, r, amount / (T * (r.kind === 'magazine' ? 0.5 : 0.25)) * (outside ? 0.35 : 1), shooter);
     }
     // mounts close to the hit are disabled
-    for (const m of s.mounts) if (m && Math.hypot(m.lx - _l.x, m.lz - _l.z) < 3 + splash && Math.abs(m.ly - _l.y) < 4 + splash) m.hp = Math.max(0, m.hp - amount * 1.5);
+    for (const m of s.mounts) if (m && dist2(m.lx - _l.x, m.lz - _l.z) < 3 + splash && Math.abs(m.ly - _l.y) < 4 + splash) m.hp = Math.max(0, m.hp - amount * 1.5);
     this.game.bus.emit('ship:hit', s, amount, shooter);
   }
 
@@ -1400,13 +1403,13 @@ export class ShipSystem {
     }
     if (!s.route || !s.route.length) { s.throttle = 0; return; }
     let p = s.route[Math.min(s.routeI, s.route.length - 1)];
-    const dist = Math.hypot(p[0] - s.pos.x, p[1] - s.pos.z);
+    const dist = dist2(p[0] - s.pos.x, p[1] - s.pos.z);
     const last = s.routeI >= s.route.length - 1;
     if (!last && dist < Math.max(120, s.def.turnR * 0.5)) { s.routeI++; p = s.route[s.routeI]; }
     const want = Math.atan2(p[0] - s.pos.x, p[1] - s.pos.z);
     let err = want - s.yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
     s.rudder = Math.max(-1, Math.min(1, err * 2.2 - s.yawRate * s.def.turnR / Math.max(2, s.def.vmax) * 0.9));
-    const goalD = Math.hypot(o.x - s.pos.x, o.z - s.pos.z);
+    const goalD = dist2(o.x - s.pos.x, o.z - s.pos.z);
     let thr = o.speed ?? 1;
     // slow for a hard turn, and ease in to the goal (a big ship carries her way a long time)
     thr *= 1 - Math.min(0.35, Math.abs(err) * 0.3);
@@ -1427,7 +1430,7 @@ export class ShipSystem {
     // other ships ahead
     for (const o2 of this.list) {
       if (o2 === s || o2.sunk) continue;
-      const rx = o2.pos.x - s.pos.x, rz = o2.pos.z - s.pos.z, d = Math.hypot(rx, rz);
+      const rx = o2.pos.x - s.pos.x, rz = o2.pos.z - s.pos.z, d = dist2(rx, rz);
       const lim = (s.def.L + o2.def.L) * 0.5 + (s.def.small ? 12 : 60);
       if (d > lim + s.speed * 30) continue;
       const ahead = (rx * Math.sin(s.yaw) + rz * Math.cos(s.yaw)) / (d || 1);
@@ -1632,7 +1635,7 @@ export class ShipSystem {
     const B = s.berth;
     if (!B) { s.respawnAt = undefined; return; }
     // (nothing of hers left lying on her berth: wait while another hull or a vehicle blocks it)
-    for (const o of this.list) if (o !== s && !o.sunk && Math.hypot(o.pos.x - B.x, o.pos.z - B.z) < (o.def.L + s.def.L) * 0.35) { s.respawnAt = this.time + 10; return; }
+    for (const o of this.list) if (o !== s && !o.sunk && dist2(o.pos.x - B.x, o.pos.z - B.z) < (o.def.L + s.def.L) * 0.35) { s.respawnAt = this.time + 10; return; }
     s.respawnAt = undefined;
     s.pos.set(B.x, 0, B.z); s.yaw = B.yaw; s.pitch = 0; s.roll = 0; s.heave = 0;
     s.speed = 0; s.yawRate = 0; s.throttle = 0; s.rudder = 0; s.vel.set(0, 0, 0); s.tug = false; s.tvx = s.tvz = 0;
@@ -1672,7 +1675,7 @@ export class ShipSystem {
       (r[8] || []).forEach((t, k) => { if (s.docs[k]) s.docs[k].taken = t; });
       this._syncDocs(s);
       // away from the berth: hold where she lies (the naval tasking gives her the next order)
-      if (r[9] === 0 || (r[9] === undefined && s.berth && Math.hypot(s.pos.x - s.berth.x, s.pos.z - s.berth.z) > 30)) {
+      if (r[9] === 0 || (r[9] === undefined && s.berth && dist2(s.pos.x - s.berth.x, s.pos.z - s.berth.z) > 30)) {
         s.atBerth = false; s.moored = false; s.depart = null; s.order = { kind: 'hold', x: s.pos.x, z: s.pos.z, t: this.time };
       }
       s.vel.set(Math.sin(s.yaw) * s.speed, 0, Math.cos(s.yaw) * s.speed);

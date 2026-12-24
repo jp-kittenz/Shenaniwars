@@ -112,7 +112,7 @@ export class LearningSystem {
       // Grace after a parachute touchdown, getting out of a vehicle, or a prisoner's release.
       if ((s._mlpPrevChute && !s.parachute) || (s._mlpPrevVeh && !s.vehicle) || (s._mlpPrevPow && !s.pow)) s.learningGraceTimer = 2.0;
       s._mlpPrevChute = !!s.parachute; s._mlpPrevVeh = !!s.vehicle; s._mlpPrevPow = !!s.pow;
-      s.learningGraceTimer = Math.max(0, s.learningGraceTimer - dt);
+      if (s.learningGraceTimer !== 0) s.learningGraceTimer = Math.max(0, s.learningGraceTimer - dt);
       s.tAlive += dt; s.tRoleTenure += dt; s.timeSinceLastCheckpoint += dt;
       if (!this.enabled || s.id >= MAX_SLOTS) continue;
       // Mid-life role switch: outgoing role's write-back, then a 5 s target-tracking blend toward the new doctrine.
