@@ -1577,8 +1577,16 @@ export class Vehicle {
     const shadow = camDistSq < shadowR * shadowR * (this._shadowOn ? 1.1 : 1);
     if (shadow !== this._shadowOn) {
       this._shadowOn = shadow;
+      if (B) B.detachShade(this);
       for (const m of vis.casters) m.castShadow = shadow;
       if (vis._proxyCasters) for (const m of vis._proxyCasters) m.castShadow = shadow;
+    }
+    // (right by the camera it draws itself; its shadow, in every shadow map again, comes from the batches)
+    if (B) {
+      const want = shadow && vis.root.visible && !this._proxyOn && !B.isLive(this) && !this.ctx.noProxy, has = B.hasShade(this);
+      if (has && want) B.updateShade(this);
+      else if (has) B.detachShade(this);
+      else if (want && now - _lastBake > 6) { B.attachShade(this); _lastBake = performance.now(); }
     }
   }
 

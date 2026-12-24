@@ -120,6 +120,19 @@ async function main() {
       }
       out.stand = base;
     }
+    // ---- 2c right by the camera a vehicle draws itself; its shadow comes from the batches: the same picture, fewer calls
+    {
+      look(tank, 14, 5); settle(60); draw();
+      const st = g.renderStats, calls = () => { R._shadowFrame = 5; let n = 0, all = 0; for (let i = 0; i < 12; i++) { st.begin(); R.render(0); const s = st.end(); all += s.passes.shadow; for (const o of s.owners) if (/^vehicles: (crewed|empty|wrecks)/.test(o.owner)) n += o.shadow; } return [+(n / 12).toFixed(1), +(all / 12).toFixed(1)]; };
+      const near = S.list.filter((v) => B.hasShade(v)), it0 = near.includes(tank) ? tank._vb.items.filter((x) => x.shade) : [];
+      const drawn = it0.filter((x) => x.on && x.page.main[x.inst] === 0 && x.page.cast[x.inst] === 1).length, own = it0.filter((x) => x.part.castShadow || x.part.layers.mask !== 1).length;
+      const a = grab(), again = count(a, grab()), after = calls();
+      for (const v of near) B.detachShade(v);
+      const b = grab(), before = calls(), lights = R.csm ? R.csm.lights : [], on = lights.map((l) => l.castShadow);
+      for (const l of lights) l.castShadow = false; const none = grab(); lights.forEach((l, i) => { l.castShadow = on[i]; });
+      out.shade = { near: near.length, parts: it0.length, drawn, own, differing: count(a, b), again, shadows: count(a, none), before, after, back: near.every((v) => v.visual.casters.every((m) => m.castShadow === !!v._shadowOn)) };
+      step(); settle(20);
+    }
     // ---- 3 walking to and fro over the boundary
     const at = (d) => { look(tank, d, 3); step(); const t = performance.now(); while (performance.now() - t < 8); step(); return B.isLive(tank); };
     out.edge = { d40: at(40), d32in: at(32), d29: at(29), d31: at(31), d33: at(33), d36: at(36) };
@@ -171,6 +184,8 @@ async function main() {
   check('the comparison sees the batches', r.control.colours > 500 && r.control.without > 0.3, JSON.stringify(r.control));
   check('near enough the picture of the full models', r.picture.differing < 1 + r.picture.noise, `${r.picture.differing} % of pixels differ (${r.picture.shadowed} % with shadows, ${r.picture.noise} % between two alike); ${r.picture.callsA} calls instead of ${r.picture.callsB}`);
   check('turret, barrel, wheels and paint follow the vehicle', r.sync.live && r.sync.checked > 50 && r.sync.wheels > 0 && r.sync.far < 0.002 && r.sync.paint === 0, `${r.sync.checked} parts of ${r.sync.vehicles} vehicles (${r.sync.wheels} wheels), at most ${(r.sync.far * 1000).toFixed(2)} mm off`);
+  const s = r.shade;
+  check('near vehicles throw the same shadow from the batches', s.near > 0 && s.parts > 2 && s.drawn > 2 && s.own === 0 && s.back && s.differing <= 0.05 + s.again && (!s.before[0] || s.after[0] < s.before[0]), JSON.stringify(s));
   const l = r.levels;
   check('simpler with distance, without switching to and fro', l.near === 0 && l.mid === 1 && l.back === 1 && l.in === 0 && l.far === 2 && l.hold === 2 && l.again === 1 && l.scoped === 0, JSON.stringify(l));
   check('each version drawn from its own range', l.bad === 0 && l.drawn > 0 && l.right === l.drawn && l.wheel <= 250 && l.tris[1] < l.tris[0] * 0.6 && l.tris[2] < l.tris[1] * 0.6);

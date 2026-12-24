@@ -13,6 +13,8 @@ import { partLevels, loadedLevels, levelAt, VEHICLE_FROM } from './vehicle-lod.j
  *    turret turns, the gear folds — but its plain parts leave the render passes (layer mask) and are drawn from the
  *    batch at their own world matrices. Nothing is simplified: the same geometry at the same pose.
  *  - Glass (one transparent batch, sorted back to front) for both.
+ *  - Shadows of a vehicle right by the camera: it draws itself, part by part, but its parts throw their shadow from here
+ *    (six parts in three shadow maps were 18 calls for one vehicle). Same geometry, finest version, same pose.
  * An instance's colour is its material's colour (the batch material is white), so a wreck's darkening and tinted parts
  * fold into one material.
  *
@@ -178,12 +180,14 @@ class Page {
     /** Per instance: the vehicle it belongs to, and whether it casts a shadow. @type {any[]} */
     this.who = [];
     this.cast = new Uint8Array(64);
+    /** Per instance: drawn in the picture (0: only its shadow is). */
+    this.main = new Uint8Array(64);
     /** Per instance: where each version of its model lies in the index (start, count, ...), and which one is drawn. @type {any[]} */
     this.at = [];
     this.level = new Uint8Array(64);
     M.userData.page = this;                      // (render-stats.js: triangles by owner)
     const any = /** @type {any} */ (M), page = this;
-    any.onBeforeRender = function (r, scene, camera) { page.sent(); mgr._tick(r); cullBatch(M, camera, M.sortObjects, page.pick(0, null)); };
+    any.onBeforeRender = function (r, scene, camera) { page.sent(); mgr._tick(r); cullBatch(M, camera, M.sortObjects, page.pick(0, page.main)); };
     // (a shadow never needs the finest version, and parts that cast none are left out)
     any.onBeforeShadow = function (r, o, camera, shadowCamera) { page.sent(); mgr._tick(r); cullBatch(M, shadowCamera, false, page.pick(shadowCamera.userData.map > 1 ? 2 : 1, page.cast)); };
     // (an unseen instance: the page has its buffers and colour texture, so its shaders compile behind the loading screen)
@@ -215,18 +219,19 @@ class Page {
     if (any._instanceInfo.length >= M.maxInstanceCount && !any._availableInstanceIds.length) {
       M.setInstanceCount(M.maxInstanceCount * 2);
       const c = new Uint8Array(M.maxInstanceCount); c.set(this.cast); this.cast = c;
+      const d = new Uint8Array(M.maxInstanceCount); d.set(this.main); this.main = d;
       const l = new Uint8Array(M.maxInstanceCount); l.set(this.level); this.level = l;
     }
     const i = M.addInstance(gid);
     M.setColorAt(i, _white);
-    this.who[i] = v; this.cast[i] = 0; this.level[i] = 0; this.at[i] = null;
+    this.who[i] = v; this.cast[i] = 0; this.main[i] = 1; this.level[i] = 0; this.at[i] = null;
     this.live++; M.visible = true;
     return i;
   }
 
   drop(i) { this.mesh.deleteInstance(i); this.who[i] = null; if (--this.live === 0) this.mesh.visible = false; }
 
-  /** What cullBatch draws of each instance: the version it is at, no finer than `least`. */
+  /** What cullBatch draws of each instance `cast` marks: the version it is at, no finer than `least`. */
   pick(least, cast) {
     const p = this._pick || (this._pick = { at: this.at, level: this.level, least, cast });
     p.level = this.level; p.least = least; p.cast = cast;
@@ -449,7 +454,7 @@ export class VehicleBatches {
       else if (it.sub >= 0) { o.getMatrixAt(it.sub, _m); it.page.setMatrix(it.inst, _m.premultiply(o.matrixWorld), it.box); }
       else it.page.setMatrix(it.inst, o.matrixWorld, it.box);
       it.page.level[it.inst] = R.level;
-      it.page.cast[it.inst] = (o ? o.castShadow : v._shadowOn) ? 1 : 0;
+      it.page.cast[it.inst] = (o && !it.shade ? o.castShadow : v._shadowOn) ? 1 : 0;
       const c = it.mat.color;
       if (c && (c.r !== it.cr || c.g !== it.cg || c.b !== it.cb)) { it.cr = c.r; it.cg = c.g; it.cb = c.b; M.setColorAt(it.inst, c); }
       if (o && o.material !== it.mat) R.stale = true;     // (a lamp switched on: another material class)
@@ -457,7 +462,7 @@ export class VehicleBatches {
   }
 
   _rec(v) {
-    if (!v._vb) v._vb = { live: false, proxyOn: false, stale: false, shown: true, hull: null, items: [], level: 0, gen: 0, tick: v.id | 0, last: null };
+    if (!v._vb) v._vb = { live: false, shade: false, proxyOn: false, stale: false, shown: true, hull: null, items: [], level: 0, gen: 0, tick: v.id | 0, last: null };
     return v._vb;
   }
 
@@ -465,7 +470,7 @@ export class VehicleBatches {
   _item(v, c, slot, part, sub, mat, proxy) {
     const page = slot.page, inst = page.instance(slot.gid, v);
     page.at[inst] = slot.at;
-    const it = { c, slot, page, box: slot.box, inst, part, sub, mat, proxy, self: false, on: false, /** @type {THREE.Matrix4|null} */ rel: null, cr: NaN, cg: NaN, cb: NaN };
+    const it = { c, slot, page, box: slot.box, inst, part, sub, mat, proxy, shade: false, self: false, on: false, /** @type {THREE.Matrix4|null} */ rel: null, cr: NaN, cg: NaN, cb: NaN };
     page.mesh.setVisibleAt(inst, false);                  // (shown by _sync once it has its matrix)
     v._vb.items.push(it); v._vb.gen++;
     this.stats.items++;
@@ -513,6 +518,7 @@ export class VehicleBatches {
     const packed = [];
     for (const G of groups) { const c = this._class(G.mat, 0, true, true); packed.push({ c, mat: G.mat, p: yield* packSteps(G.geo, c.vc, c.hdr, G.ranges) }); }
     // (from here in one go: the old stand-in out, the new one in; drawn from its parts it takes them back at once)
+    this.detachShade(v);
     this.detachLive(v);
     this._drop(v, true);
     this._taking = v;
@@ -527,6 +533,7 @@ export class VehicleBatches {
 
   /** Shows the stand-in (or hides it); the parts drawn with it leave their own passes. */
   showProxy(v, on) {
+    if (on) this.detachShade(v);
     const R = this._rec(v);
     R.proxyOn = on;
     for (const it of R.items) if (it.proxy && it.part) it.part.layers.mask = on ? LAYER_OFF : LAYER_ON;
@@ -588,6 +595,7 @@ export class VehicleBatches {
   attachLive(v) {
     const R = this._rec(v), parts = [];
     if (R.live) return;
+    this.detachShade(v);
     v.visual.root.traverse((/** @type {any} */ o) => { if (batchable(o)) parts.push(o); });
     this._taking = v;
     for (const o of parts) {
@@ -607,6 +615,52 @@ export class VehicleBatches {
     if (!R || !R.live) return;
     this._drop(v, false);
     R.live = false; R.hull = null;
+  }
+
+  hasShade(v) { return !!v._vb && v._vb.shade; }
+
+  /** A vehicle drawn part by part: the shadows of its parts are thrown from the batches. */
+  attachShade(v) {
+    const R = this._rec(v), parts = [];
+    if (R.shade || R.live || R.proxyOn) return;
+    v.visual.root.traverse((/** @type {any} */ o) => { if (o.castShadow && batchable(o) && !o.material.transparent) parts.push(o); });
+    this._taking = v;
+    for (const o of parts) {
+      const n = R.items.length;
+      this._part(v, o, false);
+      for (let i = n; i < R.items.length; i++) {
+        const it = R.items[i], at = it.slot.at;
+        it.shade = true; it.page.main[it.inst] = 0;
+        if (at) it.page.at[it.inst] = [at[0], at[1]];     // (this near always the finest version)
+      }
+      o.castShadow = false;
+    }
+    this._taking = null;
+    R.shade = true; R.stale = false; R.shown = true;
+    R.ver = v.visual.hull.geometry.attributes.position.version;
+    if (R.items.length) this.active.add(v);
+  }
+
+  /** The parts throw their own shadows again. */
+  detachShade(v) {
+    const R = v._vb;
+    if (!R || !R.shade) return;
+    const keep = [];
+    for (const it of R.items) {
+      if (!it.shade) { keep.push(it); continue; }
+      it.page.drop(it.inst);
+      this._give(it.c, it.slot);
+      it.part.castShadow = v.visual.casters.includes(it.part) ? !!v._shadowOn : true;
+      this.stats.items--;
+    }
+    R.items = keep; R.shade = false; R.gen++;
+    if (!keep.length) this.active.delete(v);
+  }
+
+  /** Before rendering: a vehicle whose parts changed since is taken in again. */
+  updateShade(v) {
+    const R = v._vb;
+    if (R.stale || v.visual.hull.geometry.attributes.position.version !== R.ver) { this.detachShade(v); this.attachShade(v); }
   }
 
   /** Before rendering: a vehicle whose parts changed is taken in again; treads that run are drawn by the hull itself. */
