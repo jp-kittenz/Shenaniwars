@@ -2,6 +2,7 @@ import { CONFIG } from '../core/config.js';
 import { BASES, BASE } from '../world/layout.js';
 import { Deliberation, Domain } from '../ai/deliberation.ts';
 import { SfType, SF_TYPE_NAMES } from '../ai/operations.ts';
+import { OpPhase, OpType } from '../ai/commander.ts';
 import {
   SfStage, SF_STAGE_NAMES, SF_STAGE_COUNT, SF_MAIN_STAGES, SF_STATUS_OF, sfNextStage, XStatus, X_STATUS_NAMES, TIME_SLOT_NAMES, WEATHER_NAMES,
   MEDIUM_NAMES, STYLE_NAMES, BEHAVIOR_NAMES, SF_TRANSPORT_NAMES, SfTransport, FALLBACK_NAMES, Fallback, Sup, SF_PRIO_ROLES, SF_PRIO_VEH,
@@ -20,8 +21,19 @@ const SF_REPLAN = 120;
 const FAR_FROM = 1000, FAR_COST = 0.07, AA_COST = 0.03;
 /** From this near (m) a rocket does the job on a target without armour, with a clear line to it. */
 const SF_STANDOFF = 260;
-/** Every enemy known to be within 200 m of the target costs it this much worth, at most SF_GUARD_MAX (six men do not take a garrison). */
-const SF_GUARD = 0.006, SF_GUARD_MAX = 0.08;
+/**
+ * Who stands round the target decides whether it is one for six men. Known enemies within SF_GUARD_R m, the target itself not
+ * counted (a man 1, a vehicle 3, a held flag SF_FLAG): each costs it SF_GUARD worth, and from SF_GUARD_TOP on it is left alone
+ * altogether. SF_ALONE: worth more with next to nobody there.
+ */
+const SF_GUARD = 0.012, SF_GUARD_R = 250, SF_GUARD_TOP = 7, SF_FLAG = 4, SF_ALONE = 0.08;
+/** Worth more in the dark, and while the enemy near by has his hands full: an attack of ours going in 300 to 1500 m from it, or our guns firing. */
+const SF_DARK = 0.04, SF_BUSY = 0.05;
+/**
+ * On the way in it does not fight. Under fire, a man lost, or seen with enemies within SF_MET m: smoke, and home. Within SF_COMMIT m
+ * of the target it finishes the job instead (the way out is no safer than the last steps in).
+ */
+const SF_COMMIT = 80, SF_MET = 200;
 const HV = { radar: 0.85, tel: 0.95, mlrs: 0.75, smerch: 0.8, grad: 0.7, sam: 0.72, howitzer: 0.68 };
 /** Importance bar for a special operation, and the minimum gap between two launches of one side (s). */
 const SF_BAR = 0.75, SF_GAP = 150;
@@ -44,7 +56,7 @@ const SF_REACH_LIFT = 3500, SF_WALK = 900;
 /** Longest time on the target by operation type (s): a raid that takes longer is over, done or not. */
 const SF_ON_TARGET = [90, 150, 120, 90, 75, 60, 60, 260];
 /** Seconds beside the hull to set a charge, and its fuse; how near a man has to be. */
-const SF_PLANT = 5, SF_FUSE = 15, SF_PLANT_R = 7;
+const SF_PLANT = 5, SF_FUSE = 15, SF_BURN = 10, SF_PLANT_R = 7;
 /** Where the ride ends (m from the target), and where the last approach begins. */
 const SF_LEFT = 700;   // m behind the front men of his team on its way: he has been left behind
 const SF_DROP = 480, SF_NEAR = 150;
@@ -55,7 +67,7 @@ const SF_QUIET = [SfStage.ASSEMBLING, SfStage.RESEARCH, SfStage.LOCATING, SfStag
   SfStage.IDENTIFYING_PARAMETERS, SfStage.CONSIDERING, SfStage.FINISHING, SfStage.HOLDING, SfStage.RETREATING, SfStage.EXTRACTING];
 /** What an operation knows of its target and its way there: forgotten when it gets another one. */
 const TARGET_OF = ['vehicle', 'victim', 'pow', 'checkpoint', 'flag', 'steal', 'ambush', 'why', 'sprung', 'siegeT', 'gone', 'routeX', 'routeZ', 'dropX', 'dropZ', 'entryX', 'entryZ',
-  'obsX', 'obsZ', 'obsMoved', 'blindT', 'inserted', 'entered', 'down', 'locD0', 'd0', 'stalled', 'onT', 'rocketT'];
+  'obsX', 'obsZ', 'obsMoved', 'blindT', 'inserted', 'entered', 'down', 'locD0', 'd0', 'stalled', 'onT', 'rocketT', 'wayTries', 'hotLz'];
 const STEAL = { mbt: 0.8, ht: 0.78, sam: 0.72, ost: 0.7, transportheli: 0.7, spaag: 0.68, ifv: 0.66 };
 /** Why each operating type is worth doing (the record's REASON, with the target and its importance). */
 const SF_REASON = ['a prisoner of ours held where we can reach him', 'an empty enemy objective deep in their rear', 'an enemy checkpoint that feeds their front',
@@ -92,7 +104,7 @@ export class SpecialOps {
     /** Where each likely target has been standing, and since when (vehicle id → {x, z, t}). @type {Map<number, {x: number, z: number, t: number}>} */
     this.parked = new Map();
     this._watchT = 0; this._spots = new Float32Array(64 * 4);
-    Object.assign(this.stats, { struck: 0, charges: 0, homeAfter: 0, exfilReroutes: 0, noRide: 0, retasked: 0, overtaken: 0, followed: 0, standoffs: 0, fallen: 0, putOut: 0 });
+    Object.assign(this.stats, { struck: 0, charges: 0, homeAfter: 0, exfilReroutes: 0, noRide: 0, retasked: 0, overtaken: 0, followed: 0, brokeOff: 0, blocked: 0, hotLz: 0, guarded: 0, standoffs: 0, fallen: 0, putOut: 0 });
     const bus = fo.game.bus;
     bus.on('kill', (by, v) => { const op = by && by.squad && by.squad.sfOp; if (op && v && op.victim === v.id) this.struck(by.squad, op); });
     bus.on('spawn', (s) => { const q = s.squad; if (q && q.sfOp && q.sfName && !s.isPlayer) this.fallen(s, q); });
@@ -157,11 +169,62 @@ export class SpecialOps {
     for (let i = this.charges.length - 1; i >= 0; i--) {
       const c = this.charges[i];
       if (time < c.at) continue;
+      if (!c.off && c.v.alive) {
+        c.off = true;
+        if (g.vdmg) g.vdmg.demolish(c.v, c.by); else c.v.damage(c.v.def.health * 0.6, c.by);
+        g.combat.blast(c.v.pos.x, c.v.pos.y, c.v.pos.z, 5, 60, c.by, 'DEMOLITION', true); this.fo.stats.sfStrikes++;
+      }
+      // (its tanks and rack burn for a moment before it goes: what the charge did shows only then)
+      if (c.v.alive && time < c.at + SF_BURN) continue;
       this.charges.splice(i, 1);
-      if (!c.v.alive) continue;
-      if (g.vdmg) g.vdmg.demolish(c.v, c.by); else c.v.damage(c.v.def.health * 0.6, c.by);
-      g.combat.blast(c.v.pos.x, c.v.pos.y, c.v.pos.z, 5, 60, c.by, 'DEMOLITION', true); this.fo.stats.sfStrikes++;
+      // (the man who set it may have fallen since and belong to nobody's operation any more: it is still the team's work)
+      if (c.off && !c.v.alive && c.q.sfOp === c.op) this.struck(c.q, c.op);
     }
+  }
+
+  /** A charge of this operation is set and what it does is not decided yet: its fuse burns, or the target does. */
+  burning(op) { return this.charges.some((c) => c.op === op); }
+
+  /** Enemies the side knows of round a target, itself (`own`: what it counts for) left out. */
+  guard(team, x, z, time, own, flags = true) {
+    let n = Math.max(0, this.fo.game.ai.board.strengthNear(team, x, z, SF_GUARD_R, time, 90) - own);
+    if (flags) for (const f of this.fo.game.capture.flags) if (f.owner === 1 - team && (f.x - x) ** 2 + (f.z - z) ** 2 < SF_GUARD_R * SF_GUARD_R) n += SF_FLAG;
+    return n;
+  }
+
+  /** The enemy round (x, z) has something else to look at: an attack of ours going in near by, but not on it, or our guns at work. */
+  distracted(team, x, z, time, cmd) {
+    if (cmd) for (const o of cmd.ops) if (o.active && o.phase >= OpPhase.PREP && o.phase <= OpPhase.EXECUTE && (o.type !== OpType.DEFEND)) { const d = Math.hypot(o.tx - x, o.tz - z); if (d > 300 && d < 1500) return true; }
+    const IF = this.fo.game.indirect;
+    return !!(IF && IF.lastLaunchAt && time - IF.lastLaunchAt[team] < 45);
+  }
+
+  /** Anyone of the team has a clear line to vehicle v from no further than r m. */
+  sees(q, v, r) {
+    const g = this.fo.game, y = v.pos.y + 0.4;
+    for (let i = 0; i < q.count; i++) {
+      const s = g.soldiers[q.members[i]], d = s && s.alive && !s.downed && !s.vehicle ? Math.hypot(v.pos.x - s.pos.x, v.pos.z - s.pos.z) : 1e9;
+      if (d > r) continue;
+      const k = Math.max(0, 1 - (v.def.half[2] + 1) / Math.max(1, d));
+      if (g.physics.losClear(s.pos.x, s.pos.y + 1.5, s.pos.z, s.pos.x + (v.pos.x - s.pos.x) * k, s.pos.y + 1.5 + (y - s.pos.y - 1.5) * k, s.pos.z + (v.pos.z - s.pos.z) * k)) return true;
+    }
+    return false;
+  }
+
+  /** Met on the way in: smoke between them and whoever is nearest, from two men, and home by a quiet way. No fight for a target it has not reached. */
+  breakOff(q, op, time, why) {
+    const g = this.fo.game, B = g.ai.board, S = g.soldiers, sig = this.fo.signals;
+    let bx = op.x, bz = op.z, bd = 1e12, n = 0;
+    B.each(q.team, time, 20, (i) => { const d = (B.x[i] - q.cx) ** 2 + (B.z[i] - q.cz) ** 2; if (d < bd) { bd = d; bx = B.x[i]; bz = B.z[i]; } });
+    for (let i = 0; i < q.count && n < 2; i++) {
+      const s = S[q.members[i]];
+      if (!s.alive || s.downed || s.vehicle) continue;
+      const a = Math.atan2(bx - s.pos.x, bz - s.pos.z) + (n ? 0.5 : -0.2);
+      sig.smoke(s, s.pos.x + Math.sin(a) * 14, s.pos.z + Math.cos(a) * 14, 'white'); n++;
+    }
+    op.stage = SfStage.FINISHING; op.stalled = why; op.exX = undefined; op.exSkip = undefined; q.planTime = -100;
+    this.exfil(q, op);
+    this.note(`${q.sfName}: ${why}, ${Math.hypot(op.x - q.cx, op.z - q.cz).toFixed(0)} m short of ${op.label} — smoke, and home`);
   }
 
   /** What the enemy watches, as far as the side knows: around his men and vehicles seen in the last minute and a half, and his flags. */
@@ -353,8 +416,12 @@ export class SpecialOps {
       const vital = /MEDICAL|SUPPLY|COMMUN/.test(String(c.primary || ''));
       push(raid ? SfType.RAID : SfType.SIEGE, vital ? 0.76 : 0.6, `${c.name}`, c.x, c.z, { checkpoint: c.id, why: vital ? `their ${String(c.primary).toLowerCase().replace(/_/g, ' ')}` : '' });
     }
+    const env = g.environment, dark = !!env && darkSlot(timeSlotOf(env.timeOfDay));
     for (const c of cand) {
-      const d = dist(c.x, c.z); c.worth = c.imp - Math.max(0, d - FAR_FROM) / 1000 * FAR_COST - Math.min(SF_GUARD_MAX, B.strengthNear(team, c.x, c.z, 200, time, 60) * SF_GUARD);
+      // (an empty flag is itself the target of a capture, and its garrison was asked about above)
+      const d = dist(c.x, c.z), n = this.guard(team, c.x, c.z, time, c.type === SfType.ASSASSINATION ? 1 : c.vehicle !== undefined ? 3 : 0, c.type !== SfType.CAPTURE);
+      c.guard = n; c.worth = c.imp - Math.max(0, d - FAR_FROM) / 1000 * FAR_COST - n * SF_GUARD + (n <= 1 ? SF_ALONE : 0) + (dark ? SF_DARK : 0) + (this.distracted(team, c.x, c.z, time, cmd) ? SF_BUSY : 0);
+      if (n >= SF_GUARD_TOP) { c.worth = 0; this.stats.guarded++; }
       if (d > SF_WALK) for (const v of g.vehicles.list) if ((v.def.type === 'sam' || v.def.type === 'spaag') && v.alive && v.occupied && v.team !== team && v.id !== c.vehicle && (v.pos.x - c.x) ** 2 + (v.pos.z - c.z) ** 2 < 700 * 700 && known(v.pos.x, v.pos.z)) c.worth -= AA_COST;
     }
     return cand.sort((a, b) => b.worth - a.worth);
@@ -492,7 +559,8 @@ export class SpecialOps {
   run(q, time) {
     const g = this.fo.game, op = q.sfOp, S2 = this._s2 || (this._s2 = new Float32Array(2));
     const recon = g.ai.recon, B = g.ai.board;
-    if (q.alive === 0) { this.end(q, time, 'team lost', true); return; }
+    // (their charge still burns: it is not over until that has gone off, whoever is left)
+    if (q.alive === 0) { if (!this.burning(op)) this.end(q, time, op.struck ? 'objective achieved, nobody came back' : 'team lost', true); return; }
     // Standing by for its window (dark periods suit a stealth operation): nothing moves yet.
     if (op.waitSlot >= 0) {
       const env = g.environment, slot = env ? timeSlotOf(env.timeOfDay) : op.waitSlot, w = env ? weatherOf(env.weather) : 2;
@@ -551,7 +619,8 @@ export class SpecialOps {
     if (L) for (let i = 0; i < q.count; i++) { const s = g.soldiers[q.members[i]]; if (s.alive && Math.hypot(s.pos.x - L.pos.x, s.pos.z - L.pos.z) < 25) near++; }
     const atObs = op.obsX !== undefined && Math.hypot(q.cx - op.obsX, q.cz - op.obsZ) < 45;
     const staticTarget = op.type === SfType.CAPTURE || op.type === SfType.RAID || op.type === SfType.SIEGE || (op.type === SfType.VEHICLE_CAPTURE && tgtV && !tgtV.occupied);
-    const eyesOn = atObs && (staticTarget || B.strengthNear(q.team, op.x, op.z, 45, time, 6) > 0);
+    // (a launcher that stands there without a soul in it is in no report of men seen: they look for themselves)
+    const eyesOn = atObs && (staticTarget || B.strengthNear(q.team, op.x, op.z, 45, time, 6) > 0 || (!!tgtV && tgtV.alive && this.sees(q, tgtV, 300)));
     if (atObs && !eyesOn) { if (op.blindT === undefined) op.blindT = time; } else op.blindT = undefined;
     // Nothing seen from 250 m: close to 140 m on the same bearing for a second look before calling the target lost
     // (mobile launchers move between fire missions; the first observation point is often just out of sight of them).
@@ -561,23 +630,30 @@ export class SpecialOps {
       op.stageT = time; op.bestD = 1e9; op.bestT = time;
       this.note(`${q.sfName}: nothing in sight of ${op.label}, closing to 140 m for a second look`);
     }
+    const reach = this.nearest(q, op.x, op.z);
     const sit = this._sit || (this._sit = {});
     Object.assign(sit, {
       routeReady: !!op.routeX || this.route(q, op), gathered: op.heli >= 0 ? 1 : near / Math.max(1, q.alive), intel, eyesOn,
       // (what cannot be seen from here is looked at from the last cover, not from kilometres away first)
       urgent: urgent || (op.stage === SfStage.RESEARCH && (dist > 450 || op.heli >= 0)), inserted: !ride && dist < 70 || !!op.inserted,
       atObservation: atObs, watchedBlind: op.blindT !== undefined ? time - op.blindT : 0, entryReady: !!op.entryX, atTarget: dist < strikeR || !ride && this.nearest(q, op.x, op.z) < strikeR,
-      // Spotted far out (still 300 m+ from the target) the team breaks contact and carries on: it only goes to ground
-      // when outnumbered, and only goes loud once it is close enough to finish the job.
+      // Spotted on the way in the team breaks off (breakOff, below); it goes loud only once it is close enough to finish the job.
       // Just back out of hiding (40 s): a glimpse of the team does not send it straight back to ground unless the
       // odds are plainly bad — otherwise odds hovering near 3:1 flip it between hiding and moving every few seconds.
-      targetValid: valid, done, detected: detected && !ride && op.stage >= SfStage.LOCATING && op.stage <= SfStage.IDENTIFYING_PARAMETERS && (dist < 300 || odds > 3)
+      targetValid: valid, done, detected: detected && !ride && op.stage >= SfStage.LOCATING && op.stage <= SfStage.IDENTIFYING_PARAMETERS && reach < SF_COMMIT
         && !(op.holdEndT !== undefined && time - op.holdEndT < SF_REHOLD_COOLDOWN && odds < 5), odds, casualties: lost, clear: odds < 0.5,
       home: this.home(q, q.cx, q.cz),
     });
     const prev = op.stage;
     op.stage = sfNextStage(op.stage, sit);
-    if (prev === SfStage.REQUEST_INTEL && op.stage === SfStage.REPLANNING) op.lost = true; // the target was not where we thought
+    // Nothing there to be seen: the target was not where we thought. (A vehicle that has not moved is there, behind something: on to the last cover.)
+    if (prev === SfStage.REQUEST_INTEL && op.stage === SfStage.REPLANNING) { if (tgtV && tgtV.alive) op.stage = SfStage.LOCATING; else op.lost = true; }
+    // Met on the way in, on foot and not yet at the target.
+    if (!ride && op.heli < 0 && !op.charge && !op.struck && !(time - op.rocketT < 5) && reach > SF_COMMIT && ((prev >= SfStage.LOCATING && prev <= SfStage.IDENTIFYING_PARAMETERS) || prev === SfStage.REPLANNING || prev === SfStage.HOLDING)) {
+      const hit = q.suppressionAvg > 0.25 || q.alive < (op.aliveWas ?? q.alive);
+      if (hit || (detected && B.strengthNear(q.team, q.cx, q.cz, SF_MET, time, 8) >= 2)) { this.stats.brokeOff++; this.breakOff(q, op, time, hit ? 'under fire on the way in' : 'seen on the way in'); }
+    }
+    op.aliveWas = q.alive;
     if (prev === SfStage.HOLDING && op.stage !== SfStage.HOLDING) op.holdEndT = time;
     // Driven to ground a third time on the way in: the approach is blown, break off and come home.
     if (op.stage === SfStage.HOLDING && prev !== SfStage.HOLDING) {
@@ -625,7 +701,7 @@ export class SpecialOps {
     this.act(q, op, time, dist, tgtV, victim);
     if ((op.stage === SfStage.FINISHING || op.stage === SfStage.RETREATING || op.stage === SfStage.EXTRACTING) && (sit.home || op.release)
       // (its charge still burns: it is not over until that has gone off)
-      && !(op.charge && !op.struck && this.charges.some((c) => c.v === tgtV))) {
+      && !this.burning(op)) {
       this.end(q, time, op.struck ? `objective achieved${sit.home ? ', home again' : ' (released on the way home)'}` : done ? `target gone, not by the team${sit.home ? ', came home' : ''}` : op.stalled ? `${op.stalled}${sit.home ? ', came home' : ', released in the field'}` : op.lost ? 'target not found, came home' : 'came home', !done);
     }
   }
@@ -662,7 +738,11 @@ export class SpecialOps {
       case SfStage.ASSEMBLING: next = SfStage.RESEARCH; why = 'went with the men gathered'; break;
       case SfStage.RESEARCH: next = SfStage.LOCATING; break;
       case SfStage.REQUEST_INTEL: next = SfStage.LOCATING; why = 'acting on the intel it had'; break;
-      case SfStage.LOCATING: next = op.done ? SfStage.FINISHING : SfStage.REPLANNING; why = 'infiltration stalled, going in direct'; break;
+      case SfStage.LOCATING:
+        // The way in is blocked: from another side once; after that it is called off, unless they are as good as there.
+        if (!op.done && this.nearest(q, op.x, op.z) < 130) { next = SfStage.REPLANNING; why = 'the last stretch direct'; break; }
+        if (!op.done && !op.wayTries) { op.wayTries = 1; this.route(q, op, Math.atan2(op.routeX - op.x, op.routeZ - op.z)); op.down = true; op.stageT = time; op.bestD = 1e9; op.bestT = time; op.locD0 = undefined; this.note(`${q.sfName}: way in blocked, from another side`); return; }
+        next = SfStage.FINISHING; op.stalled = op.stalled || 'the way in was blocked'; this.stats.blocked++; break;
       case SfStage.ONSITE_CONTEMPLATING: next = SfStage.INDEPTH_PLANNING; break;
       case SfStage.INDEPTH_PLANNING: op.entryX = op.entryX ?? op.x; op.entryZ = op.entryZ ?? op.z; next = SfStage.IDENTIFYING_PARAMETERS; break;
       case SfStage.IDENTIFYING_PARAMETERS: next = SfStage.REPLANNING; why = 'stalk stalled, going loud'; break;
@@ -731,6 +811,16 @@ export class SpecialOps {
     const ride = this.aboard(q);
     // The target has moved on: the drop follows it (until the helicopter is nearly there).
     if (Math.hypot(op.x - op.planX, op.z - op.planZ) > SF_REPLAN && !(op.flown && ride && Math.hypot(ride.pos.x - op.dropX, ride.pos.z - op.dropZ) < 200)) { this.route(q, op); this.redirect(q, op); }
+    // Enemies where they are to get out: another side of the target once, else straight home with the helicopter.
+    if (op.flown && ride && ride.id === op.heli && ride.altitude > 5 && this.fo.game.ai.board.strengthNear(q.team, op.dropX, op.dropZ, 160, time, 30) >= 3) {
+      if (!op.hotLz) { op.hotLz = 1; this.stats.hotLz++; this.route(q, op, Math.atan2(op.dropX - op.x, op.dropZ - op.z)); this.redirect(q, op); this.note(`${q.sfName}: enemies at the landing zone, another one`); }
+      else if (op.hotLz === 1 && Math.hypot(ride.pos.x - op.dropX, ride.pos.z - op.dropZ) < 500) {
+        op.hotLz = 2; op.stage = SfStage.FINISHING; op.stageT = time; op.bestD = 1e9; op.bestT = time; op.stalled = 'every landing zone was watched'; this.stats.blocked++; this.exfil(q, op);
+        const man = this.fo.game.ai.orchestrator.manifests[op.heli];
+        if (op.exX !== undefined) { man.dropX = man.dismountX = op.exX; man.dropZ = man.dismountZ = op.exZ; }
+        this.note(`${q.sfName}: no quiet landing zone at ${op.label} — home`); return true;
+      }
+    }
     if (ride && ride.id === op.heli) {
       // (forced down on the way: everybody out, not the last two sitting in a wreck)
       const M = this.fo.game.ai.orchestrator.manifests[op.heli];
@@ -810,9 +900,10 @@ export class SpecialOps {
 
   /**
    * Most concealed approach: of sixteen bearings round the target the one with the best cover (woods, buildings) and the fewest
-   * eyes on it, at the last cover SF_NEAR m out and where the ride ends SF_DROP m out.
+   * eyes on it, at the last cover SF_NEAR m out and where the ride ends SF_DROP m out. `not`: a bearing (rad) already tried, a quarter
+   * turn to either side of it left out.
    */
-  route(q, op) {
+  route(q, op, not) {
     const g = this.fo.game, fol = g.ai.foliage, urb = g.ai.urban;
     this.watch(q.team, g.time);
     const cover = (x, z) => (fol ? fol.at(x, z) : 0) + (urb ? urb.at(x, z) * 0.8 : 0) - g.nav.watchedAt(q.team, x, z) * 0.12;
@@ -821,7 +912,7 @@ export class SpecialOps {
     op.routeX = op.planX = op.x; op.routeZ = op.planZ = op.z; op.dropX = undefined;
     for (let k = 0; k < 16; k++) {
       const a = k * Math.PI / 8, x = op.x + Math.sin(a) * SF_NEAR, z = op.z + Math.cos(a) * SF_NEAR, dx = op.x + Math.sin(a) * SF_DROP, dz = op.z + Math.cos(a) * SF_DROP;
-      if (!ok(x, z)) continue;
+      if (!ok(x, z) || (not !== undefined && Math.cos(a - not) > 0.7)) continue;
       const out = ok(dx, dz), u = cover(x, z) + (out ? cover(dx, dz) : -0.5) - Math.hypot(x - q.cx, z - q.cz) / 1500;
       if (u > best) { best = u; op.routeX = x; op.routeZ = z; op.dropX = out ? dx : x; op.dropZ = out ? dz : z; }
     }
@@ -972,7 +1063,7 @@ export class SpecialOps {
         if (op.plantT === undefined) op.plantT = time;
         if (time - op.plantT < SF_PLANT) break;
         op.charge = true; this.stats.charges++;
-        this.charges.push({ v: tgtV, by: s, at: time + SF_FUSE });
+        this.charges.push({ v: tgtV, by: s, at: time + SF_FUSE, q, op });
         this.note(`${q.sfName}: charge set on ${op.label}, ${SF_FUSE} s`);
         break;
       }

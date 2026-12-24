@@ -1745,6 +1745,9 @@ export class FieldOps {
     if (p >= 0) {
       const v = g.soldiers[p];
       if (!v || !v.alive || v.pow !== 1) { this.escortOf[o] = -1; return -1; }
+      // (his team has been sent on a special operation since: somebody else takes the prisoner)
+      const q = g.soldiers[o].squad;
+      if (q && q.sfOp) { this.escortOf[o] = -1; this.escortBy[p] = -1; return -1; }
       const dst = this._delivery(v);
       if (out && dst) { out[0] = dst.x; out[1] = dst.z; }
       return p;
