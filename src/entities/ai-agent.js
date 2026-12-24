@@ -390,6 +390,16 @@ export class AIAgent {
     else if (mx * mx + mz * mz > 0.25 && (this.penT += dt) > 40) { this.penT = 0; this._climbOut(); }
   }
 
+  /** Nothing solid within arm's reach of a man standing at (x, z). */
+  _roomAt(x, z) {
+    const P = this.game.physics, y = this.game.map.terrain.height(x, z);
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4;
+      if (P.castRay(x, y + 0.9, z, Math.sin(a), 0, Math.cos(a), 0.7, MASK_LOS).hit || P.castRay(x, y + 1.6, z, Math.sin(a), 0, Math.cos(a), 0.7, MASK_LOS).hit) return false;
+    }
+    return true;
+  }
+
   /** A walk of a few seconds straight to the nearest open ground, up and over what is in the way. */
   _climbOut() {
     const g = this.game, s = this.s, N = g.nav, T = g.map.terrain, P = this.nav.path, k = this.nav.idx;
@@ -397,6 +407,15 @@ export class AIAgent {
     let x = NaN, z = NaN;
     if (k < this.nav.len && this._distTo(P[k * 2], P[k * 2 + 1]) < 8 && !N.blocked(P[k * 2], P[k * 2 + 1])) { x = P[k * 2]; z = P[k * 2 + 1]; }
     else { const c = N.nearestFree(s.pos.x, s.pos.z, false, 7); if (c >= 0) { x = N.cx(c % N.n); z = N.cx((c / N.n) | 0); } }
+    // (the map calls the ground under him open: he is wedged between two trunks it has no room for. A few paces on, then,
+    // the way he was going if he can, wherever there is elbow room)
+    if (!(this._distTo(x, z) > 0.8)) {
+      const way = this.headYaw; x = NaN;
+      for (let i = 0; i < 24 && Number.isNaN(x); i++) {
+        const r = 2.5 + (i >> 3) * 1.2, a = way + ((i & 7) + 1 >> 1) * ((i & 1) ? 1 : -1) * Math.PI / 4, cx = s.pos.x + Math.sin(a) * r, cz = s.pos.z + Math.cos(a) * r;
+        if (!N.blocked(cx, cz) && this._roomAt(cx, cz)) { x = cx; z = cz; }
+      }
+    }
     const d = this._distTo(x, z);
     if (!(d > 0.8 && d < 15)) return;
     // (onto dry or shallow ground only, never down to the sea bed)
