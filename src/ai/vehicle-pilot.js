@@ -1004,6 +1004,18 @@ function makeWay(a, v) {
   }
 }
 
+/** How far over a roof a helicopter passes (m), and the seconds of flight ahead it looks for one. */
+const ROOF_CLEAR = 9, ROOF_AHEAD = [0.8, 1.6, 2.4, 3.2, 4, 4.8];
+/** Top of the highest thing standing under the next seconds of flight. */
+function roofAhead(physics, terrain, p, lv) {
+  let top = -1e9;
+  for (const s of ROOF_AHEAD) {
+    const x = p.x + lv.x * s, z = p.z + lv.z * s, g = Math.max(terrain.height(x, z), 0), d = physics.obstacleAlong(x, g + 60, z, 0, -1, 0, 57);
+    if (d < 57) top = Math.max(top, g + 60 - d);
+  }
+  return top;
+}
+
 /**
  * Helicopter autopilot: terrain-following altitude hold, velocity-vector
  * guidance toward the destination, an orbit on station, attack runs on
@@ -1063,7 +1075,9 @@ export function flyHeli(a, v, dt) {
   if (a._nap && !evading && cruise > 14 && dist > 120) cruise = 14;
   const ahead = Math.max(terrain.height(p.x + lv.x * 3, p.z + lv.z * 3), terrain.height(p.x + lv.x * 1.5, p.z + lv.z * 1.5));
   // Altitude hold on a smoothed target (terrain bumps no longer bob the airframe), damped by the climb rate.
-  const altWant = Math.max(ground, ahead, 0) + cruise + v.def.ride;
+  // (and over what is built there: the terrain knows no roofs, and a helicopter on its way home at 25 m flew into a hall of its base)
+  if ((a._roofT = (a._roofT || 0) + 1) % 6 === 1) a._roof = speed > 6 ? roofAhead(a.game.physics, terrain, p, lv) : -1e9;
+  const altWant = Math.max(Math.max(ground, ahead, 0) + cruise, a._roof + Math.min(ROOF_CLEAR, cruise * 0.35)) + v.def.ride;   // (low under the radar it stays low: 5 m over a tree)
   a.hAlt = a.hAlt === undefined || a.hAlt !== a.hAlt ? altWant : altWant > a.hAlt ? altWant : a.hAlt + (altWant - a.hAlt) * Math.min(1, dt * 0.8);
   c.collective = clamp((a.hAlt - p.y) * 0.2 - lv.y * 0.06, -1, 1);
 

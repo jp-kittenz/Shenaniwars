@@ -8,7 +8,7 @@ import {
   MEDIUM_NAMES, STYLE_NAMES, BEHAVIOR_NAMES, SF_TRANSPORT_NAMES, SfTransport, FALLBACK_NAMES, Fallback, Sup, SF_PRIO_ROLES, SF_PRIO_VEH,
   codename, darkSlot, mediumOf, roleNames, sfBehavior, sfStyle, supportNames, timeSlotOf, weatherOf,
 } from '../ai/op-records.ts';
-import { ARCHETYPE_NAMES, Order, RadioType } from '../ai/types.ts';
+import { ARCHETYPE_NAMES, MsgState, Order, RadioType } from '../ai/types.ts';
 import { Profile } from '../ai/roles.ts';
 import { ObsCat } from '../ai/intel.ts';
 import { VMode } from '../ai/vehicle-orchestrator.ts';
@@ -43,6 +43,8 @@ const SF_BAR = 0.75, SF_GAP = 150;
  * waits for a dark window (not worth more: the target is where it was seen now), the time budget of each stage while nothing changes (s), and how long a moving stage may go
  * without getting closer to its goal.
  */
+/** Longest a team waits for the helicopter that has said it is coming, the flight home included (s). */
+const SF_FETCH_MAX = 540;
 const SF_MAX_TIME = 900, SF_WAIT_MAX = 30, SF_NO_PROGRESS = 75, SF_REACH = 1100;
 /** After leaving cover: seconds before a sighting can send the team back to ground; and how often it may go to ground. */
 const SF_REHOLD_COOLDOWN = 40, SF_MAX_HOLDS = 3;
@@ -109,7 +111,7 @@ export class SpecialOps {
     /** Where each likely target has been standing, and since when (vehicle id → {x, z, t}). @type {Map<number, {x: number, z: number, t: number}>} */
     this.parked = new Map();
     this._watchT = 0; this._spots = new Float32Array(64 * 4);
-    Object.assign(this.stats, { struck: 0, charges: 0, homeAfter: 0, exfilReroutes: 0, noRide: 0, retasked: 0, overtaken: 0, followed: 0, brokeOff: 0, blocked: 0, hotLz: 0, noLz: 0, noWay: 0, watched: 0, guarded: 0, standoffs: 0, fallen: 0, putOut: 0 });
+    Object.assign(this.stats, { struck: 0, charges: 0, homeAfter: 0, exfilReroutes: 0, noRide: 0, retasked: 0, overtaken: 0, followed: 0, brokeOff: 0, blocked: 0, hotLz: 0, noLz: 0, noWay: 0, watched: 0, pickupCalls: 0, guarded: 0, standoffs: 0, fallen: 0, putOut: 0 });
     const bus = fo.game.bus;
     bus.on('kill', (by, v) => { const op = by && by.squad && by.squad.sfOp; if (op && v && op.victim === v.id) this.struck(by.squad, op); });
     bus.on('spawn', (s) => { const q = s.squad; if (q && q.sfOp && q.sfName && !s.isPlayer) this.fallen(s, q); });
@@ -734,7 +736,9 @@ export class SpecialOps {
     else if (st === SfStage.IDENTIFYING_PARAMETERS || st === SfStage.REPLANNING) goal = Math.max(0, dist - strikeR);
     else if (st === SfStage.FINISHING || st === SfStage.RETREATING || st === SfStage.EXTRACTING) goal = op.exX !== undefined ? Math.hypot(q.cx - op.exX, q.cz - op.exZ) : this.homeDist(q);
     if (goal >= 0 && goal < (op.bestD ?? 1e9) - 8) { op.bestD = goal; op.bestT = time; }
-    const noProgress = goal >= 0 && time - (op.bestT ?? op.stageT) > SF_NO_PROGRESS;
+    // (waiting to be fetched it goes nowhere: it has the whole budget of the stage, a helicopter needs 100 s and more to get there)
+    if (st === SfStage.EXTRACTING && inStage < SF_FETCH_MAX && (this.carried(q) || (op.exMsg && op.exMsg.id === op.exMsgId && op.exMsg.state === MsgState.CLAIMED))) return;
+    const noProgress = st !== SfStage.EXTRACTING && goal >= 0 && time - (op.bestT ?? op.stageT) > SF_NO_PROGRESS;
     if (st === SfStage.LOCATING && op.heli >= 0) return;   // (riding() looks after that)
     // The walk in on foot gets time for its length (about 2.8 m/s for a team moving tactically, plus a minute),
     // not a flat five minutes that a 1.4 km infiltration can never meet.
@@ -865,6 +869,18 @@ export class SpecialOps {
     return false;
   }
 
+  /** Asks to be fetched, as far off as a helicopter brought them, and again when a call has lapsed. True: one is on its way. */
+  callPickup(q, op, time) {
+    const g = this.fo.game, m = op.exMsg, L = q.leader >= 0 ? g.soldiers[q.leader] : null;
+    if (m && m.id === op.exMsgId && m.state === MsgState.CLAIMED) return true;
+    if ((m && m.id === op.exMsgId && m.state === MsgState.OPEN && m.expires > time) || time - (op.exAskT ?? -1e3) < 15 || !L || !L.alive || L.vehicle) return false;
+    op.exAskT = time;
+    op.exMsg = g.ai.radio.publish(RadioType.EXTRACT_REQUEST, q.team, L.id, q.id, L.pos.x, L.pos.y, L.pos.z, -1, 4, time);
+    op.exMsgId = op.exMsg ? op.exMsg.id : -1;
+    if (op.exMsg) { op.exMsg.reach = SF_REACH_LIFT; this.stats.pickupCalls++; }
+    return false;
+  }
+
   /** In the air, there or home, or the landing zone changed: the way is planned from where it is, by what is known now. */
   steer(q, op, ride, time) {
     if (!ride || ride.id !== op.heli || ride.altitude <= 5) return;
@@ -984,7 +1000,9 @@ export class SpecialOps {
   home(q, x, z) {
     const g = this.fo.game;
     for (const f of g.capture.flags) if (f.owner === q.team && (f.x - x) ** 2 + (f.z - z) ** 2 < 90 * 90) return true;
-    return false;
+    // (anywhere inside the walls of their own base, or right outside them: set down on its pads they were still "in the field", and called the next helicopter)
+    const b = BASES.find((k) => k.team === q.team), u = b ? (x - b.x) * b.inland : 1e9;
+    return u > BASE.coast && u < BASE.wall + 100 && Math.abs(z - b.z) < BASE.halfLength;
   }
 
   /** On entering a stage. */
@@ -1025,7 +1043,8 @@ export class SpecialOps {
         if (!op.lost && L && L.alive) { sig.smoke(L, op.x, op.z, 'red'); g.ai.radio.publish(RadioType.CAS_REQUEST, q.team, L.id, q.id, op.x, g.map.terrain.height(op.x, op.z), op.z, -1, 3, time); }
         break;
       case SfStage.EXTRACTING:
-        if (L && L.alive) { sig.smoke(L, L.pos.x, L.pos.z, 'green'); g.ai.radio.publish(RadioType.EXTRACT_REQUEST, q.team, L.id, q.id, L.pos.x, L.pos.y, L.pos.z, -1, 4, time); }
+        if (L && L.alive) sig.smoke(L, L.pos.x, L.pos.z, 'green');
+        this.callPickup(q, op, time);
         break;
     }
   }
@@ -1081,7 +1100,10 @@ export class SpecialOps {
         const F = op.exX !== undefined && g.capture.flags.find((f) => f.id === op.exFlag);
         if (!F || F.owner !== q.team) this.exfil(q, op);
         if (op.heli >= 0) { const ride = this.aboard(q); if (ride) { this.steer(q, op, ride, time); break; } this.releaseLift(q, op); }
-        if (op.exX !== undefined) go(op.exX, op.exZ, 30);
+        // (a helicopter has said it is coming: they stay where it was called to)
+        if (op.stage === SfStage.EXTRACTING && this.carried(q)) break;
+        if (op.stage === SfStage.EXTRACTING && this.callPickup(q, op, time)) go(op.exMsg.x, op.exMsg.z, 20, Order.HOLD);
+        else if (op.exX !== undefined) go(op.exX, op.exZ, 30);
         break;
       }
       case SfStage.HOLDING: {

@@ -21,6 +21,8 @@ export class RadioMessage {
   /** Laser-designated (spotter / LT): tighter fire missions and CAS runs. */
   lased = false;
   priority = 0;
+  /** A pickup call: how far off a helicopter still answers it (m), where that is more than it goes for others. */
+  reach = 0;
   /** Logistics subtype (Logistics.*). */
   subtype = 0;
   time = 0;
@@ -122,7 +124,7 @@ export class TacticalRadioBus {
     m.x = x; m.y = y; m.z = z; m.vx = 0; m.vz = 0; m.radius = 0;
     m.targetIdx = targetIdx; m.priority = priority; m.subtype = subtype; m.lased = lased;
     m.time = time; m.expires = time + LIFETIME[type]; m.claimedBy = -1; m.claimTime = 0;
-    m.firstClaim = 0; m.aliveT = 0; m.status = ''; m.outcome = ''; m.handbacks = 0;
+    m.reach = 0; m.firstClaim = 0; m.aliveT = 0; m.status = ''; m.outcome = ''; m.handbacks = 0;
     this.teamCooldown[tk] = time + TEAM_COOLDOWN[type];
     this.markSender(senderId, type, time);
     this.stats.published++;
@@ -154,12 +156,12 @@ export class TacticalRadioBus {
    */
   claim(type: RadioType, team: number, claimerId: number, x: number, z: number, maxRange: number, time: number, minRange = 0): RadioMessage | null {
     let best: RadioMessage | null = null, bestScore = -1e9;
-    const r2 = maxRange * maxRange, m2 = minRange * minRange;
+    const r2 = maxRange * maxRange, m2 = minRange * minRange, far = maxRange > 1000;
     for (let i = 0; i < this.messages.length; i++) {
       const m = this.messages[i];
       if (m.state !== MsgState.OPEN || m.type !== type || m.team !== team || m.expires < time) continue;
       const dx = m.x - x, dz = m.z - z, d2 = dx * dx + dz * dz;
-      if (d2 > r2 || d2 < m2) continue;
+      if (d2 > (far && m.reach > maxRange ? m.reach * m.reach : r2) || d2 < m2) continue;
       const score = m.priority * 1000 - Math.sqrt(d2);
       if (score > bestScore) { bestScore = score; best = m; }
     }

@@ -1,4 +1,6 @@
 // @ts-ignore -- plain JS module
+import { BASES, BASE } from '../world/layout.js';
+// @ts-ignore -- plain JS module
 import { along } from './flight-plan.js';
 // @ts-ignore -- plain JS module
 import { airfieldGraph, nearestNode, taxiInRoute, towRoute } from './airfield-graph.js';
@@ -1016,7 +1018,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
 
   /** A building under (or just behind) the aircraft, where a vehicle dropped now would come down. */
   /** Open ground for a helicopter to set down near (x, z): clear of buildings, trees and water, within ~90 m. */
-  private heliLz(x: number, z: number, out: number[] | Float32Array, bad: number[] = []): void {
+  private heliLz(x: number, z: number, out: number[] | Float32Array, bad: number[] = []): boolean {
     const T = this.game.map.terrain, B = (this.game.map as any).buildings as any[];
     const clear = (px: number, pz: number) => {
       if (!T.inBounds(px, pz, 30) || T.height(px, pz) < 0.5 || this.foliage.at(px, pz) > 0.25) return false;
@@ -1034,10 +1036,20 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     for (let r = 0; r <= 90; r += 15) {
       for (let k = 0, n = r ? 8 : 1; k < n; k++) {
         const a = (k / n) * Math.PI * 2 + r * 0.05, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
-        if (clear(px, pz)) { out[0] = px; out[1] = pz; return; }
+        if (clear(px, pz)) { out[0] = px; out[1] = pz; return true; }
       }
     }
     out[0] = x; out[1] = z;
+    return false;
+  }
+
+  /** Where a helicopter sets men down at their own base: beside its pad, else a clear place inside the walls or just outside them. */
+  private homeLz(v: VehicleLike, out: Float32Array): void {
+    // (a ship's helicopter has its place on deck: 30 m beside that is the sea)
+    if (!(v as any).navShip && this.heliLz(v.spawn.x + 30, v.spawn.z + 30, out)) return;
+    const b = BASES.find((k: any) => k.team === v.team);
+    if (b) for (const u of [100, 170, BASE.wall + 60]) for (const w of [0, 130, -130, 250, -250]) if (this.heliLz(b.x + b.inland * u, b.z + w, out)) return;
+    out[0] = v.spawn.x + 30; out[1] = v.spawn.z + 30;
   }
 
   private roofBelow(v: VehicleLike): boolean {
@@ -4307,7 +4319,8 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
             else if (man.msg && this.radio.holds(man.msg, v.id, man.msgId)) {
               // Extraction pick-up done: fly them home.
               this.radio.complete(man.msg); man.msg = null;
-              man.dismountX = v.spawn.x + 30; man.dismountZ = v.spawn.z + 30;
+              this.homeLz(v, P2);
+              man.dismountX = P2[0]; man.dismountZ = P2[1];
             } else if (f) this.computeDismount(v, man, f.x, f.z, 70, time);
             man.setMode(VMode.TRANSIT, time);
           } else {
