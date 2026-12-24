@@ -3,8 +3,10 @@
  * glass use it). Each pane is one optic on the hull (vehicle-damage.ts OPTIC slots):
  *   fx 0 whole · 1 destroyed: black, a white glow in from the edge (NO SIGNAL is written over it) ·
  *   2 glass: cracks from an impact point, a spider web between them, shards catching the light ·
- *   3 stutter: dropped frames, torn lines, a rolling bar · 4 artifacts: corrupted colour blocks, smears, bad lines ·
- *   5 a smashed panel: dead black columns and ink blots, bright bleed lines beside them.
+ *   3 stutter: dropped frames, torn lines, a rolling bar · 4 artifacts: blocks that lost their picture, bad lines ·
+ *   5 a smashed panel: dead black columns and ink blots, pale bleed lines beside them.
+ * Damage only ever darkens or pales the sight's own picture. It has no colours of its own: bright squares of every colour
+ * (as it had until 2026-12-24) read as a broken graphics driver, not as a broken sight.
  * `st` 0..1 across the pane (t up), P = (severity 0..1, seed a, seed b, width / height). Returns colour and coverage
  * (mix over the picture).
  */
@@ -62,13 +64,13 @@ vec4 paneDamage(vec2 st, float fx, vec4 P, float time) {
     return vec4(0.0, 0.0, 0.0, smoothstep(0.9, 1.0, roll) * 0.65 * sev);
   }
   if (fx < 4.5) {
-    // artifacts: corrupted colour blocks, green smears, bad scan lines (flickering every few frames)
+    // artifacts: blocks gone dark or half dark, bad scan lines (changing every few frames)
     vec2 b = floor(st * vec2(20.0 * P.w, 20.0));
     float fr = floor(time * 5.0 + P.y * 3.0);
     float hb = pdh(b + vec2(fr * 1.37, P.z * 11.0));
-    if (hb < 0.09 * sev) return vec4(vec3(pdh(b + 3.0), pdh(b + 5.0) * 0.5, pdh(b + 7.0)), 0.85);
-    if (hb < 0.2 * sev) return vec4(0.0, 0.6, 0.2, 0.5);
-    if (pdh(vec2(floor(st.y * 90.0), fr)) < 0.035 * sev) return vec4(0.95, 0.2, 0.85, 0.6);
+    if (hb < 0.05 * sev) return vec4(0.0, 0.0, 0.0, 0.8);
+    if (hb < 0.15 * sev) return vec4(0.0, 0.0, 0.0, 0.2 + 0.25 * pdh(b + 3.0));
+    if (pdh(vec2(floor(st.y * 90.0), fr)) < 0.035 * sev) return vec4(0.0, 0.0, 0.0, 0.6);
     return vec4(0.0);
   }
   // a smashed panel: dead columns and ink blots, bright bleed lines beside the columns
@@ -82,7 +84,7 @@ vec4 paneDamage(vec2 st, float fx, vec4 P, float time) {
     float top = pdh(vec2(fi, P.z + 9.2)) < 0.6 ? 1.1 : 0.3 + 0.6 * pdh(vec2(fi, 7.7 + P.y));
     if (st.y > top) continue;
     if (abs(st.x - cx) < cw) dark = 1.0;
-    if (abs(st.x - (cx + cw + 0.004)) < 0.0018) { bl = 1.0; bleed = pdh(vec2(fi, 1.0)) > 0.5 ? vec3(1.0, 0.15, 0.85) : vec3(0.2, 1.0, 1.0); }
+    if (abs(st.x - (cx + cw + 0.004)) < 0.0018) { bl = 1.0; bleed = vec3(0.72, 0.8, 0.75); }
   }
   for (int i = 0; i < 3; i++) {
     float fi = float(i);
@@ -94,7 +96,7 @@ vec4 paneDamage(vec2 st, float fx, vec4 P, float time) {
     float d = length(q);
     dark = max(dark, max(1.0 - smoothstep(rr * 0.92, rr, d), (1.0 - smoothstep(rr, rr * 1.7, d)) * 0.55));
   }
-  if (bl > 0.0 && dark < 0.5) return vec4(bleed, 0.85);
+  if (bl > 0.0 && dark < 0.5) return vec4(bleed, 0.45);
   return vec4(0.0, 0.0, 0.0, dark);
 }
 `;

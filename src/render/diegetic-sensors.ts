@@ -199,20 +199,20 @@ void main() {
   if (underGun()) discard;
   float px = panePx();
   if (overRing()) { if (px >= 0.0) discard; px = -100.0; }
-  vec3 ar = vec3(0.42, 1.0, 0.62);
+  vec3 ar = vec3(0.34, 0.6, 0.44);
   if (px < 0.0) {
     vec4 P = vec4(0.0);
     for (int i = 0; i < ${MAX_PANES}; i++) if (abs(float(i) - vI.z) < 0.5) P = uPane[i];
     vec3 fr = vI.y > 0.5 && vI.y < 1.5 ? vec3(1.0) : ar;
     float edge = 1.0 - smoothstep(1.2, 2.2, -px);
-    vec4 gl = vec4(fr * mix(1.0, 1.1, edge), max(0.05, edge * 0.95) + exp(px / 3.0) * 0.2);
+    vec4 gl = vec4(fr * mix(1.0, 1.1, edge), max(0.05, edge * 0.75) + exp(px / 3.0) * 0.1);
     // the optic's damage over the glass (a destroyed one: black, white edge)
     vec4 ov = paneDamage(vS * 0.5 + 0.5, vI.y, P, uTime);
     gl_FragColor = vec4(mix(gl.rgb, ov.rgb, ov.a), gl.a + ov.a * (1.0 - gl.a));
     if (edge > 0.01) gl_FragColor = mix(gl_FragColor, gl, edge);
     gl_FragColor.a *= vV;
   } else {
-    float gl = exp(-px / uGlowPx) * 0.45 * vV;
+    float gl = exp(-px / uGlowPx) * 0.1 * vV;
     if (gl < 0.01) discard;
     gl_FragColor = vec4(ar, gl);
   }

@@ -311,7 +311,7 @@ void main() {
   // hard 2 px frame and a soft inner glow; just outside the panes, a subtle outer glow. Damage tears the picture.
   if (uVeil > 0.5) {
     vec4 m = vm;
-    vec3 ar = vec3(0.42, 1.0, 0.62);
+    vec3 ar = vec3(0.34, 0.6, 0.44);
     if (m.g > 0.0) {
       float mode = vMode;
       vec3 g = mode >= 2.5 ? nvgGrade(col, vUv) : mode >= 1.5 ? thermalGrade(col, vUv, 0.0)
@@ -322,12 +322,12 @@ void main() {
       vec3 fr = vFx > 0.5 && vFx < 1.5 ? vec3(1.0) : ar;
       float px = m.g * 10.0;
       float edge = 1.0 - smoothstep(1.4, 2.4, px);
-      g += fr * exp(-px / 3.0) * 0.22;
+      g += fr * exp(-px / 3.0) * 0.12;
       // (graded in display space: back to linear before the final encode)
       // (a pane seen from behind fades out)
-      col = mix(col, pow(clamp(mix(g, fr * 1.08, edge), 0.0, 1.0), vec3(2.2)), vVis);
+      col = mix(col, pow(clamp(mix(g, fr, edge * 0.8), 0.0, 1.0), vec3(2.2)), vVis);
     } else if (m.a > 0.0) {
-      col += vec3(0.12, 0.55, 0.22) * m.a * 0.32;
+      col += vec3(0.14, 0.4, 0.22) * m.a * 0.05;
     }
   }
   // --- M2-4 infantry optics: 1 / 2 / 4-tube goggle masks (black outside the tubes), COTI thermal edge outlines;
