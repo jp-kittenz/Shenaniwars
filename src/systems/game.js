@@ -742,7 +742,7 @@ export class Game {
     // (from here, not from `now`: the callback often runs late — the browser waits for the screen or the GPU — and that
     // wait is no work of the main thread)
     const t0 = performance.now();
-    if (this.hud && this.hud.debug) this.hud.timed(t0 - (this._t0 || t0), this._simMs || 0, this._drawMs || 0);
+    if (this.hud && this.hud.debug) this.hud.timed(t0 - (this._t0 || t0), this._simMs || 0, this._drawMs || 0, this._meterMs || 0);
     this._t0 = t0;
     try {
       // (set again by the player's camera when it is at a vehicle seat this frame)
@@ -753,10 +753,11 @@ export class Game {
       const t1 = performance.now(), G = this.gpuTimer, timed = this.hud && this.hud.debug && G.begin();
       this.render.render(dt);
       if (timed) G.end();
-      this.renderStats.end();
       this._simMs = t1 - t0; this._drawMs = performance.now() - t1;
       // (main-thread work of the frame: the resolution governor sheds pixels only when the GPU is what is slow)
       const R = this.render, w = performance.now() - t0;
+      // (the debug readout's own count, once in two seconds, is no part of the drawing: kept out of both)
+      this._meterMs = this.renderStats.end() ? performance.now() - t0 - w : 0;
       R.cpuAvg += (Math.min(w, 100) - R.cpuAvg) * 0.05;
     } catch (err) {
       this.stop();

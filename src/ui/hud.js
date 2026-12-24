@@ -391,19 +391,29 @@ export class Hud {
   /**
    * Debug readout, once a frame: where the frame before went. `gap` ms from its start to the start of this one, of which the
    * game's own steps took `sim` and handing the picture over `draw`; the rest is waiting (for the graphics chip, the screen,
-   * or the browser clearing memory between frames). The slowest of the last two seconds is kept apart.
+   * or the browser clearing memory between frames). The slowest of the last two seconds is kept apart; `meter` ms this readout's own
+   * counting took are taken out of the frame, not blamed on the game.
    */
-  timed(gap, sim, draw) {
-    const T = this._tm || (this._tm = { n: 0, gap: 0, sim: 0, draw: 0, worst: [0, 0, 0], since: performance.now(), line: '', gc: 0 }), now = performance.now();
+  timed(gap, sim, draw, meter = 0) {
+    const T = this._tm || (this._tm = { n: 0, gap: 0, sim: 0, draw: 0, worst: [0, 0, 0], since: performance.now(), line: '', gc: 0, small: 0 }), now = performance.now();
     if (!this._gc && typeof FinalizationRegistry !== 'undefined') {
-      // (an object nobody holds is reported gone after a full clearing of the memory; the next one is then laid out)
-      const R = this._gc = new FinalizationRegistry(() => { T.gc++; R.register({}, 0); });
-      R.register({}, 0);
+      // Clearings of the memory, small ones (about a millisecond, several a second) and full ones (the long pauses) apart. An
+      // object nobody holds is reported gone after either; one that has been held through two small ones has moved to the
+      // old part of the memory, which only a full one clears. So one is held for three small ones, then let go.
+      let held = null, till = 0, by = 0;
+      const lay = () => { held = {}; till = T.small + 3; by = performance.now() + 20000; R.register(held, 1); };
+      const R = this._gc = new FinalizationRegistry((full) => {
+        if (full) { T.gc++; lay(); return; }
+        T.small++; R.register({}, 0);
+        if (held && (T.small >= till || performance.now() > by)) held = null;
+      });
+      R.register({}, 0); lay();
     }
+    gap -= meter;
     if (gap > 0 && gap < 1500) { T.n++; T.gap += gap; T.sim += sim; T.draw += draw; if (gap > T.worst[0]) T.worst = [gap, sim, draw]; }
     if (now - T.since < 2000 || !T.n) return;
     const f = (g, s, d) => `game ${s.toFixed(0)} draw ${d.toFixed(0)} wait ${Math.max(0, g - s - d).toFixed(0)}`, W = T.worst, G = this.game.gpuTimer;
-    T.line = `${f(T.gap / T.n, T.sim / T.n, T.draw / T.n)}  GPU ${G.ms < 0 ? '?' : G.ms.toFixed(0)}  slowest ${W[0].toFixed(0)}: ${f(W[0], W[1], W[2])}  full GCs ${T.gc}\n`;
+    T.line = `${f(T.gap / T.n, T.sim / T.n, T.draw / T.n)}  GPU ${G.ms < 0 ? '?' : G.ms.toFixed(0)}  slowest ${W[0].toFixed(0)}: ${f(W[0], W[1], W[2])}  GCs full ${T.gc} small ${T.small}\n`;
     T.n = 0; T.gap = T.sim = T.draw = 0; T.worst = [0, 0, 0]; T.since = now;
   }
 

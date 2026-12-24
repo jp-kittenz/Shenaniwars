@@ -119,7 +119,8 @@ export class RenderStats {
       if (d.pass === 'shadow') shadowTris += d.tris;
       let owner = d.pass === 'post' ? 'post-processing' : this._ownerOf(d.o);
       if (!owner && !scanned) { this._scan(); scanned = true; owner = this._ownerOf(d.o); }
-      if (!owner) owner = `? ${d.o.type} ${d.o.geometry?.attributes?.position?.count || 0}v`;
+      // (nobody's, and remembered as such: looked for again at every count, one full-screen triangle cost 20-50 ms each time)
+      if (!owner) this._held.set(d.o, owner = `? ${d.o.type} ${d.o.geometry?.attributes?.position?.count || 0}v`);
       const row = rowOf(owner);
       row.calls += d.calls;
       row[d.pass === 'main' || d.pass === 'shadow' ? d.pass : 'other'] += d.calls;
