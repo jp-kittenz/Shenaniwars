@@ -10,9 +10,10 @@ import { TreeField } from './trees.js';
 import { groundMaterial } from '../world/ground-material.js';
 import { cyl, box, merge } from '../world/geo.js';
 import { canBatch } from './batch-space.js';
-import { ChunkBatch } from './chunk-batch.js';
+import { quickBatch, nearShadowOnly } from './batch-cull.js';
+import { ChunkBatch, small } from './chunk-batch.js';
 
-/** Destructible prop types drawn as instanced meshes (hidden one by one when destroyed). */
+/** Destructible prop types (hidden one by one when destroyed). */
 export const DESTRUCTIBLE_TYPES = ['barrier', 'crate', 'fence', 'streetlight'];
 /** Ground-cover colours (linear RGB) per Terrain.surf code. */
 const SURF_COL = {
@@ -530,15 +531,29 @@ export class ChunkManager {
   // --- Global world dressing --------------------------------------------------
 
   _buildDestructibles() {
-    const mat = this.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }));
-    /** @type {Record<string, THREE.InstancedMesh>} */
+    const mat = this.render.setupMaterial(new THREE.MeshLambertMaterial({ vertexColors: true })), props = this.map.props.filter((p) => DESTRUCTIBLE_TYPES.includes(p.type));
+    /** @type {Record<string, THREE.InstancedMesh>} without batches: one mesh a type, drawn whole */
     this.destructibles = {};
+    /** @type {any} with them: all of them in one draw, only those in sight */
+    this.clutter = null;
+    if (canBatch(this.render)) {
+      const shapes = DESTRUCTIBLE_TYPES.map((t) => small(destructibleGeometry(t))), size = (k) => shapes.reduce((n, g) => n + (k ? /** @type {any} */ (g.index).count : g.attributes.position.count), 0);
+      const M = this.clutter = new THREE.BatchedMesh(props.length + 1, size(0), size(1), mat);
+      const ids = shapes.map((g) => M.addGeometry(g));
+      for (const p of props) { p.instance = M.addInstance(ids[DESTRUCTIBLE_TYPES.indexOf(p.type)]); this._placeInstance(M, p); }
+      M.name = 'barriers, crates, fences, lamps'; M.frustumCulled = false; M.boundingSphere = new THREE.Sphere(); M.sortObjects = false; M.matrixAutoUpdate = false;
+      M.castShadow = M.receiveShadow = true;
+      quickBatch(M); nearShadowOnly(M);
+      this.render.scene.add(M);
+      return;
+    }
     for (const type of DESTRUCTIBLE_TYPES) {
-      const list = this.map.props.filter((p) => p.type === type);
+      const list = props.filter((p) => p.type === type);
       const mesh = new THREE.InstancedMesh(destructibleGeometry(type), mat, Math.max(1, list.length));
       mesh.count = list.length;
       list.forEach((p, i) => { p.instance = i; this._placeInstance(mesh, p); });
       mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false;
+      nearShadowOnly(mesh);
       this.render.scene.add(mesh);
       this.destructibles[type] = mesh;
     }
@@ -552,6 +567,7 @@ export class ChunkManager {
 
   /** Hides a destroyed destructible's instance. @param {import('../world/map-generator.js').Prop} p */
   removeDestructible(p) {
+    if (this.clutter) { if (p.instance >= 0) this.clutter.setVisibleAt(p.instance, false); return; }
     const mesh = this.destructibles[p.type];
     if (!mesh || p.instance < 0) return;
     _m.makeScale(0, 0, 0);
@@ -563,6 +579,7 @@ export class ChunkManager {
   refreshDestructibles() {
     for (const p of this.map.props) {
       if (!p.destructible) continue;
+      if (this.clutter) { if (p.instance >= 0) this.clutter.setVisibleAt(p.instance, p.alive); continue; }
       const mesh = this.destructibles[p.type];
       if (!mesh || p.instance < 0) continue;
       if (p.alive) this._placeInstance(mesh, p);

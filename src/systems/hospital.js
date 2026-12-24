@@ -162,8 +162,9 @@ export class Hospital {
         col.push(_c.r, _c.g, _c.b);
       }
     };
-    const WHITE = 0xe9e6dc, RED = 0xc42a22;
+    const WHITE = 0xe9e6dc, RED = 0xc42a22, from = [];
     for (const st of this.sites) {
+      from.push(pos.length);
       const { c, s } = st;
       // canvas in the side's building colours (its base's walls, roofs and trim)
       const fm = factionOf(st.team), pal = (PALETTES[fm && fm.buildingStyle] || PALETTES.torsa)[0];
@@ -312,14 +313,16 @@ export class Hospital {
         for (let k = 0; k < 4; k++) lbox(wu + 0.35 + k * 0.42, wy + 4.75, wv + 0.05 * k, 0.42, 0.52 - k * 0.09, 0.52 - k * 0.09, k % 2 ? WHITE : 0xd9682a, 1, Math.PI / 2 + 0.2);
       }
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    const R = g.render, mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-    this.mesh = new THREE.Mesh(geo, R.setupMaterial ? R.setupMaterial(mat) : mat);
-    this.mesh.castShadow = true; this.mesh.receiveShadow = true;
-    scene.add(this.mesh);
+    // (one mesh for each hospital: the picture and each shadow map draw only the one they have in sight)
+    const R = g.render, mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), skin = R.setupMaterial ? R.setupMaterial(mat) : mat;
+    this.meshes = from.map((a, i) => {
+      const b = i + 1 < from.length ? from[i + 1] : pos.length, geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos.slice(a, b), 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm.slice(a, b), 3));
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(col.slice(a, b), 3));
+      const m = new THREE.Mesh(geo, skin); m.name = 'hospital'; m.castShadow = m.receiveShadow = true; scene.add(m);
+      return m;
+    });
     // clipboards (one per staff member, shown while reading)
     const nS = this.sites.length * NCU_STAFF.length;
     const cb = mergeGeos([new THREE.BoxGeometry(0.24, 0.32, 0.015), new THREE.BoxGeometry(0.2, 0.26, 0.006).translate(0, -0.01, 0.01), new THREE.BoxGeometry(0.08, 0.03, 0.02).translate(0, 0.15, 0.012)]);

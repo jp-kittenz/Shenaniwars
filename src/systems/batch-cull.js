@@ -64,9 +64,17 @@ export function cullBatch(mesh, camera, sort, pick) {
   mesh._multiDrawCount = n; mesh._mergedDrawCount = 0; mesh._multiDrawBytesPerElement = bytes; mesh._visibilityChanged = false;
 }
 
+/** The view that P holds: its two matrices. */
+const seen = new Float64Array(32).fill(NaN);
+
 /** @param {THREE.Camera} camera */
 function planes(camera) {
-  const c = /** @type {any} */ (camera), F = _frustum.setFromProjectionMatrix(_pv.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse), c.coordinateSystem, c.reversedDepth).planes;
+  const c = /** @type {any} */ (camera), A = c.projectionMatrix.elements, B = c.matrixWorldInverse.elements;
+  // (every batch of a pass asks for the same view)
+  let same = true;
+  for (let i = 0; i < 16; i++) if (seen[i] !== A[i] || seen[i + 16] !== B[i]) { same = false; seen[i] = A[i]; seen[i + 16] = B[i]; }
+  if (same) return;
+  const F = _frustum.setFromProjectionMatrix(_pv.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse), c.coordinateSystem, c.reversedDepth).planes;
   for (let k = 0; k < 6; k++) { const p = F[k], o = k * 4; P[o] = p.normal.x; P[o + 1] = p.normal.y; P[o + 2] = p.normal.z; P[o + 3] = p.constant; }
 }
 
@@ -77,4 +85,19 @@ function planes(camera) {
 export function quickBatch(mesh, before) {
   mesh.onBeforeRender = (r, _s, camera) => { if (before) before(r); cullBatch(mesh, camera, mesh.sortObjects); };
   mesh.onBeforeShadow = (r, _o, _c, shadowCamera) => { if (before) before(r); cullBatch(mesh, shadowCamera, false); };
+}
+
+/**
+ * Small things (crates, barriers, lamp posts) cast a shadow only into the first shadow map, the one round the viewer: further
+ * out theirs is a few pixels, for the price of a call and thousands of triangles in every map.
+ * @param {any} mesh  a BatchedMesh or an InstancedMesh
+ */
+export function nearShadowOnly(mesh) {
+  const before = mesh.onBeforeShadow, batch = !!mesh.isBatchedMesh; let whole = 0;
+  mesh.onBeforeShadow = function (r, o, c, shadowCamera, ...rest) {
+    const far = shadowCamera.userData.map > 0;
+    if (batch) { if (far) { mesh._multiDrawCount = 0; mesh._mergedDrawCount = 0; } else before.call(this, r, o, c, shadowCamera, ...rest); return; }
+    whole = mesh.count; if (far) mesh.count = 0;
+  };
+  if (!batch) mesh.onAfterShadow = () => { mesh.count = whole; };
 }

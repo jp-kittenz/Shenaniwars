@@ -748,11 +748,12 @@ export class SoldierRenderer {
       o[k] = p[k]; o[k + 1] = p[k + 1]; o[k + 2] = p[k + 2];
       p[k] += vx; p[k + 1] += vy - 14 * dt * dt; p[k + 2] += vz;
     }
-    for (let it = 0; it < 5; it++) {
+    // (small in the distance: two rounds hold the limbs together as far as can be seen)
+    for (let it = r.lod === FAR ? 3 : 0; it < 5; it++) {
       for (let l = 0; l < LINKS.length; l++) {
         const a = LINKS[l][0] * 3, b = LINKS[l][1] * 3;
         const dx = p[b] - p[a], dy = p[b + 1] - p[a + 1], dz = p[b + 2] - p[a + 2];
-        const d = Math.hypot(dx, dy, dz) || 1e-6;
+        const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
         const k = ((d - r.rest[l]) / d) * 0.5;
         p[a] += dx * k; p[a + 1] += dy * k; p[a + 2] += dz * k;
         p[b] -= dx * k; p[b + 1] -= dy * k; p[b + 2] -= dz * k;

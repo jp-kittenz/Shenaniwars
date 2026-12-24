@@ -6,6 +6,7 @@ import {
   STOWAGE, boxSize, mostDepleted, ThrowItem, THROW_STAGGER, THROW_FLIGHT, TRUCK_CRATES, truckClassOf, VEHICLE_RESUPPLY_AT,
 } from '../ai/logistics.ts';
 import { RadioType } from '../ai/types.ts';
+import { nearShadowOnly } from './batch-cull.js';
 
 /**
  * Supply rework part 1 (Milestone 3): finite field stock, two-bay supply zones, ground-locked 10-use crates,
@@ -200,7 +201,7 @@ export class LogisticsSystem {
     this.crateMesh = new THREE.InstancedMesh(crateGeo, lambert(), MAX_CRATES);
     this.crateMesh.count = 0; this.crateMesh.castShadow = true; this.crateMesh.receiveShadow = true;
     this.crateMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.crateMesh.frustumCulled = false;
+    this.crateMesh.frustumCulled = false; nearShadowOnly(this.crateMesh);
     scene.add(this.crateMesh);
     // Zone dressing: painted bay outlines (thin strips), pallet skids, bollards (static, built once per zone).
     this._crateMat = crateMat;

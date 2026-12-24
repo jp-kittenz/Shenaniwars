@@ -81,7 +81,7 @@ export class ChunkBatch {
 }
 
 /** Corners alike in position, normal and colour share a vertex; normals and colours in 16 bits (no step to be seen). */
-function small(geo) {
+export function small(geo) {
   const s = compact(geo, false), m = s.attributes.position.count, g = new THREE.BufferGeometry();
   const N = s.attributes.normal, C = s.attributes.color, no = new Int16Array(m * 4), co = new Uint16Array(m * 4);
   for (let k = 0; k < m; k++) {

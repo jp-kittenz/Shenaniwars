@@ -61,7 +61,7 @@ try {
     await step('wounds and a death', () => { man.pos.set(x, y, z); g.combat.damageSoldier(man, 45, null, 1, 0, 0, false, 'TEST'); g.combat.damageSoldier(man, 400, null, 1, 0, 0, false, 'TEST'); }, 60);
     const O = g.fieldOps, tr = g.trenches || (O && O.trenches);
     for (let k = 0; k < 7; k++) await step(`engineers' work ${k}`, () => { const site = { id: 9000 + k, kind: k, team: 0, x: x + k * 3 - 9, z, yaw: 0, stage: 3, progress: 1, done: true, mesh: null, hh: null }; O._visual(site); }, 4);
-    if (tr) await step('a dugout', () => { const m = tr.roofGeo && { g: tr.roofGeo, m: tr.roofMat }; const Mesh = g.hospital.mesh.constructor, q = new Mesh(m.g, m.m); q.position.set(x, y + 1, z); R.scene.add(q); }, 4);
+    if (tr) await step('a dugout', () => { const m = tr.roofGeo && { g: tr.roofGeo, m: tr.roofMat }; const Mesh = g.hospital.meshes[0].constructor, q = new Mesh(m.g, m.m); q.position.set(x, y + 1, z); R.scene.add(q); }, 4);
     // the player's own views
     const P = g.player;
     const near = () => { P.pos.set(x, y, z); };

@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../core/config.js';
 import { Pool } from '../core/pool.js';
 import { MASK_SHOT } from './physics.js';
+import { MenGrid } from './men-grid.js';
 import { impactPoint, telQueue, telState } from '../entities/tel-launch.js';
 import { ammoOf, AmmoKind, penetrationAt, waterLethality, reflect, propArmour, buildingArmour, wallResidual, wallThickness, SUPPRESSION } from './ballistics.ts';
 import { EXIT } from '../entities/vehicle-damage.ts';
@@ -96,6 +97,8 @@ export class CombatSystem {
     this.game = game;
     /** Gun rounds in flight at aircraft (see _airShot) and the spare records. */
     this._airLive = []; this._airRounds = [];
+    /** Who a shell could touch on its way (update). */
+    this._men = new MenGrid();
     // Rocket / missile body: olive tube, ogive nose, four tail fins (bullets are hitscan tracers, not projectiles).
     const mat = new THREE.MeshLambertMaterial({ color: 0x59604a });
     const parts = [new THREE.CylinderGeometry(0.075, 0.075, 0.8, 8).rotateX(Math.PI / 2), new THREE.ConeGeometry(0.075, 0.28, 8).rotateX(Math.PI / 2).translate(0, 0, 0.54)];
@@ -595,7 +598,8 @@ export class CombatSystem {
   /** @param {number} dt */
   update(dt) {
     this._airRoundsUpdate();
-    const g = this.game, pool = this.projectiles, cam = g.render.camera;
+    const g = this.game, pool = this.projectiles, cam = g.render.camera, men = this._men;
+    men.stale();
     const pxScale = g.render.pixelHeight * 0.5 / Math.tan((cam.fov * Math.PI) / 360);
     for (let i = pool.active - 1; i >= 0; i--) {
       const p = pool.items[i];
@@ -613,8 +617,8 @@ export class CombatSystem {
       let direct = res.hit && res.target && res.target.kind === 'vehicle' ? res.target.ref : null;
       const team = p.shooter ? p.shooter.team : -1;
       if (!p.def.homing || p.def.homing === 'guided') {
-        for (let k = 0; k < g.soldiers.length; k++) {
-          const s = g.soldiers[k];
+        for (let n = men.near(g.soldiers, exposed, p.pos.x, p.pos.z, p.pos.x + _d.x * step, p.pos.z + _d.z * step, 0.7), k = 0; k < n; k++) {
+          const s = g.soldiers[men.found[k]];
           if (s.team === team || !exposed(s)) continue;
           const ts = raySphere(p.pos.x, p.pos.y, p.pos.z, _d.x, _d.y, _d.z, s.pos.x, hitLayout(s)[4], s.pos.z, 0.7);
           if (ts >= 0 && ts <= step && (t < 0 || ts < t)) { t = ts; direct = null; }
@@ -622,7 +626,7 @@ export class CombatSystem {
       }
       p.life -= dt;
       // a net (net gun) brings down any enemy drone it passes near
-      if (p.def.net && g.utilities) g.utilities.net(p.pos.x, p.pos.y, p.pos.z, team);
+      if (p.def.net && g.utilities) { g.utilities.net(p.pos.x, p.pos.y, p.pos.z, team); men.stale(); }
       if (p.proxHit) direct = p.proxHit;
       if (t >= 0 || p.life <= 0) {
         if (t >= 0) p.pos.addScaledVector(_d, Math.max(0, t - 0.15));
@@ -634,6 +638,7 @@ export class CombatSystem {
         this._flown = p.flown + Math.max(0, t);
         if (p._eng && g.airLedger) g.airLedger.missileEnd(p);
         this.explode(p.pos.x, p.pos.y, p.pos.z, p.def, p.shooter, direct, p.energy);
+        men.stale();   // (a crew may have bailed out)
         this.projMesh.setMatrixAt(p.slot, _zero);
         pool.releaseAt(i);
         continue;
@@ -697,10 +702,10 @@ export class CombatSystem {
     } else g.particles.sparks(x, y, z, 4);
     for (let i = 0; i < g.soldiers.length; i++) {
       const s = g.soldiers[i];
-      if (!exposed(s) || (s.team === team && s !== shooter)) continue;
-      const cy = hitLayout(s)[4];
-      const dx = s.pos.x - x, dy = cy - y, dz = s.pos.z - z;
+      const dx = s.pos.x - x, dz = s.pos.z - z;
       if (Math.abs(dx) > radius || Math.abs(dz) > radius) continue;
+      if (!exposed(s) || (s.team === team && s !== shooter)) continue;
+      const cy = hitLayout(s)[4], dy = cy - y;
       // Going prone shrinks the exposed silhouette to fragments.
       const dist = Math.hypot(dx, dy, dz) * (s.stance === 2 ? 1.35 : 1);
       if (dist > radius || !g.physics.losClear(x, y + 0.6, z, s.pos.x, cy + 0.2, s.pos.z)) continue;

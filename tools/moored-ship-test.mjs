@@ -1,7 +1,8 @@
 // Ships lying still rest their physics body (src/naval/ships.js _placeBody): what must not change by it. In the real
 // game: a moored ship's boxes stay within a centimetre or two of the ship that is drawn, a shell meets the hull where it
 // did, a soldier walks the brow onto the deck, a vehicle dropped on a moored deck drives there without a knock, a ship
-// under way has her exact pose every step and all her boxes back before anything reaches her, and casting off, sinking and the new hull work.
+// under way has her exact pose every step and is, as one collider, the same ship to rays and to a truck thrown at her as
+// with her boxes one by one, and casting off, sinking and the new hull work.
 // Usage: npm run build && node tools/moored-ship-test.mjs [--port N] [--dist dir]
 import { createRequire } from 'node:module';
 import { preview } from 'vite';
@@ -105,15 +106,24 @@ try {
       const whole = () => s.shelled ? s.shell.isEnabled() && s.colliders.every((k) => k === s.gateCol || !k.isEnabled()) : full(s) && !(s.shell && s.shell.isEnabled());
       await run(420, () => { if (Math.abs(s.speed) < 0.02) return; m++; const e = off(s); w = Math.max(w, e); if (e > 0.002 || !whole() || s.body.isSleeping()) bad++; });
       say('a ship under way: exact pose every step, her boxes one by one or as one', m > 100 && bad <= 1, `${s.name}, ${m} steps at up to ${Math.abs(s.speed).toFixed(1)} m/s, worst ${(w * 1000).toFixed(2)} mm, ${bad} off, as one now: ${!!s.shelled}`);
-      // something fast comes at her: every box is back before it is there
+      // As one collider she must be the same ship to whatever meets her as with her boxes one by one: each trial is run both ways.
       const v = g.vehicles.list.find((k) => k.alive && !k.occupied && k.def.kind === 'ground' && !k.def.static && !k.trailer && !k.cargoOf && !k._lash);
-      S._shell(s, true);
-      const side = s.def.B / 2 + 160; s.toWorld(side, s.def.D + 30, 0, a); const dir = new V3(); s.toWorld(0, s.def.D + 30, 0, dir); dir.sub(a).normalize().multiplyScalar(60);
-      v.body.setTranslation({ x: a.x, y: a.y, z: a.z }, true); v.body.setLinvel({ x: dir.x, y: 6, z: dir.z }, true); v.capture(); v._lastVel.set(dir.x, 6, dir.z);
-      let at = -1, close = 1e9, late = 0;
-      await run(120, () => { const t = v.body.translation(); s.toLocal(t.x, t.y, t.z, a); const d = Math.max(0, Math.abs(a.x) - s.def.B / 2); close = Math.min(close, d); if (full(s)) { if (at < 0) at = d; } else if (d < 60) late++; });
+      const put = S._shell, V = { x: 0, y: 0, z: 0 }, dir = new V3();
+      const both = async (f) => { const r = []; for (const on of [false, true]) { S._shell = () => {}; put.call(S, s, on); r.push(await f()); } S._shell = put; return r; };
+      // rays from all round
+      const rays = []; for (let i = 0; i < 400; i++) { const A = i * 2.399963, R = s.radius + 20; rays.push([Math.cos(A) * R, 1 + (i % 20) * 1.1, Math.sin(A) * R, (i % 7 - 3) * 2, 1 + (i % 9), (i % 11 - 5) * 3]); }
+      const seen = await both(async () => { await run(2); const o = []; for (const q of rays) { s.toWorld(q[0], q[1], q[2], a); s.toWorld(q[3], q[4], q[5], dir); dir.sub(a); const L = dir.length(); dir.divideScalar(L); const h = P.castRay(a.x, a.y, a.z, dir.x, dir.y, dir.z, L * 1.5, 0xffffffff); o.push(h.hit && h.target && h.target.ref === s ? h.toi : -1); } return o; });
+      let diff = 0, met = 0; seen[0].forEach((t, i) => { if (t >= 0) met++; if (Math.abs(t - seen[1][i]) > 0.02) diff++; });
+      say('as one collider: rays meet the same hull', met > 60 && diff === 0, `${met} of ${rays.length} rays meet her, ${diff} otherwise than with her boxes`);
+      // a truck thrown at her side at 14 m/s: how deep it gets, and whether it feels the knock
+      const thrown = await both(async () => {
+        await run(30); s.toWorld(s.def.B / 2 + 9, s.def.D * 0.6, 0, a); s.toWorld(0, s.def.D * 0.6, 0, dir); dir.sub(a).normalize().multiplyScalar(14);
+        v.health = v.def.health; v.body.setTranslation({ x: a.x, y: a.y, z: a.z }, true); v.body.setRotation({ x: 0, y: Math.sin(s.yaw / 2), z: 0, w: Math.cos(s.yaw / 2) }, true); v.body.setAngvel(V, true); v.body.setLinvel({ x: dir.x, y: 3, z: dir.z }, true); v.capture(); v._lastVel.set(dir.x, 3, dir.z);
+        const c0 = v.crashes || 0; let deep = 1e9, knock = 0; await run(120, () => { if (!v.alive || (v.crashes || 0) > c0) knock = 1; const t = v.body.translation(); s.toLocal(t.x, t.y, t.z, a); deep = Math.min(deep, Math.abs(a.x)); }); return [deep, knock];
+      });
+      const side = s.def.B / 2;
+      say('as one collider: her side stops what is thrown at it', thrown.every((t) => t[0] > side - 0.6 && t[1] > 0) && Math.abs(thrown[0][0] - thrown[1][0]) < 0.5, `beam ${side.toFixed(1)} m; nearest to her middle ${thrown.map((t) => t[0].toFixed(2)).join(' / ')} m, knocked ${thrown.map((t) => t[1]).join(' / ')}`);
       S._control = c;
-      say('something fast comes at her: every box in place before it is near', at > 60 && late === 0 && close < 60, `back at ${at.toFixed(0)} m, it came to ${close.toFixed(0)} m`);
     }
 
     // ---- sunk at her berth, and the new hull

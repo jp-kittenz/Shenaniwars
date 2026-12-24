@@ -41,8 +41,6 @@ const STILL_TOL = 0.01;
 const DISTANT = 400;
 /** A vehicle or aircraft on the move this near a ship has her body follow her every step (m). */
 const LOOSE_NEAR = 25;
-/** A vehicle or aircraft this near a ship under way (m, plus its way in 1.2 s) has all her boxes in place. */
-const NEAR = 60;
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _v = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
 const _l = new THREE.Vector3(), _q2 = new THREE.Quaternion(), _ls = new THREE.Vector3(), _lv = { x: 0, y: 0, z: 0 }, _zero = { x: 0, y: 0, z: 0 };
 const _dm = new THREE.Matrix4(), _dq = new THREE.Quaternion(), _dv = new THREE.Vector3(), _ds = new THREE.Vector3(), _dUp = new THREE.Vector3(0, 1, 0);
@@ -696,10 +694,9 @@ export class ShipSystem {
   }
 
   /**
-   * All her boxes as one collider (the same boxes in one compound, so a shell or a sight line meets the same ship), for a
-   * ship under way with nothing that could touch her anywhere near: a hundred-odd boxes moved every step, each looked up
-   * among the 46 000 colliders of the world, were half the physics step once the fleets had sailed. A vehicle, aircraft
-   * or boat on its way to her has her boxes back first (_near). The gate stays a collider of its own.
+   * All her boxes as one collider (the same boxes in one compound, so a shell, a sight line, a wheel or a hull meets the
+   * same ship) once she has been under way for 3 s: a hundred-odd boxes moved every step, each looked up among the 46 000
+   * colliders of the world, were half the physics step once the fleets had sailed. The gate stays a collider of its own.
    */
   _shell(s, on) {
     if (on === !!s.shelled) return;
@@ -1208,8 +1205,9 @@ export class ShipSystem {
     const b = s.body, W = s._sent || (s._sent = { x: NaN, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0 });
     if (s.id % 6 === (this._step || 0) % 6) {
       this._looseBy(s);
-      // (one box list or the other for a while: changing over costs more than a step of either)
-      if (s._near || s.speed === 0 || !s.alive || s.stowedIn) { s._clearT = 0; if (s._near || s.stowedIn || !s.alive) this._shell(s, false); }
+      // (once she is one collider she stays so: changing over costs more than a step of either)
+      if (!s.alive || s.stowedIn) { s._clearT = 0; this._shell(s, false); }
+      else if (s.speed === 0) s._clearT = 0;
       else if ((s._clearT = (s._clearT || 0) + 0.1) > 3) this._shell(s, true);
     }
     const lying = !s._loose && s.speed === 0 && s.sinking === 0 && !s.tug && Math.abs(s.yawRate) < 1e-3;
@@ -1228,18 +1226,16 @@ export class ShipSystem {
   }
 
   /**
-   * Vehicles, aircraft and boats neither lashed down nor asleep: on, over or right beside her (`_loose`), or so near and
-   * so fast that they could be within the next second (`_near`).
+   * Vehicles, aircraft and boats neither lashed down nor asleep: on, over or right beside her (`_loose`).
    */
   _looseBy(s) {
-    s._loose = s._near = false;
+    s._loose = false;
     const list = this.game.vehicles ? this.game.vehicles.list : [], D = s.def, hx = s.radius - D.L / 2 + D.B, hz = D.L / 2;
     for (let i = 0; i < list.length; i++) {
-      const v = list[i], dx = v.pos.x - s.pos.x, dz = v.pos.z - s.pos.z, m = NEAR + (v.airspeed || 0) * 1.2, r = s.radius + m;
+      const v = list[i], dx = v.pos.x - s.pos.x, dz = v.pos.z - s.pos.z, r = s.radius + LOOSE_NEAR;
       if (dx > r || dx < -r || dz > r || dz < -r || v._lash || !v.body || !v.body.isEnabled() || v.body.isSleeping()) continue;
       s.toLocal(v.pos.x, v.pos.y, v.pos.z, _l);
       const ax = Math.abs(_l.x) - hx, az = Math.abs(_l.z) - hz, up = _l.y - D.D;
-      if (ax < m && az < m && up < 40 + m) s._near = true;
       if (ax < LOOSE_NEAR && az < LOOSE_NEAR && up < 60) { s._loose = true; return; }
     }
   }

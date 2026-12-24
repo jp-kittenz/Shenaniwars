@@ -141,6 +141,7 @@ export class RenderSystem {
       this.csm.fade = true;
       // (bias and softness grow with each cascade's texel size: tight contact shadows up close, no acne far off)
       this.csm.lights.forEach((l, i) => {
+        l.shadow.camera.userData.map = i;   // (batch-cull.js nearShadowOnly)
         l.color.set(0xfff1d6);
         l.shadow.normalBias = 0.023 + 0.022 * i;
         l.shadow.bias = -0.000065 * (i + 1);
@@ -735,8 +736,9 @@ gl_FragColor.a = HEAT_A;`);
       const f = this._shadowFrame = (this._shadowFrame || 0) + 1;
       // (but a fast vehicle's shadow, left where it was for a frame or two and then caught up, jumped to and fro behind
       // it: with one about, the second map is drawn every frame and the third every other)
+      // (the second and the third take turns, so that no frame pays for all of them: 1st | 1st + 2nd | 1st + 3rd ...)
       const Q = this._rush, L = this.csm.lights;
-      for (let i = 0; i < L.length; i++) { const every = Q[i] ? Math.max(1, i) : i + 1; L[i].shadow.autoUpdate = false; L[i].shadow.needsUpdate = f % every === 0; Q[i] = 0; }
+      for (let i = 0; i < L.length; i++) { const every = Q[i] ? Math.max(1, i) : 1 << i; L[i].shadow.autoUpdate = false; L[i].shadow.needsUpdate = f % every === (i === 1 ? every - 1 : 0); Q[i] = 0; }
     }
     if (this.trees) this.trees.prepare(cam);
     // FPV video below 60 frames a second: hold the picture between its frames

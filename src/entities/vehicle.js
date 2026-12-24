@@ -282,6 +282,9 @@ const _we = new THREE.Euler(0, 0, 0, 'YXZ');
 const _imp = { x: 0, y: 0, z: 0 };
 /** Summed wheel impulses of one step: linear (_J) and angular about the centre of mass (_L). */
 const _J = new THREE.Vector3(), _L = new THREE.Vector3(), _com = { x: 0, y: 0, z: 0 };
+/** The body's state as stepWheels and capture read it (the engine fills these in place instead of making new objects). */
+const _bT = { x: 0, y: 0, z: 0 }, _bQ = { x: 0, y: 0, z: 0, w: 1 }, _bV = { x: 0, y: 0, z: 0 }, _bW = { x: 0, y: 0, z: 0 };
+const _cT = { x: 0, y: 0, z: 0 }, _cQ = { x: 0, y: 0, z: 0, w: 1 }, _cV = { x: 0, y: 0, z: 0 };
 /** Adds an impulse applied at r (from the centre of mass) to _J / _L. */
 function addAtPoint(imp, rx, ry, rz) {
   _J.x += imp.x; _J.y += imp.y; _J.z += imp.z;
@@ -1033,7 +1036,7 @@ export class Vehicle {
       if ((!this.driver || idle) && !this._towed) return;
       body.wakeUp();
     }
-    const t = body.translation(), q = body.rotation(), lv = body.linvel(), av = body.angvel();
+    const t = body.translation(_bT), q = body.rotation(_bQ), lv = body.linvel(_bV), av = body.angvel(_bW);
     _q.set(q.x, q.y, q.z, q.w);
     _up.set(0, 1, 0).applyQuaternion(_q);
     _fwd.set(0, 0, 1).applyQuaternion(_q);
@@ -1264,13 +1267,15 @@ export class Vehicle {
     const asleep = this.body.isEnabled() && this.body.isSleeping();
     if (asleep && this._read) return;
     this._read = asleep;
-    const t = this.body.translation(), q = this.body.rotation(), lv = this.body.linvel();
-    this.curPos.set(t.x, t.y, t.z);
+    const t = this.body.translation(_cT), q = this.body.rotation(_cQ), lv = this.body.linvel(_cV);
+    // (as numbers: a crash below may read other bodies)
+    const tx = t.x, ty = t.y, tz = t.z, lx = lv.x, ly = lv.y, lz = lv.z;
+    this.curPos.set(tx, ty, tz);
     this.curQuat.set(q.x, q.y, q.z, q.w);
-    this.vel.set(lv.x, lv.y, lv.z);
+    this.vel.set(lx, ly, lz);
     this.airspeed = this.vel.length();
     if (this.alive && this.body.isEnabled()) {
-      const dv = Math.hypot(lv.x - this._lastVel.x, lv.y - this._lastVel.y, lv.z - this._lastVel.z);
+      const dv = Math.hypot(lx - this._lastVel.x, ly - this._lastVel.y, lz - this._lastVel.z);
       if (dv > 0.8) this._jolt = this.ctx.time || 0;
       const threshold = this.def.kind === 'heli' ? 3.2 : this.def.kind === 'jet' ? 5 : 5.5;
       if (dv > threshold) {
@@ -1284,12 +1289,12 @@ export class Vehicle {
       }
       const half = this.terrain.seaHalf;
       const lost = this.isAircraft
-        ? Math.max(Math.abs(t.x), Math.abs(t.z)) > half + CONFIG.match.airLimit
-        : !this.terrain.inSea(t.x, t.z, 3);
+        ? Math.max(Math.abs(tx), Math.abs(tz)) > half + CONFIG.match.airLimit
+        : !this.terrain.inSea(tx, tz, 3);
       // Drowned in deep water, or flown / driven off the edge of the world.
-      if ((t.y < -3 && !this.def.amphibious) || lost) this.destroy();
+      if ((ty < -3 && !this.def.amphibious) || lost) this.destroy();
     }
-    this._lastVel.set(lv.x, lv.y, lv.z);
+    this._lastVel.set(lx, ly, lz);
     if (this.trailer) this._trailerStep();
   }
 
@@ -1474,6 +1479,8 @@ export class Vehicle {
       }
     }
     this._updateHatches(dt);
+    // Shown by its stand-in, parked and empty: nothing on it moves. It is looked over every fourth frame.
+    if (this._proxyOn && !pen && !this.occupied && !this.seatView && !this._towed && camDistSq > PROXY_NEAR2 && !this.ctx.noProxy && this.vel.lengthSq() < 0.04 && (this._rest = ((this._rest ?? this.id) + 1) & 3)) return;
     // Glazed cabs and cockpits: the interior shows through the windows from outside when near.
     // Full quality at any range: no distance-based level of detail on vehicles.
     // (a cabin's interior only through the tinted glass up close: past 60 m it is not to be made out)
@@ -1537,7 +1544,7 @@ export class Vehicle {
     const proxy = camDistSq > (B && !this._proxyOn ? STAND_OUT2 : PROXY_NEAR2) && !this.ctx.noProxy && !this.occupied && !this.seatView && still && (B || !this.def.static) && !this._towed
       && !(now < (this._proxyCool || 0));
     if (proxy) {
-      if (this._proxyOn && (this._proxyChk = (this._proxyChk || 0) + 1) % 15 === 0 && outdated(this)) {
+      if (this._proxyOn && (this._proxyChk = (this._proxyChk || 0) + 1) % 4 === 0 && outdated(this)) {
         setProxy(this, false); this._proxyCool = now + 1500; this._proxyDirty = true;
       } else if (!this._proxyOn && now - _lastBake > 6) {
         // (with batches one is baked at a time, over a few frames)
