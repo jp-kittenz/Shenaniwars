@@ -81,8 +81,9 @@ export class RenderSystem {
     this.quality = qualityProfile(qualityName, this.mobile);
     const q = this.quality;
 
+    // (with the passes after it only whole pictures go to the canvas: no depth of its own to keep and clear every frame)
     this.renderer = new THREE.WebGLRenderer({
-      canvas, antialias: q.antialias, powerPreference: 'high-performance', stencil: false, alpha: false,
+      canvas, antialias: q.antialias, powerPreference: 'high-performance', stencil: false, alpha: false, depth: !q.post,
     });
     const r = this.renderer;
     skipEmpty(r);

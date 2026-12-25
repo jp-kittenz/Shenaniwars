@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ownShadowMaterial } from '../systems/shadow-materials.js';
 import { BatchSpace, writeAt, forgetRanges, canBatch } from '../systems/batch-space.js';
-import { cullBatch } from '../systems/batch-cull.js';
+import { cullBatch, pixelsOf } from '../systems/batch-cull.js';
 import { partLevels, loadedLevels, levelAt, VEHICLE_FROM } from './vehicle-lod.js';
 
 /**
@@ -192,7 +192,7 @@ class Page {
     this.level = new Uint8Array(64);
     M.userData.page = this;                      // (render-stats.js: triangles by owner)
     const any = /** @type {any} */ (M), page = this;
-    any.onBeforeRender = function (r, scene, camera) { page.sent(); mgr._tick(r); cullBatch(M, camera, M.sortObjects, page.pick(0, page.main)); };
+    any.onBeforeRender = function (r, scene, camera) { page.sent(); mgr._tick(r); pixelsOf(r, camera); cullBatch(M, camera, M.sortObjects, page.pick(0, page.main)); };
     // (a shadow never needs the finest version, and parts that cast none are left out)
     any.onBeforeShadow = function (r, o, camera, shadowCamera) { page.sent(); mgr._tick(r); cullBatch(M, shadowCamera, false, page.pick(shadowCamera.userData.map > 1 ? 2 : 1, page.cast)); };
     // (an unseen instance: the page has its buffers and colour texture, so its shaders compile behind the loading screen)

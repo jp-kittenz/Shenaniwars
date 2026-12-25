@@ -111,6 +111,9 @@ const BURN = { grad: 2.4, mlrs: 3.0, smerch: 3.4, tbm: 6.0 };
 const _bp = new THREE.Vector3(), _bq = new THREE.Quaternion(), _bs = new THREE.Vector3(), _bm = new THREE.Matrix4(), _bc = new THREE.Color();
 const _Z = new THREE.Vector3(0, 0, 1), _bt = new THREE.Vector3(), _bx = new THREE.Vector3(), _by = new THREE.Vector3(), _bn = new THREE.Vector3();
 
+/** A puff's outline: the eight-cornered one round the disc it fills (a square's corners are a fifth of its pixels, each looked at only to be left out). */
+const PUFF = Float32Array.from({ length: 24 }, (_, i) => { const a = (Math.floor(i / 3) + 0.5) * Math.PI / 4, r = 0.5 / Math.cos(Math.PI / 8); return i % 3 === 0 ? Math.cos(a) * r : i % 3 === 1 ? Math.sin(a) * r : 0; });
+
 /**
  * Tileable fractal-noise texture for the smoke shader (8 × 8 noise units over 256 px, wrapping): R = four octaves
  * of smooth value noise (the fbm the shader used to compute per pixel), G = one octave (flame flicker).
@@ -233,8 +236,8 @@ export class RocketFX {
     this._alive = 0;
 
     const geo = (this.geo = new THREE.InstancedBufferGeometry());
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]), 3));
-    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    geo.setAttribute('position', new THREE.BufferAttribute(PUFF, 3));
+    geo.setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7]);
     this._aPos = new THREE.InstancedBufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
     this._aData = new THREE.InstancedBufferAttribute(this.data, 4).setUsage(THREE.DynamicDrawUsage);
     this._aCol = new THREE.InstancedBufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage);

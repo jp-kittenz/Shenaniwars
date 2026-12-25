@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { canBatch, forgetRanges } from '../systems/batch-space.js';
-import { cullBatch } from '../systems/batch-cull.js';
+import { cullBatch, pixelsOf } from '../systems/batch-cull.js';
 import { ownShadowMaterial } from '../systems/shadow-materials.js';
 import { compact } from '../world/mesh-lod.js';
 import { FLEET_ROW, fleetLighting, lampRow } from './ship-lighting.js';
@@ -73,7 +73,7 @@ export class FleetBatch {
     const seen = { at, level, least: 0, cast: null }, shade = { at, level, least: 1, cast };
     let sent = false;
     const tick = (r) => { if (!sent) { sent = true; forgetRanges(M); } fleet._tick(r); };
-    any.onBeforeRender = (r, scene, camera) => { tick(r); cullBatch(M, camera, clear, seen); };
+    any.onBeforeRender = (r, scene, camera) => { tick(r); pixelsOf(r, camera); cullBatch(M, camera, clear, seen); };
     // (the outermost shadow map has a dot of some 15 cm: the third version, 5 cm off at most, casts the same shadow)
     any.onBeforeShadow = (r, o, camera, shadowCamera) => { tick(r); shade.least = shadowCamera.userData.map > 1 ? 2 : 1; cullBatch(M, shadowCamera, false, shade); };
     this.sys.game.render.scene.add(M);

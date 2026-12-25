@@ -3,6 +3,20 @@ import * as THREE from 'three';
 const _pv = new THREE.Matrix4(), _frustum = new THREE.Frustum(), _sphere = new THREE.Sphere();
 /** The six planes of the view, four numbers each. */
 const P = new Float64Array(24);
+/**
+ * What is smaller across than this many pixels of the picture is not drawn: it lies between the points where pixels are
+ * looked at more often than on one, and where it does hit one, it is there one frame and gone the next. A far tank's roof
+ * gun and hatches, a far ship's railings: tens of thousands of triangles.
+ */
+const LEAST_PX = 0.5;
+const _size = new THREE.Vector4();
+/** Pixels a metre at one metre's distance covers, for the pass at hand (0: draw everything). */
+let focal = 0;
+/** The height in pixels of what is drawn to now, for `cullBatch`. @param {any} r  the renderer @param {any} camera */
+export function pixelsOf(r, camera) {
+  const to = r.getRenderTarget();
+  focal = camera.isPerspectiveCamera ? (to ? to.height : r.getDrawingBufferSize(_size).y) * 0.5 * camera.projectionMatrix.elements[5] : 0;
+}
 /** What is in sight, to be sorted. @type {{id: number, z: number, start: number, count: number}[]} */
 const list = [], pool = /** @type {typeof list} */ ([]);
 // (whole numbers back: a difference is a new object for every comparison)
@@ -71,7 +85,8 @@ export function cullBatch(mesh, camera, sort, pick) {
   const cast = pick ? pick.cast : null, on = pick && pick.on ? pick.on : null, cull = mesh.perObjectFrustumCulled, clear = mesh.material.transparent, e = camera.matrixWorld.elements;
   if (cull) planes(camera);
   if (cull || sort) { const T = mesh._matricesTexture; if (!C.known || C.version !== T.version || C.tex !== T) placeBalls(mesh, C, T); }
-  const id = C.id, B = C.ball;
+  const id = C.id, B = C.ball, f = focal / (LEAST_PX * 0.5), tiny = f * f;
+  focal = 0;
   let changed = false, n = 0;
   list.length = 0;
   for (let k = 0; k < C.n; k++) {
@@ -85,6 +100,7 @@ export function cullBatch(mesh, camera, sort, pick) {
         if (P[0] * x + P[1] * y + P[2] * w + P[3] < r || P[4] * x + P[5] * y + P[6] * w + P[7] < r || P[8] * x + P[9] * y + P[10] * w + P[11] < r
           || P[12] * x + P[13] * y + P[14] * w + P[15] < r || P[16] * x + P[17] * y + P[18] * w + P[19] < r || P[20] * x + P[21] * y + P[22] * w + P[23] < r) continue;
       }
+      if (tiny > 0) { const dx = x - e[12], dy = y - e[13], dz = w - e[14], r = B[b + 3]; if (r * r * tiny < dx * dx + dy * dy + dz * dz) continue; }
       if (sort) z = -(e[8] * (x - e[12]) + e[9] * (y - e[13]) + e[10] * (w - e[14]));
     }
     let start = C.start[k], count = C.count[k];
@@ -131,7 +147,7 @@ function planes(camera) {
  * @param {(r: any) => void} [before]  called ahead of each pass
  */
 export function quickBatch(mesh, before) {
-  mesh.onBeforeRender = (r, _s, camera) => { if (before) before(r); cullBatch(mesh, camera, mesh.sortObjects); };
+  mesh.onBeforeRender = (r, _s, camera) => { if (before) before(r); pixelsOf(r, camera); cullBatch(mesh, camera, mesh.sortObjects); };
   mesh.onBeforeShadow = (r, _o, _c, shadowCamera) => { if (before) before(r); cullBatch(mesh, shadowCamera, false); };
 }
 
