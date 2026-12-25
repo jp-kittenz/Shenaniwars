@@ -21,6 +21,8 @@ import { TASK_NAMES, VMODE_NAMES, VehicleOrchestrator } from './vehicle-orchestr
 import { Action, ACTION_NAMES, AILod, AI_TUNING, CLASS_NAMES, MsgState, ORDER_NAMES, SoldierClass, clamp } from './types.ts';
 import type { AgentLike, FlagLike, GameLike, PropLike, SoldierLike, VehicleLike } from './types.ts';
 import { teamName } from '../core/manifests.ts';
+// @ts-ignore (plain JS)
+import { meter, A_GRID, A_SEE, A_THINK, A_RAYS, A_TACTIC, A_COMMAND, A_SQUADS, A_ORDERS, A_ACT } from '../systems/frame-meter.js';
 
 /** Slices of the fixed 60 Hz AI clock: observer o perceives when frame % 12 == o % 12 (5 Hz) … */
 const PERCEPTION_SLICES = AI_TUNING.clockHz / AI_TUNING.perceptionHz; // 12
@@ -590,17 +592,21 @@ export class AIDirector {
 
   update(dt: number): void {
     const t0 = performance.now();
-    const g = this.game, time = g.time, S = this.S;
+    const g = this.game, time = g.time, S = this.S, M = meter.on ? meter : null;
     // Spatial grids every other frame (MM1): 8 cm of infantry / 0.7 m of fast vehicle movement between rebuilds is
     // inside every query's margin (grid cells are 16 m; queries add 2 m and more).
+    if (M) M.sub(A_GRID);
     if ((this.gridFrame++ & 1) === 0) this.rebuildGrid();
+    if (M) M.sub(A_SEE);
     this.radio.update(time);
     this.smoke.update(dt, time, g);
     this.smokeGrid.update(dt, time, this.smoke, g);
     this.investigation.decay(dt);
     if ((this.invAcc += dt) >= 1) { this.invAcc = 0; this.bodiesTick(time); }
     if ((this.physAcc += dt) >= 0.5) { this.physAcc = 0; this.physicalTick(); }
+    if (M) M.sub(A_TACTIC);
     this.tactics.update(dt);
+    if (M) M.sub(A_SEE);
     this.calm.refresh(time);
 
     // Fixed AI clock: perception and tactics as id-modulo slices.
@@ -608,6 +614,7 @@ export class AIDirector {
     while (this.acc >= 1) {
       this.acc -= 1;
       const f = ++this.frame;
+      if (M) M.sub(A_SEE);
       const pSlice = f % PERCEPTION_SLICES;
       for (let o = pSlice; o < S; o += PERCEPTION_SLICES) {
         const ps = g.soldiers[o];
@@ -620,6 +627,7 @@ export class AIDirector {
         this.engine.perceive(o);
         if (this.calm.tier[o] && this.agents[o]!.target) this.engine.onWake(o);
       }
+      if (M) M.sub(A_THINK);
       const tSlice = f % TACTICAL_SLICES;
       for (let o = tSlice; o < S; o += TACTICAL_SLICES) {
         if (!this.agents[o] || !g.soldiers[o].alive) continue;
@@ -630,7 +638,9 @@ export class AIDirector {
     }
     // Global line-of-sight budget for this rendered frame (maxRaysPerFrame): 20 rays per 200 soldiers, 20..48, halved
     // while the AI step is running over its 1.75 ms budget (the queue is prioritised, so the cut drops the least urgent).
+    if (M) M.sub(A_RAYS);
     this.engine.processLos(this.maxRaysPerFrame());
+    if (M) M.sub(A_COMMAND);
 
     // The sides' commanders (each thinks once a second, half a second apart) and the other big jobs (the frontline grid
     // every 1.5 s, the vehicles' danger layers every 2 s) take turns: one of them a frame, whatever else is due waits.
@@ -648,8 +658,11 @@ export class AIDirector {
     this.siegeTimer = turn(this.siegeTimer - dt, 0.5, () => this.siegeTargets(time));
     if ((this.reconTimer -= dt) <= 0) { this.reconTimer = 1; this.recon.decay(1); }
 
+    if (M) M.sub(A_SQUADS);
     this.squads.update(dt, this.agents);
+    if (M) M.sub(A_ORDERS);
     this.orchestrator.update(dt);
+    if (M) M.sub(A_ACT);
 
     // Actuators: intent → motion / aim / fire / vehicle controls, on a cadence set by what each one is doing (MM1: 500
     // actuators inside the 1.75 ms AI budget):
@@ -692,6 +705,7 @@ export class AIDirector {
       a.update(dt + this.actDt[o]); this.actDt[o] = 0;
     }
 
+    if (M) M.sub(-1);
     const ms = performance.now() - t0;
     this.msAvg = this.msAvg * 0.95 + ms * 0.05;
     this.stepMsAvg = this.msAvg;

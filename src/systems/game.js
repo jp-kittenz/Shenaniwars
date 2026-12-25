@@ -10,7 +10,7 @@ import { WEAPONS as _WDEFS } from '../entities/weapons.js';
 applyNamingRegistry(_VDEFS, _WDEFS);
 import { IndirectFire, AmmoPools, GearPickups } from './ballistics.ts';
 import { tierKey } from '../core/quality.js';
-import { meter, PHYS, VEH, SHIPS, AIR, AI, MEN, NAV, FX, OTHER } from './frame-meter.js';
+import { meter, PHYS, VEH, SHIPS, AIR, AI, MEN, NAV, FX, OTHER, S_MOVE, S_CREW, S_GUNS, S_OPS, S_PLACE, S_DRAW } from './frame-meter.js';
 import { RenderStats, GpuTimer } from './render-stats.js';
 import { VoxelDestruction } from '../world/voxel-destruction.ts';
 import { DynamicCoverGrid } from './navigation.js';
@@ -824,24 +824,27 @@ export class Game {
     // (what is left of a step waits for the next frame. Cut off at the limit instead, a frame of 1.8 steps after one of
     // 1.8 lost 0.6 of a step, and vehicles and ships fell behind the soldiers. `dt` is held to the limit, _frame.)
     this._acc += dt;
+    if (M) M.sub(S_MOVE);
     this.ships.update(dt);
+    if (M) M.sub(S_CREW);
     this.shipCrew.update(dt);
+    if (M) M.sub(S_GUNS);
     this.navalWeapons.update(dt);
-    if (M) M.to(AIR);
+    if (M) { M.to(AIR); M.sub(-1); }
     this.navalAir.update(dt);
-    if (M) M.to(SHIPS);
+    if (M) { M.to(SHIPS); M.sub(S_OPS); }
     this.dockOps.update(dt);
     this.shipRaids.update(dt);
     this.coastal.update(dt);
     this.navalAI.update(dt);
     this.craftOps.update(dt);
     let stepped = 0;
-    if (M) M.to(SHIPS);
+    if (M) { M.to(SHIPS); M.sub(-1); }
     const from = M ? M.t : 0;
     while (this._acc >= h) {
-      if (M) { M.to(SHIPS); M.steps++; }
+      if (M) { M.to(SHIPS); M.steps++; M.sub(S_MOVE); }
       this.ships.fixedUpdate(h);
-      if (M) M.to(AIR);
+      if (M) { M.to(AIR); M.sub(-1); }
       this.navalAir.fixedUpdate(h);
       if (M) M.to(VEH);
       this.vehicles.fixedUpdate(h);
@@ -854,13 +857,13 @@ export class Game {
     if (M) { M.to(VEH); M.step = M.t - from; }
     if (stepped) this.vehicles.aim(stepped);
     this.vehicles.interpolate(this._acc / h);
-    if (M) M.to(SHIPS);
+    if (M) { M.to(SHIPS); M.sub(S_PLACE); }
     this.ships.carry();
     this.shipCrew.place();
     this.shipRaids.place(); this.navalAI.place(); this.craftOps.place();
 
     // 3) Kinematic soldiers (seated ones follow their interpolated vehicle).
-    if (M) M.to(MEN);
+    if (M) { M.to(MEN); M.sub(-1); }
     this._stepSoldiers(dt, this.time, this.map.terrain, playing);
     if (M) M.to(NAV);
     // soldiers do not overlap (separation pass)
@@ -945,12 +948,12 @@ export class Game {
     if (M) M.to(OTHER);
     this.chunks.update(dt, cam.position);
     this.water.update(dt, cam.position, this.time);
-    if (M) M.to(SHIPS);
+    if (M) { M.to(SHIPS); M.sub(S_DRAW); }
     this.ships.render(dt, cam.position);
     this.shipCrew.render(dt, cam.position);
     this.navalWeapons.render(cam.position);
     this.shipLights.render(dt, cam.position);
-    if (M) M.to(OTHER);
+    if (M) { M.to(OTHER); M.sub(-1); }
     this.water.interact(this, dt, cam.position);
     this.optics.update(dt);
     this.traumaFx.update(dt);

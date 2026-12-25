@@ -1,4 +1,4 @@
-import { meter, PHYS, VEH, SHIPS, AIR, AI, MEN, NAV, FX, OTHER, CULL, SHADOW, MAIN, POST, METER, GAP, GAME, DRAW, WAIT, STEP, STEPS, DPR, PROGS, SWAPS, TAGS, COLS, KEEP,
+import { meter, PHYS, VEH, SHIPS, AIR, AI, MEN, NAV, FX, OTHER, CULL, SHADOW, MAIN, POST, METER, GAP, GAME, DRAW, WAIT, STEP, STEPS, DPR, PROGS, SWAPS, TAGS, COLS, KEEP, SUBS, SUB_NAMES, S_MOVE,
   T_FULL, T_SMALL, T_BOX, T_DPR, T_POLL, T_FULL_LATE, T_SMALL_LATE } from '../systems/frame-meter.js';
 
 /** Which commit the page was built from (vite.config.js). @type {{commit: string, branch: string}} */
@@ -150,6 +150,14 @@ export class DebugPanel {
     return `phys ${ms(A[PHYS])} veh ${ms(A[VEH])} ships ${ms(A[SHIPS])} air ${ms(A[AIR])} ai ${ms(A[AI] + A[MEN])} (men ${ms(A[MEN])}) nav ${ms(A[NAV])} fx ${ms(A[FX])} other ${ms(A[OTHER])}`;
   }
 
+  /** What `ai` and `ships` are made of: the average of each piece and, after the slash, its longest in the last two seconds. */
+  _pieces() {
+    const B = meter.subAvg, T = meter.subTop, name = (/** @type {number} */ i) => `${SUB_NAMES[i]} ${ms(B[i])}/${ms(T[i])}`;
+    const a = [], s = [];
+    for (let i = 0; i < SUBS; i++) (i < S_MOVE ? a : s).push(name(i));
+    return `ai ${a.join(' ')}\nships ${s.join(' ')}`;
+  }
+
   /** @param {any} A */
   _drawParts(A) { return `cull ${ms(A[CULL])} shadow ${ms(A[SHADOW])} main ${ms(A[MAIN])} post ${ms(A[POST])}`; }
 
@@ -199,15 +207,15 @@ export class DebugPanel {
     return lines.filter(Boolean).join('\n');
   }
 
-  /** Page 2: what is drawn. One frame in every two seconds is broken down by owner. @param {boolean} alone  not under page 1 */
+  /** Page 2: what is drawn. One frame in every two seconds is broken down by owner. (The DPR stands on page 1.) @param {boolean} alone  not under page 1 */
   _draws(alone) {
-    const S = this.game.renderStats, s = S.last, top = alone ? `${this.head}\n${this._fpsLine()}\n${this._tried()}\n${this._gameLine()}\n${this._dprLine()}\n` : '';
+    const S = this.game.renderStats, s = S.last, top = `${alone ? `${this.head}\n${this._fpsLine()}\n${this._tried()}\n${this._gameLine()}\n` : ''}${this._pieces()}\n`;
     if (!s) return `${top}sampling…`;
     const P = s.passes, L = s.lights;
     return `${top}AA ${[s.msaa ? `${s.msaa}x` : S.device.canvasAA ? 'canvas' : '', s.fxaa ? 'FXAA' : ''].filter(Boolean).join('+') || 'off'}  sharp ${s.sharp || 'off'}  SSAO ${s.ssao ? 'on' : 'off'}  lights ${L.total}: ${L.dir} sun ${L.hemi} sky ${L.point} point ${L.spot} spot  multi_draw ${S.device.multiDraw ? 'YES' : 'NO'}${this.game.vehicles.batches ? '' : ' (vehicles unbatched)'}\n`
-      + `calls ${s.calls}: main ${P.main} shadow ${P.shadow} post ${P.post} other ${P.viewmodel + P.smoke + P.other}  tris ${k(s.tris)} (shadow ${k(s.shadowTris)})\n`
+      + `calls ${s.calls}: main ${P.main} shadow ${P.shadow} post ${P.post} other ${P.viewmodel + P.smoke + P.other}  tris ${k(s.tris)} (shadow ${k(s.shadowTris)})`
       // (triangles and pieces count every pass: a model that also casts into two shadow maps stands three times in them)
-      + ` tris main+shadow pieces\n${s.owners.slice(0, 9).map((/** @type {any} */ o) => `${k(o.tris).padStart(5)} ${String(o.calls - o.shadow).padStart(3)}+${String(o.shadow).padEnd(2)} ${String(o.draws).padStart(4)} ${o.owner}`).join('\n')}`;
+      + `  below: tris main+shadow pieces\n${s.owners.slice(0, 9).map((/** @type {any} */ o) => `${k(o.tris).padStart(5)} ${String(o.calls - o.shadow).padStart(3)}+${String(o.shadow).padEnd(2)} ${String(o.draws).padStart(4)} ${o.owner}`).join('\n')}`;
   }
 
   /** On a desktop there is room for the AI as well: its figures, and what it knows about the soldier or vehicle under the crosshair. */
@@ -230,6 +238,7 @@ export class DebugPanel {
       line('frame', GAP), line('game', GAME), line('draw', DRAW), line('wait', WAIT),
       line('phys', PHYS), line('veh', VEH), line('ships', SHIPS), line('air', AIR), line('ai', AI), line('men', MEN), line('nav', NAV), line('fx', FX), line('other', OTHER),
       line('cull', CULL), line('shadow', SHADOW), line('main', MAIN), line('post', POST), line('meter', METER),
+      ...SUB_NAMES.map((name, j) => { const a = Float32Array.from(row, (i) => meter.subRows[i * SUBS + j]).sort(), m = a.length; return ` ${j < S_MOVE ? 'ai' : 'ships'} ${name}`.padEnd(16) + `${a[m >> 1].toFixed(1)}`.padStart(6) + a[Math.min(m - 1, Math.floor(m * 0.95))].toFixed(1).padStart(8) + a[m - 1].toFixed(1).padStart(8); }),
       `steps ${(steps / row.length).toFixed(2)} a frame, ${steps ? (sum(STEP) / steps).toFixed(2) : '-'} ms each`,
       `DPR min ${d[0].toFixed(2)} max ${d[d.length - 1].toFixed(2)}`,
       `frames with a full GC ${count(T_FULL)}, a small GC ${count(T_SMALL)}, emitBox ${count(T_BOX)}, dprChange ${count(T_DPR)}, new shaders ${row.filter((i) => R[i * COLS + PROGS] > 0).length}, shipSwap ${row.filter((i) => R[i * COLS + SWAPS] > 0).length}, poll ${count(T_POLL)}`,

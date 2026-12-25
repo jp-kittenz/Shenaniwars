@@ -15,6 +15,11 @@ const IDLE = 14;
 export const GAP = 14, GAME = 15, DRAW = 16, WAIT = 17, STEP = 18, STEPS = 19, DPR = 20, PROGS = 21, SWAPS = 22, TAGS = 23;
 export const COLS = 24;
 
+/** What AI (the first nine) and SHIPS (the rest) are made of, on a clock of their own beside the parts: `sub(k)`. */
+export const A_GRID = 0, A_SEE = 1, A_THINK = 2, A_RAYS = 3, A_TACTIC = 4, A_COMMAND = 5, A_SQUADS = 6, A_ORDERS = 7, A_ACT = 8, S_MOVE = 9, S_CREW = 10, S_GUNS = 11, S_OPS = 12, S_PLACE = 13, S_DRAW = 14;
+export const SUB_NAMES = ['grid', 'see', 'think', 'rays', 'tactics', 'command', 'squads', 'orders', 'act', 'move', 'crew', 'guns', 'ops', 'place', 'draw'];
+export const SUBS = SUB_NAMES.length;
+
 /** What else happened in a frame (TAGS). */
 export const T_FULL = 1, T_SMALL = 2, T_BOX = 4, T_DPR = 8, T_POLL = 16, T_FULL_LATE = 32, T_SMALL_LATE = 64;
 
@@ -30,6 +35,8 @@ export class FrameMeter {
     this.cur = new Float64Array(PARTS); this.part = IDLE; this.t = 0;
     /** Of the frame under way: all fixed steps together, and how many. */
     this.step = 0; this.steps = 0;
+    /** The same of the smaller pieces; the one under way (-1: none), and since when. */
+    this.piece = new Float64Array(SUBS); this._sub = -1; this._subT = 0;
     /** Counted wherever it happens, on or off: building chunks written anew, ships that changed colliders. */
     this.boxes = 0; this.swaps = 0;
     /** The frame just drawn was broken down by owner (render-stats.js): its draws were slower, so it is not counted. */
@@ -55,6 +62,8 @@ export class FrameMeter {
       this.rows = new Float32Array(KEEP * COLS); this.at = new Float64Array(KEEP);
       /** Running average of each column, the slowest frame of the window under way, and of the last whole one. */
       this.row = new Float32Array(COLS); this.avg = new Float32Array(COLS); this.worst = new Float32Array(COLS); this.slow = new Float32Array(COLS);
+      /** The pieces likewise: every frame kept, the running average, and the longest of each in the window under way and the last whole one (not of one and the same frame). */
+      this.subRows = new Float32Array(KEEP * SUBS); this.subAvg = new Float32Array(SUBS); this._subTop = new Float32Array(SUBS); this.subTop = new Float32Array(SUBS);
       /** Gaps of the window under way; the last whole one's: median, 95th of a hundred, longest, over 34 ms, frames. */
       this._gaps = new Float32Array(1024); this._ng = 0; this.gaps = new Float32Array(5);
       this._watchMemory();
@@ -79,11 +88,18 @@ export class FrameMeter {
     return was;
   }
 
+  /** The time since the last call goes to the piece under way; `k` is next, -1 for none of them. (Only called while the readout is on.) @param {number} k */
+  sub(k) {
+    const now = performance.now();
+    if (this._sub >= 0) this.piece[this._sub] += now - this._subT;
+    this._sub = k; this._subT = now;
+  }
+
   /** The picture is handed over: what comes before the next frame is none of the game's work. */
   end() { this.to(OTHER); this.part = IDLE; }
 
   /** A frame begins. @param {number} now */
-  begin(now) { this.cur.fill(0); this.step = 0; this.steps = 0; this.t = now; this.part = OTHER; }
+  begin(now) { this.cur.fill(0); this.piece.fill(0); this._sub = -1; this.step = 0; this.steps = 0; this.t = now; this.part = OTHER; }
 
   /**
    * Books the frame that has just ended. @param {number} now  start of the next one @param {number} gap  ms between the two
@@ -109,16 +125,18 @@ export class FrameMeter {
       R[METER] = own + meter; R[GAP] = g; R[GAME] = game; R[DRAW] = draw; R[WAIT] = Math.max(0, g - game - draw);
       R[STEP] = this.step; R[STEPS] = this.steps; R[DPR] = dpr; R[PROGS] = more; R[SWAPS] = swaps; R[TAGS] = tags;
       const A = /** @type {Float32Array} */ (this.avg), k = 1 - Math.exp(-gap / REACH);
+      const p = this.piece, B = /** @type {Float32Array} */ (this.subAvg), T = /** @type {Float32Array} */ (this._subTop);
+      for (let i = 0; i < SUBS; i++) { B[i] += (p[i] - B[i]) * (this._begun ? k : 1); if (p[i] > T[i]) T[i] = p[i]; }
       if (!this._begun) { this._begun = true; A.set(R); } else for (let i = 0; i < DPR; i++) A[i] += (R[i] - A[i]) * k;
       this._last = g > this.worst[GAP];
       if (this._last) this.worst.set(R);
-      if (live) { const i = this.n++ % KEEP; this.rows.set(R, i * COLS); this.at[i] = now; }
+      if (live) { const i = this.n++ % KEEP; this.rows.set(R, i * COLS); this.subRows.set(p, i * SUBS); this.at[i] = now; }
     }
     if (now - this._since < WINDOW || !this._ng) return;
     const a = this._gaps.subarray(0, this._ng).sort(), n = a.length, O = this.gaps;
     let over = 0; for (let i = n - 1; i >= 0 && a[i] > 34; i--) over++;
     O[0] = a[n >> 1]; O[1] = a[Math.min(n - 1, Math.floor(n * 0.95))]; O[2] = a[n - 1]; O[3] = over; O[4] = n;
-    this.slow.set(this.worst); this.worst.fill(0);
+    this.slow.set(this.worst); this.worst.fill(0); this.subTop.set(this._subTop); this._subTop.fill(0);
     this._ng = 0; this._since = now;
   }
 
