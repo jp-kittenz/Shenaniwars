@@ -66,8 +66,6 @@ export class PhysicsSystem {
     this._hashN = hn;
     /** @type {import('../world/map-generator.js').Prop[][]} */
     this._hash = Array.from({ length: hn * hn }, () => []);
-    /** Place and reach (x, z, radius) of each cell's props, in the order of its list: `pushOut`. @type {(Float64Array | null)[]} */
-    this._tight = new Array(hn * hn).fill(null);
     for (const p of map.props) this._addProp(p);
     // Rapier builds its query acceleration structure during a step; prime it so
     // ray queries work before the first simulated frame.
@@ -125,14 +123,7 @@ export class PhysicsSystem {
     const reach = (p.r || hypot2(p.hx, p.hz)) + 1;
     const c0x = this._hc(p.x - reach), c1x = this._hc(p.x + reach);
     const c0z = this._hc(p.z - reach), c1z = this._hc(p.z + reach);
-    for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) { const k = cz * this._hashN + cx; this._hash[k].push(p); this._tight[k] = null; }
-  }
-
-  /** Packs one cell for `pushOut`. @param {number} k */
-  _pack(k) {
-    const L = this._hash[k], T = this._tight[k] = new Float64Array(L.length * 3);
-    for (let i = 0; i < L.length; i++) { const p = L[i]; T[i * 3] = p.x; T[i * 3 + 1] = p.z; T[i * 3 + 2] = Math.max(p.r || 0, 0.16, p.type === 'tree' ? 0.34 * p.scale : 0, hypot2(p.hx || 0, p.hz || 0)); }
-    return T;
+    for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) this._hash[cz * this._hashN + cx].push(p);
   }
 
   _hc(v) { return clamp(Math.floor((v + this.map.terrain.half) / HASH_CELL), 0, this._hashN - 1); }
@@ -245,12 +236,9 @@ export class PhysicsSystem {
    */
   /** (stepOver: a man climbing over logs, which lie knee-high) */
   pushOut(pos, radius, stepOver = false) {
-    const cell = this._hc(pos.z) * this._hashN + this._hc(pos.x), list = this._hash[cell], T = this._tight[cell] || this._pack(cell), wide = radius * 1.5;
+    const list = this.propsNear(pos.x, pos.z);
     let moved = false;
-    for (let i = 0, k = 0; i < list.length; i++, k += 3) {
-      // (nearly every prop of the cell is out of reach: told from the packed list, without a look at the prop itself)
-      const ex = pos.x - T[k], ez = pos.z - T[k + 1], er = T[k + 2] + wide;
-      if (ex * ex + ez * ez > er * er) continue;
+    for (let i = 0; i < list.length; i++) {
       const p = list[i];
       if (!p.alive || p.felled || (stepOver && p.type === 'log')) continue;
       const dx = pos.x - p.x, dz = pos.z - p.z;
