@@ -10,6 +10,8 @@ const TRENCH_COST_V = 14;
 const REG = 16, REG_BITS = 4;
 /** Components per region tracked by the coarse route (more pieces merge into the last). */
 const RCOMP = 16;
+/** Bytes kept for each border between two regions: how many pairs of components meet there, then the pairs. */
+const JOINT = REG + 1;
 /**
  * Long routes are searched a hop at a time: the fine search runs to a point HOP regions (≈ 500 m) along the coarse
  * route and returns that as a partial path; the agent asks for the next hop before reaching its end. On the 8 km²
@@ -195,6 +197,11 @@ export class NavigationSystem {
      * coastline, the river, a wall), which sent the fine search into dead ends and a full-map retry.
      */
     this.regLab = [new Uint8Array(count), new Uint8Array(count)];
+    /**
+     * Per layer, region and side (east, west, south, north): which component meets which across that border, each pair
+     * once in the order of the cells ([count, pairs of 4 + 4 bits]; 255: to be looked up again, a region there changed).
+     */
+    this._joints = [new Uint8Array(rc * 4 * JOINT).fill(255), new Uint8Array(rc * 4 * JOINT).fill(255)];
     this._labStack = new Int32Array(REG * REG);
     this._labSize = new Int32Array(REG * REG + 1); this._labMap = new Uint8Array(REG * REG + 1);
     this._corr = new Uint32Array(rc);
@@ -295,6 +302,13 @@ export class NavigationSystem {
       if (z0 > 0) for (let x = x0; x < x1; x++) if (!this.blockedCell(z0 * n + x, veh) && !this.blockedCell((z0 - 1) * n + x, veh)) { link |= 8; break; }
       this.regOpen[layer][ri] = free > 0 ? 1 : 0;
       this.regLink[layer][ri] = link;
+      // (what meets across its borders, seen from either side, is no longer known)
+      const J = this._joints[layer];
+      for (let d = 0; d < 4; d++) J[(ri * 4 + d) * JOINT] = 255;
+      if (rx + 1 < rn) J[((ri + 1) * 4 + 1) * JOINT] = 255;
+      if (rx > 0) J[(ri - 1) * 4 * JOINT] = 255;
+      if (rz + 1 < rn) J[((ri + rn) * 4 + 3) * JOINT] = 255;
+      if (rz > 0) J[((ri - rn) * 4 + 2) * JOINT] = 255;
       // components (4-connected: the fine search's diagonal moves need both side cells free, so they join nothing more)
       const lab = this.regLab[layer], st = this._labStack, size = this._labSize, map = this._labMap;
       for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) lab[z * n + x] = 0;
@@ -328,6 +342,24 @@ export class NavigationSystem {
     }
   }
 
+  /** Looks up which components meet across side `d` of region `ri` (_joints). @param {number} ri @param {number} d @param {number} layer */
+  _joint(ri, d, layer) {
+    const n = this.n, rn = this.rn, lab = this.regLab[layer], J = this._joints[layer], at = (ri * 4 + d) * JOINT;
+    const x0 = (ri % rn) * REG, z0 = ((ri / rn) | 0) * REG, x1 = Math.min(n, x0 + REG), z1 = Math.min(n, z0 + REG);
+    const along = d < 2 ? z1 - z0 : x1 - x0;
+    let m = 0;
+    for (let k = 0; k < along; k++) {
+      const a = d === 0 ? (z0 + k) * n + x1 - 1 : d === 1 ? (z0 + k) * n + x0 : d === 2 ? (z1 - 1) * n + x0 + k : z0 * n + x0 + k;
+      const c1 = lab[a], c2 = c1 === 0 ? 0 : lab[d === 0 ? a + 1 : d === 1 ? a - 1 : d === 2 ? a + n : a - n];
+      if (c2 === 0) continue;
+      const pair = c1 << 4 | c2;
+      let j = 1;
+      while (j <= m && J[at + j] !== pair) j++;
+      if (j > m) J[at + ++m] = pair;
+    }
+    J[at] = m;
+  }
+
   /**
    * Coarse A* over regions; marks the corridor (route regions and their
    * neighbours) with the current search stamp. Returns false if unreachable.
@@ -342,7 +374,7 @@ export class NavigationSystem {
     if (cs === 0 || cg === 0) return false;
     const ns = rs * RCOMP + cs, ng0 = rg * RCOMP + cg;
     const search = ++this._rsearch, seenBy = this._quiet && this._team >= 0 ? this._watched[this._team] : null, wn = this._watchN;
-    const g = this._rg, f = this._rf, from = this._rfrom, stamp = this._rstamp, closed = this._rclosed, heap = this._rheap;
+    const g = this._rg, f = this._rf, from = this._rfrom, stamp = this._rstamp, closed = this._rclosed, heap = this._rheap, J = this._joints[layer];
     const gx = rg % rn, gz = (rg / rn) | 0;
     let len = 0;
     const push = (i) => {
@@ -363,21 +395,17 @@ export class NavigationSystem {
       if (closed[cur] === search) continue;
       closed[cur] = search;
       const ri = (cur / RCOMP) | 0, comp = cur - ri * RCOMP, cx = ri % rn, cz = (ri / rn) | 0;
-      const x0 = cx * REG, z0 = cz * REG, x1 = Math.min(n, x0 + REG), z1 = Math.min(n, z0 + REG);
       for (let d = 0; d < 4; d++) {
         const x2 = cx + (d === 0 ? 1 : d === 1 ? -1 : 0), z2 = cz + (d === 2 ? 1 : d === 3 ? -1 : 0);
         if (x2 < 0 || z2 < 0 || x2 >= rn || z2 >= rn) continue;
         const r2 = z2 * rn + x2;
         if (this.regDirty[r2]) this._region(r2);
-        // the border cell pairs: ours in this component, theirs free → their component
-        let seen = 0;
-        const along = d < 2 ? z1 - z0 : x1 - x0;
-        for (let k = 0; k < along; k++) {
-          const a = d === 0 ? (z0 + k) * n + x1 - 1 : d === 1 ? (z0 + k) * n + x0 : d === 2 ? (z1 - 1) * n + x0 + k : z0 * n + x0 + k;
-          if (lab[a] !== comp) continue;
-          const b = d === 0 ? a + 1 : d === 1 ? a - 1 : d === 2 ? a + n : a - n, c2 = lab[b];
-          if (c2 === 0 || (seen & (1 << c2))) continue;
-          seen |= 1 << c2;
+        // the components across the border that ours touches
+        let at = (ri * 4 + d) * JOINT;
+        if (J[at] === 255) this._joint(ri, d, layer);
+        for (const end = at + J[at]; at < end;) {
+          const pair = J[++at], c2 = pair & 15;
+          if (pair >> 4 !== comp) continue;
           const ni = r2 * RCOMP + c2;
           if (closed[ni] === search) continue;
           const ng = g[cur] + 1 + (seenBy ? seenBy[(((z2 << REG_BITS) + (REG >> 1)) >> WATCH_BITS) * wn + (((x2 << REG_BITS) + (REG >> 1)) >> WATCH_BITS)] : 0);
