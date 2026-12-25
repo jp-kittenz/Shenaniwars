@@ -2201,10 +2201,21 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     if (v.radarOn !== undefined && man.archetype !== A.SAM) v.radarOn = man.archetype === A.SPAAG;
   }
 
+  private readonly _going = new Uint16Array(64);
+
   /** Front-line flag for a vehicle: contested or enemy-held, nearest, spread across the team. */
   private updateObjective(v: VehicleLike, man: VehicleManifest, time: number): void {
     if (man.objective && time - man.objectiveTime < 20 && !(man.objective.owner === v.team && man.objective.contestedBy < 0)) return;
     const flags = this.game.capture.flags;
+    // (how many of the side's other vehicles already go for each flag, counted in one pass over them, not one for every flag)
+    const going = this._going, list = this.game.vehicles.list;
+    going.fill(0);
+    for (let k = 0; k < this.manifests.length; k++) {
+      const o = this.manifests[k];
+      if (o === man || !o.objective || list[k].team !== v.team) continue;
+      const i = flags.indexOf(o.objective);
+      if (i >= 0) going[i]++;
+    }
     let best: FlagLike | null = null, bs = 1e12;
     for (let i = 0; i < flags.length; i++) {
       const f = flags[i];
@@ -2213,10 +2224,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
       if (!v.isAircraft && !(this.game.nav as any).sameLandmass(v.pos.x, v.pos.z, f.x, f.z)) continue;
       let s = Math.hypot(f.x - v.pos.x, f.z - v.pos.z) * (0.85 + hash01(v.id, i) * 0.3);
       if (mine && !contested) s += 900;
-      for (let k = 0; k < this.manifests.length; k++) {
-        const o = this.manifests[k];
-        if (o !== man && o.objective === f && this.game.vehicles.list[k].team === v.team) s += 40;
-      }
+      for (let k = going[i]; k > 0; k--) s += 40;
       if (s < bs) { bs = s; best = f; }
     }
     man.objective = best; man.objectiveTime = time;
