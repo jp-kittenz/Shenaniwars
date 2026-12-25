@@ -331,16 +331,24 @@ export class Utilities {
     const g = this.game, time = g.time;
     if ((this._mineT = (this._mineT || 0) + 1) % 3) return; // (every third frame)
     // (those on foot, gathered once for all the mines)
+    // (and where they stand east to west beside them: nearly every man is told from nearly every mine by that alone, some hundred
+    // thousand pairs, without going to look the man up. A mine that goes off moves nobody before the next frame.)
     const F = this._foot || (this._foot = []);
     let nF = 0;
-    if (this.mines.some((m) => m.on && m.kind === 'ap')) for (const s of g.soldiers) if (s.alive && !s.vehicle) F[nF++] = s;
+    if (this.mines.some((m) => m.on && m.kind === 'ap')) {
+      if (!this._footX || this._footX.length < g.soldiers.length) this._footX = new Float64Array(g.soldiers.length);
+      for (const s of g.soldiers) if (s.alive && !s.vehicle) { this._footX[nF] = s.pos.x; F[nF++] = s; }
+    }
+    const FX = this._footX;
     for (const m of this.mines) {
       if (!m.on || time < m.armAt) continue;
       let boom = false;
       if (m.kind === 'ap') {
+        const x = m.x;
         for (let i = 0; i < nF; i++) {
+          if (Math.abs(FX[i] - x) > 1) continue;
           const s = F[i];
-          if (Math.abs(s.pos.x - m.x) > 1 || !s.alive || s.vehicle || s.team === m.team) continue;
+          if (!s.alive || s.vehicle || s.team === m.team) continue;
           if ((s.pos.x - m.x) ** 2 + (s.pos.z - m.z) ** 2 < 0.8 && Math.abs(s.pos.y - m.y) < 1.2) { boom = true; break; }
         }
       } else {
