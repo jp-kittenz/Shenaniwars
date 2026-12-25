@@ -11,12 +11,12 @@ engineering history (measurements, root-cause investigations, before-and-after t
 
 | | |
 |---|---|
-| Genre | Combined-arms sandbox shooter, mobile-first, landscape, in the browser |
-| Scale | 250 vs 250 soldiers (Major Milestone 1), plus 50 permadeath strategic reservists per side |
+| Genre | Combined-arms sandbox shooter, landscape; ships as an Android app (Android System WebView). Desktop browsers are for development only |
+| Scale | 250 vs 250 soldiers, plus 50 contractors per side who do not come back once killed (section 3.4) |
 | Sides | **Pampalona** (teal) and **Torsa** (orange) |
-| Map | 4,260 m map: an 8 km² natural-shaped main island and the offshore island NOVEMBER |
-| Objectives | 15 capturable flags between two coastal military bases |
-| Vehicles | 34 vehicle types per side in 1-to-1 parity; 50 Pampalona and 52 Torsa vehicles at the start, plus fixed emplacements at both bases |
+| Map | 5.4 km square of sea with 8.8 km² of land: a main island and the two offshore islands NOVEMBER and PAPA |
+| Objectives | 16 capturable flags, ALPHA to PAPA, between two coastal military bases |
+| Vehicles | 34 vehicle types per side in 1-to-1 parity; 53 Pampalona and 55 Torsa vehicles on land at the start (5 ambulances each included), 46 aircraft on the warships, 6 warships and 11 boats per side, and fixed emplacements |
 | Engine | Three.js (WebGL 2) rendering, Rapier (WASM) rigid-body physics |
 | Assets | None to download: terrain, buildings, models, animation, audio and AI are all procedural |
 | Player | One soldier among the 500; everyone else is an AI bot |
@@ -38,13 +38,16 @@ The menu offers:
 - **SAVE / LOAD**: the whole match state (flags, tickets, soldiers, vehicles, destroyed props, module damage) is
   written to and read from the browser's local storage.
 - **SOUND ON / OFF**.
-- **TIME**: sunrise, morning, noon, sunset, dusk, night or midnight; or LIVE, a running day of about 18 minutes.
+- **TIME**: SUNRISE to MIDNIGHT in seven steps; or LIVE, a running day of about 18 minutes.
 - **WEATHER**: clear, overcast, light rain, heavy storm or coastal fog; or LIVE, a Markov chain of weather changes.
 - **GRAPHICS**: LOW, MED or HIGH (see section 10).
+- **FPS CAP** (Auto, 30, 40, 60), **MAX STEPS** (how many physics steps one slow frame may catch up on: 2 on phones, 4
+  on desktops unless you choose otherwise), **AA** and **SHARPEN**, **GORE**, **GRASS** and **DEBUG** (section 2.4).
+- **LOADOUT** (section 7.8).
 
 Everyone first deploys at their own base. On a phone, the game asks for landscape and goes full screen.
 
-The game also comes as an Android app (section 2.5).
+Installing the Android app is covered in section 2.5.
 
 ### 2.2 Controls
 
@@ -66,7 +69,7 @@ The game also comes as an Android app (section 2.5).
 | Vehicle optics (sensor veil): ON → THERMAL → NIGHT VISION (long press / M: off and on) / flip goggles down | VISION (in a vehicle) | N, M |
 | Helmet camera | | J |
 | Freecam (detach the camera) | CAM (top right) | B |
-| Clean Feed (hide the HUD) | ◐ (below CAM) | U |
+| Clean Feed (hide the HUD) | ◐ (below CAM) | U (the same key also drops the gun) |
 | Radio log / orders wheel | Tap the radio ticker, then ORDERS | |
 | Pause | | Esc or P |
 | Drive | Left thumb = throttle and steer, right thumb aims the turret, JUMP = brake, SWAP = next weapon | WASD, mouse, Space, Q |
@@ -133,12 +136,12 @@ fighting (`src/systems/freecam.js`).
 
 ### 2.4 URL options (for testing)
 
-`?debug` (or DEBUG in the menu: a readout of frame time by part, counts and memory, with COPY for the whole text and, on
-a phone, PAGE for the draw calls; on a desktop
-also an explanation: aim at a soldier or vehicle to see what it is doing and why),
-`?q=low|medium|high`, `?bots=N` (soldiers per side), `?time=…`, `?weather=…`, `?daycycle=N`, `?nolearn` (learning
-off), `?simseed=N` (repeatable session, learning off unless `&learn=1`), `?noreserves`, `?ent=nameframe,emblem`
-(preview the entitlement cosmetics; section 8.12).
+`?debug` (or DEBUG in the menu: a readout of frame time by part, counts and memory, with COPY for the whole text and,
+on a phone, PAGE for the draw calls; on a desktop also an explanation: aim at a soldier or vehicle to see what it is
+doing and why), `?q=low|medium|high`, `?bots=N` (soldiers per side), `?time=…`, `?weather=…`, `?daycycle=N`,
+`?nolearn` (learning off), `?simseed=N` (repeatable session, learning off unless `&learn=1`), `?noreserves`,
+`?ent=nameframe,emblem` (preview the entitlement cosmetics; section 8.14), `?profile=mobile|desktop` (which device's
+settings to use), `?substeps=N` (MAX STEPS), `?fps=0|30|40|60`, `?aa=0|1`, `?sharp=0..1`, `?gore=0..3`, `?grass=0..2`.
 
 ### 2.5 Android app
 
@@ -235,14 +238,14 @@ Contractors are never replaced.
 
 ### 4.1 Layout
 
-The sea is about 5.4 km square (≈ 29 km² of open water) around an 8 km² main island (about 3.8 km east to west and
-2.9 km north to south) with a natural coastline: capes, bays, a north-east peninsula, beaches and shallows. The river
-rises inland in the north-west and runs out to the north coast. The offshore island **NOVEMBER** is unchanged, about
-410 m off the south coast; the distant island **PAPA** lies about 1 km off the north coast. There are no invisible
-walls in the water: anyone can swim (slowly, and not with heavy kit for long), and the sea has light waves, wakes,
-foam and rotor wash. Pampalona's base is on the west coast and Torsa's on the east. The objectives are point-symmetric
-in pairs around the centre, so neither side starts with the better half; the river that isolates CHARLIE is the one
-deliberate asymmetry.
+The sea is about 5.4 km square (some 20 km² of open water) around an 8.4 km² main island (about 4.5 km east to west
+and 2.9 km north to south) with a natural coastline: capes, bays, a north-east peninsula, beaches and shallows. The
+river rises inland in the north-west and runs out to the north coast. The offshore island **NOVEMBER** lies 300 to 410
+m off the south coast; the distant island **PAPA** lies about 1 km off the north coast. There are no invisible walls
+in the water: anyone can swim (slowly, and not with heavy kit for long), and the sea has light waves, wakes, foam and
+rotor wash. Pampalona's base is on the west coast and Torsa's on the east. The objectives are point-symmetric in pairs
+around the centre, so neither side starts with the better half; the river that isolates CHARLIE is the one deliberate
+asymmetry.
 
 Coasts run from dunes and a dry beach through wet surf to a shallow shelf and the seabed. Infantry wade the surf
 slowly (0.75×) and the shelf more slowly (0.45×), down to 1.6 m deep. Roads are graded into the relief; a river
@@ -265,7 +268,7 @@ crosses the west with a destructible bridge (engineers rebuild it), a gravel for
 | KILO | Crane harbour | Piers, a deep-water berth, warehouses, cargo cranes, two 152 mm coastal guns |
 | LIMA | Hilltop village | Centre of the map: bell tower and observation tower |
 | MIKE | Rooftop town | A multi-storey town around a hall whose roof holds the flag; only soldiers on the roof count while the hall stands, the ground level once it is rubble |
-| NOVEMBER | Offshore island | Docks, village, airstrip, helipad, ~410 m offshore; reachable only by air (paradrop, air-landing or helicopter) |
+| NOVEMBER | Offshore island | Docks, village, airstrip, helipad, 300–410 m offshore; reached by air (paradrop, air-landing, helicopter) or by boat |
 | OSCAR | Ruined outpost | Breached bunkers, broken walls, craters, at the centre-south |
 | PAPA | Distant island | Naval harbour, fishing village, garrison, helipad, five 152 mm coastal guns; holding it opens amphibious assaults on the enemy base (section 6.4) |
 
@@ -299,21 +302,26 @@ autonomous SAM sites that track for 3 seconds before launching and need two hits
 
 | | Pampalona | Torsa |
 |---|---|---|
-| Rifles | Carbine | AK-12 (60 %), AK-47 (40 %); leaders and spotters favour the AK-12 |
-| Anti-tank | Launcher | RPG-7 |
+| Rifles | SM4E1 (60 %), MK416 (40 %) | TK-12 (60 %), TK-47 (40 %) |
+| Anti-tank | PAM M3A1 (60 %), else STM136A1 or the guided PAM SGM-148 | RATL-7V2 (60 %), else RATL-30 or RATL-28 |
 | Look | Coyote-tan uniform, glasses and headset | Green camouflage, balaclava and goggles |
+
+Leaders and spotters always carry the first rifle. Of the others, three in ten carry any rifle of their side instead.
+Everyone has a sidearm; only the AT gunner of each fire team (and the player) has a launcher.
 
 **Fire team**: leader, two riflemen, one AT gunner, an engineer / medic (support) and a spotter. Crewmen and pilots
 are mustered per vehicle (one per ground vehicle, two for main battle tanks and ambulances, one per aircraft), capped
 at 40 % of the side; the rest are infantry.
 
-**Roles and profiles**: thirteen roles in 24 profiles, each with its own silhouette and callsign prefix:
+**Roles and profiles**: thirteen roles in 25 profiles, each with its own silhouette and callsign prefix:
 
 - Soldier, Vehicle Operator (split by the vehicle family they are mustered for: crew, special operations, pilot,
   logistics, recon, medical), Medic, Sapper, Combat Engineer, Combat Mechanic, Scout, Shock Trooper, Breacher,
   Marksman, Special Forces, Mortar Team (gunner and bearer) and Sniper.
-- Role weapons: SVD marksman rifle, SV-98 sniper rifle, RPK-16 light machine gun, Saiga-12 breaching shotgun, a
-  suppressed carbine, a folding-stock PDW, the 82 mm mortar.
+- Role weapons come from the side's own arsenal (section 5.4): marksmen carry one of its marksman rifles, snipers a
+  sniper rifle, breachers a shotgun; combat engineers the CARBAN-H or TK-15; special forces the MK416 or SM38 SDMR
+  (Pampalona), the VAS VENTIS or VAS JKS-94 (Torsa); vehicle operators, mechanics and sappers a heavy SMG, operators a
+  light SMG as their second weapon. Mortar teams serve an 82 mm mortar.
 - Snipers wear ghillie suits (visibility × 0.4) and see further (sight × 1.55).
 - Capability gates: only medics (and special forces) heal; sappers lay minefields, raise MG nests and sandbags and
   patch wheeled vehicles up to 60 %; engineer groups build trenches, forward barracks and checkpoints; mechanics do
@@ -335,40 +343,40 @@ the counterpart has the same class. Where it does not, the notes give the class 
 
 | Vehicle | Count | Torsa counterpart | Weapons | Notes |
 |---|---|---|---|---|
-| **PiM1A2 MBT** | 3 | T-90 | 120 mm M256, coaxial M240, commander's M2HB | 7 road wheels, bustle rack, riders on the deck |
-| **PiM1A2 SEPv3 Heavy Tank** | 2 | T-80U | 120 mm M256 (M829A4), M240, remote M2HB | Desert tan, reactive side tiles, APS, rear APU |
-| **PiM2A4E1 Stanley IFV** | 3 | Kurganets-25 | 25 mm M242, TOW-2B, M240 | 6 passengers, reactive tiles, rear ramp |
-| **AICV-30 AMPH-IFV** | 2 | BMP-2 | 30 mm Mk44, M240 | 8×8 boat hull, swims, 8 passengers |
-| **PiM1126 APC** | 3 | BTR-90 | Remote M2HB | 8×8, 8 passengers, bolted ceramic panels |
-| **PiM1127 Recon Car** | 1 | BRDM-2 | Remote M2HB, pintle M240 | Mast sensor: an artillery observer and laser designator |
-| **PiM1301 Jeep** | 2 | UAZ-469 | None | Open roll-cage light vehicle: bucket seats in three rows, long-travel suspension, 6 seats |
-| **VAMP A4 Transport** | 3 | Kamaz | None | 8×8, 8 troops on the bed |
-| **AT-VAMP A4** | 1 | AT-CST | 4-tube TOW pod | Carries 20 crate loads |
-| **CST-VAMP A4** | 2 | CST | Armoured M2HB pod on the cab | Carries 20 crate loads |
-| **PiM1087 Operations Supply** | 1 | OST | None | 6×6 expansible van, 40 crate loads, protected cargo |
-| **PiM202 LTQRFV** | 2 | GAZ Tigr | 25 mm M242 turret | Armoured four-door 4×4 |
-| **MRT-53 Mobile Radar** | 1 | 96L6E | None | 6×6 with a 2.9 × 3.7 m rotating phased array (2.4 km, counter-battery), tows its generator trailer |
-| **Hurricane Missile System** | 1 | Iskander-M | 2 Hurricane missiles | 8×8 tractor and an articulated launcher semi-trailer; the erector stands the canisters vertical at the trailer's rear |
-| **PiM-SHORAA SPAAG** | 1 | ZSU-23-4 Shilka | 30 mm XM914, 4 Stingers, 2 Hellfires, M240 | 8×8, radar faces on the corners |
-| **PAN/PA-1 Vengeance SAM** | 1 | Pantsir S1 | 8 Stingers, M2HB | Turret with two pods on a 4×4 |
-| **PiM270 MLRS** | 1 | BM-21 Grad | 12 × 227 mm M26 rockets | Tracked, louvred armoured cab; behaves as the Uragan's class |
-| **PiM270A2 MLRS** | 1 | Uragan M1 | 12 × 227 mm GMLRS (1.6 km, precise) | Armoured-glass cab; behaves as the Smerch's class |
-| **PiM728 Engineer** | 1 | IMR-2 | Remote M2HB | Mine plough, line-charge launchers, lane markers |
-| **PiM997A3 Ambulance** | 2 | ZSA-T Linza | None | Four litters, MEDEVAC runs |
-| **PiM142 MORAS Advanced MLRS** | 1 | BM-30 Smerch | 6 × 227 mm GMLRS (one pod, 1.6 km) | 6×6 with an armoured cab, turntable pod; behaves as the Grad's class |
-| **PiM109A7 Crusader Mobile Howitzer** | 2 | MSTA-S | 155 mm M284, commander's M2HB | Tracked, slab turret with side doors |
-| **PHA-64 Athabas Attack Helicopter** | 2 | KA-50 | 30 mm M230 chin gun, 19-tube Hydra 70 pods, 8 Hellfires | Stepped tandem cockpit (gunner front, pilot behind), mast radar |
-| **PHU-72 Sioux Utility Helicopter** | 1 | Mi-2 | None | Glazed nose, sliding door, 6 passengers, skids; behaves as a transport helicopter |
-| **PHT-53K Grand Monarch Heavy Transport Helicopter** | 1 | Mi-26 | 2 × 12.7 mm GAU-21 window guns | 20 troops, rear ramp, seven-blade rotor, sponsons |
-| **PHUT-60 Raven Transport Helicopter** | 1 | Mi-17 | 2 × M240 door guns | 8 troops, sliding doors, canted tail rotor |
-| **PHA-1Z Seal Gunship Helicopter** | 1 | Mi-24 | 20 mm M197 chin turret, Hydra 70, 8 Hellfires, 2 AIM-9X | Narrow tandem attack helicopter, skids |
-| **PHAREC-6 Small Eagle Recon Helicopter** | 1 | Mi-8 (Recon/SOF) | 2 × M134 miniguns, 7-tube Hydra pods | 2 pilots + 2 in the back, open doorways; an observer |
-| **PAN-10 Colt Strike Jet** | 1 | Su-25 | 30 mm GAU-8, Hydra 70 pods, Mk 82 bombs | Straight wing, engines over the tail, twin fins |
-| **FP-35 Tempest II Fighter** | 1 | Su-30 | 25 mm GAU-22, 4 AIM-120 and 2 GBU-32 in internal bays | Single engine, canted fins |
-| **FP-22 Tyrant Fighter** | 1 | Su-27 | 20 mm M61A2, 4 AIM-120, 2 AIM-9X (bays) | Diamond wing, 2-D nozzles |
-| **FP-16 Combat Hawk Fighter** | 1 | MiG-31 | 20 mm M61A2, 2 AIM-9X (tips), 2 AIM-120 | Chin intake, wing tanks |
-| **PAN-1K Sky Incursor II Light Attack** | 1 | Yak-130 | 12.7 mm GAU-19 pods, APKWS rockets, Mk 82 bombs | Turboprop taildragger (the tail wheel steers) |
-| **PAN-27J Light Transport** | 1 | Il-212 | None | Twin turboprops, rear ramp, 16 troops or a light vehicle |
+| **PiM1A2 MBT** | 3 | M-90M | 120 mm M256, coaxial M240, commander's M2HB | 7 road wheels, bustle rack, riders on the deck |
+| **PiM1A2 SEPv3 Heavy Tank** | 2 | M-80BVM | 120 mm M256 (M829A4), M240, remote M2HB | Desert tan, reactive side tiles, APS, rear APU |
+| **PiM2A4E1 Stanley IFV** | 3 | Pazurganet-2 | 25 mm M242, TOW-2B, M240 | 6 passengers, reactive tiles, rear ramp |
+| **AICV-30 AMPH-IFV** | 2 | TCM-2 | 30 mm Mk44, M240 | 8×8 boat hull, swims, 8 passengers |
+| **PiM1126 APC** | 3 | CAV-90 | Remote M2HB | 8×8, 8 passengers, bolted ceramic panels |
+| **PiM1127 Recon Car** | 1 | ZMB-2 | Remote M2HB, pintle M240 | Mast sensor: an artillery observer and laser designator |
+| **PiM1301 Jeep** | 2 | UGAL-469 | None | Open roll-cage light vehicle: bucket seats in three rows, long-travel suspension, 6 seats |
+| **VAMP A4 Transport** | 3 | Takolav 4450 | None | 8×8, 8 troops on the bed |
+| **AT-VAMP A4** | 1 | Takoma 5580 | 4-tube TOW pod | Carries 20 crate loads |
+| **CST-VAMP A4** | 2 | Takolav 5570 | 30 mm Mk44 in a remote station | Carries 20 crate loads |
+| **PiM1087 Operations Supply** | 1 | Takoma 7800A | None | 6×6 expansible van, 40 crate loads, protected cargo |
+| **PiM202 LTQRFV** | 2 | Pananta-R | 25 mm M242 turret | Armoured four-door 4×4 |
+| **MRT-53 Mobile Radar** | 1 | 2S96T | None | 6×6 with a 2.9 × 3.7 m rotating phased array (2.4 km, counter-battery), tows its generator trailer |
+| **Hurricane Missile System** | 1 | Alexander MS | 2 Hurricane missiles | 8×8 tractor and an articulated launcher semi-trailer; the erector stands the canisters vertical at the trailer's rear |
+| **PiM-SHORAA SPAAG** | 1 | BSA-44U Tukana | 30 mm XM914, 4 Stingers, 2 Hellfires, M240 | 8×8, radar faces on the corners |
+| **PAN/PA-1 Vengeance SAM** | 1 | Mangari-M1 | 8 Stingers, M2HB | Turret with two pods on a 4×4 |
+| **PiM270 MLRS** | 1 | BD-21 Kalora | 12 × 227 mm M26 rockets | Tracked, louvred armoured cab; behaves as the Suraga M1's class |
+| **PiM270A2 MLRS** | 1 | Suraga M1 | 12 × 227 mm GMLRS (1.6 km, precise) | Armoured-glass cab; behaves as the BD-30 Kaskov's class |
+| **PiM728 Engineer** | 1 | TORA-2M | Remote M2HB | Mine plough, line-charge launchers, lane markers |
+| **PiM997A3 Ambulance** | 5 | Latizka-S | None | Four litters, MEDEVAC runs |
+| **PiM142 MORAS Advanced MLRS** | 1 | BD-30 Kaskov | 6 × 227 mm GMLRS (one pod, 1.6 km) | 6×6 with an armoured cab, turntable pod; behaves as the BD-21 Kalora's class |
+| **PiM109A7 Crusader Mobile Howitzer** | 2 | TAS-S | 155 mm M284, commander's M2HB | Tracked, slab turret with side doors |
+| **PHA-64 Athabas Attack Helicopter** | 2 | TAK-50 | 30 mm M230 chin gun, 19-tube Hydra 70 pods, 8 Hellfires | Stepped tandem cockpit (gunner front, pilot behind), mast radar |
+| **PHU-72 Sioux Utility Helicopter** | 1 | Mali 17 | None | Glazed nose, sliding door, 6 passengers, skids; behaves as a transport helicopter |
+| **PHT-53K Grand Monarch Heavy Transport Helicopter** | 1 | Mali 26 | 2 × 12.7 mm GAU-21 window guns | 20 troops, rear ramp, seven-blade rotor, sponsons |
+| **PHUT-60 Raven Transport Helicopter** | 1 | Mali-8 | 2 × M240 door guns | 8 troops, sliding doors, canted tail rotor |
+| **PHA-1Z Seal Gunship Helicopter** | 1 | Mali 24 | 20 mm M197 chin turret, Hydra 70, 8 Hellfires, 2 AIM-9X | Narrow tandem attack helicopter, skids |
+| **PHAREC-6 Small Eagle Recon Helicopter** | 1 | Mali 2 | 2 × M134 miniguns, 7-tube Hydra pods | 2 pilots + 2 in the back, open doorways; an observer |
+| **PAN-10 Colt Strike Jet** | 1 | Tan-25 | 30 mm GAU-8, Hydra 70 pods, Mk 82 bombs, AGM-88 HARM | Straight wing, engines over the tail, twin fins |
+| **FP-35 Tempest II Fighter** | 1 | Tan-27 | 25 mm GAU-22, 4 AIM-120 and 2 GBU-32 in internal bays | Single engine, canted fins |
+| **FP-22 Tyrant Fighter** | 1 | MAG 31 | 20 mm M61A2, 4 AIM-120, 2 AIM-9X (bays) | Diamond wing, 2-D nozzles |
+| **FP-16 Combat Hawk Fighter** | 1 | TAN 35 | 20 mm M61A2, 2 AIM-9X (tips), 2 AIM-120 | Chin intake, wing tanks |
+| **PAN-1K Sky Incursor II Light Attack** | 1 | YUGA 130 | 12.7 mm GAU-19 pods, APKWS rockets, Mk 82 bombs | Turboprop taildragger (the tail wheel steers) |
+| **PAN-27J Light Transport** | 1 | Ki 212 | None | Twin turboprops, rear ramp, 16 troops or a light vehicle |
 
 #### Respawnable Naval Vessels (Pampalona)
 
@@ -387,17 +395,18 @@ patrol boats lie alongside the piers.
 
 | Category | Vehicles (count) |
 |---|---|
-| Tanks | T-90 MBT (3), T-80U heavy tank (3) |
-| Infantry carriers | BTR-90 APC (3), BMP-2 amphibious IFV (3), Kurganets-25 IFV (2), GAZ Tigr QRF (2), BRDM-2 recon (1), UAZ-469 jeep (2) |
-| Logistics | Kamaz transport (3), CST Kamaz-63501 with Kord (2), AT-CST Kamaz-44108 with Kornet (1), OST armoured supply (1), ZSA-T Linza ambulance (2) |
-| Engineers | IMR-2 combat engineer (1): dozer blade, crane, repairs vehicles within 16 m while halted |
-| Artillery | MSTA-S 152 mm howitzer (2), Uragan M1 300 mm MLRS (1), BM-21 Grad 122 mm (1), BM-30 Smerch 300 mm (1), Iskander-M TEL (1) |
-| Air defence | Pantsir S1 (1), ZSU-23-4 Shilka (1), 96L6E radar (1) |
-| Helicopters | KA-50 attack (2), Mi-17 transport (2), Mi-24 gunship (1), Mi-2 utility (1), Mi-8 recon / SOF insertion (1), Mi-26 heavy lift (1) |
-| Fixed wing | Su-25 strike (1), Yak-130 light attack (1), Su-30 fighter (1), Su-27 fighter (1), MiG-31 interceptor (1), Il-212 transport (1) |
+| Tanks | M-90M MBT (3), M-80BVM heavy tank (3) |
+| Infantry carriers | CAV-90 APC (3), TCM-2 amphibious IFV (3), Pazurganet-2 IFV (2), Pananta-R QRF (2), ZMB-2 recon (1), UGAL-469 jeep (2) |
+| Logistics | Takolav 4450 transport (3), Takolav 5570 supply with a 30 mm 2A42 (2), Takoma 5580 supply with Konkurs missiles (1), Takoma 7800A armoured supply (1), Latizka-S ambulance (5) |
+| Engineers | TORA-2M combat engineer (1): dozer blade, crane, repairs vehicles within 16 m while halted |
+| Artillery | TAS-S 152 mm howitzer (2), Suraga M1 300 mm MLRS (1), BD-21 Kalora 122 mm (1), BD-30 Kaskov 300 mm (1), Alexander MS missile launcher (1) |
+| Air defence | Mangari-M1 (1), BSA-44U Tukana (1), 2S96T radar (1) |
+| Helicopters | TAK-50 attack (2), Mali-8 transport (2), Mali 24 gunship (1), Mali 2 utility (1), Mali 17 recon / SOF insertion (1), Mali 26 heavy lift (1) |
+| Fixed wing | Tan-25 strike, also with a KH-31P against radars (1), YUGA 130 light attack (1), Tan-27 fighter, also with S-8 rockets (1), TAN 35 fighter (1), MAG 31 interceptor (1), Ki 212 transport (1) |
 
 The Sprut-SD light tank is still in the code but no longer fielded: it has no row in the parity table, and its two
-slots went to a third T-80U and a second Kurganets-25. The Mi-8 recon / SOF is the Mi-8 airframe on the recon class.
+slots went to a third M-80BVM and a second Pazurganet-2. The Mali 17 is the Mali-8 airframe on the recon class. The
+mounted weapons keep their real-world names (PKT, Kord, 2A42, Konkurs, Vikhr, R-73 …).
 
 #### Respawnable Naval Vessels (Torsa)
 
@@ -413,28 +422,80 @@ craft in the slips, missile and patrol boats at the piers.
 
 ### 5.4 Weapons
 
-**Infantry**
+**Infantry.** All of these can be chosen in LOADOUT by their side (`src/weapons/arsenal-data.js`).
 
-| Weapon | Damage | Fire rate | Magazine | Range | Notes |
+| Weapon | Side | Damage | Fire rate | Magazine | Range |
 |---|---|---|---|---|---|
-| Carbine (Pampalona) | 27 | 620 rpm | 30 | 300 m | |
-| AK-47 | 34 | 600 rpm | 30 | 320 m | |
-| AK-12 | 28 | 700 rpm | 30 | 340 m | |
-| SVD | 78 | 45 rpm | 10 | 650 m | Marksman |
-| SV-98 | 118 | 34 rpm | 10 | 900 m | Sniper |
-| RPK-16 | 27 | 680 rpm | 95 | 360 m | Light machine gun |
-| Saiga-12 | 62 | 240 rpm | 10 | 55 m | Breaching shotgun |
-| Suppressed carbine | 31 | 720 rpm | 30 | 360 m | Quieter (noise × 0.28) |
-| PDW | 23 | 820 rpm | 30 | 180 m | |
-| Launcher (Pampalona) | 560 | | 1 | 400 m | HEAT rocket |
-| RPG-7 | 620 | | 1 | 420 m | HEAT rocket |
-| 82 mm mortar | 420 | | 1 | 620 m | Indirect fire |
+| **Rifles** | | | | | |
+| SM4E1 | Pampalona | 27 | 800 rpm | 30 | 320 m |
+| SM16E4 | Pampalona | 28 | 800 rpm | 30 | 420 m |
+| MK416 | Pampalona | 28 | 850 rpm | 30 | 340 m |
+| CARBAN-H | Pampalona | 38 | 600 rpm | 20 | 450 m |
+| TK-12 | Torsa | 28 | 700 rpm | 30 | 340 m |
+| TK-47 | Torsa | 34 | 600 rpm | 30 | 320 m |
+| TK-15 | Torsa | 34 | 700 rpm | 30 | 330 m |
+| TK-103 | Torsa | 34 | 600 rpm | 30 | 320 m |
+| TK-74M | Torsa | 27 | 650 rpm | 30 | 330 m |
+| **Sniper rifles** | | | | | |
+| SM107 | Pampalona | 165 | 60 rpm | 10 | 1,200 m |
+| SM110A1 | Pampalona | 84 | 90 rpm | 20 | 900 m |
+| TCHV | Torsa | 84 | 100 rpm | 10 | 850 m |
+| TFM-5000 | Torsa | 128 | 34 rpm | 5 | 1,000 m |
+| STVM | Torsa | 80 | 90 rpm | 10 | 800 m |
+| **Marksman rifles** | | | | | |
+| SM110A1 DMR | Pampalona | 74 | 130 rpm | 20 | 700 m |
+| SM38 SDMR | Pampalona | 34 | 180 rpm | 30 | 560 m |
+| CARBAN SMK20 | Pampalona | 70 | 140 rpm | 20 | 650 m |
+| SMK12 SPR | Pampalona | 40 | 160 rpm | 30 | 600 m |
+| STVS | Torsa | 78 | 110 rpm | 10 | 650 m |
+| STAVU | Torsa | 74 | 600 rpm | 10 | 600 m |
+| VAS VENTIS | Torsa | 33 | 800 rpm | 20 | 360 m |
+| VAS JKS-94 | Torsa | 33 | 700 rpm | 20 | 340 m |
+| **Heavy SMGs** | | | | | |
+| PAM SMK45 | Pampalona | 30 | 600 rpm | 25 | 150 m |
+| PAM SM7A1 | Pampalona | 33 | 750 rpm | 25 | 200 m |
+| PAM ST90 | Pampalona | 22 | 900 rpm | 50 | 170 m |
+| SRA-2M | Torsa | 26 | 900 rpm | 30 | 160 m |
+| KAPAS-22M | Torsa | 23 | 750 rpm | 30 | 150 m |
+| KAPAS-P20-20 | Torsa | 23 | 750 rpm | 30 | 170 m |
+| **Shotguns** | | | | | |
+| GRASSEMBEN 590A1 | Pampalona | 72 | 75 rpm | 8 | 45 m |
+| CARBRANA M1014 | Pampalona | 62 | 240 rpm | 7 | 50 m |
+| ASKAI 18.5 | Torsa | 62 | 240 rpm | 5 | 55 m |
+| VAS VER-12 | Torsa | 64 | 260 rpm | 8 | 55 m |
+| **Pistols (secondary)** | | | | | |
+| SM17 | Pampalona | 24 | 420 rpm | 17 | 60 m |
+| PAM MK27 | Pampalona | 24 | 440 rpm | 15 | 55 m |
+| SM9A1 | Pampalona | 25 | 400 rpm | 15 | 60 m |
+| TSM-44 | Torsa | 24 | 400 rpm | 18 | 55 m |
+| LESTRAV MPLZ | Torsa | 24 | 420 rpm | 14 | 55 m |
+| TSM-6PV | Torsa | 28 | 380 rpm | 18 | 60 m |
+| **Light SMGs (secondary)** | | | | | |
+| PAM SP9 | Pampalona | 20 | 950 rpm | 30 | 100 m |
+| PAM SM5K | Pampalona | 21 | 900 rpm | 30 | 110 m |
+| PAM ACM9K | Pampalona | 21 | 1000 rpm | 30 | 110 m |
+| STRAN MKX-P | Pampalona | 22 | 850 rpm | 30 | 120 m |
+| LESTRAV TP-2000 | Torsa | 20 | 700 rpm | 44 | 100 m |
+| KAPAS-P91 | Torsa | 18 | 1000 rpm | 30 | 90 m |
+| KAPAS-919K | Torsa | 18 | 900 rpm | 30 | 95 m |
+| KAPAS-P19 | Torsa | 19 | 680 rpm | 64 | 110 m |
+| **Launchers (heavy)** | | | | | |
+| STM136A1 | Pampalona | 620 |  | 1 | 300 m |
+| PAM M3A1 | Pampalona | 660 |  | 1 | 450 m |
+| PAM SGM-148 | Pampalona | 1150 |  | 1 | 900 m |
+| RATL-30 | Torsa | 720 |  | 1 | 250 m |
+| RATL-7V2 | Torsa | 620 |  | 1 | 420 m |
+| RATL-28 | Torsa | 950 |  | 1 | 220 m |
+
+Launchers fire shaped charges; the PAM SGM-148 is guided. Both sides can also take a net gun (35 m), a light jamming
+device (400 m), a radar tracking device (600 m), a metal detector (4 m) or a shovel as the heavy item. The 82 mm
+mortar of the mortar teams does 420 damage out to 620 m.
 
 **Vehicles** (both sides): heavy machine guns (PKT, M240, Kord, M2HB), autocannons (23 mm, 25 mm M242, 30 mm 2A42,
-Mk44, XM914, 2A38, GSh-30), tank guns (105 mm, 125 mm 2A46 and 2A46M-1, 120 mm M256 with M829A4), ATGMs (Konkurs,
-Kornet, TOW-2B, Vikhr, Hellfire), rockets (S-8, rocket pods), air-to-air (R-73) and surface-to-air missiles (57E6,
-Stinger, base SAM), FAB-500 bombs, artillery (152 mm, 122 mm Grad, 227 mm M26 and GMLRS, 300 mm Uragan and Smerch)
-and theatre missiles (Iskander, Hurricane).
+Mk44, XM914, 2A38, GSh-30), tank guns (125 mm 2A46 and 2A46M-1, 120 mm M256 with M829A4), ATGMs (Konkurs, Kornet,
+TOW-2B, Vikhr, Hellfire), rockets (S-8, Hydra 70, APKWS), air-to-air (R-73, AIM-9X, AIM-120), surface-to-air (57E6,
+Stinger, base SAM) and anti-radiation missiles (KH-31P, AGM-88), bombs (FAB-500, Mk 82, GBU-32), artillery (152 mm,
+155 mm, 122 mm, 227 mm M26 and GMLRS, 300 mm) and theatre missiles (Alexander MS, Hurricane).
 
 ---
 
@@ -454,8 +515,8 @@ and theatre missiles (Iskander, Hurricane).
   hitch. The trailer's axle follows the hitch along a tractrix, so it swings out and tracks inside the tractor in a
   turn and straightens behind it; its pitch follows the ground; it has its own collider for hits, and equipment on it
   (the Hurricane's erector) moves and fires with it.
-- **Water**: non-amphibious engines flood past their fording depth (trucks 1.2 m, tanks with snorkels 2.5 m) and the
-  crew gets out. The BMP-2, BTR-90, BRDM-2 and AICV-30 swim.
+- **Water**: non-amphibious engines flood past their fording depth (0.7 to 1.8 m, most of them 1.2 m; the three with
+  snorkels 2.5 m) and the crew gets out. The TCM-2, CAV-90, ZMB-2 and AICV-30 swim.
 - **Fuel**: every mobile vehicle carries finite fuel; empty, the engine stalls.
 
 ### 6.2 Damage: modules, not hit points
@@ -471,7 +532,7 @@ seats.
 | Gun breech / barrel | The main gun is jammed |
 | Optics / radar | Blind beyond 120 m, no thermal, radar dark |
 | Fuel tank | A fire starts; two automatic extinguisher charges |
-| Ammunition rack | A 3-second cook-off: the crew bails out, then a blast sized by the rounds left |
+| Ammunition rack | A cook-off of up to 3 seconds: the crew bails out, then a blast sized by the rounds left. Vehicles with blow-out panels (the PiM1A2s and both howitzers) vent it instead |
 | Turbines (jets) | One lost: 55 % thrust; both lost: MAYDAY |
 | Main / tail rotor, control surfaces | MAYDAY and autorotation |
 
@@ -498,7 +559,7 @@ where the aircraft really is then: a turn or jink after the burst throws it off;
 
 **Repair and recovery**: mechanics fix the worst module first. A module at ORANGE or worse calls for a mechanic. An
 immobilised vehicle is towed (6 m tether, 0.45 × speed) by the nearest free engineer vehicle, transport truck,
-armoured supply truck or BMP-2 to a repair point. Ground vehicles below half condition with no passengers drive to a
+armoured supply truck or TCM-2 to a repair point. Ground vehicles below half condition with no passengers drive to a
 supply truck or service station on their own.
 
 ### 6.3 Seats, riders, doors and lights
@@ -527,10 +588,10 @@ and "Respawnable craft at work" below.)
 
 | Class | Pampalona | Torsa | NCUs | Aircraft |
 |---|---|---|---|---|
-| Aircraft carrier | PNV Cardigan | TP. 23000 | 30 | 1 strike jet, 2 fighters, 1 transport and 1 utility helicopter |
-| Amphibious assault ship | PNV Aria Mantis | TNN Dr. Tropoz | 30 | Transport and attack helicopters, 2 landing craft |
+| Aircraft carrier | PNV Cardigan | TP. Admiral Tolstoy | 30 | 11 (Torsa 12) fighters, 1 light attack aircraft, 2 gunships, 1 transport and 1 attack helicopter |
+| Amphibious assault ship | PNV Aria Mantis | TNN Dr. Tropoz | 30 | 1 transport (Torsa 2) and 1 attack helicopter, 2 landing craft |
 | Cruiser | PNV Thrashhaster | TNN Lakovyan | 20 | 1 helicopter |
-| Destroyer | PNV Aphrodite | TNN Skalanski | 20 | 1–2 helicopters |
+| Destroyer | PNV Aphrodite | TNN Skalanski | 20 | 1 helicopter |
 | Frigate | PNV Grand Salamander | TNN Vladimitz | 20 | 1 helicopter |
 | Corvette | PNV Trukaya | TNN Zatziyana | 20 | 1 helicopter |
 
@@ -549,8 +610,8 @@ and "Respawnable craft at work" below.)
   then RAM, then CIWS. Ships with ECCM fire missiles that are harder to decoy. A weapon whose operator is down does
   not fire.
 - **Aviation**: jets launch by catapult (Pampalona) or ski-jump (Torsa) and land on the angled deck with an arrestor
-  wire. Helicopters launch from and land on their pads, matching the ship's motion. If the ship is lost, her
-  airborne aircraft divert to the base.
+  wire. Helicopters launch from and land on their pads, matching the ship's motion. If the ship is lost, her airborne
+  aircraft divert to the base. A destroyed helicopter comes back on its pad while the ship is afloat.
 - **Classified documents**: eight folders lie in each ship's interior (fleet dispositions, air defence, armour, air
   order of battle, special forces, order of battle, artillery and the codebook). An enemy who picks one up exposes
   that information to their side. The codebook keeps the losing side's soldiers spotted for ten minutes. Special
@@ -625,22 +686,23 @@ and "Respawnable craft at work" below.)
 
 ### 7.2 Suppression
 
-Rounds passing within 2.5 m and blasts within 2.2 × their radius raise a soldier's suppression. Above 55 % it forces
-him lower and widens his dispersion by 1.5 to 3.5 ×. It wears off faster in cover or prone than in the open. A
-friendly-fire cone check before every burst holds fire and side-steps when an ally is in the line.
+Rounds passing within 2.5 m and blasts within 2.2 × their radius raise a soldier's suppression. It widens his
+dispersion from 20 % on; above 55 % it forces him lower and the dispersion grows from 1.5 to 3.5 ×. It wears off
+faster in cover or prone than in the open. A friendly-fire cone check before every burst holds fire and side-steps
+when an ally is in the line.
 
 ### 7.3 Indirect fire
 
-- **Accuracy** (circular error) grows with range: tube artillery 0.6 % + 6 m, rockets 1.2 % + 10 m, missiles
-  0.3 % + 5 m. A forward observer with eyes on the target (scout, sniper, special forces, BRDM-2, PiM1127, PHAREC-6, Mi-2, Mi-8 recon)
-  tightens it by 60 % and walks the rounds in; a laser mark halves it again.
+- **Accuracy** (circular error) grows with range: tube artillery 0.6 % + 6 m, rockets 1.2 % + 10 m, missiles 0.3 % + 5
+  m. A forward observer with eyes on the target (scout, sniper, special forces, ZMB-2, PiM1127, PHAREC-6, Mali 2, Mali
+  17) tightens it by 60 % and walks the rounds in; a laser mark halves it again.
 - Fire missions fly the high plunging arc where the mount allows, so they come down on roofs.
-- **Counter-battery**: any launch within reach of a healthy enemy radar (96L6E or MRT-53) is back-traced: the enemy
+- **Counter-battery**: any launch within reach of a healthy enemy radar (2S96T or MRT-53) is back-traced: the enemy
   gets a recon report, a fire mission on the battery and a CAS request.
 - **Danger close**: missions hold when friendlies are within the blast radius × 1.35 plus the expected error, unless
   the calling squad is about to be overrun (3:1 or worse), which overrides it.
-- **Theatre missiles** (Iskander, Hurricane): the launcher halts, the erector rises to vertical, each missile is cold
-  launched with a puff, ignites, climbs, pitches onto a ballistic arc, and lands with a huge warhead.
+- **Theatre missiles** (Alexander MS, Hurricane): the launcher halts, the erector rises to vertical, each missile is
+  cold launched with a puff, ignites, climbs, pitches onto a ballistic arc, and lands with a huge warhead.
 
 ### 7.4 Explosions, fires and smoke
 
@@ -711,11 +773,11 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
   so walking never makes the gun lag; turning does.
 - **Inertia**: turn quickly and the gun trails the view (about 13° on a 1.5 rad flick in a quarter second), cants
   into the turn, overshoots a little and settles in about 0.4 s. Heavier and longer guns swing further.
-- **Recoil is an impulse**: each shot pushes the gun back along the bore by the momentum of the bullet and gas
-  (bullet mass × muzzle velocity × 1.7), and the shooter pushing from below the bore flips the muzzle up. The
-  chest stops the stock, the arms bring it back. An AK kicks about 3 cm and climbs about 4.5°, a 5.56 carbine about
-  2 cm and 3°, a pistol flips about 10°. The view itself barely moves. Brass cases sized to the round fly out to the
-  right, bounce and lie on the ground for a moment; the star-shaped flash and the tracer start at the muzzle.
+- **Recoil is an impulse**: each shot pushes the gun back along the bore by the momentum of the bullet and gas (bullet
+  mass × muzzle velocity × 1.7), and the shooter pushing from below the bore flips the muzzle up. The chest stops the
+  stock, the arms bring it back. A TK-47 kicks about 3 cm and climbs about 4.5°, a 5.56 carbine about 2 cm and 3°, a
+  pistol flips about 10°. The view itself barely moves. Brass cases sized to the round fly out to the right, bounce
+  and lie on the ground for a moment; the star-shaped flash and the tracer start at the muzzle.
 - **Walking is procedural**, not a loop: the cadence follows speed (about 1.8 steps/s walking, 3 sprinting) and each
   step has its own length and scatter. The torso rises over the standing leg and drops at heel strike, sways toward
   the standing foot, twists and rocks; strafing lurches and rocks the gun sideways (crossover steps), walking
@@ -792,11 +854,11 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
     rolls and springs back. Each stick follows the thumb from where it lands (left half / right half of the screen).
     Keyboard: WASD pitch / roll, Space or Shift / C or Ctrl walk the throttle, the mouse or the arrows yaw.
     It hits what it flies into: a hard knock crashes it; a suicide or interceptor drone goes off on impact.
-  - *CURSOR mode* (MODE cycles ANGLE → ACRO → CURSOR): flown like a mini helicopter with a cursor. The
-    view is the cursor (stabilised, no roll); the drone turns to face it, the stick flies it toward where the cursor
-    points (a dive when it points down past ~8°, level otherwise) and sideways, UP / DOWN climb and descend, and let
-    go it brakes to a hover and holds its height. It keeps 2.5 m clear of the ground unless you dive at something or
-    hold DOWN. The same physics fly it (the autopilot sets tilt and throttle), so it still banks and leans.
+  - *CURSOR mode* (MODE cycles ANGLE → ACRO → CURSOR): flown like a mini helicopter with a cursor. The view is the
+    cursor (stabilised, no roll); the drone turns to face it, the stick flies it toward where the cursor points (a
+    dive when it points down past ~8°, level otherwise) and sideways, UP / DOWN climb and descend, and let go it
+    brakes to a hover and holds its height. It keeps 2.5 m clear of the ground unless you dive at something or hold
+    DOWN. The same physics fly it (the autopilot sets tilt and throttle), so it still banks and leans.
   - *Kinds*: **suicide** (7", an RPG warhead reaching forward under it — its nose is at the bottom of the picture;
     impact fused, a shaped charge into vehicles), **bomber** (10" on legs, two grenades on a release: DROP; CAM pans
     the camera smoothly from the nose down to straight at the ground and back; down there it is held level and turned
@@ -831,8 +893,8 @@ often; any noise, hit or target wakes them at once. Line-of-sight raycasts go
 through one prioritised queue with a per-frame budget that grows with the headcount and halves when the AI runs over
 budget.
 
-At 250 vs 250 the AI step measures a median of 1.4–1.5 ms per 60 Hz frame (headless) in the 150 s test runs, and
-1.9–2.1 ms in the heaviest 300 s battle. Section 8.11 explains how it scales.
+What the AI costs per frame, and how that grows during a match, is measured in `docs/receipts/` (on a desktop; what is
+known about phones is in section 12). Section 8.11 explains how the work is spread.
 
 Decisions are layered:
 
@@ -903,21 +965,32 @@ retreat, resupply, board, investigate, ambush, screen armour, hold, regroup, rep
 and heavy suppression; restored by the leader, cover and medics once losses stop. Panic is a 4–8 second survival
 reaction (smoke, then hard cover), followed by immunity so it does not loop.
 
-**Medicine**:
+**Medicine** (`src/systems/medical.js`, on the bodies of section 8.25):
 
-- Small-arms wounds can leave a soldier down, bleeding out over 40 seconds. Squadmates weigh a **drag** to cover
-  (exposure, the crossing, smoke).
-- A field medic heals up to 45 %; a medic at an ambulance or medical tent up to 90 %. A tourniquet stabilises a downed
-  soldier for three minutes.
-- Bleeding out leads to a 12-second cardiac arrest; a comrade may give **CPR** (8 seconds beside him).
-- **Ambulances** (Linza, PiM997A3) run MEDEVAC shuttles to clusters of casualties and deliver them to a medical tent
-  or the HQ hospital bay.
-- Under an enemy sweep, a soldier may **play dead**; enemies ignore a body until they walk up to it.
+- **Going down**: a soldier drops when he passes out (under 30 % blood), or from a wound of the heart, spine or skull,
+  both legs broken or a leg lost. How long he has depends on what he bleeds from: there is no fixed clock. Under 18 %
+  blood his heart stops; at 4 % he is dead. Left untreated for five minutes, he dies of his wounds.
+- **Self aid**: about 4 s after an artery in a limb is hit, a soldier who is awake and has a working hand puts on his
+  own tourniquet. Bots also use what is in their bags.
+- **Squadmates** weigh a **drag** to cover (exposure, the crossing, smoke). In the 12 seconds after a heart stops, one
+  within 45 m may give **CPR** (8 seconds of work beside him), which stabilises him for a while.
+- **Medics** go to the downed within 70 m and to the badly hurt on their feet within 35 m. Beside a man, a medic gives
+  full care: bleeding stopped, airway, splints, organs stabilised, blood given (35 points, up to 90 %). He gets up as
+  soon as his body allows it: at least 32 % blood, no unsplinted break of spine, skull or both legs, no lost leg.
+- **When a medic moves on**: in the field he leaves a man on his feet alone from 45 % condition; at an ambulance (10
+  m), at a medical tent (14 m), or if he is a special forces medic, he goes on to 90 %. These are where he stops, not
+  what a wounded man can recover to.
+- **Ambulances** (Latizka-S, PiM997A3; five a side, four litters each) wait at the field hospital and run to
+  casualties within 1.8 km whom they can reach in time. They deliver to the nearest medical tent, or to the field
+  hospital if there is none or it is under threat. Delivered men have their bleeding closed, their organs healed and
+  at least 85 % blood; a lost limb stays lost.
+- Under an enemy sweep, a badly hurt soldier may **play dead**; enemies ignore a body until they walk up to it.
 
 **Prisoners**: a soldier surrenders only when his morale is broken, escape is impossible, the odds are hopeless and an
-enemy is close enough to take him. Prisoners are disarmed and escorted to the captors' nearest flag, checkpoint or
-HQ, then on to the rear POW camp. Their interrogation reveals their side's mines, fortifications and mortar teams near
-the capture point (veterans and special forces may lie). Prisoners near their own side's gunfire may break out.
+enemy is close enough to take him. Prisoners are disarmed and escorted to the captors' nearest flag, checkpoint or HQ,
+then on to the rear POW camp. Their interrogation reveals their side's mines, fortifications and mortar teams near the
+capture point (8 % of them lie; veterans 30 %, special forces 45 %). Prisoners near their own side's gunfire may break
+out.
 
 **Bonds and reputation**: every soldier tracks bonds with his squadmates (affinity, trust, gratitude, shared
 exposure). Shared fire, covering fire, drags and CPR build them; running away strains them. Tiers emerge: stranger,
@@ -1007,9 +1080,9 @@ the operations panel.
 - **Helicopter insertions** (chosen by slope, danger, obstacles, air defence and rooftops): full landing, quick
   landing (3.5 s on the skids), low hover jump, fast-rope (13 m), rooftop drop, parachute. The landing zone is marked
   with smoke by day and red flares at night; a hot LZ waves off once to a secondary one.
-- **Transport aircraft** (Il-212): loads a light vehicle up its ramp and a stick of paratroopers, with a roll call
-  before departure; runs in at altitude for a paradrop (vehicle first under its chute, then jumpers 0.35 s apart under
-  red and green jump lights), or lands on a strip for an air-landed lift, or drops supply pallets.
+- **Transport aircraft** (Ki 212, PAN-27J): loads a light vehicle up its ramp and a stick of paratroopers, with a roll
+  call before departure; runs in at altitude for a paradrop (vehicle first under its chute, then jumpers 0.35 s apart
+  under red and green jump lights), or lands on a strip for an air-landed lift, or drops supply pallets.
 - **Low flying**: nap-of-the-earth flight at 16 m when enemy air defence is known on the route.
 - **MAYDAY**: below 25 % a helicopter autorotates to a flat clearing toward friendly lines; a jet crew ejects. A CSAR
   beacon goes up, an extraction is requested, and a squad goes to secure the site.
@@ -1177,10 +1250,9 @@ from where they stand (`src/ai/capability.ts`, inside the Q1 / Q5 gate):
 
 - **Penetration against armour**: ρ = the weapon's penetration at that range ÷ the armour of the face it sees
   (front, side or rear; composite, ERA and materials counted).
-  - **Below 0.65**: ineffective. A rifleman facing a PiM1A2 or T-90 does not fire. He designates it instead (an
-    intel report and a close-air-support call), throws white smoke if it is coming at him, breaks contact if it is
-    within 90 m, or otherwise lies low as an ambush. Vehicle gunners whose guns cannot hurt a hull pick another
-    target.
+  - **Below 0.65**: ineffective. A rifleman facing a PiM1A2 or M-90M does not fire. He designates it instead (an intel
+    report and a close-air-support call), throws white smoke if it is coming at him, breaks contact if it is within 90
+    m, or otherwise lies low as an ambush. Vehicle gunners whose guns cannot hurt a hull pick another target.
   - **0.65 to 1.05**: module hunting. The shooter aims at running gear from the side, the engine deck from behind, or
     the optics from the front, and AT gunners wait for a flank shot.
   - **1.05 or more**: decisive. The shot is taken.
@@ -1196,10 +1268,10 @@ from where they stand (`src/ai/capability.ts`, inside the Q1 / Q5 gate):
 ### 8.11 Scale: 250 vs 250 (sized for 500 v 500)
 
 - Each side has up to 8 active battalions (16 in all) of 20–35 troops, and two 25-strong PMC contracts (3.4).
-- The AI's per-soldier arrays are allocated for **2,048 slots** once: with ships' companies, reserves and hospital staff there are
-  about 1,150 soldiers. The
-  ObservationBoard holds 384 records per side, the stimulus ring 1,024 events per side, the social system 900
-  corpses, and the HIGH graphics tier 4,500 settled debris pieces.
+- The AI's per-soldier arrays are allocated for **2,048 slots** once (the wounds of 8.25 for 1,000): with ships'
+  companies, reserves and hospital staff there are 1,147 soldiers. The ObservationBoard holds 384 records per side,
+  the stimulus ring 1,024 events per side, the social system 900 corpses, and the settled debris pieces 1,000 on LOW,
+  2,000 on MED and 4,500 on HIGH.
 - Every combat soldier runs the same decision gate and Micro-MLP, wherever the camera is. Perception runs at 5 Hz and
   tactics at 6 Hz, for calm soldiers far from you a half or a quarter of that (8.1).
 - The motor layer runs on a cadence set by what each soldier is doing:
@@ -1223,9 +1295,10 @@ The radio is a compact monospace bezel at the top left, never wider than 28 % of
 line: the newest call on the selected channel, a severity dot and the ORDERS key. Tap ▾ to expand it.
 
 **Channels.** Nine normal channels (REC, ENG, INF, SPF, HQ, LOG, AIR, VEH, NAV) and five special ones (SQUAD, COM,
-OPS, FLAG, CREW). NAV reads UNAVAILABLE — SUPERSEDED until the navy arrives. Each pill shows unread calls by
-severity (ROUTINE, TACTICAL, URGENT, MAYDAY). Tap a line to ping its grid on the minimap. Each side's traffic is a
-512-slot ring of typed arrays; text is put together only for the lines on screen.
+OPS, FLAG, CREW). NAV still reads UNAVAILABLE — SUPERSEDED although the ships are in the game; naval calls go out on
+other channels. Each pill shows unread calls by severity (ROUTINE, TACTICAL, URGENT, MAYDAY). Tap a line to ping its
+grid on the minimap. Each side's traffic is a 512-slot ring of typed arrays; text is put together only for the lines
+on screen.
 
 **Infantry orders.** Six orders, each with a QUICK mode and a DETAILED form (tap a field to cycle it, then SEND):
 
@@ -1263,21 +1336,33 @@ part is out.
 name, separately from the simulation ids, armour and ballistics.
 
 - **Editing names.** Edit the registry to rename anything. Nothing else needs to change.
-- **The parity table.** It pairs the 34 Pampalona vehicles with their 34 Torsa counterparts. Rows pair by role, not
-  by internal class. Name changes it introduced:
+- **The parity table.** It pairs the 34 Pampalona vehicles with their 34 Torsa counterparts (section 5.2 lists them).
+  Rows pair by role, not by internal class.
+- **Real and game names.** Torsa's vehicles and every infantry weapon carry invented names. The old ones still stand
+  in the code (ids such as `mbt`, `linza`, `ak47`), in its comments and in the history part of `ai-architecture.md`:
 
-  | Registry name | Was |
-  |---|---|
-  | PiM728 | PiM1150 |
-  | PHU-72 Sioux | PHU-72 utility helo |
-  | KA-50 | KA-52 |
-  | Mi-17 transport | Mi-8 transport |
-  | Mi-24 gunship | Mi-17 gunship |
-  | Mi-2 utility | Mi-2 recon |
-  | GAZ Tigr | Tigr-M |
-  | Uragan M1 | Uragan-1M |
-  | ZSU-23-4 Shilka | Shilka (retained) |
-- **Roster changes**: Torsa gained the Mi-8 recon / SOF, and the Sprut-SD left its roster (section 5.3).
+  | Game name | Was | Game name | Was |
+  |---|---|---|---|
+  | M-90M | T-90 | TORA-2M | IMR-2 |
+  | M-80BVM | T-80U | Latizka-S | ZSA-T Linza |
+  | Pazurganet-2 | Kurganets-25 | BD-30 Kaskov | BM-30 Smerch |
+  | TCM-2 | BMP-2 | TAS-S | MSTA-S |
+  | CAV-90 | BTR-90 | TAK-50 | KA-50 |
+  | ZMB-2 | BRDM-2 | Mali 2 | Mi-2 utility |
+  | UGAL-469 | UAZ-469 | Mali 26 | Mi-26 |
+  | Takolav 4450 | Kamaz | Mali-8 | Mi-17 transport |
+  | Takoma 5580 | AT-CST | Mali 24 | Mi-24 gunship |
+  | Takolav 5570 | CST | Mali 17 | Mi-8 recon / SOF |
+  | Takoma 7800A | OST | Tan-25 | Su-25 |
+  | Pananta-R | GAZ Tigr | Tan-27 | Su-30 |
+  | 2S96T | 96L6E | MAG 31 | MiG-31 |
+  | Alexander MS | Iskander-M | TAN 35 | Su-27 |
+  | BSA-44U Tukana | ZSU-23-4 Shilka | YUGA 130 | Yak-130 |
+  | Mangari-M1 | Pantsir S1 | Ki 212 | Il-212 |
+  | BD-21 Kalora | BM-21 Grad | SM4E1 | carbine |
+  | Suraga M1 | Uragan M1 | PAM M3A1 | launcher |
+  | TK-12, TK-47 | AK-12, AK-47 | RATL-7V2 | RPG-7 |
+  | STVS | SVD | ASKAI 18.5 | Saiga-12 |
 
 ### 8.14 Factions, maps and entitlements
 
@@ -1298,7 +1383,7 @@ tow weight class in tonnes. `?ent=nameframe` previews the nameframe on your radi
 
 ### 8.15 Soldier model and the ragdoll contract
 
-There are 13 roles in 25 profiles (the 24 base profiles plus the SF sniper), plus the PMC kits, all still drawn in 4 instanced draw calls. Each soldier carries
+There are 13 roles in 25 profiles, plus the PMC kits, all still drawn in 4 instanced draw calls. Each soldier carries
 a goggle tier as instance bits: NONE, MONO_1 (scouts, snipers, leaders), BINO_2 (SF medics, contractors), QUAD_4 (SF
 leaders and operators) or FUSION_COTI (SF recon and snipers). The shader shows only the matching NVG tubes and the
 company kit pieces.
@@ -1354,7 +1439,7 @@ being treated, dragged or given CPR, and the player's squad. Everyone else runs 
 Physical actions are posed on the rig:
 - BUDDY_DRAG: a crouched drag by the vest handle;
 - FAST_ROPE: hands wrapped on the rope;
-- CPR: 12 s of compressions, kneeling;
+- CPR: kneeling compressions, 8 s of work within the 12 s window;
 - POW: hands behind the head;
 - PLAY_DEAD: face down, Kp 0 while alive.
 
@@ -1366,30 +1451,8 @@ Physical actions are posed on the rig:
 
 ### 8.18 Anatomy and two-tier medicine (M2)
 
-*Superseded by 8.25 (organic anatomy); kept for the zone resolver it still uses.*
-
-`src/systems/anatomy.ts` resolves each point hit to one of seven zones: brain, thorax (heart and lungs), abdomen, and
-arterial or skeletal on each side of the limbs. The hit is tested against the soldier's helmet and plate class:
-- a stopped round still shocks;
-- a penetrating one opens a wound with a bleed rate;
-- thorax hits also compromise the airway.
-
-Effects of wounds:
-- one leg hit means a limp, both legs a crawl;
-- arm hits add weapon sway;
-- falls over 35 damage break a leg;
-- fragments find the limbs and abdomen.
-
-Each soldier tracks blood volume, bleed rate, shock, airway patency and a mobility penalty, updated at 2 Hz:
-- a conscious soldier puts a tourniquet on his own arterial wound after about 4 s;
-- below 30 % blood he goes down, and below 18 % his heart stops, which opens the 12 s CPR window.
-
-Medics treat in two tiers:
-- Tier 1: tourniquets, haemostatic dressings and airway management;
-- Tier 2: adds a transfusion.
-
-A critical patient (under 45 % blood, or an organ wound still bleeding) is flagged on LOG with COM telemetry and called
-for an ambulance or the Medical Tent. There, surgery restores him.
+Replaced by the organic anatomy of 8.25; how soldiers and medics treat wounds is in 8.3. What is left of this first
+version is the zone resolver in `src/systems/anatomy.ts` (brain, thorax, abdomen, limbs), kept for older code.
 
 ### 8.19 Sensor veil and infantry optics (M2)
 
@@ -1487,10 +1550,10 @@ wave in the transport hangar's staging bay: files of four facing the doors, held
 A wave launches at 8 men (at most 24), or 22 s after its first man arrived. Its drop zone (DZ) is the objective most
 of its squads are heading for, otherwise the side's front-line flag. Depending on the DZ:
 - **within 650 m of the base:** the wave walks out;
-- **farther, and open:** a mass paratroop wave. The faction's transport (Il-212 / PAN-27J) crosses the DZ at 300 m and
+- **farther, and open:** a mass paratroop wave. The faction's transport (Ki 212 / PAN-27J) crosses the DZ at 300 m and
   the stick jumps one man every 0.3 s.
-- **under an enemy SAM (800 m) or SPAAG (550 m) umbrella:** the base helicopter (Mi-17 / PHUT-60) runs in low, hovers
-  at 25 m and the men fast-rope down.
+- **under an enemy SAM (800 m) or SPAAG (550 m) umbrella:** the base helicopter (Mali 24 / PHUT-60) runs in low,
+  hovers at 25 m and the men fast-rope down.
 
 Men aboard a transport are off the map: not casualties, no kill events. HQ announces each wave on the HQ channel.
 Players, crews and pilots respawn as before.
@@ -1644,21 +1707,6 @@ kill near the camera falls as a physical corpse.
 - A wounded body runs at most 6.5 m/s (see above).
 - Dragging, CPR and seats switch to animation, with a visible change of pose.
 
-### 8.24 Organic movement
-
-- **Steering**: each soldier turns his heading toward the path at a human rate (slower sprinting) with a personal
-  weave, instead of snapping onto each leg; paths are string-pulled to the furthest visible node and nodes already
-  passed are skipped (no turning back for a missed corner).
-- **Pace**: walking speed follows what he is doing — strolling when calm, stalking toward a noise, creeping in an
-  ambush or flank, hurrying to regroup or resupply, running for cover — eased, with his own stride.
-- **No stop-and-go**: arrival has hysteresis, a soldier at a formation slot that moves with the leader walks along at
-  its pace, and a soldier keeps going while a new route is being planned.
-- **Upper body**: breathing, glances (calm) or quick scanning (alert), slouch, shoulder roll, head tilt and weapon
-  carry vary per soldier; gait cadence and foot clearance too, so no two walk alike. Posture changes (stand, crouch,
-  kneel, prone, going down) cross-fade.
-- **Stance**: soldiers crouch, kneel or go prone for a reason (contact, suppression, firing, cover); calm field duties
-  and posts stand or kneel.
-
 ### 8.23 Procedural gait
 
 Every healthy soldier on his feet walks on a procedural gait (`src/entities/gait.ts`, posed in
@@ -1680,12 +1728,28 @@ Every healthy soldier on his feet walks on a procedural gait (`src/entities/gait
   turn in place, circle, crouch walk, stairs, slope and limp: planted-foot slide (at most 4.6 mm), leg stretch,
   steps and pelvis height. `npm test` runs `gait-tests.mjs` on them; `gait-film.mjs` draws a contact sheet.
 
+### 8.24 Organic movement
+
+- **Steering**: each soldier turns his heading toward the path at a human rate (slower sprinting) with a personal
+  weave, instead of snapping onto each leg; paths are string-pulled to the furthest visible node and nodes already
+  passed are skipped (no turning back for a missed corner).
+- **Pace**: walking speed follows what he is doing — strolling when calm, stalking toward a noise, creeping in an
+  ambush or flank, hurrying to regroup or resupply, running for cover — eased, with his own stride.
+- **No stop-and-go**: arrival has hysteresis, a soldier at a formation slot that moves with the leader walks along at
+  its pace, and a soldier keeps going while a new route is being planned.
+- **Upper body**: breathing, glances (calm) or quick scanning (alert), slouch, shoulder roll, head tilt and weapon
+  carry vary per soldier; gait cadence and foot clearance too, so no two walk alike. Posture changes (stand, crouch,
+  kneel, prone, going down) cross-fade.
+- **Stance**: soldiers crouch, kneel or go prone for a reason (contact, suppression, firing, cover); calm field duties
+  and posts stand or kneel.
+
 ### 8.25 Organic anatomy: no hit points
 
-There is no HP. `src/systems/anatomy.ts` keeps, per soldier (typed arrays, 1000 slots), 17 body regions, 9 organs,
-15 bones, 8 wound spots with a vessel type each, blood volume, pain, armour wear, burns and lost parts. `health` is
-only a read-only vitality mirror for old code. The HUD shows BLOOD % and a pain bar, with the conditions listed under
-it and the aid tier they need (SELF AID / BUDDY AID / MEDIC). This supersedes the zone model in 8.18.
+There is no HP. `src/systems/anatomy.ts` keeps, per soldier (typed arrays, 1,000 slots), the bleeding of 17 body
+regions, 9 organs, 15 bones, blood volume, pain, armour wear (8 spots on the vest), burns and lost parts. A match has
+1,147 soldiers: the last 147, crews of Torsa's ships and boats, have no slot and still fall to 100 plain hit points.
+`health` is only a read-only vitality mirror for old code. The HUD shows BLOOD % and a pain bar, with the conditions
+listed under it and the aid tier they need (SELF AID / BUDDY AID / MEDIC). This supersedes the zone model in 8.18.
 
 **Organs.**
 - Brain: instant death.
@@ -1698,9 +1762,10 @@ it and the aid tier they need (SELF AID / BUDDY AID / MEDIC). This supersedes th
 **Limbs.** A leg hit means a stumble, a limp or a ragdoll; an arm hit can make him drop the gun. One arm useless
 means one-handed only (sidearm); no arms means no self aid.
 
-**Blood.** Each wound is a tissue, capillary, vein or artery wound and bleeds at that rate (artery the fastest);
-arteries spurt in pulses. Blood drips, trails and pools on the ground. A spurt that crosses your camera splashes
-blood onto your goggles, which runs down and fades. All blood lost: ragdoll, then death.
+**Blood.** Each wound is a tissue, capillary, vein or artery wound and bleeds at that rate (0.03, 0.12, 0.45 and 1.5 %
+of his blood a second, a neck artery 2.4 %); arteries spurt in pulses. Blood drips, trails and pools on the ground. A
+spurt that crosses your camera splashes blood onto your goggles, which runs down and fades. All blood lost: ragdoll,
+then death.
 
 **Dismemberment.** Head, hand, forearm, upper arm, upper or lower torso, thigh, shin and foot can be lost to
 extreme hits and blasts.
@@ -1726,11 +1791,11 @@ and work, the others read the chart). Staff (20 per side): 3 doctors, 7 nurses, 
 casualties to the medevac) and 4 clerks. An enemy within 16 m makes them surrender (they become prisoners). Dead staff respawn at
 the hospital entry.
 
-*Ambulances.* Five per side (Torsa ZSA-T Linza, Pampalona PiM997A3) stand beside the helipad. Their drivers are
-NCUs too (VeOp, Amb.: soldier model, ambulance crew kit; they drive only these ambulances and no combat crew takes
-them, and they redeploy at the stands). An ambulance waits at its stand, drives out to casualty incidents (medic
-calls, downed men who will still be alive when it gets there), loads them and brings them to the field hospital,
-where they come out at 90 %.
+*Ambulances.* Five per side (Torsa Latizka-S, Pampalona PiM997A3) stand beside the helipad. Their drivers are NCUs too
+(VeOp, Amb.: soldier model, ambulance crew kit; they drive only these ambulances and no combat crew takes them, and
+they redeploy at the stands). An ambulance waits at its stand, drives out to casualty incidents (medic calls, downed
+men who will still be alive when it gets there), loads them and brings them to the nearest medical tent or the field
+hospital (section 8.3).
 
 NCUs are not part of the 250 combat bots per side: 26 more per side (20 staff, the medevac pilot, 5 drivers).
 
@@ -1762,22 +1827,22 @@ vehicle's way.
 
 | Tier | Who | What |
 |---|---|---|
-| 1 | Self | Tourniquet, gauze on limbs, bandage (two hands), leg splint, morphine, pain pills |
-| 2 | Friend | Also gauze on the trunk, chest seal, airway (NPA), arm splint |
+| 1 | Self | Tourniquet, gauze on limbs, morphine, pain pills; with two hands also bandage, chest seal and leg splint |
+| 2 | Friend | Also gauze on the trunk, airway (NPA), arm sling (triangular bandage), arm splint |
 | 3 | Medic | Also TXA, spine and rib splints, surgery-level care |
 | Special | SF, HVT capture | Treating an enemy to keep him alive |
 
 An item that cannot be used says why (NEEDS TWO HANDS, NO HANDS TO WORK WITH, NEEDS BUDDY AID, NEEDS A MEDIC) and is
 not spent.
 
-**Adrenaline.** Near death or when downed: a short boost with blur, vignette and afterimages. After a healed heart
-wound, an adrenaline rush starts the heartbeat game: tap ♥ BEAT (Space) in the window 6 times before 3 misses or
-16 s, or the heart stops.
+**Adrenaline.** Near death or when downed: a boost of about 12 s with blur, vignette and afterimages (40 % chance,
+once a life). After a healed heart wound, an adrenaline rush starts the heartbeat game: tap ♥ BEAT (Space) in the
+window 6 times before 3 misses or 16 s, or the heart stops.
 
 **Burns.** Fire drains pain and sets clothes alight; a small fire spreads fast. PAT OUT slaps the flames with both
 hands. Pain gone: down, and he burns to death if no one puts him out. Rain helps.
 
-**Gore** (Settings: OFF, LOW, NORMAL, UNRESTRICTED; `?gore=0..3`). UNRESTRICTED adds more splats, trails and blood,
+**Gore** (pause menu: OFF, LOW, NORMAL, UNRESTRICTED; `?gore=0..3`). UNRESTRICTED adds more splats, trails and blood,
 red mist, gore bits and organs.
 
 **Keys (desktop).** 7 play dead, 8 grab line, 9 give up, 0 drag, - pat out, Space heartbeat, Enter keep fighting,
@@ -1799,26 +1864,34 @@ Backspace stop. On touch, the same actions appear as buttons when they apply.
 
 ## 10. Graphics and performance
 
-| Tier | Shadows | Post-processing | View distance | Detailed streaming | Notes |
+| Tier | Shadows | Post-processing | View distance | Detailed streaming | Resolution on phones (pixel ratio) |
 |---|---|---|---|---|---|
-| LOW | Off | Off | 2.4 km | 480 m | For weaker phones |
-| MED | 2 cascades | Bloom, grading | 3.0 km | 600 m | MSAA |
-| HIGH | 3 cascades | Full chain with SSAO | 3.4 km | 680 m | |
+| LOW | Off | Off | 2.4 km | 480 m | 0.85–1.25 |
+| MED | 2 cascades | Bloom, grading | 3.0 km | 600 m | 0.85–1.5 |
+| HIGH | 3 cascades | Bloom, grading; ambient occlusion on desktops | 3.4 km | 680 m | 1.0–1.5 (desktop 1.5–2) |
 
-- The scene renders in HDR with bloom, crease SSAO, ACES tone mapping and colour grading.
+Phones and tablets never use multisampling or ambient occlusion, whichever tier the menu picks; edges are smoothed by
+AA (FXAA) and the upscaled picture is sharpened (SHARPEN). How the game runs on the phones it is made for is in
+section 12; every other time below comes from desktop runs of its day and predicts nothing about a phone.
+
+- On MED and HIGH the scene renders in HDR with bloom, ACES tone mapping and colour grading.
 - The map streams in 64 m chunks with two levels of detail; beyond the detailed range, the whole island is drawn as a
   low-poly landscape in about two draw calls.
 - All soldiers of a side are drawn in a few GPU-skinned draws; only those in view are drawn.
-- A frame-time governor scales render resolution to hold about 60 FPS; frames are capped near 60 FPS (menus 32).
+- A governor (`src/systems/resolution.js`) lowers the resolution when frames come too slowly. Where the main thread is
+  what fills the frame it first tries whether fewer pixels help at all, and gives them back if not.
+- Frames are capped near 60 FPS (menus 32), or at the FPS CAP chosen. On Auto, a device that stays under about 38 FPS
+  for 10 s at its lowest resolution is held at an even 30 and tried again every 45 s.
+- One slow frame catches up on at most MAX STEPS physics steps of 1/60 s (2 on phones, 4 on desktops). Beyond that the
+  whole battle slows down instead of the frame rate collapsing.
 - Only visuals change with the tier: ballistics, cover, navigation and every AI decision are identical on all tiers.
-- Measured headless at 250 vs 250 (60 Hz frames, after the first 30 s), the AI step median was 1.4–1.5 ms in the
-  150 s runs. The heaviest 300 s battle measured 1.9–2.1 ms, over the 1.75 ms budget. See `ai-architecture.md`.
-- The MEDIUM tier stays within its 1,200 draw-call budget (about 1,140 in the e2e run).
+- Draw calls, with a phone's HIGH settings deep in a battle: 110 a frame on average, 156 at most
+  (`docs/receipts/phase-g`). Shader programs stay at 150 after loading.
 - Stylised look: hemisphere sky / ground bounce plus a soft sky-tinted rim on soldiers (strongest), vehicles and
   props (not terrain), so figures read against the ground at range; its strength follows the time of day.
 - No floating parts: an automatic pass adds a small steel bracket wherever a model piece would hang free (helicopter
-  tail wheels, side tanks, smoke dischargers, missile pods, door-gun posts). `tools/floating-parts.mjs` checks all
-  75 models and is part of `npm test`.
+  tail wheels, side tanks, smoke dischargers, missile pods, door-gun posts). `tools/floating-parts.mjs` checks all 76
+  models and is part of `npm test`.
 - Smoke and flame (MED / HIGH): puffs, sparks and dust are drawn into a half-resolution layer and blended in during
   post-processing, with soft depth edges where smoke meets the ground or a wall. Puff noise comes from a small
   pre-baked texture instead of per-pixel maths, puffs fade out right in front of the camera (no full-screen
@@ -1827,9 +1900,9 @@ Backspace stop. On touch, the same actions appear as buttons when they apply.
   MEDIUM (605 → ~300 ms per software-rendered frame) and HIGH (775 → ~375 ms). LOW gets the same savings except the
   half-resolution layer.
 - No shader re-checks during play: instanced and plain meshes never share a material, and empty effect batches are
-  hidden, so three.js re-validates 0 programs per frame (was 52).
-- Caps: at most 6 dynamic lights (3 lamps, 2 headlight spots, 1 shared blast / rocket flash on HIGH), 32 burning
-  sites, 3,000 settled debris pieces, 0.35 ms per frame of voxel rebakes, pixel ratio 2×.
+  hidden, so three.js re-validates 0 programs per frame.
+- Caps: on phones all lamps, headlights, flares and flashes share 3 real lights (2 on LOW); 32 burning sites; 1,000 /
+  2,000 / 4,500 settled debris pieces and 0.2 / 0.3 / 0.35 ms per frame of voxel rebakes on LOW / MED / HIGH.
 - FPS readout: a small counter at the top right (left of CAM), refreshed twice a second; green at 50+, amber at
   30–49, red below.
 - Soldier bone texture: only the rows re-posed this frame go to the GPU (near soldiers every frame, mid range 25 Hz,
@@ -1861,7 +1934,7 @@ Backspace stop. On touch, the same actions appear as buttons when they apply.
 npm install
 npm run dev        # dev server (open on a phone via the printed network URL)
 npm run build      # production bundle in dist/
-npm test           # map / navigation / physics checks + AI, M5, MM1 and M2 unit tests + the floating-parts audit
+npm test           # map, navigation, physics, AI, ballistics, gait, ships, guns, drones, resolution and floating-parts checks
 npm run typecheck  # strict TypeScript check of the AI core (src/ai/*.ts)
 npm run e2e        # build + headless-browser gameplay run, including the seven M2 scenes (pass a folder to save shots)
 ```
@@ -1876,21 +1949,31 @@ cd android && ./gradlew assembleRelease      # unsigned APK in app/build/outputs
 
 Then `zipalign` and sign it with `apksigner` using your own keystore. Keys and APKs are kept out of the repository.
 
-Probes (after a build): `tools/fps-bench.mjs` (smoke stress scene: simulate and GPU raster time per frame, draw
-calls, live puffs; `DIST=35`, `SHOT=file.png`), `tools/mm1-report.mjs` (250 v 250: AI step median / p95 per 60 Hz frame and per system,
-scheduler, battalions, ObservationBoard, MLP, destructive capability, geometry sync; `MM1_SPLIT=1` splits the AI
-step), `tools/balance-report.mjs` (kills, deaths, tickets, flags per side),
+A debug APK (`./gradlew assembleDebug`) can be looked into over USB (`chrome://inspect`) and shows heat and memory in
+the debug readout; a release APK never can (see the README).
+
+Whole matches without a screen (each file's first lines say how to build and run it): `tools/soak-test.mjs` (things
+that must never happen), `tools/tactic-audit/` (squad drills, vehicle loads, drones), `tools/op-outcomes.mjs` and
+`tools/sf-funnel.mjs` (how operations end), `tools/match-census.mjs`. What a frame costs: `tools/render-audit.mjs`
+(draw calls, triangles, memory) and `tools/frame-profile.mjs` (main thread, part by part).
+`tools/debug-readout-test.mjs` checks the `?debug` readout.
+
+Older probes (after a build): `tools/fps-bench.mjs` (smoke stress scene: simulate and GPU raster time per frame, draw
+calls, live puffs; `DIST=35`, `SHOT=file.png`), `tools/mm1-report.mjs` (250 v 250: AI step median / p95 per 60 Hz
+frame and per system, scheduler, battalions, ObservationBoard, MLP, destructive capability, geometry sync;
+`MM1_SPLIT=1` splits the AI step), `tools/balance-report.mjs` (kills, deaths, tickets, flags per side),
 `tools/m5-report.mjs` (ballistics, module damage, voxels, tactics, AI step time), `tools/m4-report.mjs`,
 `tools/mlp-eval.mjs`, `tools/vehicle-idle-report.mjs` (where vehicles sit still, and why), `tools/fx-shots.mjs`
-(effect screenshots), `tools/gallery-shot.mjs` (vehicle model sheets). Dev previews: `/tools/gallery.html` renders
-any vehicle models, `/tools/soldiers.html` renders both factions' soldiers.
+(effect screenshots), `tools/gallery-shot.mjs` (vehicle model sheets). Dev previews: `/tools/gallery.html` renders any
+vehicle models, `/tools/soldiers.html` renders both factions' soldiers.
 
 Source layout: `src/world` (terrain, layout, map generation, buildings, voxels), `src/systems` (game loop, rendering,
 physics, navigation, combat, ballistics, explosions, fires, capture, logistics, field operations, radio),
 `src/entities` (soldiers, vehicles, damage, weapons, factions, models), `src/ai` (director, perception, squads,
 vehicles, commander, operations, battalions, intel, learning, destructive capability), `src/ui` (HUD, radio UI,
-operations panel), `src/data` (the naming registry), `src/core` (config, quality tiers, entitlements),
-`android/` (the Capacitor app).
+operations panel, loadout, scopes, debug readout), `src/naval` (ships, boats, their crews and aircraft), `src/weapons`
+(arsenal, attachments, gun handling, lock-on), `src/physics` (ragdolls), `src/render` (vehicle and infantry optics),
+`src/data` (the naming registry), `src/core` (config, quality tiers, entitlements), `android/` (the Capacitor app).
 
 Vehicle definitions carry their own key (model, interior, armour profile) and a class shared by both factions'
 equivalents (behaviour). Display names come from the naming registry.
@@ -1911,7 +1994,8 @@ equivalents (behaviour). Display names come from the naming registry.
 - Steel sheds (warehouses, hangars) are not breached: their walls do not voxelise.
 - Replays are kept in memory for the current match only; they are not saved or exported. The replay shows soldiers
   and vehicles, not shots, explosions or smoke.
-- The active ragdoll offsets the animated pose; it is not a free rigid-body simulation. Death falls still use the
-  M1 corpse ragdoll, then go limp.
+- Whole physical bodies are for the badly hurt and the dying near the camera (section 8.22). Everyone else is
+  animated, with offsets on top; deaths farther away use a lighter ragdoll.
+- The radio's NAV channel is still marked unavailable (section 8.12).
 - Reinforcement transports are flyover models: they cannot be shot down, and the wave is only re-routed when the DZ
   is contested at launch.
