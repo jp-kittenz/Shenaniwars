@@ -743,6 +743,36 @@ gl_FragColor.a = HEAT_A;`);
     H.length = 0;
   }
 
+  /**
+   * Shadow maps without their colour. three.js gives every shadow map an RGBA8 picture beside its depth; the materials
+   * compare against the depth alone (PCFShadowMap: sampler2DShadow), so nothing ever read it, yet at 2048 x 2048 it cost
+   * 16.8 MB of memory and as much written for each map drawn. It is taken off the framebuffer and its storage given back
+   * (three keeps the 1 x 1 stub it holds a name for). A driver that will not draw to depth alone gets it back.
+   */
+  _depthOnly() {
+    const r = this.renderer, L = this.csm.lights;
+    for (let i = 0; i < L.length; i++) {
+      const map = L[i].shadow.map;
+      if (!map) continue;
+      const fb = r.properties.get(map).__webglFramebuffer;
+      if (!fb || fb === map.userData?.bare) continue;
+      map.userData = { bare: fb };
+      const gl = r.getContext(), was = r.getRenderTarget(), tex = r.properties.get(map.texture).__webglTexture;
+      r.setRenderTarget(map);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+      gl.drawBuffers([gl.NONE]);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+        r.state.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        r.state.unbindTexture();
+      } else {
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      }
+      r.setRenderTarget(was);
+    }
+  }
+
   /** @param {number} dt */
   render(dt) {
     this.shared.update(this.camera.position);
@@ -752,6 +782,7 @@ gl_FragColor.a = HEAT_A;`);
     this.sky.position.copy(cam.position);
     /** @type {THREE.ShaderMaterial} */ (this.sky.material).uniforms.uTime.value += dt;
     if (this.csm) {
+      this._depthOnly();
       this._zoomTick();
       this.csm.update();
       // Staggered shadow cascades: the near cascade (where moving shadows are seen) renders every frame, the
