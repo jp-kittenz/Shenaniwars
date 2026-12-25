@@ -13,9 +13,12 @@ import * as THREE from 'three';
  */
 
 const VERT = /* glsl */ `
-attribute vec3 iPos;
-attribute vec4 iData;   // size, alpha, seed, fire (0 smoke / 1 flame)
-attribute vec4 iCol;    // rgb, age (0..1)
+// (where a puff is and how old is all that changes from frame to frame; its size, strength and colour follow here from its
+// age and from what it was given at birth, instead of being worked out and sent for every puff in every frame)
+attribute vec4 iPos;    // place, age in seconds
+attribute vec4 iSize;   // size at birth and at the end, alpha at birth, life in seconds
+attribute vec4 iBase;   // final colour, seed
+attribute vec4 iKind;   // speed of growth, warmth, kind (0 smoke, 1 flame, 2 column)
 varying vec2 vUv;
 varying vec4 vData;
 varying vec4 vCol;
@@ -25,13 +28,35 @@ uniform float uFogDensity;
 uniform float uMinPx;
 void main() {
   vUv = position.xy;
-  vData = iData; vCol = iCol;
-  vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
+  float age = iPos.w, k = min(1.0, age / iSize.w), size, alpha, fire = 0.0;
+  vec3 col = iBase.rgb;
+  if (iKind.z > 1.5) {
+    // A column puff grows steadily, stays dense most of the way up and only thins in its last quarter; it turns
+    // from near-black at the base to a lighter grey as it cools and mixes.
+    size = mix(iSize.x, iSize.y, sqrt(k));
+    alpha = iSize.z * min(1.0, age / 1.2) * min(1.0, (1.0 - k) / 0.28);
+    col += vec3(0.16, 0.16, 0.168) * k;
+  } else if (iKind.z > 0.5) {
+    fire = 1.0;
+    size = mix(iSize.x, iSize.y, k);
+    alpha = iSize.z * (1.0 - k);
+    col *= vec3(1.0, 1.0 - k * 0.4, 1.0 - k * 0.7);
+  } else {
+    // fast initial expansion, then slow spreading; thins as it spreads and fades out over its life
+    float g = 1.0 - exp(-age * iKind.x * 2.2);
+    size = mix(iSize.x, iSize.y, g * 0.8 + k * 0.2);
+    alpha = iSize.z * min(1.0, age / 0.15) * (1.0 - k) * (1.0 - k) * (1.0 - 0.35 * k) * pow(iSize.x / max(size, 1e-4), 0.35);
+    // born glowing from the motor, cooling to grey within half a second
+    float warm = max(0.0, 1.0 - age * 2.2) * iKind.y;
+    col = vec3(col.r + warm * 0.9, col.g + warm * 0.35, col.b * (1.0 - warm * 0.3));
+  }
+  vData = vec4(size, alpha, iBase.w, fire); vCol = vec4(col, k);
+  vec4 mv = modelViewMatrix * vec4(iPos.xyz, 1.0);
   // Far away a puff never shrinks below a few pixels (the trail still reads at the far side of the map);
   // what it gains in size it loses in density.
-  float sz = max(iData.x, -mv.z * uMinPx * (1.0 - iData.w));
-  vData.y *= pow(iData.x / max(sz, 1e-4), 0.3);
-  float a = iData.z * 6.2831 + iCol.w * (iData.z - 0.5) * 2.4;
+  float sz = max(size, -mv.z * uMinPx * (1.0 - fire));
+  vData.y *= pow(size / max(sz, 1e-4), 0.3);
+  float a = iBase.w * 6.2831 + k * (iBase.w - 0.5) * 2.4;
   float c = cos(a), s = sin(a);
   vec2 q = vec2(c * position.x - s * position.y, s * position.x + c * position.y);
   mv.xy += q * sz;
@@ -207,6 +232,20 @@ function starTexture() {
   return t;
 }
 
+const half = THREE.DataUtils.toHalfFloat;
+
+/**
+ * The age at which a puff of smoke has faded below what the shader still draws (alpha 0.002): from there to the end of its
+ * life it was moved about and sent for nothing, and at the pool's limit it kept a slot from smoke that can be seen.
+ * (Every factor of its alpha falls with age: what thins it is taken as it was at six tenths of its life, so it never goes early.)
+ */
+function lastSeen(life, s0, s1, grow, a0) {
+  if (!(a0 > 0.004) || life < 1) return life;
+  const k = 0.6, size = s0 + (s1 - s0) * ((1 - Math.exp(-k * life * grow * 2.2)) * 0.8 + k * 0.2);
+  const c = (1 - 0.35 * k) * (size > s0 ? Math.pow(s0 / size, 0.35) : 1);
+  return life * Math.max(k, 1 - Math.sqrt(0.002 / (a0 * c)));
+}
+
 export class RocketFX {
   /** @param {import('./renderer.js').RenderSystem} render */
   constructor(render) {
@@ -214,24 +253,14 @@ export class RocketFX {
     const q = render.quality;
     const n = (this.capacity = q.ssao ? 8000 : q.cascades ? 5200 : 2600);
     this.detail = q.ssao ? 1 : q.cascades ? 0.75 : 0.45;
-    this.pos = new Float32Array(n * 3);
-    this.vel = new Float32Array(n * 3);
-    this.data = new Float32Array(n * 4);
-    this.col = new Float32Array(n * 4);
-    this.base = new Float32Array(n * 3); // final smoke colour
-    this.t = new Float32Array(n);
-    this.life = new Float32Array(n);
-    this.s0 = new Float32Array(n);
-    this.s1 = new Float32Array(n);
-    this.a0 = new Float32Array(n);
-    this.grow = new Float32Array(n);
-    this.drag = new Float32Array(n);
-    this.buoy = new Float32Array(n);
-    this.fire = new Uint8Array(n);
-    /** How much a smoke puff is lit by fire at birth (1 motor / fireball smoke, 0 dust, spray). */
-    this.warm = new Float32Array(n);
-    /** Milestone 5 smoke columns: 1 = a sky-reaching plume puff (stays dense until near the top, shears with height). */
-    this.column = new Uint8Array(n);
+    /** Of each puff, four numbers: its place and how old it is (the only ones sent every frame). */
+    this.pos = new Float32Array(n * 4);
+    /** Eight: its speed, the age it goes at, drag, buoyancy, 1 / life, and whether it belongs to a smoke column (Milestone 5: 1 = a sky-reaching plume puff, stays dense until near the top, shears with height). */
+    this.mot = new Float32Array(n * 8);
+    /** Twelve in half precision, from birth to death the same (see the shader's iSize, iBase, iKind): sent when a puff is born or moves to another slot. */
+    this.born = new Uint16Array(n * 12);
+    /** Slots of `born` written since the last upload: from, to. */
+    this._new0 = n; this._new1 = 0;
     this._next = 0;
     /** Live puffs are packed at the front of the arrays (0 .. _alive − 1): only they are simulated, uploaded and drawn. */
     this._alive = 0;
@@ -239,12 +268,14 @@ export class RocketFX {
     const geo = (this.geo = new THREE.InstancedBufferGeometry());
     geo.setAttribute('position', new THREE.BufferAttribute(PUFF, 3));
     geo.setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7]);
-    this._aPos = new THREE.InstancedBufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
-    this._aData = new THREE.InstancedBufferAttribute(this.data, 4).setUsage(THREE.DynamicDrawUsage);
-    this._aCol = new THREE.InstancedBufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage);
+    this._aPos = new THREE.InstancedBufferAttribute(this.pos, 4).setUsage(THREE.DynamicDrawUsage);
+    this._aBorn = new THREE.InstancedInterleavedBuffer(this.born, 12).setUsage(THREE.DynamicDrawUsage);
+    /** @type {any} */ (this._aBorn).isFloat16BufferAttribute = true;
+    this._aBorn.onUpload(() => { this._new0 = this.capacity; this._new1 = 0; });
     geo.setAttribute('iPos', this._aPos);
-    geo.setAttribute('iData', this._aData);
-    geo.setAttribute('iCol', this._aCol);
+    geo.setAttribute('iSize', new THREE.InterleavedBufferAttribute(this._aBorn, 4, 0));
+    geo.setAttribute('iBase', new THREE.InterleavedBufferAttribute(this._aBorn, 4, 4));
+    geo.setAttribute('iKind', new THREE.InterleavedBufferAttribute(this._aBorn, 4, 8));
     geo.instanceCount = 0;
     this.material = new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: FRAG,
@@ -418,30 +449,26 @@ export class RocketFX {
     let i;
     if (this._alive < this.capacity) i = this._alive++;
     else { i = this._next; this._next = (i + 1) % this.capacity; }
-    this.warm[i] = warm;
-    this.column[i] = column;
-    const i3 = i * 3;
-    this.pos[i3] = x; this.pos[i3 + 1] = y; this.pos[i3 + 2] = z;
-    this.vel[i3] = vx; this.vel[i3 + 1] = vy; this.vel[i3 + 2] = vz;
-    this.base[i3] = r; this.base[i3 + 1] = g; this.base[i3 + 2] = b;
-    this.t[i] = 0; this.life[i] = life; this.s0[i] = s0; this.s1[i] = s1; this.grow[i] = grow; this.a0[i] = a0;
-    this.fire[i] = fire; this.drag[i] = drag; this.buoy[i] = buoy;
-    this.data[i * 4] = 0; this.data[i * 4 + 1] = 0;
-    this.data[i * 4 + 2] = Math.random();
-    this.data[i * 4 + 3] = fire;
+    const p = i * 4, m = i * 8, q = i * 12, P = this.pos, M = this.mot, B = this.born, k0 = Math.random();
+    P[p] = x; P[p + 1] = y; P[p + 2] = z; P[p + 3] = 0;
+    M[m] = vx; M[m + 1] = vy; M[m + 2] = vz;
+    M[m + 3] = fire || column ? life : lastSeen(life, s0, s1, grow, a0);
+    M[m + 4] = drag; M[m + 5] = buoy; M[m + 6] = 1 / life; M[m + 7] = column;
+    B[q] = half(s0); B[q + 1] = half(s1); B[q + 2] = half(a0); B[q + 3] = half(life);
+    B[q + 4] = half(r); B[q + 5] = half(g); B[q + 6] = half(b); B[q + 7] = half(k0);
+    B[q + 8] = half(grow); B[q + 9] = half(warm); B[q + 10] = half(fire ? 1 : column ? 2 : 0);
+    if (i < this._new0) this._new0 = i;
+    if (i >= this._new1) this._new1 = i + 1;
   }
 
   /** Moves particle j into slot i (packing the live ones after a death). */
   _move(j, i) {
-    const i3 = i * 3, j3 = j * 3, i4 = i * 4, j4 = j * 4, { pos, vel, base, data, col } = this;
-    pos[i3] = pos[j3]; pos[i3 + 1] = pos[j3 + 1]; pos[i3 + 2] = pos[j3 + 2];
-    vel[i3] = vel[j3]; vel[i3 + 1] = vel[j3 + 1]; vel[i3 + 2] = vel[j3 + 2];
-    base[i3] = base[j3]; base[i3 + 1] = base[j3 + 1]; base[i3 + 2] = base[j3 + 2];
-    data[i4] = data[j4]; data[i4 + 1] = data[j4 + 1]; data[i4 + 2] = data[j4 + 2]; data[i4 + 3] = data[j4 + 3];
-    col[i4] = col[j4]; col[i4 + 1] = col[j4 + 1]; col[i4 + 2] = col[j4 + 2]; col[i4 + 3] = col[j4 + 3];
-    this.t[i] = this.t[j]; this.life[i] = this.life[j]; this.s0[i] = this.s0[j]; this.s1[i] = this.s1[j]; this.a0[i] = this.a0[j];
-    this.grow[i] = this.grow[j]; this.drag[i] = this.drag[j]; this.buoy[i] = this.buoy[j]; this.fire[i] = this.fire[j];
-    this.warm[i] = this.warm[j]; this.column[i] = this.column[j];
+    const { pos, mot, born } = this;
+    for (let a = i * 4, b = j * 4, e = a + 4; a < e;) pos[a++] = pos[b++];
+    for (let a = i * 8, b = j * 8, e = a + 8; a < e;) mot[a++] = mot[b++];
+    for (let a = i * 12, b = j * 12, e = a + 12; a < e;) born[a++] = born[b++];
+    if (i < this._new0) this._new0 = i;
+    if (i >= this._new1) this._new1 = i + 1;
   }
 
   /**
@@ -527,56 +554,32 @@ export class RocketFX {
 
   _camD(x, y, z) { const c = this.render.camera.position; return (x - c.x) ** 2 + (y - c.y) ** 2 + (z - c.z) ** 2; }
 
-  /** Ages, moves, grows and fades every live puff in a wind of `wx`, `wz`; how many still live. @param {number} dt @param {number} wx @param {number} wz */
+  /** Ages and moves every live puff in a wind of `wx`, `wz`; how many still live. @param {number} dt @param {number} wx @param {number} wz */
   _puffs(dt, wx, wz) {
-    const { pos, vel, data, col, base, t, life } = this;
+    const { pos, mot } = this;
     let n = this._alive;
     for (let i = 0; i < n;) {
-      const i4 = i * 4;
-      const age = (t[i] += dt);
+      const p = i * 4, m = i * 8, age = pos[p + 3] + dt;
       // A dead puff takes the last live one's place (the live puffs stay packed at the front).
-      if (age >= life[i]) { n--; if (i < n) this._move(n, i); life[n] = 0; continue; }
-      const i3 = i * 3, k = age / life[i];
-      const f = Math.max(0, 1 - this.drag[i] * dt);
-      if (this.column[i]) {
+      if (age >= mot[m + 3]) { n--; if (i < n) this._move(n, i); continue; }
+      pos[p + 3] = age;
+      const k = age * mot[m + 6];
+      let vx = mot[m], vy = mot[m + 1], vz = mot[m + 2];
+      if (mot[m + 7] !== 0) {
         // Smoke column: keeps rising; the higher it gets, the harder the wind leans it over (wind shear).
         const shear = 0.3 + 2.2 * k;
-        vel[i3] += (wx * shear - vel[i3]) * dt * 0.4;
-        vel[i3 + 2] += (wz * shear - vel[i3 + 2]) * dt * 0.4;
+        vx += (wx * shear - vx) * dt * 0.4;
+        vz += (wz * shear - vz) * dt * 0.4;
       } else {
-      // the wind takes over as the puff slows down; it rises a little (warm exhaust) and the rise dies away
-      const w = Math.min(1, age * 0.35);
-      vel[i3] = vel[i3] * f + (wx - vel[i3]) * w * dt * 0.5;
-      vel[i3 + 1] = vel[i3 + 1] * f + this.buoy[i] * (1 - k) * dt;
-      vel[i3 + 2] = vel[i3 + 2] * f + (wz - vel[i3 + 2]) * w * dt * 0.5;
+        // the wind takes over as the puff slows down; it rises a little (warm exhaust) and the rise dies away
+        const f = Math.max(0, 1 - mot[m + 4] * dt), w = Math.min(1, age * 0.35) * dt * 0.5;
+        vx = vx * f + (wx - vx) * w;
+        vy = vy * f + mot[m + 5] * (1 - k) * dt;
+        vz = vz * f + (wz - vz) * w;
+        mot[m + 1] = vy;
       }
-      pos[i3] += vel[i3] * dt; pos[i3 + 1] += vel[i3 + 1] * dt; pos[i3 + 2] += vel[i3 + 2] * dt;
-      const s0 = this.s0[i], s1 = this.s1[i];
-      if (this.fire[i]) {
-        data[i4] = s0 + (s1 - s0) * k;
-        data[i4 + 1] = this.a0[i] * (1 - k);
-        col[i4] = base[i3]; col[i4 + 1] = base[i3 + 1] * (1 - k * 0.4); col[i4 + 2] = base[i3 + 2] * (1 - k * 0.7);
-      } else if (this.column[i]) {
-        // A column puff grows steadily, stays dense most of the way up and only thins in its last quarter; it turns
-        // from near-black at the base to a lighter grey as it cools and mixes.
-        data[i4] = s0 + (s1 - s0) * Math.sqrt(k);
-        const fadeIn = Math.min(1, age / 1.2), fadeOut = k < 0.72 ? 1 : Math.max(0, 1 - (k - 0.72) / 0.28);
-        data[i4 + 1] = this.a0[i] * fadeIn * fadeOut;
-        const lift = 0.16 * k;
-        col[i4] = base[i3] + lift; col[i4 + 1] = base[i3 + 1] + lift; col[i4 + 2] = base[i3 + 2] + lift * 1.05;
-      } else {
-        // fast initial expansion, then slow spreading; thins as it spreads and fades out over its life
-        const g = 1 - Math.exp(-age * this.grow[i] * 2.2);
-        const size = s0 + (s1 - s0) * (g * 0.8 + k * 0.2);
-        data[i4] = size;
-        const fadeIn = Math.min(1, age / 0.15);
-        const fade = (1 - k) * (1 - k) * (1 - 0.35 * k);
-        data[i4 + 1] = this.a0[i] * fadeIn * fade * Math.pow(s0 / size, 0.35);
-        // born glowing from the motor, cooling to grey within half a second
-        const warm = Math.max(0, 1 - age * 2.2) * this.warm[i];
-        col[i4] = base[i3] + warm * 0.9; col[i4 + 1] = base[i3 + 1] + warm * 0.35; col[i4 + 2] = base[i3 + 2] * (1 - warm * 0.3);
-      }
-      col[i4 + 3] = k;
+      mot[m] = vx; mot[m + 2] = vz;
+      pos[p] += vx * dt; pos[p + 1] += vy * dt; pos[p + 2] += vz * dt;
       i++;
     }
     return n;
@@ -608,7 +611,12 @@ export class RocketFX {
     if (this.render.post) { const u = this.material.uniforms; u.uNear.value = cam.near; u.uFar.value = cam.far; }
     // Only the live range is drawn and uploaded.
     this.geo.instanceCount = n;
-    if (n > 0) { send(this._aPos, n * 3); send(this._aData, n * 4); send(this._aCol, n * 4); }
+    if (n > 0) {
+      send(this._aPos, n * 4);
+      // (what is new stays noted until it has gone: in a frame that is not drawn nothing is sent)
+      const a = this._new0, b = Math.min(n, this._new1);
+      if (a < b) { this._aBorn.clearUpdateRanges(); this._aBorn.addUpdateRange(a * 12, (b - a) * 12); this._aBorn.needsUpdate = true; }
+    }
 
     if (this.light) {
       const gl = this._glow;

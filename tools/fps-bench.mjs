@@ -81,12 +81,20 @@ const r = await page.evaluate(([frames, dist, nosmoke]) => {
   const cam = g.render.camera, H = g.render.renderer.domElement.height, W = g.render.renderer.domElement.width, f = H * 0.5 / Math.tan(cam.fov * Math.PI / 360);
   const kinds = { column: [0, 0], fire: [0, 0], smoke: [0, 0] }, v = cam.position.clone(), m = cam.matrixWorldInverse;
   const V = new cam.position.constructor();
+  // (size and strength of a puff as the shader works them out: rocket-fx.js, VERT; `born` is in half precision)
+  const un = (h) => { const e = (h >> 10) & 31, f = h & 1023; return (h & 32768 ? -1 : 1) * (e ? (1 + f / 1024) * 2 ** (e - 15) : f * 2 ** -24); };
+  const look = (i) => {
+    const [s0, s1, a0, life, , , , , grow, , kind] = Array.from(fx.born.subarray(i * 12, i * 12 + 12), un), age = fx.pos[i * 4 + 3], k = Math.min(1, age / life);
+    if (kind === 2) return [s0 + (s1 - s0) * Math.sqrt(k), a0 * Math.min(1, age / 1.2, (1 - k) / 0.28), 'column'];
+    if (kind === 1) return [s0 + (s1 - s0) * k, a0 * (1 - k), 'fire'];
+    const s = s0 + (s1 - s0) * ((1 - Math.exp(-age * grow * 2.2)) * 0.8 + k * 0.2);
+    return [s, a0 * Math.min(1, age / 0.15) * (1 - k) ** 2 * (1 - 0.35 * k) * (s0 / s) ** 0.35, 'smoke'];
+  };
   for (let i = 0; i < fx._alive; i++) {
-    V.set(fx.pos[i * 3], fx.pos[i * 3 + 1], fx.pos[i * 3 + 2]).applyMatrix4(m);
-    const z = -V.z, sz = fx.data[i * 4];
-    if (z <= 0.5 || fx.data[i * 4 + 1] < 0.003) continue;
+    V.set(fx.pos[i * 4], fx.pos[i * 4 + 1], fx.pos[i * 4 + 2]).applyMatrix4(m);
+    const z = -V.z, [sz, alpha, k] = look(i);
+    if (z <= 0.5 || alpha < 0.003) continue;
     const px = Math.min(W * 2, sz * f / z), area = (px * px) / (W * H);
-    const k = fx.column[i] ? 'column' : fx.fire[i] ? 'fire' : 'smoke';
     kinds[k][0]++; kinds[k][1] += area;
   }
   return { kinds, sim: med(sim), render: med(ren), smokeAlive: fx._alive, smokeCap: fx.capacity, particlesAlive: pAlive, particleCap: P.capacity,
