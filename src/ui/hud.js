@@ -384,7 +384,7 @@ export class Hud {
     if (now - F.since < 2000 || !F.n) return;
     const a = F.ms.slice(0, F.n).sort(), slow = a.length - a.findLastIndex((x) => x <= 34) - 1;
     F.line = `frame ms: median ${a[a.length >> 1].toFixed(0)}  p95 ${a[Math.min(a.length - 1, Math.floor(a.length * 0.95))].toFixed(0)}  max ${a[a.length - 1].toFixed(0)}  over 34: ${slow}/${a.length}\n`
-      + `main thread ${g.render.cpuAvg.toFixed(0)} ms  DPR changes ${F.resizes} (${F.total} in all)\n`;
+      + `main thread ${g.render.cpuAvg.toFixed(0)} ms  DPR changes ${F.resizes} (${F.total} in all)${g.render.governor.note ? '  ' + g.render.governor.note : ''}\n`;
     F.n = 0; F.since = now; F.resizes = 0;
   }
 

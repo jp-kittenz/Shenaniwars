@@ -734,6 +734,7 @@ export class Game {
     // (one clock for everything: what the physics may not catch up with, no other part of the game plays either)
     const dt = Math.min(CONFIG.fixedDt * (this.substeps || MAX_SUBSTEPS), Math.max(0.0005, passed));
     // (a longer gap is the game put aside, not a slow frame)
+    this.render.frameMs = passed * 1000; this.render.gameMs = this._simMs || 0;
     if (this.mode === 'playing' && passed < 1.5) { this.clock.real += passed; this.clock.sim += dt; this.clock.frames++; }
     this._last = now;
     // FPS readout (hud.js): frames presented over the last half second
@@ -758,7 +759,7 @@ export class Game {
       const R = this.render, w = performance.now() - t0;
       // (the debug readout's own count, once in two seconds, is no part of the drawing: kept out of both)
       this._meterMs = this.renderStats.end() ? performance.now() - t0 - w : 0;
-      R.cpuAvg += (Math.min(w, 100) - R.cpuAvg) * 0.05;
+      R.cpuAvg += (Math.min(w, 250) - R.cpuAvg) * 0.05;
     } catch (err) {
       this.stop();
       this.bus.emit('fatal', err);
