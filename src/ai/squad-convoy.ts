@@ -1,4 +1,6 @@
 // @ts-ignore -- plain JS module
+import { hypot2 } from '../core/math.js';
+// @ts-ignore -- plain JS module
 import { inCaptureVolume } from '../world/flag-volume.js';
 import { ASSAULT_RING, GateCandidate, GateContext, GateResult, evaluatePurposeGate } from './purpose-gate.ts';
 import { Deliberation, Domain } from './deliberation.ts';
@@ -284,7 +286,7 @@ export class ConvoyGroup {
     for (let k = 0; k < this.trailCount; k++) {
       const i = (this.trailHead - k + TRAIL) % TRAIL;
       const qx = this.trailX[i], qz = this.trailZ[i];
-      const seg = Math.hypot(qx - px, qz - pz);
+      const seg = hypot2(qx - px, qz - pz);
       if (seg > 1e-3 && acc + seg >= dist) {
         const t = (dist - acc) / seg;
         out[0] = px + (qx - px) * t; out[1] = pz + (qz - pz) * t;
@@ -562,7 +564,7 @@ export class SquadAndConvoyManager {
     // On a mission: contact off the route is bypassed (keep moving, return fire); only a blocking contact is fought through.
     else if (contacts > 0 && dismounted >= 3 && (q.order === Order.ATTACK || q.order === Order.MOVE) && !this.blocksRoute(q, _c2[0], _c2[1])) q.posture = Posture.ASSAULT;
     else if (contacts > 0 && dismounted >= 3) {
-      const d = Math.hypot(_c2[0] - q.cx, _c2[1] - q.cz);
+      const d = hypot2(_c2[0] - q.cx, _c2[1] - q.cz);
       // Squads on a mission meet blocking contact with fire and movement toward the objective; they only
       // swing out to flank when pinned (heavy suppression) and not more than once every 45 s.
       const mission = q.order === Order.ATTACK || q.order === Order.MOVE;
@@ -608,8 +610,8 @@ export class SquadAndConvoyManager {
     } else q.progT = time;
     // Multi-axis attack: the attack position is reached (or the squad is already past it).
     if (q.order === Order.ATTACK && !q.axisDone && dismounted > 0) {
-      const da = Math.hypot(q.axisX - q.cx, q.axisZ - q.cz);
-      if (da < 28 || Math.hypot(q.destX - q.cx, q.destZ - q.cz) < Math.hypot(q.destX - q.axisX, q.destZ - q.axisZ) * 0.85) q.axisDone = true;
+      const da = hypot2(q.axisX - q.cx, q.axisZ - q.cz);
+      if (da < 28 || hypot2(q.destX - q.cx, q.destZ - q.cz) < hypot2(q.destX - q.axisX, q.destZ - q.axisZ) * 0.85) q.axisDone = true;
       // Already at the objective itself (within 90 m of a flag still to take): no walking back out to the attack
       // position first.
       const ob = q.objective;
@@ -636,7 +638,7 @@ export class SquadAndConvoyManager {
     const r = squadGoal(q, _g2);
     if (r < 0) return true;
     const gx = _g2[0] - q.cx, gz = _g2[1] - q.cz, cx = x - q.cx, cz = z - q.cz;
-    const dg = Math.hypot(gx, gz), dc = Math.hypot(cx, cz);
+    const dg = hypot2(gx, gz), dc = hypot2(cx, cz);
     if (dc < 35) return true;                // too close to ignore
     if (dc > dg + 20) return false;          // beyond the goal
     return (gx * cx + gz * cz) / ((dg || 1) * (dc || 1)) > 0.5;
@@ -704,7 +706,7 @@ export class SquadAndConvoyManager {
     for (let i = 0; i < q.count; i++) {
       const s = soldiers[q.members[i]];
       if (!s.alive || s.vehicle) continue;
-      const d = Math.hypot(s.pos.x - q.cx, s.pos.z - q.cz);
+      const d = hypot2(s.pos.x - q.cx, s.pos.z - q.cz);
       if (d > worst) worst = d;
     }
     return worst;
@@ -729,7 +731,7 @@ export class SquadAndConvoyManager {
       if (!(this.game.nav as any).sameLandmass(q.cx, q.cz, f.x, f.z)) continue;
       const mine = f.owner === q.team;
       const contested = f.contestedBy >= 0 && f.contestedBy !== q.team;
-      let score = Math.hypot(f.x - q.cx, f.z - q.cz) * (0.75 + hash01(q.id * 31 + i, Math.floor(time / 30)) * 0.5);
+      let score = hypot2(f.x - q.cx, f.z - q.cz) * (0.75 + hash01(q.id * 31 + i, Math.floor(time / 30)) * 0.5);
       if (q.kind === SquadKind.CREW) score = mine && f.base ? 0 : score + 500;
       else if (q.defensive) { if (!mine) score += 260; else if (!contested) score += 120; }
       else if (mine && !contested) score += 900;
@@ -778,7 +780,7 @@ export class SquadAndConvoyManager {
   /** Picks the flank side with the most concealment and cover along it. */
   private planFlank(q: SquadBlackboard, ex: number, ez: number, time: number): void {
     let dx = ex - q.cx, dz = ez - q.cz;
-    const d = Math.hypot(dx, dz) || 1;
+    const d = hypot2(dx, dz) || 1;
     dx /= d; dz /= d;
     const reach = Math.min(40, d * 0.7);
     let bestX = ex, bestZ = ez, bestScore = -1e9;
@@ -815,7 +817,7 @@ export class SquadAndConvoyManager {
     if (!attacking || !f) { q.capState = f && f.owner === q.team && (q.order === Order.DEFEND || q.garrison >= 0) ? 'defending' : 'none'; q.assaultUntil = 0; q.capFlag = -1; return; }
     const soldiers = this.game.soldiers, R = AI_TUNING.captureRadius;
     if (q.capFlag !== f.id) { q.capFlag = f.id; q.capBestD = 1e9; q.capBestT = time; q.assaultUntil = 0; q.pinnedT = 0; }
-    const d = Math.hypot(f.x - q.cx, f.z - q.cz);
+    const d = hypot2(f.x - q.cx, f.z - q.cz);
     let inR = 0;
     for (let i = 0; i < q.count; i++) { const m = soldiers[q.members[i]]; if (m.alive && !m.vehicle && inCaptureVolume(f, m.pos.x, m.pos.y, m.pos.z, R)) inR++; }
     if (d < q.capBestD - 5) { q.capBestD = d; q.capBestT = time; }
@@ -875,7 +877,7 @@ export class SquadAndConvoyManager {
   mayRetask(q: SquadBlackboard, retreat: boolean, sameFlag: FlagLike | null): boolean {
     const f = q.objective, G = this.gateCtx;
     G.capturing = f !== null && f.owner !== q.team && !(f as any).base && q.kind === SquadKind.INFANTRY && (q.order === Order.ATTACK || q.order === Order.NONE) && q.vehicle < 0;
-    G.objDist = f ? Math.hypot(f.x - q.cx, f.z - q.cz) : 1e9;
+    G.objDist = f ? hypot2(f.x - q.cx, f.z - q.cz) : 1e9;
     G.strength = q.count > 0 ? q.alive / Math.max(q.count, 4) : 0;
     G.retreat = retreat; G.sameObjective = sameFlag !== null && sameFlag === f;
     const ok = evaluatePurposeGate(G, GateCandidate.SQUAD_RETASK, this.gateOut).ok;
@@ -922,14 +924,14 @@ export class SquadAndConvoyManager {
   }
 
   private updateIntent(q: SquadBlackboard, contacts: number, time: number): void {
-    const o = q.objective, d = o ? Math.hypot(o.x - q.cx, o.z - q.cz) : 1e9, own = o !== null && o.owner === q.team;
+    const o = q.objective, d = o ? hypot2(o.x - q.cx, o.z - q.cz) : 1e9, own = o !== null && o.owner === q.team;
     let k: string;
     if (q.vehicle >= 0 && q.dismounted < q.alive) k = 'mounted';
     else if (time < q.recoverUntil || q.posture === Posture.REGROUP) k = 'regrouping';
     else if (q.waitSince > 0) k = 'waiting for stragglers';
     else if (time - q.navFailT < 20 && q.navFails >= 2) k = 'unable to reach its objective';
     else if (q.order === Order.DEFEND || q.garrison >= 0) k = d < 45 ? 'defending' : 'moving to defend';
-    else if (q.order === Order.HOLD || q.order === Order.SUPPORT) k = d < 60 || Math.hypot(q.destX - q.cx, q.destZ - q.cz) < 40 ? 'holding' : 'moving to hold';
+    else if (q.order === Order.HOLD || q.order === Order.SUPPORT) k = d < 60 || hypot2(q.destX - q.cx, q.destZ - q.cz) < 40 ? 'holding' : 'moving to hold';
     else if (q.capState === 'final assault' || q.capState === 'suppress-and-bound' || q.capState === 'pinned' || q.capState === 'capturing' || q.capState === 'in the circle') k = q.capState;
     else if (o && !own && d < 30) k = 'contesting';
     else if (contacts > 0 && d > 60) k = 'interrupted (contact)';
@@ -954,7 +956,7 @@ export class SquadAndConvoyManager {
     // (its battalion's commander dead and the net in pieces: nobody passes the call on)
     if (time >= q.reorgUntil && ((pressed && time > q.nextFireMission && !pending(q.req[0])) || (heavy && time > q.nextCas && !pending(q.req[1])))) {
       q.contactCentroid(time, 8, _c2);
-      const close = Math.hypot(_c2[0] - q.cx, _c2[1] - q.cz);
+      const close = hypot2(_c2[0] - q.cx, _c2[1] - q.cz);
       const D = this.delib.begin(q.id, time, hash01(q.id, 77), q.suppressionAvg);
       D.propose(0, pressed ? 2 : 0.5);
       D.propose(1, heavy ? 2.5 : 1);
@@ -986,7 +988,7 @@ export class SquadAndConvoyManager {
     const broken = q.dismounted > 0 && (q.dismounted <= 2 || (q.dismounted <= 3 && q.suppressionAvg > 0.6));
     if (broken && contacts >= 2 && time > q.nextExtract && time > q.noLiftUntil && q.extractState !== 'coming') {
       const f = this.nearestFriendlyFlag(q);
-      const far = !f || Math.hypot(f.x - q.cx, f.z - q.cz) > 140;
+      const far = !f || hypot2(f.x - q.cx, f.z - q.cz) > 140;
       const D = this.delib.begin(q.id, time, hash01(q.id, 77), q.suppressionAvg);
       D.propose(0, 2); D.propose(1, 1); D.propose(2, 0.5);
       let pick = -1;
@@ -1135,7 +1137,7 @@ export class SquadAndConvoyManager {
         }
         // The head's own task has it stop short of the destination (a fight, a new position): the column waits
         // 20 s, then the head drops out and the next vehicle leads on.
-        if (i === 0 && this.ownHold[v.id] && Math.hypot(c.destX - v.pos.x, c.destZ - v.pos.z) > 60) {
+        if (i === 0 && this.ownHold[v.id] && hypot2(c.destX - v.pos.x, c.destZ - v.pos.z) > 60) {
           if (c.leadDivT === 0) c.leadDivT = time;
           else if (time - c.leadDivT > 20) { c.leadDivT = 0; c.lastLeave = 'leader stopped for its own task'; this.stats.leaderLeft++; this.rejoinAt[v.id] = time + 30; this.removeFromConvoy(c, 0); continue; }
         } else if (i === 0) c.leadDivT = 0;
@@ -1144,14 +1146,14 @@ export class SquadAndConvoyManager {
         // (Only at the end of the journey: the head within 150 m of the destination.)
         if (i > 0 && c.state === 'moving') {
           const head = list[c.vehicles[0]];
-          const sep = Math.hypot(this.ownX[v.id] - c.destX, this.ownZ[v.id] - c.destZ);
+          const sep = hypot2(this.ownX[v.id] - c.destX, this.ownZ[v.id] - c.destZ);
           if (sep > 60 && sep < 480 && (head.pos.x - c.destX) ** 2 + (head.pos.z - c.destZ) ** 2 < (sep > 250 ? 320 : 150) ** 2 &&
-            Math.hypot(this.ownX[v.id] - v.pos.x, this.ownZ[v.id] - v.pos.z) < sep) {
+            hypot2(this.ownX[v.id] - v.pos.x, this.ownZ[v.id] - v.pos.z) < sep) {
             this.stats.branched++; c.lastLeave = 'arrived'; this.removeFromConvoy(c, i); continue;
           }
         }
         // A follower whose own task has it stop here (its own destination) leaves the column there.
-        if (i > 0 && this.ownHold[v.id] && Math.hypot(this.ownX[v.id] - v.pos.x, this.ownZ[v.id] - v.pos.z) < 25) {
+        if (i > 0 && this.ownHold[v.id] && hypot2(this.ownX[v.id] - v.pos.x, this.ownZ[v.id] - v.pos.z) < 25) {
           this.stats.leftHold++; c.lastLeave = 'arrived'; this.removeFromConvoy(c, i);
         }
       }
@@ -1264,7 +1266,7 @@ export class SquadAndConvoyManager {
     if (d2 <= 150 * 150) return true;
     // A long shared road leg: both trips long, nearly the same heading, ending within ~450 m of each other. They
     // travel as one column and the vehicles branch off near the end (bigger convoys for an operation's move-up).
-    const lv = Math.hypot(vx - v.pos.x, vz - v.pos.z), lw = Math.hypot(wx - w.pos.x, wz - w.pos.z);
+    const lv = hypot2(vx - v.pos.x, vz - v.pos.z), lw = hypot2(wx - w.pos.x, wz - w.pos.z);
     if (d2 <= 450 * 450 && lv > 700 && lw > 700 && ((vx - v.pos.x) * (wx - w.pos.x) + (vz - v.pos.z) * (wz - w.pos.z)) / (lv * lw) > 0.93) return true;
     if (d2 > 240 * 240) return false;
     const k = this.keyOf(v);
@@ -1292,13 +1294,13 @@ export class SquadAndConvoyManager {
     if (!b || !b.gates || (v.pos.x - b.x) ** 2 + (v.pos.z - b.z) ** 2 > 440 * 440) return;
     let best = -1, bd = 1e12;
     for (let k = 0; k < b.gates.length; k++) {
-      const gt = b.gates[k], d = Math.hypot(gt.x - c.destX, gt.z - c.destZ) + Math.hypot(gt.x - v.pos.x, gt.z - v.pos.z) * 0.5;
+      const gt = b.gates[k], d = hypot2(gt.x - c.destX, gt.z - c.destZ) + hypot2(gt.x - v.pos.x, gt.z - v.pos.z) * 0.5;
       if (d < bd) { bd = d; best = k; }
     }
     if (best < 0) return;
     const gt = b.gates[best];
     let ox = gt.x - b.x, oz = gt.z - b.z;
-    const ol = Math.hypot(ox, oz) || 1; ox /= ol; oz /= ol;
+    const ol = hypot2(ox, oz) || 1; ox /= ol; oz /= ol;
     for (const r of [45, 35, 60]) {
       const x = gt.x + ox * r, z = gt.z + oz * r;
       if (!this.game.nav.blocked(x, z, true)) { c.rallyX = x; c.rallyZ = z; return; }
@@ -1311,7 +1313,7 @@ export class SquadAndConvoyManager {
     for (const c of this.convoys) {
       if (!c.active || c.team !== team || c.count < 2) continue;
       const lead = list[c.vehicles[0]];
-      const d = Math.hypot(c.destX - lead.pos.x, c.destZ - lead.pos.z);
+      const d = hypot2(c.destX - lead.pos.x, c.destZ - lead.pos.z);
       L.push(`Convoy ${c.id} (${c.count}): ${c.purpose} → ${c.destName} — ${c.state === 'assembling' ? `forming up (${(this.game.time - c.formedT).toFixed(0)} s)` : `on the move, ${d.toFixed(0)} m to go`}`);
     }
     return L.join('\n');
@@ -1383,7 +1385,7 @@ export class SquadAndConvoyManager {
     const list = this.game.vehicles.list, keys = CONVOY_KEYS;
     for (let i = 0; i < c.count; i++) {
       const v = list[c.vehicles[i]];
-      keys[i] = ROLE_RANK[ARCHETYPE_OF[v.def.type]] * 1000 + Math.hypot(v.pos.x - c.destX, v.pos.z - c.destZ);
+      keys[i] = ROLE_RANK[ARCHETYPE_OF[v.def.type]] * 1000 + hypot2(v.pos.x - c.destX, v.pos.z - c.destZ);
     }
     for (let i = 1; i < c.count; i++) {
       const id = c.vehicles[i], k = keys[i];
@@ -1452,7 +1454,7 @@ export class SquadAndConvoyManager {
         continue;
       }
       c.record(lead.id, lead.pos.x, lead.pos.z);
-      if (!Number.isNaN(c.lastLX)) c.travel += Math.hypot(lead.pos.x - c.lastLX, lead.pos.z - c.lastLZ);
+      if (!Number.isNaN(c.lastLX)) c.travel += hypot2(lead.pos.x - c.lastLX, lead.pos.z - c.lastLZ);
       c.lastLX = lead.pos.x; c.lastLZ = lead.pos.z;
       // Leader speed: the slowest member's pace; ease off when the tail opens up, stop and wait for it when it
       // falls well behind (a member that cannot catch up within 25 s is separated, see formConvoys).
@@ -1462,7 +1464,7 @@ export class SquadAndConvoyManager {
         cap = Math.min(cap, v.def.maxSpeed);
         if (i === 0) continue;
         const ahead = list[c.vehicles[i - 1]], want = this.gapFor(ahead, v);
-        const gap = Math.hypot(v.pos.x - ahead.pos.x, v.pos.z - ahead.pos.z);
+        const gap = hypot2(v.pos.x - ahead.pos.x, v.pos.z - ahead.pos.z);
         if (gap > c.maxGap) c.maxGap = gap;
         const lag = Math.max(0, gap - want);
         if (lag > worst) worst = lag;
@@ -1477,9 +1479,9 @@ export class SquadAndConvoyManager {
         if (!engaged && worst > spacing * 0.5) c.speedCap *= Math.max(0.3, Math.min(1, 1 - (worst - spacing * 0.5) / (spacing * 2.2)));
       }
       // End of a leg: the column halts there while members do their jobs (troops off, a resupply, a look round).
-      if (c.via && Math.hypot(lead.pos.x - c.viaX, lead.pos.z - c.viaZ) < 55) {
+      if (c.via && hypot2(lead.pos.x - c.viaX, lead.pos.z - c.viaZ) < 55) {
         c.state = 'halted'; c.viaHalt = true; c.haltT = time; c.haltS = 15 + hash01(c.id, 3) * 20; this.stats.stopovers++;
-      } else if (Math.hypot(lead.pos.x - c.destX, lead.pos.z - c.destZ) < 60) {
+      } else if (hypot2(lead.pos.x - c.destX, lead.pos.z - c.destZ) < 60) {
         c.state = 'halted'; c.haltT = time; c.haltS = 18 + hash01(c.id, c.legs) * 22; this.stats.legHalts++;
       }
     }
@@ -1493,7 +1495,7 @@ export class SquadAndConvoyManager {
   private planStopover(c: ConvoyGroup, time: number): void {
     c.via = false;
     const lead = this.game.vehicles.list[c.vehicles[0]];
-    const sx = lead.pos.x, sz = lead.pos.z, dx = c.destX - sx, dz = c.destZ - sz, L = Math.hypot(dx, dz);
+    const sx = lead.pos.x, sz = lead.pos.z, dx = c.destX - sx, dz = c.destZ - sz, L = hypot2(dx, dz);
     if (L < 650) return;
     const ux = dx / L, uz = dz / L;
     const flags = this.game.capture.flags;
@@ -1556,7 +1558,7 @@ export class SquadAndConvoyManager {
       // Contested ground on the way: enemy-held or contested flags near the leg's midpoint.
       const mx = (lead.pos.x + bx) / 2, mz = (lead.pos.z + bz) / 2;
       for (const f of this.game.capture.flags) if ((f.owner >= 0 && f.owner !== c.team || f.contestedBy >= 0) && (f.x - mx) ** 2 + (f.z - mz) ** 2 < 500 * 500) enemy++;
-      const legLen = Math.hypot(bx - lead.pos.x, bz - lead.pos.z);
+      const legLen = hypot2(bx - lead.pos.x, bz - lead.pos.z);
       const r = D.check(bestN >= 2 && c.legs < 3, legLen > 350 ? 1 : 0.2, enemy > 0 || escort ? 1 : 0.45 + hash01(c.id, c.legs + 7) * 0.2, true, fit);
       if (r === 0) { D.choose(0); go = true; break; }
     }
@@ -1582,7 +1584,7 @@ export class SquadAndConvoyManager {
   private orderForDeparture(c: ConvoyGroup): void {
     const list = this.game.vehicles.list, keys = CONVOY_KEYS;
     let dx = c.destX - c.rallyX, dz = c.destZ - c.rallyZ;
-    const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
+    const d = hypot2(dx, dz) || 1; dx /= d; dz /= d;
     for (let i = 0; i < c.count; i++) { const v = list[c.vehicles[i]]; keys[i] = -((v.pos.x - c.rallyX) * dx + (v.pos.z - c.rallyZ) * dz); }
     for (let i = 1; i < c.count; i++) {
       const id = c.vehicles[i], k = keys[i];
@@ -1611,7 +1613,7 @@ export class SquadAndConvoyManager {
 
   /** Unit direction of travel: toward the convoy destination, or the leader's heading on arrival. */
   private routeDir(c: ConvoyGroup, lead: VehicleLike, out: Float32Array): void {
-    const dx = c.destX - lead.pos.x, dz = c.destZ - lead.pos.z, d = Math.hypot(dx, dz);
+    const dx = c.destX - lead.pos.x, dz = c.destZ - lead.pos.z, d = hypot2(dx, dz);
     if (d > 30) { out[0] = dx / d; out[1] = dz / d; } else { out[0] = Math.sin(lead.yaw); out[1] = Math.cos(lead.yaw); }
   }
 
@@ -1641,7 +1643,7 @@ export class SquadAndConvoyManager {
     if (c.state === 'assembling') {
       // Form up in column at the rally point, in order, facing the way out; hold there until the convoy moves.
       if (idx === 0) { c.destX = ox; c.destZ = oz; }
-      const dx = c.destX - c.rallyX, dz = c.destZ - c.rallyZ, d = Math.hypot(dx, dz) || 1;
+      const dx = c.destX - c.rallyX, dz = c.destZ - c.rallyZ, d = hypot2(dx, dz) || 1;
       // Two ranks of three abreast on the road outside the gate (never back through the gate into the park's lanes).
       const row = Math.floor(idx / 3), col = (idx % 3) - 1, back = 16 + v.def.half[2];
       let tx = c.rallyX - (dx / d) * back * row + (-dz / d) * col * 10, tz = c.rallyZ - (dz / d) * back * row + (dx / d) * col * 10;
@@ -1650,7 +1652,7 @@ export class SquadAndConvoyManager {
         for (const off of [7, -7, 14, -14]) { const x = tx + (-dz / d) * off, z = tz + (dx / d) * off; if (!this.game.nav.blocked(x, z, true)) { tx = x; tz = z; break; } }
       }
       a.driveX = tx; a.driveZ = tz; a.pursuit = false;
-      a.holdVehicle = Math.hypot(tx - v.pos.x, tz - v.pos.z) < 10;
+      a.holdVehicle = hypot2(tx - v.pos.x, tz - v.pos.z) < 10;
       if (a.holdVehicle) a.faceYaw = Math.atan2(dx, dz);
       return;
     }
@@ -1688,7 +1690,7 @@ export class SquadAndConvoyManager {
     (a as any).settled = false;
     this.routeDir(c, lead, _c2);
     const lfx = _c2[0], lfz = _c2[1];
-    const gapAhead = Math.hypot(ahead.pos.x - v.pos.x, ahead.pos.z - v.pos.z);
+    const gapAhead = hypot2(ahead.pos.x - v.pos.x, ahead.pos.z - v.pos.z);
     let tx = 0, tz = 0, slot = false;
     if (c.formation !== Formation.COLUMN) {
       // Contact: wedge / line slots on the leader (skipped when the slot is not drivable).
@@ -1703,15 +1705,15 @@ export class SquadAndConvoyManager {
       const aheadOfLead = idx > 0 && (v.pos.x - lead.pos.x) * lfx + (v.pos.z - lead.pos.z) * lfz > 8;
       if (aheadOfLead) { a.speedCap = 0; return; }
       let dA = ahead === lead ? 0 : c.trailDistOf(lead.pos.x, lead.pos.z, ahead.pos.x, ahead.pos.z);
-      if (dA < 0) dA = Math.hypot(ahead.pos.x - lead.pos.x, ahead.pos.z - lead.pos.z);
+      if (dA < 0) dA = hypot2(ahead.pos.x - lead.pos.x, ahead.pos.z - lead.pos.z);
       if (c.trailPoint(lead.pos.x, lead.pos.z, Math.max(0, dA + want - 10), _c2)) { tx = _c2[0]; tz = _c2[1]; }
       else {
-        const dx = v.pos.x - ahead.pos.x, dz = v.pos.z - ahead.pos.z, d = Math.hypot(dx, dz) || 1;
+        const dx = v.pos.x - ahead.pos.x, dz = v.pos.z - ahead.pos.z, d = hypot2(dx, dz) || 1;
         tx = ahead.pos.x + (dx / d) * want; tz = ahead.pos.z + (dz / d) * want;
       }
     }
     a.driveX = tx; a.driveZ = tz;
-    const dP = Math.hypot(tx - v.pos.x, tz - v.pos.z);
+    const dP = hypot2(tx - v.pos.x, tz - v.pos.z);
     a.pursuit = dP < 60 && this.game.nav.lineClear(v.pos.x, v.pos.z, tx, tz, true);
     // Speed: the vehicle ahead's, corrected by the gap error (closes up when behind, drops back when too close).
     const aheadSpeed = Math.max(0, ahead.speed);

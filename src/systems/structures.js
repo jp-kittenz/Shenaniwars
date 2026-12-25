@@ -6,6 +6,8 @@ import { K, SOLID, WALKABLE, buildingParts, toLocal, buildingRadius } from '../w
 const CELL = 16;
 const STEP_UP = 0.65;
 const _l = { x: 0, z: 0 };
+/** surface(): x, z, y asked, height found (handed over unboxed: every man asks it at every step). */
+const _sf = new Float64Array(4);
 
 /**
  * Buildings (and the bridge) in the running game: physics colliders for
@@ -187,6 +189,14 @@ export class StructureSystem {
    */
   surface(x, z, y) {
     const ids = this.near(x, z);
+    if (ids.length === 0 && !this.phash) return -Infinity;
+    _sf[0] = x; _sf[1] = z; _sf[2] = y;
+    this._surface(ids);
+    return _sf[3];
+  }
+
+  _surface(ids) {
+    const x = _sf[0], z = _sf[1], y = _sf[2];
     let best = this.phash ? this._platformSurface(x, z, y) : -Infinity;
     const lim = y + STEP_UP;
     for (let i = 0; i < ids.length; i++) {
@@ -206,7 +216,7 @@ export class StructureSystem {
         if (wy <= lim && wy > best) best = wy;
       }
     }
-    return best;
+    _sf[3] = best;
   }
 
   /** Pushes a soldier (feet at pos.y) out of walls and solid furniture overlapping his body height. */

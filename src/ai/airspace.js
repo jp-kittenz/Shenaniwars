@@ -1,3 +1,4 @@
+import { hypot2 } from '../core/math.js';
 /**
  * Airspace control: who owns the sky where, for both sides alike (updated once a second).
  *
@@ -110,7 +111,7 @@ export class Airspace {
       if (j < 0 || j >= N) continue;
       for (let i = ci - n; i <= ci + n; i++) {
         if (i < 0 || i >= N) continue;
-        const k = j * N + i, d = Math.hypot(this.cx(k) - x, this.cz(k) - z);
+        const k = j * N + i, d = hypot2(this.cx(k) - x, this.cz(k) - z);
         if (d < r) F[k] += w * (1 - (d / r) * 0.6);
       }
     }
@@ -137,7 +138,7 @@ export class Airspace {
     let s = 0;
     for (const t of this.threats[team]) {
       if (kinds && !kinds.includes(t.kind)) continue;
-      const d = Math.hypot(t.x - x, t.z - z);
+      const d = hypot2(t.x - x, t.z - z);
       if (d < t.r) s += 1 - (d / t.r) * 0.5;
     }
     return s;
@@ -148,7 +149,7 @@ export class Airspace {
     let best = null, bd = 1e9;
     for (const t of this.threats[team]) {
       if (!t.v || !t.v.alive) continue;
-      const d = Math.hypot(t.x - x, t.z - z);
+      const d = hypot2(t.x - x, t.z - z);
       if (d < t.r && d < bd) { bd = d; best = t.v; }
     }
     return best;
@@ -170,9 +171,9 @@ export class Airspace {
       if (Math.max(Math.abs(x), Math.abs(z)) > this.half - 160) continue;
       if (this.threatAt(team, x, z) > 0.6) continue;
       let front = 0;
-      if (flags) for (const f of flags) if (!f.base && Math.hypot(f.x - x, f.z - z) < 500) front += f.owner === team ? 0.15 : 0.35;
+      if (flags) for (const f of flags) if (!f.base && hypot2(f.x - x, f.z - z) < 500) front += f.owner === team ? 0.15 : 0.35;
       const c = C[k];
-      const s = H[k] * 1.2 + W[k] * 1.5 + front + (c > 1.2 ? -1 : c < -0.35 ? 0.2 : 0.6 - Math.abs(c) * 0.5) - (fromX !== undefined ? Math.hypot(fromX - x, fromZ - z) / 3000 : 0);
+      const s = H[k] * 1.2 + W[k] * 1.5 + front + (c > 1.2 ? -1 : c < -0.35 ? 0.2 : 0.6 - Math.abs(c) * 0.5) - (fromX !== undefined ? hypot2(fromX - x, fromZ - z) / 3000 : 0);
       if (s > bs) { bs = s; best = k; }
     }
     if (best < 0) return false;
@@ -191,19 +192,19 @@ export class Airspace {
     const vx = v.vel.x, vz = v.vel.z, ax = v.pos.x + vx * 6, az = v.pos.z + vz * 6;
     let px = 0, pz = 0, inside = false;
     for (const t of T) {
-      const dDest = dx === null ? 1e9 : Math.hypot(t.x - dx, t.z - dz);
-      const d = Math.min(Math.hypot(t.x - ax, t.z - az), Math.hypot(t.x - v.pos.x, t.z - v.pos.z));
+      const dDest = dx === null ? 1e9 : hypot2(t.x - dx, t.z - dz);
+      const d = Math.min(hypot2(t.x - ax, t.z - az), hypot2(t.x - v.pos.x, t.z - v.pos.z));
       if (d > t.r + 250) continue;
       if (dDest < t.r) { inside = true; continue; }
       const w = Math.min(2, 1 - (d - t.r) / 250) * 1.6;
-      const ox = v.pos.x - t.x, oz = v.pos.z - t.z, ol = Math.hypot(ox, oz) || 1;
+      const ox = v.pos.x - t.x, oz = v.pos.z - t.z, ol = hypot2(ox, oz) || 1;
       px += (ox / ol) * w; pz += (oz / ol) * w;
     }
     if (!px && !pz && !inside) return false;
-    const hl = Math.hypot(D.x, D.z) || 1;
+    const hl = hypot2(D.x, D.z) || 1;
     if (px || pz) {
       D.x = D.x / hl + px; D.z = D.z / hl + pz;
-      const l2 = Math.hypot(D.x, D.z) || 1; D.x = (D.x / l2) * hl; D.z = (D.z / l2) * hl;
+      const l2 = hypot2(D.x, D.z) || 1; D.x = (D.x / l2) * hl; D.z = (D.z / l2) * hl;
       this.stats.reroutes++;
     }
     // Going in under the radar cover: low.

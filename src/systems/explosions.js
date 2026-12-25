@@ -20,6 +20,7 @@
  */
 
 
+import { hypot2, hypot3 } from '../core/math.js';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { SURF } from '../world/terrain.js';
@@ -92,7 +93,7 @@ export class ExplosionSystem {
     const gy = T.height(x, z), e = 1.5;
     const hx = T.height(x + e, z) - T.height(x - e, z), hz = T.height(x, z + e) - T.height(x, z - e);
     let nx = -hx / (2 * e), ny = 1, nz = -hz / (2 * e);
-    const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
+    const nl = hypot3(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
     F.x = x; F.y = y; F.z = z; F.nx = nx; F.ny = ny; F.nz = nz; F.slope = Math.acos(Math.min(1, ny));
     F.interior = this._inside(x, y, z);
     F.trench = !F.interior && this._inTrench(x, z);
@@ -361,7 +362,7 @@ export class ExplosionSystem {
     // Surface normal and the ejecta axis: up off the ground; off a wall / vehicle, back toward where it came from.
     let nx = 0, ny = 1, nz = 0;
     if ((kind === 'building' || kind === 'vehicle') && dir) {
-      const h = Math.hypot(dir.x, dir.z) || 1;
+      const h = hypot2(dir.x, dir.z) || 1;
       nx = -dir.x / h * 0.8; nz = -dir.z / h * 0.8; ny = 0.6;
     }
     let ex = nx, ey = ny, ez = nz;
@@ -370,12 +371,12 @@ export class ExplosionSystem {
       const dn = dir.x * nx + dir.y * ny + dir.z * nz;
       const rx = dir.x - 2 * dn * nx, ry = dir.y - 2 * dn * ny, rz = dir.z - 2 * dn * nz;
       ex = nx * 0.75 + rx * 0.45; ey = ny * 0.75 + Math.max(0.2, ry) * 0.45; ez = nz * 0.75 + rz * 0.45;
-      const l = Math.hypot(ex, ey, ez) || 1; ex /= l; ey /= l; ez /= l;
+      const l = hypot3(ex, ey, ez) || 1; ex /= l; ey /= l; ez /= l;
     }
     const cone = (spread, out) => {
       // a random direction within `spread` of the ejecta axis
       let ax = ex + (R() - 0.5) * 2 * spread, ay = ey + (R() - 0.3) * spread, az = ez + (R() - 0.5) * 2 * spread;
-      const l = Math.hypot(ax, ay, az) || 1; out[0] = ax / l; out[1] = ay / l; out[2] = az / l; return out;
+      const l = hypot3(ax, ay, az) || 1; out[0] = ax / l; out[1] = ay / l; out[2] = az / l; return out;
     };
     const c3 = [0, 0, 0];
 
@@ -491,7 +492,7 @@ export class ExplosionSystem {
       const gy = this.game.map.terrain.height(k.x, k.z);
       if (k.t > k.life || k.y < gy) { this.streaks.splice(i, 1); continue; }
       // smoke along the path, thinning as the fragment slows and cools
-      const len = Math.hypot(k.x - ox, k.y - oy, k.z - oz);
+      const len = hypot3(k.x - ox, k.y - oy, k.z - oz);
       k.acc += len;
       const sp = 0.5 / det, fade = 1 - k.t / k.life;
       while (k.acc > sp) {

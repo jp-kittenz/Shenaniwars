@@ -626,7 +626,7 @@ gl_FragColor.a = HEAT_A;`);
    */
   warmShaders() {
     const hid = [], r = this.renderer;
-    if (this.scene) this.scene.traverse(ownShadowMaterial);
+    if (this.scene) this.scene.traverse((o) => ownShadowMaterial(o));
     const show = (root) => { if (root) root.traverse((o) => { if (!o.visible) { hid.push(o); o.visible = true; } }); };
     show(this.scene); show(this.fxScene); show(this.vmScene);
     try {

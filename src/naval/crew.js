@@ -1,3 +1,4 @@
+import { hypot2 } from '../core/math.js';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { box, cyl, sphere, place, merge } from '../entities/models/kit.js';
@@ -515,7 +516,7 @@ export class ShipCrew {
       if (j.fire && (j.fire.size <= 0.05 || !sh.fires.includes(j.fire))) { j.fire = null; this._goTo(sh, s, j, s.post, 'post', WALK); }
       if (!j.fire && sh.fires.length) {
         let best = null, bd = 1e9;
-        for (const f of sh.fires) { const d = Math.hypot(f.x - j.lx, f.z - j.lz) + Math.abs(f.y - j.ly) * 4; if (d < bd) { bd = d; best = f; } }
+        for (const f of sh.fires) { const d = hypot2(f.x - j.lx, f.z - j.lz) + Math.abs(f.y - j.ly) * 4; if (d < bd) { bd = d; best = f; } }
         if (best) { j.fire = best; this._goTo(sh, s, j, { x: best.x + 1.5, y: best.y, z: best.z, yaw: 0 }, 'fight', RUN); }
       }
     }
@@ -564,10 +565,10 @@ export class ShipCrew {
     if (j.lane === undefined) { j.lane = 0.22 + Math.random() * 0.2; j.pace = 0.88 + Math.random() * 0.24; }
     let tx = p[0], tz = p[2];
     if (!last && p[3] < 0) {
-      const q = j.path[j.pi + 1], ax = q[0] - (j.pi > 0 ? j.path[j.pi - 1][0] : j.lx), az = q[2] - (j.pi > 0 ? j.path[j.pi - 1][2] : j.lz), al = Math.hypot(ax, az) || 1;
+      const q = j.path[j.pi + 1], ax = q[0] - (j.pi > 0 ? j.path[j.pi - 1][0] : j.lx), az = q[2] - (j.pi > 0 ? j.path[j.pi - 1][2] : j.lz), al = hypot2(ax, az) || 1;
       tx += az / al * j.lane * -1; tz += -ax / al * j.lane * -1;
     }
-    const dx = tx - j.lx, dy = p[1] - j.ly, dz = tz - j.lz, d = Math.hypot(dx, dz);
+    const dx = tx - j.lx, dy = p[1] - j.ly, dz = tz - j.lz, d = hypot2(dx, dz);
     // a door on this leg: open it as he comes up to it (it swings shut behind him)
     if (p[3] >= 0 && d < 2.6) this.sys.setDoor(sh, p[3], 1, 2.5);
     // someone close ahead (on his way, or standing): he slows behind him, and steps round one who is standing
@@ -605,7 +606,7 @@ export class ShipCrew {
   _nearNode(L, x, y, z) {
     let best = -1, bd = 1e9;
     for (let i = 0; i < L.nodes.length; i++) {
-      const n = L.nodes[i], d = Math.hypot(n.x - x, n.z - z) + Math.abs(n.y - y) * 3;
+      const n = L.nodes[i], d = hypot2(n.x - x, n.z - z) + Math.abs(n.y - y) * 3;
       if (d < bd) { bd = d; best = i; }
     }
     return best;
@@ -615,7 +616,7 @@ export class ShipCrew {
   _route(L, a, b) {
     const N = L.nodes.length, G = new Float32Array(N).fill(1e9), F = new Int32Array(N).fill(-1), FD = new Int32Array(N).fill(-1), done = new Uint8Array(N);
     const open = [a]; G[a] = 0;
-    const nb = L.nodes[b], h = (i) => { const n = L.nodes[i]; return Math.hypot(n.x - nb.x, n.z - nb.z) + Math.abs(n.y - nb.y); };
+    const nb = L.nodes[b], h = (i) => { const n = L.nodes[i]; return hypot2(n.x - nb.x, n.z - nb.z) + Math.abs(n.y - nb.y); };
     let it = 0;
     while (open.length && it++ < 4000) {
       let bi = 0, bf = 1e18;
@@ -627,7 +628,7 @@ export class ShipCrew {
       for (let i = 0; i < A.length; i += 2) {
         const m = A[i];
         if (done[m]) continue;
-        const nm = L.nodes[m], c = G[k] + Math.hypot(nm.x - nk.x, nm.z - nk.z) + Math.abs(nm.y - nk.y) * 1.5;
+        const nm = L.nodes[m], c = G[k] + hypot2(nm.x - nk.x, nm.z - nk.z) + Math.abs(nm.y - nk.y) * 1.5;
         if (c < G[m]) { G[m] = c; F[m] = k; FD[m] = A[i + 1]; open.push(m); }
       }
     }
@@ -666,7 +667,7 @@ export class ShipCrew {
     let best = -1, bd = 1e9;
     for (let i = 0; i < L.boats.length; i++) {
       if (!sh.boatsLeft[i]) continue;
-      const b = L.boats[i], d = Math.hypot(b.x - x, b.z - z) + Math.abs(b.y - y) * 2 + (sh.listDir && Math.sign(b.side) !== Math.sign(sh.listDir) ? 25 : 0);
+      const b = L.boats[i], d = hypot2(b.x - x, b.z - z) + Math.abs(b.y - y) * 2 + (sh.listDir && Math.sign(b.side) !== Math.sign(sh.listDir) ? 25 : 0);
       if (d < bd) { bd = d; best = i; }
     }
     return best;
@@ -749,7 +750,7 @@ export class ShipCrew {
     // for a beach on her own side's coast (one of the nearer ones, so that the boats spread along the shore): out
     // past the pier heads first if she is among the piers, along outside them, then straight in
     const base = BASES.find((q) => q.team === sh.team) || BASES[sh.team], bch = this._beaches(base);
-    const near = bch.slice().sort((a, c) => Math.hypot(a.x - _v.x, a.z - _v.z) - Math.hypot(c.x - _v.x, c.z - _v.z)).slice(0, 4);
+    const near = bch.slice().sort((a, c) => hypot2(a.x - _v.x, a.z - _v.z) - hypot2(c.x - _v.x, c.z - _v.z)).slice(0, 4);
     const B = near[Math.floor(Math.random() * near.length)] || { x: _v.x, z: _v.z, ax: _v.x, az: _v.z, u: 0, v: 0 };
     const u0 = (_v.x - base.x) * base.inland, v0 = (_v.z - base.z) * base.inland, uOut = BASE.coast - PIER.len - 45 - Math.random() * 30;
     const route = [];
@@ -781,7 +782,7 @@ export class ShipCrew {
         // under way for home: hold off the ship first, then straight for the coast (round the islands by keeping to
         // deep water: a shoal ahead turns her along it)
         const R = b.route && b.ri < b.route.length ? b.route[b.ri] : b.home;
-        if (R !== b.home && Math.hypot(R.x - b.pos.x, R.z - b.pos.z) < 22) b.ri++;
+        if (R !== b.home && hypot2(R.x - b.pos.x, R.z - b.pos.z) < 22) b.ri++;
         const want = Math.atan2(R.x - b.pos.x, R.z - b.pos.z);
         let err = want - b.yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
         // (each coxswain his own hand on the tiller and throttle)
@@ -879,7 +880,7 @@ export class ShipCrew {
         }
         if (!j.walking) { s.vx = s.vz = 0; s.speed = 0; s.pos.y = T.height(s.pos.x, s.pos.z); continue; }
       }
-      const tx = j.shore[j.si * 2], tz = j.shore[j.si * 2 + 1], dx = tx - s.pos.x, dz = tz - s.pos.z, d = Math.hypot(dx, dz);
+      const tx = j.shore[j.si * 2], tz = j.shore[j.si * 2 + 1], dx = tx - s.pos.x, dz = tz - s.pos.z, d = hypot2(dx, dz);
       if (d < 0.8) {
         if (++j.si * 2 < j.shore.length) continue;
         // there: he stands about where he is (or sits down), until he moves on
@@ -941,7 +942,7 @@ export class ShipCrew {
       for (let i = 0; i < sh.L.boats.length; i++) {
         if (!sh.boatsLeft[i]) continue;
         const b = sh.L.boats[i];
-        if (Math.hypot(b.x - _v.x, b.z - _v.z) < 3 && Math.abs(b.y - _v.y) < 1.5) return { sh, i };
+        if (hypot2(b.x - _v.x, b.z - _v.z) < 3 && Math.abs(b.y - _v.y) < 1.5) return { sh, i };
       }
     }
     return null;

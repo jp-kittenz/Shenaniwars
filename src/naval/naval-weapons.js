@@ -1,3 +1,4 @@
+import { hypot2, hypot3 } from '../core/math.js';
 import { CONFIG, MAX_SUBSTEPS } from '../core/config.js';
 import * as THREE from 'three';
 import { WeaponState, ballisticPitch } from '../entities/weapons.js';
@@ -164,7 +165,7 @@ export class NavalWeapons {
    */
   _lay(s, m, x, y, z) {
     s.toWorld(m.lx, m.ly + m.trunY, m.lz, _o);
-    const dx = x - _o.x, dz = z - _o.z, dh = Math.hypot(dx, dz);
+    const dx = x - _o.x, dz = z - _o.z, dh = hypot2(dx, dz);
     const rel = wrap(Math.atan2(dx, dz) - s.yaw - m.face);
     if (Math.abs(rel) > m.arc) return false;
     let e;
@@ -187,7 +188,7 @@ export class NavalWeapons {
 
   /** Islands between two points block a shot (terrain sampled every ~80 m; the sea is open). */
   _clear(x0, y0, z0, x1, y1, z1) {
-    const T = this.game.map.terrain, d = Math.hypot(x1 - x0, z1 - z0), n = Math.min(48, Math.ceil(d / 80));
+    const T = this.game.map.terrain, d = hypot2(x1 - x0, z1 - z0), n = Math.min(48, Math.ceil(d / 80));
     for (let k = 1; k < n; k++) {
       const t = k / n, h = T.height(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t);
       if (h > y0 + (y1 - y0) * t - 1) return false;
@@ -237,10 +238,10 @@ export class NavalWeapons {
     }
     // naval gunfire support: the ordered ground point (fire mission) when nothing else needs the gun
     const FM = s.fireMission;
-    if (!tg && FM && this.time < FM.until && Math.hypot(FM.tgt.pos.x - s.pos.x, FM.tgt.pos.z - s.pos.z) < range) tg = FM.tgt;
+    if (!tg && FM && this.time < FM.until && hypot2(FM.tgt.pos.x - s.pos.x, FM.tgt.pos.z - s.pos.z) < range) tg = FM.tgt;
     if (!tg) { m.target = null; return; }
     // a new target: the first rounds fall wide and the spotters walk them on (bracketing), salvo by salvo
-    const dist = Math.hypot(tg.pos.x - s.pos.x, tg.pos.z - s.pos.z);
+    const dist = hypot2(tg.pos.x - s.pos.x, tg.pos.z - s.pos.z);
     if (tg !== m.target) { const e = dist * (0.035 + Math.random() * 0.03), a = Math.random() * Math.PI * 2; m.bx = Math.cos(a) * e; m.bz = Math.sin(a) * e; }
     // lead: time of flight at the shell's horizontal speed
     const tof = dist / (m.w.def.speed * 0.85);
@@ -341,7 +342,7 @@ export class NavalWeapons {
     // the solution, not the barrel, sets the round's line (the barrel is laid on it within 2°)
     _b.set(m.aimX - _o.x, m.aimY - _o.y, m.aimZ - _o.z);
     if (def.gravity > 0) {
-      const dh = Math.hypot(_b.x, _b.z), e = ballisticPitch(dh, _b.y, def.speed, def.gravity, false);
+      const dh = hypot2(_b.x, _b.z), e = ballisticPitch(dh, _b.y, def.speed, def.gravity, false);
       if (Number.isNaN(e)) { m.target = null; return; }
       _d.set(_b.x / dh * Math.cos(e), Math.sin(e), _b.z / dh * Math.cos(e));
     } else _d.copy(_b).normalize();
@@ -424,7 +425,7 @@ export class NavalWeapons {
       if (!r.alive) continue;
       const s = r.ship, p = r.p;
       if (!s.alive) continue;
-      const dist = Math.hypot(s.pos.x - p.pos.x, s.pos.y + 5 - p.pos.y, s.pos.z - p.pos.z);
+      const dist = hypot3(s.pos.x - p.pos.x, s.pos.y + 5 - p.pos.y, s.pos.z - p.pos.z);
       const radar = s.modules.radar > 0.3;
       // soft kill: chaff rockets and jamming (ECM ships)
       if (!r.ecm && s.def.ecm && radar && dist < 2200) {

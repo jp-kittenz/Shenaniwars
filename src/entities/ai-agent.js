@@ -7,7 +7,7 @@ import { AA_SHOULDER_SLEW, aaTrack, isAircraft } from '../ai/aa-aim.js';
 const _airOpts = { air: null };
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
-import { clamp, turnToward, angleDelta } from '../core/math.js';
+import { clamp, turnToward, angleDelta, hypot2, hypot3 } from '../core/math.js';
 import { NavState } from '../systems/navigation.js';
 import { driveGround, flyHeli, flyJet, aircraftGuard, operateMount } from '../ai/vehicle-pilot.js';
 
@@ -171,7 +171,7 @@ export class AIAgent {
     return out.set(t.pos.x, t.pos.y + h, t.pos.z);
   }
 
-  _distTo(x, z) { return Math.hypot(x - this.s.pos.x, z - this.s.pos.z); }
+  _distTo(x, z) { return hypot2(x - this.s.pos.x, z - this.s.pos.z); }
 
   // --- Per-frame execution ----------------------------------------------------------
 
@@ -247,7 +247,7 @@ export class AIAgent {
     // Clear of a rolling aircraft's wing line: wait there for it to pass (walking on would take him back across it).
     if (!this.walkTo && this.dodgeHold && this.dodgeUntil > g.time && this._distTo(this.dodgeX, this.dodgeZ) <= 0.6) { s.moveX = 0; s.moveZ = 0; s.sprinting = false; return; }
     if (!this.walkTo && this.dodgeUntil > g.time && this._distTo(this.dodgeX, this.dodgeZ) > 0.6) {
-      const dx = this.dodgeX - s.pos.x, dz = this.dodgeZ - s.pos.z, len = Math.hypot(dx, dz) || 1;
+      const dx = this.dodgeX - s.pos.x, dz = this.dodgeZ - s.pos.z, len = hypot2(dx, dz) || 1;
       const speed = CONFIG.soldier.walkSpeed * 1.3;
       s.moveX = (dx / len) * speed; s.moveZ = (dz / len) * speed; s.sprinting = false;
       return;
@@ -255,7 +255,7 @@ export class AIAgent {
     // Walking a short fixed route on his own feet with no path planning (up an aircraft's ramp and along its hold
     // to his seat: the planning grid has the parked airframe as an obstacle).
     if (this.walkTo) {
-      const W = this.walkTo, dx = W.x - s.pos.x, dz = W.z - s.pos.z, len = Math.hypot(dx, dz);
+      const W = this.walkTo, dx = W.x - s.pos.x, dz = W.z - s.pos.z, len = hypot2(dx, dz);
       const speed = CONFIG.soldier.walkSpeed * 0.85;
       s.moveX = len > 0.12 ? (dx / len) * speed : 0; s.moveZ = len > 0.12 ? (dz / len) * speed : 0; s.sprinting = false;
       this.navStatus = 'boarding up the ramp';
@@ -268,7 +268,7 @@ export class AIAgent {
     if (this.hasGoal && g.floors) {
       const fm = g.floors.steer(this, FT);
       if (fm === 1) {
-        const dx = FT[0] - s.pos.x, dz = FT[1] - s.pos.z, len = Math.hypot(dx, dz);
+        const dx = FT[0] - s.pos.x, dz = FT[1] - s.pos.z, len = hypot2(dx, dz);
         const speed = CONFIG.soldier.walkSpeed * Math.max(0.6, STANCE_SPEED[stance]);
         if (len > 0.25) { mx = (dx / len) * speed; mz = (dz / len) * speed; }
         this.navStatus = this.flMode === 3 ? 'stairs down' : 'stairs / upstairs';
@@ -286,10 +286,10 @@ export class AIAgent {
       if (this._plX !== gx || this._plZ !== gz) { this._plX = gx; this._plZ = gz; this._pl = g.structures.platformAt(gx, gz); }
       const pl = this._pl;
       if (pl && s.pos.y < pl.y - 0.8) {
-        const df = Math.hypot(pl.fx - s.pos.x, pl.fz - s.pos.z);
-        const onLadder = s.pos.y > pl.fy + 0.3 && Math.hypot(pl.topX - s.pos.x, pl.topZ - s.pos.z) < 3.2;
+        const df = hypot2(pl.fx - s.pos.x, pl.fz - s.pos.z);
+        const onLadder = s.pos.y > pl.fy + 0.3 && hypot2(pl.topX - s.pos.x, pl.topZ - s.pos.z) < 3.2;
         if (df < 1.3 || onLadder) {
-          const dx = pl.topX - s.pos.x, dz = pl.topZ - s.pos.z, len = Math.hypot(dx, dz) || 1, sp = CONFIG.soldier.walkSpeed * 0.6;
+          const dx = pl.topX - s.pos.x, dz = pl.topZ - s.pos.z, len = hypot2(dx, dz) || 1, sp = CONFIG.soldier.walkSpeed * 0.6;
           s.moveX = (dx / len) * sp; s.moveZ = (dz / len) * sp; s.sprinting = false;
           this.navStatus = 'climbing the ladder';
           return;
@@ -300,7 +300,7 @@ export class AIAgent {
     if (this.hasGoal) {
       // A goal given up on in the last 30 s (unreachable from here): stay put at the closest point reached
       // instead of grinding against the same wall again.
-      if (g.time - this.giveUpT < 30 && Math.hypot(gx - this.giveUpX, gz - this.giveUpZ) < 4) {
+      if (g.time - this.giveUpT < 30 && hypot2(gx - this.giveUpX, gz - this.giveUpZ) < 4) {
         this.navStatus = 'unreachable';
         s.moveX = s.moveZ = 0; s.sprinting = false;
         s.alert = this.target !== null || this.fireMode !== 0 || stance !== 0;
@@ -308,9 +308,9 @@ export class AIAgent {
       }
       this.repath -= dt;
       const direct = this._distTo(gx, gz);
-      const stale = (Math.hypot(nav.tx - gx, nav.tz - gz) > 3.5 || nav.vehicle) && !this._shiftRoute(gx, gz, direct);
+      const stale = (hypot2(nav.tx - gx, nav.tz - gz) > 3.5 || nav.vehicle) && !this._shiftRoute(gx, gz, direct);
       // (one hop of a long route: the next hop is asked for 45 m before this one ends, so the walk never stops)
-      const hopEnd = nav.hop && !nav.done && nav.len > 0 && Math.hypot(nav.path[nav.len * 2 - 2] - s.pos.x, nav.path[nav.len * 2 - 1] - s.pos.z) < 45;
+      const hopEnd = nav.hop && !nav.done && nav.len > 0 && hypot2(nav.path[nav.len * 2 - 2] - s.pos.x, nav.path[nav.len * 2 - 1] - s.pos.z) < 45;
       if ((stale || (nav.done && direct > 6) || hopEnd) && !nav.pending && this.repath <= 0) {
         nav.team = s.team; // (its side's minefields cost extra on the route)
         nav.quiet = !!(s.squad && s.squad.quiet); // (not to be seen on the way: special-ops)
@@ -325,7 +325,7 @@ export class AIAgent {
       // The goal moved (a formation slot following the leader, a re-picked position): keep walking the current
       // route while the new one is planned, or straight at the goal when the way is clear. Stopping dead until the
       // new path arrived made soldiers walk, stop, walk, stop.
-      const keepOld = stale && !nav.done && nav.len > 0 && Math.hypot(nav.tx - gx, nav.tz - gz) < 40;
+      const keepOld = stale && !nav.done && nav.len > 0 && hypot2(nav.tx - gx, nav.tz - gz) < 40;
       if (!nav.done && (!stale || keepOld)) {
         this._followPath(nav);
         if (!nav.done) {
@@ -345,7 +345,7 @@ export class AIAgent {
       // another one)
       this.nearT = direct < 2.4 && !this.atGoal ? this.nearT + dt : 0;
       if (this.nearT > 6) { this.nearX = gx; this.nearZ = gz; }
-      const settled = direct < 3 && Math.hypot(gx - this.nearX, gz - this.nearZ) < 1;
+      const settled = direct < 3 && hypot2(gx - this.nearX, gz - this.nearZ) < 1;
       if (settled) this.atGoal = true;
       // The goal's own velocity (a formation slot moving with the leader): arrived at a moving slot he walks along
       // with it at its pace instead of stopping and catching up again.
@@ -355,7 +355,7 @@ export class AIAgent {
         else { this._gvx += (jx / dt - this._gvx) * k; this._gvz += (jz / dt - this._gvz) * k; }
       }
       this._gpx = gx; this._gpz = gz;
-      const gsp = Math.hypot(this._gvx, this._gvz), follow = this.atGoal && gsp > 0.35 && direct < 1.8;
+      const gsp = hypot2(this._gvx, this._gvz), follow = this.atGoal && gsp > 0.35 && direct < 1.8;
       if (this.atGoal && have && (direct < 1.8 || settled) && !follow && this.detourUntil <= g.time) have = false;
       if (follow && this.detourUntil <= g.time) { tx = gx + this._gvx * 0.8; tz = gz + this._gvz * 0.8; have = true; final = false; }
       this._progress(direct, gx, gz);
@@ -375,7 +375,7 @@ export class AIAgent {
         // Bumping into something (a comrade, a crate): shuffle sideways briefly.
         this.moveStuck += dt;
         if (this.moveStuck > 1.1) {
-          if (Math.hypot(s.pos.x - this.lastX, s.pos.z - this.lastZ) < 0.6 * STANCE_SPEED[stance]) {
+          if (hypot2(s.pos.x - this.lastX, s.pos.z - this.lastZ) < 0.6 * STANCE_SPEED[stance]) {
             this.sidestep = 0.6;
             const side = (s.id + (g.time | 0)) & 1 ? 1 : -1;
             this.sideX = -mz * side; this.sideZ = mx * side;
@@ -395,7 +395,7 @@ export class AIAgent {
 
   _pen(mx, mz, dt) {
     const s = this.s;
-    if (Math.hypot(s.pos.x - this.penX, s.pos.z - this.penZ) > 3 || !this.hasGoal || this.atGoal) { this.penX = s.pos.x; this.penZ = s.pos.z; this.penT = 0; }
+    if (hypot2(s.pos.x - this.penX, s.pos.z - this.penZ) > 3 || !this.hasGoal || this.atGoal) { this.penX = s.pos.x; this.penZ = s.pos.z; this.penT = 0; }
     else if (mx * mx + mz * mz > 0.25 && (this.penT += dt) > 40) { this.penT = 0; this._climbOut(); }
   }
 
@@ -448,7 +448,7 @@ export class AIAgent {
     const nav = this.nav, g = this.game, s = this.s, P = nav.path;
     if (nav.vehicle || nav.pending || this.recover > 0) return false;
     const st = g.ai && g.ai.st; if (st && st.action[s.id] === 9) return false; // (boarding keeps its own rules)
-    const moved = Math.hypot(nav.tx - gx, nav.tz - gz);
+    const moved = hypot2(nav.tx - gx, nav.tz - gz);
     if (moved > 12 && direct > 25) return false;
     if (direct < 25 && this._directOk(gx, gz)) {
       P[0] = gx; P[1] = gz; nav.len = 1; nav.idx = 0; nav.tx = gx; nav.tz = gz; nav.hop = false; nav.partial = false; nav.failed = false;
@@ -460,7 +460,7 @@ export class AIAgent {
     // (one hop of a long route: its end is not the goal, and the next hop is asked for with the goal as it is then)
     if (nav.hop) { nav.tx = gx; nav.tz = gz; return true; }
     const k = nav.len - 1, ex = P[k * 2], ez = P[k * 2 + 1];
-    if (g.time - this._planT < 12 && !nav.partial && Math.hypot(ex - nav.tx, ez - nav.tz) < 2.5) {
+    if (g.time - this._planT < 12 && !nav.partial && hypot2(ex - nav.tx, ez - nav.tz) < 2.5) {
       if (k > nav.idx && g.nav.lineClear(P[k * 2 - 2], P[k * 2 - 1], gx, gz, false)) { P[k * 2] = gx; P[k * 2 + 1] = gz; nav.tx = gx; nav.tz = gz; return true; }
       if ((k + 2) * 2 <= P.length && g.nav.lineClear(ex, ez, gx, gz, false)) { P[k * 2 + 2] = gx; P[k * 2 + 3] = gz; nav.len++; nav.tx = gx; nav.tz = gz; return true; }
     }
@@ -544,9 +544,9 @@ export class AIAgent {
   /** A straight walk to (x, z) is clear (nav grid line check, cached for 0.3 s). */
   _directOk(x, z) {
     const g = this.game, s = this.s;
-    if (g.time < this._dcT && Math.hypot(x - this._dcX, z - this._dcZ) < 2) return this._dcOk;
+    if (g.time < this._dcT && hypot2(x - this._dcX, z - this._dcZ) < 2) return this._dcOk;
     this._dcT = g.time + 0.3; this._dcX = x; this._dcZ = z;
-    this._dcOk = Math.hypot(x - s.pos.x, z - s.pos.z) < 60 && g.nav.lineClear(s.pos.x, s.pos.z, x, z, false);
+    this._dcOk = hypot2(x - s.pos.x, z - s.pos.z) < 60 && g.nav.lineClear(s.pos.x, s.pos.z, x, z, false);
     return this._dcOk;
   }
 
@@ -558,7 +558,7 @@ export class AIAgent {
    */
   _progress(direct, gx, gz) {
     const g = this.game, s = this.s, nav = this.nav, st = g.navStats || (g.navStats = { stalls: 0, replans: 0, detours: 0, giveUps: 0, recovered: 0 });
-    if (Number.isNaN(this.progGX) || Math.hypot(gx - this.progGX, gz - this.progGZ) > 3) {
+    if (Number.isNaN(this.progGX) || hypot2(gx - this.progGX, gz - this.progGZ) > 3) {
       this.progGX = gx; this.progGZ = gz; this.progBest = direct; this.progT = g.time; this.recover = 0;
       this.navStatus = 'moving';
       return;
@@ -626,7 +626,7 @@ export class AIAgent {
     // MM1 wall-bang (ai/capability.ts): the first obstacle is one this round perforates (fence, tent, crate, sheet
     // steel at close range): fire through it instead of holding the burst.
     {
-      const L = Math.hypot(dx, dy, dz) * k || 1, w = s.weapon && s.weapon.def;
+      const L = hypot3(dx, dy, dz) * k || 1, w = s.weapon && s.weapon.def;
       const hit = w ? g.physics.castRay(_eye.x, _eye.y, _eye.z, dx * k / L, dy * k / L, dz * k / L, L, MASK_LOS) : null;
       if (hit && hit.hit && hit.target && (hit.target.kind === 'prop' || hit.target.kind === 'building')) {
         const ref = hit.target.ref, packed = hit.target.kind === 'prop' ? propArmour(ref.type) : buildingArmour(ref.type);
@@ -722,15 +722,15 @@ export class AIAgent {
       if (air) {
         // Against aircraft: lagged lead, walk-on dispersion, acquisition delay, limited shoulder slew (aa-aim.js).
         spreadMul = aaTrack(this, t, dt, g.time, g.ai ? g.ai.st.suppression[s.id] : 0);
-        const tof = Math.hypot(dx, dy, dz) / (def.type === 'projectile' ? /** @type {number} */ (def.speed) : 900);
+        const tof = hypot3(dx, dy, dz) / (def.type === 'projectile' ? /** @type {number} */ (def.speed) : 900);
         dx += this.aaVX * tof; dy += this.aaVY * tof; dz += this.aaVZ * tof;
         turnRate = AA_SHOULDER_SLEW;
       } else if (def.type === 'projectile' && this.fireMode === 1 && t.kind === 'vehicle' && t.vel) {
         // Lead moving vehicles by the time of flight.
-        const tof = Math.hypot(dx, dy, dz) / /** @type {number} */ (def.speed);
+        const tof = hypot3(dx, dy, dz) / /** @type {number} */ (def.speed);
         dx += t.vel.x * tof; dz += t.vel.z * tof;
       }
-      const flat = Math.hypot(dx, dz), dist = Math.hypot(flat, dy);
+      const flat = hypot2(dx, dz), dist = hypot2(flat, dy);
       if (def.type === 'projectile') {
         const tof = dist / /** @type {number} */ (def.speed);
         dy += 0.5 * /** @type {number} */ (def.gravity) * tof * tof;
@@ -746,7 +746,7 @@ export class AIAgent {
           // The shot would hit a wall or bank first: hold this burst; the tactical layer reconsiders (see noLineUntil).
           this.burstPause = 0.6;
         } else {
-          const inv = 1 / Math.hypot(dx, dy, dz);
+          const inv = 1 / hypot3(dx, dy, dz);
           _dir.set(dx * inv, dy * inv, dz * inv);
           // Accuracy degrades with range, movement and suppressive fire; skill and a braced stance tighten it.
           // Suppression widens dispersion (1.5×–3.5× above 0.55, ballistics.ts).
@@ -772,7 +772,7 @@ export class AIAgent {
       s.weaponIdx = 0;
       const def = s.weapon.def;
       s.eye(_eye);
-      const dx = this.reconX - _eye.x, dy = this.reconY - _eye.y, dz = this.reconZ - _eye.z, flat = Math.hypot(dx, dz), dist = Math.hypot(flat, dy);
+      const dx = this.reconX - _eye.x, dy = this.reconY - _eye.y, dz = this.reconZ - _eye.z, flat = hypot2(dx, dz), dist = hypot2(flat, dy);
       wantYaw = Math.atan2(dx, dz); wantPitch = Math.atan2(dy, flat);
       if (dist < def.range && Math.abs(angleDelta(s.yaw, wantYaw)) < 0.1) {
         if (this.burstPause > 0) this.burstPause -= dt;
@@ -788,7 +788,7 @@ export class AIAgent {
       const def = s.weapon.def;
       s.eye(_eye);
       let dx = this.siegeX - _eye.x, dy = this.siegeY - _eye.y, dz = this.siegeZ - _eye.z;
-      const flat = Math.hypot(dx, dz), dist = Math.hypot(flat, dy);
+      const flat = hypot2(dx, dz), dist = hypot2(flat, dy);
       const tof = dist / /** @type {number} */ (def.speed);
       dy += 0.5 * /** @type {number} */ (def.gravity) * tof * tof;
       wantYaw = Math.atan2(dx, dz);
@@ -796,7 +796,7 @@ export class AIAgent {
       if (dist < def.range && Math.abs(angleDelta(s.yaw, wantYaw)) < 0.06 && Math.abs(s.pitch - wantPitch) < 0.06 && s.speed < 1) {
         if (this.burstPause > 0) this.burstPause -= dt;
         else {
-          const inv = 1 / Math.hypot(dx, dy, dz);
+          const inv = 1 / hypot3(dx, dy, dz);
           _dir.set(dx * inv, dy * inv, dz * inv);
           if (g.combat.fire(s, s.weapon, _eye, _dir, 2)) this.burstPause = 1.2 + ((s.id * 0.618) % 1);
         }

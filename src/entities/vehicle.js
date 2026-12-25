@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { partLevels } from './vehicle-lod.js';
 import { CONFIG, GROUP } from '../core/config.js';
 import { clamp, turnToward, angleDelta } from '../core/math.js';
+import { IO } from '../world/terrain.js';
 import { groups } from '../systems/physics.js';
 import { buildVehicleVisual, moveDoor, turnCovers } from './vehicle-visual.js';
 import { WeaponState } from './weapons.js';
@@ -285,11 +286,6 @@ const _J = new THREE.Vector3(), _L = new THREE.Vector3(), _com = { x: 0, y: 0, z
 /** The body's state as stepWheels and capture read it (the engine fills these in place instead of making new objects). */
 const _bT = { x: 0, y: 0, z: 0 }, _bQ = { x: 0, y: 0, z: 0, w: 1 }, _bV = { x: 0, y: 0, z: 0 }, _bW = { x: 0, y: 0, z: 0 };
 const _cT = { x: 0, y: 0, z: 0 }, _cQ = { x: 0, y: 0, z: 0, w: 1 }, _cV = { x: 0, y: 0, z: 0 };
-/** Adds an impulse applied at r (from the centre of mass) to _J / _L. */
-function addAtPoint(imp, rx, ry, rz) {
-  _J.x += imp.x; _J.y += imp.y; _J.z += imp.z;
-  _L.x += ry * imp.z - rz * imp.y; _L.y += rz * imp.x - rx * imp.z; _L.z += rx * imp.y - ry * imp.x;
-}
 const _pt = { x: 0, y: 0, z: 0 };
 
 /**
@@ -422,6 +418,8 @@ export class Vehicle {
       .setLinearDamping(def.kind === 'ground' ? 0.03 : 0.02).setAngularDamping(def.kind === 'ground' ? 1.4 : 1.5);
     if (def.kind === 'jet' || def.kind === 'heli' || def.maxSpeed >= 35) desc.setCcdEnabled(true);
     this.body = ctx.physics.world.createRigidBody(desc);
+    /** Whether its body is in the physics (setEnabled): asked several times a step for each vehicle, too often to ask the engine. */
+    this.enabled = true;
     const fr = def.kind === 'jet' ? 0.3 : 0.6, cg = groups(GROUP.VEHICLE, GROUP.WORLD | GROUP.VEHICLE | 0xfff0);
     if (def.colliders) {
       // Compound hull: the first box carries the whole mass with the inertia of the full bounding cuboid (so it
@@ -903,11 +901,17 @@ export class Vehicle {
     this.ctx.bus.emit('vehicle:destroyed', this, this.lastAttacker);
   }
 
+  /** Puts its body (and its trailer's) into the physics or takes it out. */
+  setEnabled(on) {
+    this.enabled = on;
+    this.body.setEnabled(on);
+    this.trailer?.body.setEnabled(on);
+  }
+
   /** Returns the vehicle to its spawn pad, fully repaired. */
   reset() {
     const s = this.spawn, y = this._restHeight(s.x, s.z);
-    this.body.setEnabled(true);
-    this.trailer?.body.setEnabled(true);
+    this.setEnabled(true);
     this.body.setTranslation({ x: s.x, y, z: s.z }, true);
     this.body.setRotation({ x: 0, y: Math.sin(s.yaw / 2), z: 0, w: Math.cos(s.yaw / 2) }, true);
     if (!this.def.static) {
@@ -988,7 +992,7 @@ export class Vehicle {
   fixedUpdate(dt) {
     this.prevPos.copy(this.curPos);
     this.prevQuat.copy(this.curQuat);
-    if (!this.body.isEnabled()) return;
+    if (!this.enabled) return;
     const k = this.def.kind;
     // going down (pilot dead, or destroyed in the air): no longer flown
     if (this.crashing && (k === 'heli' || k === 'jet')) { stepCrash(this, dt); return; }
@@ -1019,7 +1023,7 @@ export class Vehicle {
 
   /** The mounts and weapons over the `dt` seconds of physics just stepped. */
   aim(dt) {
-    if (!this.body.isEnabled() || (this.crashing && this.isAircraft)) return;
+    if (!this.enabled || (this.crashing && this.isAircraft)) return;
     this._updateMounts(dt);
   }
 
@@ -1063,8 +1067,9 @@ export class Vehicle {
     // The wheels' impulses are summed here and applied once (a linear and an angular impulse about the centre of mass:
     // exactly what applying each at its point does — the velocities they read were taken before any was applied).
     // Two physics-engine calls per wheel per step, each building wasm vectors, were a large share of the frame.
-    _J.set(0, 0, 0); _L.set(0, 0, 0);
-    let com = null;
+    // (kept as plain numbers, here and in the ground's answers: handed to a function each fraction is a boxed number)
+    let Jx = 0, Jy = 0, Jz = 0, Lx = 0, Ly = 0, Lz = 0, com = null;
+    const T = this.terrain;
     // (ground velocity under the wheels: zero ashore, the deck's on a ship)
     let gx = 0, gz = 0, gw = 0;
     this._groundShip = null;
@@ -1080,11 +1085,14 @@ export class Vehicle {
         _wp.x += t.x; _wp.y += t.y; _wp.z += t.z;
         // Ray along -up against the heightfield (two fixed-point refinements).
         // (a deck well above the wheel is a deckhead: a vehicle in a ship's dock under her flight deck)
-        let dist = coast ? this.wheelDist[i] : (_wp.y - this.terrain.driveHeight(_wp.x, _wp.z, _wp.y + 1.2)) / _up.y;
-        dist = (_wp.y - this.terrain.driveHeight(_wp.x - _up.x * dist, _wp.z - _up.z * dist, _wp.y + 1.2)) / _up.y;
+        IO[2] = _wp.y + 1.2;
+        let dist = 0;
+        if (coast) dist = this.wheelDist[i]; else { IO[0] = _wp.x; IO[1] = _wp.z; T._ground(true); dist = (_wp.y - IO[3]) / _up.y; }
+        IO[0] = _wp.x - _up.x * dist; IO[1] = _wp.z - _up.z * dist; T._ground(true);
+        dist = (_wp.y - IO[3]) / _up.y;
         if (dist >= maxLen) { this.wheelDist[i] = maxLen; continue; }
         // a ship's deck moves: the tyre works against the deck under it (the ship's way and her turn), not the sea bed
-        const hd = this.terrain.hitDeck, gs = hd && hd.ship;
+        const hd = T.hitDeck, gs = hd && hd.ship;
         if (hd) this._onDeck = true;
         if (gs) { gx = gs.vel.x + gs.yawRate * (_wp.z - gs.pos.z); gz = gs.vel.z - gs.yawRate * (_wp.x - gs.pos.x); gw = gs.yawRate; this._groundShip = gs; }
         grounded++;
@@ -1095,14 +1103,17 @@ export class Vehicle {
         const comp = Math.min(maxLen - dist, def.suspRest + 0.25);
         let load = this._k * comp - this._c * _vp.dot(_up);
         load = clamp(load, 0, this.mass * 9.81 * 2.2);
-        _imp.x = _up.x * load * dt; _imp.y = _up.y * load * dt; _imp.z = _up.z * load * dt;
+        // (an impulse i at r from the centre of mass: i to the linear sum, r x i to the angular one)
+        let ix = _up.x * load * dt, iy = _up.y * load * dt, iz = _up.z * load * dt;
         if (!com) com = body.worldCom(_com);
-        addAtPoint(_imp, _wp.x - com.x, _wp.y - com.y, _wp.z - com.z);
+        let rx = _wp.x - com.x, ry = _wp.y - com.y, rz = _wp.z - com.z;
+        Jx += ix; Jy += iy; Jz += iz;
+        Lx += ry * iz - rz * iy; Ly += rz * ix - rx * iz; Lz += rx * iy - ry * ix;
 
         // Tyre frame on the ground plane.
         if (coast && slope[i * 3 + 1] > 0 && ((this._wheelStep + i) & 3)) _n.set(slope[i * 3], slope[i * 3 + 1], slope[i * 3 + 2]);
         else {
-          this.terrain.normal(_cp.x, _cp.z, _n, false, true);
+          IO[4] = _cp.x; IO[5] = _cp.z; T._normal(_n, false, true);
           if (coast) { slope[i * 3] = _n.x; slope[i * 3 + 1] = _n.y; slope[i * 3 + 2] = _n.z; }
         }
         _wf.copy(_fwd);
@@ -1131,11 +1142,14 @@ export class Vehicle {
         const budget = def.grip * load * dt;
         const want = Math.sqrt(jF * jF + jS * jS);   // (not Math.hypot, which makes garbage: this is every wheel at every step)
         if (want > budget) { const k = budget / want; jF *= k; jS *= k; }
-        _imp.x = _wf.x * jF + _ws.x * jS; _imp.y = _wf.y * jF + _ws.y * jS; _imp.z = _wf.z * jF + _ws.z * jS;
+        ix = _wf.x * jF + _ws.x * jS; iy = _wf.y * jF + _ws.y * jS; iz = _wf.z * jF + _ws.z * jS;
         // Apply most of the way up toward the CoM plane: keeps some body roll without flipping.
         const lift = ((t.x - _cp.x) * _up.x + (t.y - _cp.y) * _up.y + (t.z - _cp.z) * _up.z) * 0.72;
-        addAtPoint(_imp, _cp.x + _up.x * lift - com.x, _cp.y + _up.y * lift - com.y, _cp.z + _up.z * lift - com.z);
+        rx = _cp.x + _up.x * lift - com.x; ry = _cp.y + _up.y * lift - com.y; rz = _cp.z + _up.z * lift - com.z;
+        Jx += ix; Jy += iy; Jz += iz;
+        Lx += ry * iz - rz * iy; Ly += rz * ix - rx * iz; Lz += rx * iy - ry * ix;
       }
+      _J.x = Jx; _J.y = Jy; _J.z = Jz; _L.x = Lx; _L.y = Ly; _L.z = Lz;
       if (com) { body.applyImpulse(_J, true); body.applyTorqueImpulse(_L, true); }
     } else if (!this.occupied && this.alive && Math.abs(fwdSpeed) < 1 && this.def.kind === 'ground') {
       // Flipped and abandoned: quietly self-right so the vehicle is not lost for the match.
@@ -1277,18 +1291,20 @@ export class Vehicle {
   /** Captures the post-step transform and converts hard impacts into damage. */
   capture() {
     // (one that has gone to sleep has been read since: nothing moves it without waking it)
-    const asleep = this.body.isEnabled() && this.body.isSleeping();
+    const asleep = this.enabled && this.body.isSleeping();
     if (asleep && this._read) return;
     this._read = asleep;
     const t = this.body.translation(_cT), q = this.body.rotation(_cQ), lv = this.body.linvel(_cV);
     // (as numbers: a crash below may read other bodies)
     const tx = t.x, ty = t.y, tz = t.z, lx = lv.x, ly = lv.y, lz = lv.z;
-    this.curPos.set(tx, ty, tz);
+    // (written in place: each fraction handed to a function that the compiler does not take in is a boxed number)
+    const P = this.curPos, V = this.vel, last = this._lastVel;
+    P.x = tx; P.y = ty; P.z = tz;
     this.curQuat.set(q.x, q.y, q.z, q.w);
-    this.vel.set(lx, ly, lz);
-    this.airspeed = this.vel.length();
-    if (this.alive && this.body.isEnabled()) {
-      const dv = Math.sqrt((lx - this._lastVel.x) ** 2 + (ly - this._lastVel.y) ** 2 + (lz - this._lastVel.z) ** 2);
+    V.x = lx; V.y = ly; V.z = lz;
+    this.airspeed = V.length();
+    if (this.alive && this.enabled) {
+      const dv = Math.sqrt((lx - last.x) ** 2 + (ly - last.y) ** 2 + (lz - last.z) ** 2);
       if (dv > 0.8) this._jolt = this.ctx.time || 0;
       const threshold = this.def.kind === 'heli' ? 3.2 : this.def.kind === 'jet' ? 5 : 5.5;
       if (dv > threshold) {
@@ -1307,7 +1323,7 @@ export class Vehicle {
       // Drowned in deep water, or flown / driven off the edge of the world.
       if ((ty < -3 && !this.def.amphibious) || lost) this.destroy();
     }
-    this._lastVel.set(lx, ly, lz);
+    last.x = lx; last.y = ly; last.z = lz;
     if (this.trailer) this._trailerStep();
   }
 
@@ -1347,7 +1363,7 @@ export class Vehicle {
     T.phi = angleDelta(yaw, th);
     T.ax = T.curH.x - Math.sin(th) * D.L; T.az = T.curH.z - Math.cos(th) * D.L;
     this._trailerPose(th, false);
-    if (T.body.isEnabled() !== this.body.isEnabled()) T.body.setEnabled(this.body.isEnabled());
+    if (T.body.isEnabled() !== this.enabled) T.body.setEnabled(this.enabled);
   }
 
   /** Orientation from the heading and the ground under the axle; places the kinematic collider. */
@@ -1477,7 +1493,7 @@ export class Vehicle {
   /** Per-frame cosmetic update (rotors, radars, LOD). @param {number} camDistSq */
   updateVisual(dt, camDistSq) {
     // running treads: near the camera, while it moves
-    if (this.visual.track && camDistSq < TREAD2 && this.body.isEnabled() && !this.body.isSleeping()) stepTrackAnim(this, dt);
+    if (this.visual.track && camDistSq < TREAD2 && this.enabled && !this.body.isSleeping()) stepTrackAnim(this, dt);
     const vis = this.visual;
     // Convoy pennant: a small team-coloured flag on a whip aerial marks vehicles travelling as a planned convoy
     // (flown half-mast-low while it forms up), so a column reads differently from traffic that happens to bunch.

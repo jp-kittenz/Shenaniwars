@@ -41,7 +41,7 @@ try {
     await step('a liferaft', () => g.craftOps._raft({ x, z }, x, z, 4, 0, 0), 2);
     await step('a pallet under its chute', () => g.vehicles.airdrop(x, y + 9, z, 0));
     const ground = g.vehicles.list.filter((v) => v.alive && !v.occupied && !v.isAircraft && v.def.kind === 'ground' && !v.def.static && !v.def.trailer && v.visual.mounts && v.visual.mounts.length);
-    const put = (v, px, pz) => { v.body.setEnabled(true); v.body.setTranslation({ x: px, y: T.height(px, pz) + v.def.ride + 0.05, z: pz }, true); v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); v.teleported(); };
+    const put = (v, px, pz) => { v.setEnabled(true); v.body.setTranslation({ x: px, y: T.height(px, pz) + v.def.ride + 0.05, z: pz }, true); v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); v.teleported(); };
     await step('a tossed turret', () => { put(ground[0], x, z); g._simulate(h); g.turretToss(ground[0], 40); ground[0].destroy(); }, 60);
     await step('burnt out', async () => { put(ground[1], x - 6, z); g._simulate(h); ground[1].deathKind = 'fuel'; ground[1].destroy(); await run(16 * 60, 60); });
     await step('hit marks', () => { const v = ground[2]; put(v, x + 5, z); g._simulate(h); const S = g.vehicleScars._scarSet(v, 0); g.vehicleScars._mark(S, 0, 1.5, 0, 0, 1, 0, new g.player.pos.constructor(0, 0, 1), 0.3, 0.2, 0.5, 0.5, 0.5); });

@@ -1,3 +1,4 @@
+import { hypot2, hypot3 } from '../core/math.js';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { WeaponState } from './weapons.js';
@@ -32,6 +33,14 @@ let _onShip = null;
  * Sets `_onStructure` when a structure surface wins.
  */
 export function groundAt(terrain, st, x, z, y) {
+  _g[0] = x; _g[1] = z; _g[2] = y;
+  _groundAt(terrain, st);
+  return _g[3];
+}
+/** (x, z, y in, height out: as arguments and result each would be a boxed number, for every man at every step) */
+const _g = new Float64Array(4);
+function _groundAt(terrain, st) {
+  const x = _g[0], z = _g[1], y = _g[2];
   let h = terrain.baseHeight(x, z);
   _onStructure = false; _onShip = null;
   // A parked cargo aircraft's ramp and hold floor (deck surfaces): stood on when within a step of his feet (from
@@ -46,10 +55,11 @@ export function groundAt(terrain, st, x, z, y) {
   // Ships: decks, passageways, ladders and compartments (they move: their layout in the ship's frame)
   const sh = SHIPS.sys;
   if (sh) { const sy = sh.surface(x, z, y); if (sy > h) { h = sy; _onStructure = true; _onShip = sh._hit; } }
-  if (!st) return h;
-  const s = st.surface(x, z, y);
-  if (s > h) { _onStructure = true; _onShip = null; return s; }
-  return h;
+  if (st) {
+    const s = st.surface(x, z, y);
+    if (s > h) { _onStructure = true; _onShip = null; h = s; }
+  }
+  _g[3] = h;
 }
 
 /**
@@ -401,22 +411,23 @@ export class Soldier {
     if (swimming) this.stance = 2;
     this.speed = Math.sqrt(this.vx * this.vx + this.vz * this.vz);
     this.walkPhase += this.speed * dt * 2.1;
-    return damage;
+    if (damage > 0) return damage;
+    return 0;   // (a whole number: nothing to box)
   }
 
   /** Position along the walked transition route at fraction k (0..1), walking pose and heading along it. */
   _walkPath(k, dt) {
     const P = this.transPath, n = P.length / 3;
     let len = 0;
-    for (let i = 1; i < n; i++) len += Math.hypot(P[i * 3] - P[i * 3 - 3], P[i * 3 + 1] - P[i * 3 - 2], P[i * 3 + 2] - P[i * 3 - 1]);
+    for (let i = 1; i < n; i++) len += hypot3(P[i * 3] - P[i * 3 - 3], P[i * 3 + 1] - P[i * 3 - 2], P[i * 3 + 2] - P[i * 3 - 1]);
     let d = Math.max(0, Math.min(1, k)) * len;
     for (let i = 1; i < n; i++) {
       const ax = P[i * 3 - 3], ay = P[i * 3 - 2], az = P[i * 3 - 1], bx = P[i * 3], by = P[i * 3 + 1], bz = P[i * 3 + 2];
-      const sl = Math.hypot(bx - ax, by - ay, bz - az);
+      const sl = hypot3(bx - ax, by - ay, bz - az);
       if (d <= sl || i === n - 1) {
         const t = sl > 1e-4 ? Math.min(1, d / sl) : 1;
         this.pos.set(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t);
-        if (Math.hypot(bx - ax, bz - az) > 0.05) this.yaw = Math.atan2(bx - ax, bz - az);
+        if (hypot2(bx - ax, bz - az) > 0.05) this.yaw = Math.atan2(bx - ax, bz - az);
         break;
       }
       d -= sl;

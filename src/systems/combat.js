@@ -1,3 +1,4 @@
+import { hypot2, hypot3 } from '../core/math.js';
 import { airMissileStep, airMissileLaunch, missileStats } from './missile-guidance.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -184,7 +185,7 @@ export class CombatSystem {
     if (!vehicle && g.bipeds && shooter.id !== undefined && g.bipeds.muzzle(shooter, _boreP, _boreD)) {
       origin = _muzO.set(_boreP[0], _boreP[1], _boreP[2]);
       let ex = _boreD[0] - _d.x, ey = _boreD[1] - _d.y, ez = _boreD[2] - _d.z;
-      const el = Math.hypot(ex, ey, ez);
+      const el = hypot3(ex, ey, ez);
       if (el > BORE_PULL) { ex *= BORE_PULL / el; ey *= BORE_PULL / el; ez *= BORE_PULL / el; }
       _d.set(_d.x + ex, _d.y + ey, _d.z + ez).normalize();
       g.bipeds.kick(shooter, Math.min(12, 2.5 * (def.recoil || 0.007) / 0.007));
@@ -345,7 +346,7 @@ export class CombatSystem {
       // start inside the camera.
       if (seg === 0 && shooter.isPlayer && !shooter.vehicle && shooter._muzzle && best > 2) {
         // the player's own: out of the real muzzle of the gun in his hands, to where the round goes
-        const m = shooter._muzzle, ex = hx - m.x, ey = hy - m.y, ez = hz - m.z, el = Math.hypot(ex, ey, ez) || 1;
+        const m = shooter._muzzle, ex = hx - m.x, ey = hy - m.y, ez = hz - m.z, el = hypot3(ex, ey, ez) || 1;
         g.particles.tracer(m.x, m.y, m.z, ex / el, ey / el, ez / el, el, 1);
       } else if (seg === 0 && (shooter.isPlayer || (def.auto && weapon && ((weapon.shot | 0) % 5) === 0))) g.particles.tracer(ox + dx * 1.2, oy + dy * 1.2 - (shooter.isPlayer && !shooter.vehicle ? 0.12 : 0), oz + dz * 1.2, dx, dy, dz, best - 1.2);
       flown += best;
@@ -467,7 +468,7 @@ export class CombatSystem {
       p.vel.x *= 0.9; p.vel.z *= 0.9;
       if (a < 1.9) return;
       s.phase = 2; s.t0 = a;
-      const D = Math.hypot(s.target.x - p.pos.x, s.target.z - p.pos.z);
+      const D = hypot2(s.target.x - p.pos.x, s.target.z - p.pos.z);
       s.tf = Math.max(8, D / 150 + 5);
       return;
     }
@@ -526,7 +527,7 @@ export class CombatSystem {
       for (let i = 0; i < list.length; i++) {
         const v = list[i];
         if (!v.alive || !v.occupied || v.team === team || v.def.kind !== 'ground') continue;
-        const vx = v.pos.x - o.x, vy = v.pos.y - o.y, vz = v.pos.z - o.z, dist = Math.hypot(vx, vy, vz);
+        const vx = v.pos.x - o.x, vy = v.pos.y - o.y, vz = v.pos.z - o.z, dist = hypot3(vx, vy, vz);
         if (dist > (def.range || 700) || dist < 20) continue;
         const c = (vx * d.x + vy * d.y + vz * d.z) / dist;
         if (c > bc) { bc = c; best = v; }
@@ -569,7 +570,7 @@ export class CombatSystem {
       if (dist < 7) { p.life = 0; p.proxHit = t; }
       }
     } else if (p.point) {
-      const P = p.point, T = this.game.map.terrain, dh = Math.hypot(P.x - p.pos.x, P.z - p.pos.z);
+      const P = p.point, T = this.game.map.terrain, dh = hypot2(P.x - p.pos.x, P.z - p.pos.z);
       if (dh > 420) {
         // cruise: 40 m over whatever is ahead (terrain-following), toward the point
         const ax = p.pos.x + p.vel.x * 2, az = p.pos.z + p.vel.z * 2;
@@ -707,7 +708,7 @@ export class CombatSystem {
       if (!exposed(s) || (s.team === team && s !== shooter)) continue;
       const cy = hitLayout(s)[4], dy = cy - y;
       // Going prone shrinks the exposed silhouette to fragments.
-      const dist = Math.hypot(dx, dy, dz) * (s.stance === 2 ? 1.35 : 1);
+      const dist = hypot3(dx, dy, dz) * (s.stance === 2 ? 1.35 : 1);
       if (dist > radius || !g.physics.losClear(x, y + 0.6, z, s.pos.x, cy + 0.2, s.pos.z)) continue;
       const k = 1 - dist / radius, inv = 1 / (dist || 1);
       // Channelled overpressure: 1.6× for someone in the same room, 1.4× along the same trench.
@@ -724,7 +725,7 @@ export class CombatSystem {
     for (let i = 0; i < props.length; i++) {
       const p = props[i];
       if (!p.alive || !p.destructible) continue;
-      const dist = Math.hypot(p.x - x, p.z - z);
+      const dist = hypot2(p.x - x, p.z - z);
       if (dist < radius) this.damageProp(p, damage * (1 - dist / radius));
     }
     // Structures: damage states (persist until the match resets), shattered windows, the bridge.
@@ -756,7 +757,7 @@ export class CombatSystem {
     const i0 = Math.max(0, Math.floor((x - R + t.half) / res)), i1 = Math.min(n - 1, Math.ceil((x + R + t.half) / res));
     const j0 = Math.max(0, Math.floor((z - R + t.half) / res)), j1 = Math.min(n - 1, Math.ceil((z + R + t.half) / res));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const sx = -t.half + i * res, sz = -t.half + j * res, d = Math.hypot(sx - x, sz - z) / r;
+      const sx = -t.half + i * res, sz = -t.half + j * res, d = hypot2(sx - x, sz - z) / r;
       if (d < 1) t.heights[j * n + i] -= depth * (1 - d * d);
       else if (d < 1.5) t.heights[j * n + i] += depth * 0.3 * Math.sin((d - 1) / 0.5 * Math.PI);
     }
@@ -774,7 +775,7 @@ export class CombatSystem {
     const i0 = Math.max(0, Math.floor((c.x - R + t.half) / res)), i1 = Math.min(n - 1, Math.ceil((c.x + R + t.half) / res));
     const j0 = Math.max(0, Math.floor((c.z - R + t.half) / res)), j1 = Math.min(n - 1, Math.ceil((c.z + R + t.half) / res));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const sx = -t.half + i * res, sz = -t.half + j * res, d = Math.hypot(sx - c.x, sz - c.z) / c.r;
+      const sx = -t.half + i * res, sz = -t.half + j * res, d = hypot2(sx - c.x, sz - c.z) / c.r;
       if (d < 1) t.heights[j * n + i] += c.depth * (1 - d * d);
       else if (d < 1.5) t.heights[j * n + i] -= c.depth * 0.3 * Math.sin((d - 1) / 0.5 * Math.PI);
     }
@@ -868,7 +869,7 @@ export class CombatSystem {
         if (!s.alive || s.vehicle) continue;
         const dx = s.pos.x - x, dz = s.pos.z - z;
         if (Math.abs(dx) > r3 || Math.abs(dz) > r3) continue;
-        const dist = Math.hypot(dx, dz);
+        const dist = hypot2(dx, dz);
         if (dist < r3) g.ai.onSuppress(s.id, 0.75 * (1 - dist / r3) * Math.min(1, energy + 0.3), x, z);
         // POWs under fire (Milestone 5): they hit the dirt, and shelling by their own side feeds a breakout (REVOLT).
         if (s.pow && dist < r3) { s.shelledT = g.time; s.stance = 2; }

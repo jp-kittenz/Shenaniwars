@@ -1,6 +1,6 @@
 import { CONFIG } from '../core/config.js';
 import { makeRng, fbm, smoothstep, lerp, clamp, TAU } from '../core/math.js';
-import { Terrain, SURF } from './terrain.js';
+import { Terrain, Deck, SURF } from './terrain.js';
 import { VEHICLE_DEFS } from '../entities/vehicle-defs.js';
 import { FACTIONS } from '../entities/factions.js';
 import { FLAGS, BASES, BASE, ROADS, BASE_ROADS, BRIDGE_ROAD, RIVER, WADE, FIELDS, FORESTS, TRAILS, ISLAND, PAPA, coastDist, toLayout, baseToWorld } from './layout.js';
@@ -676,7 +676,7 @@ export function generateMap(seed = CONFIG.seed) {
   /** Terrain deck record for a building laid along its local z. */
   const deckOf = (b, y0, y1, hw, hl) => {
     const c = Math.cos(b.rot), s = Math.sin(b.rot), R = Math.hypot(hw, hl) + 1;
-    return { x: b.x, z: b.z, c, s, hw, hl, y0, y1, alive: true, minX: b.x - R, maxX: b.x + R, minZ: b.z - R, maxZ: b.z + R, building: b.id };
+    return new Deck({ x: b.x, z: b.z, c, s, hw, hl, y0, y1, alive: true, minX: b.x - R, maxX: b.x + R, minZ: b.z - R, maxZ: b.z + R, building: b.id });
   };
 
   // Objective sites, aligned with their most important road.

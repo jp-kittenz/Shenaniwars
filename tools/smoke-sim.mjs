@@ -117,7 +117,7 @@ for (const v of jets) {
   check(`${v.def.key}: takes off and climbs`, v.alive && agl(v) > 25 && v.vel.length() > v.def.flight.stall,
     `agl=${agl(v).toFixed(0)} speed=${v.vel.length().toFixed(0)} rotate@${(rotateAt[v.def.key] ?? -1).toFixed(1)}s run=${Math.hypot(v.curPos.x - s.x, v.curPos.z - s.z).toFixed(0)}m hp=${v.health.toFixed(0)}`);
   // Out of the way of the next one.
-  v.controls.throttle = 0; v.body.setEnabled(false);
+  v.controls.throttle = 0; v.setEnabled(false);
 }
 
 // Turret slewing and muzzle geometry: the muzzle must lie along the mount's direction.

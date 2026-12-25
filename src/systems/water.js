@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
-import { clamp } from '../core/math.js';
+import { clamp, hypot2 } from '../core/math.js';
 
 /**
  * Lightweight sea: four travelling swells summed the same way on the GPU (the drawn surface) and on the CPU
@@ -228,7 +228,7 @@ normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);`)
     for (let j = j0; j <= j1; j++) {
       const row = ((j % FOAM_N) + FOAM_N) % FOAM_N;
       for (let i = i0; i <= i1; i++) {
-        const d = Math.hypot(i * s - x, j * s - z);
+        const d = hypot2(i * s - x, j * s - z);
         if (d > rr || (r0 > 0 && d < r0 - s)) continue;
         const e = v * (1 - (d / rr) * (r0 > 0 ? 0.3 : 0.6));
         const c = row * FOAM_N + (((i % FOAM_N) + FOAM_N) % FOAM_N);

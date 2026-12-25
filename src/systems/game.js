@@ -837,25 +837,7 @@ export class Game {
     this.shipRaids.place(); this.navalAI.place(); this.craftOps.place();
 
     // 3) Kinematic soldiers (seated ones follow their interpolated vehicle).
-    const terrain = this.map.terrain;
-    for (let i = 0; i < this.soldiers.length; i++) {
-      const s = this.soldiers[i];
-      if (s.alive) {
-        if (s.stageHold > this.time) s.moveX = s.moveZ = 0;
-        // Injured whole body: knocked down (or getting up), he stays where his body lies.
-        if (s.bodyDown) s.moveX = s.moveZ = 0;
-        const fall = s.update(dt, this.time, terrain, this.physics);
-        if (fall > 0) this.combat.damageSoldier(s, fall, null, 0, -1, 0, false, 'FALL');
-        continue;
-      }
-      if (s.isPlayer && !playing) continue;
-      // Strategic reserves stay in the HQ's rear staging (off the map) until committed, and are permadeath: a
-      // reservist who has fallen is gone for good.
-      if (s.reserve && !s.committed) continue;
-      if (s.permadeath && s.everSpawned) continue;
-      s.respawnTimer -= dt;
-      if (s.respawnTimer <= 0 && this.capture.tickets[s.team] > 0 && !this.capture.over) this.spawnSoldier(s);
-    }
+    this._stepSoldiers(dt, this.time, this.map.terrain, playing);
     // soldiers do not overlap (separation pass)
     if (!this.crowd || this.crowd.next.length < this.soldiers.length) this.crowd = new Crowd(Math.max(1024, this.soldiers.length));
     this.crowd.update(this.soldiers);
@@ -1034,6 +1016,28 @@ export class Game {
           if (ok || (!N.blocked(x2, z2) && N.lineClear(s.pos.x, s.pos.z, x2, z2))) { s.ai.dodgeX = ok ? x : x2; s.ai.dodgeZ = ok ? z : z2; s.ai.dodgeUntil = this.time + 4 + Math.hypot(s.ai.dodgeX - s.pos.x, s.ai.dodgeZ - s.pos.z) / 1.6; s.ai.dodgeHold = true; s.ai.dodges++; }
         }
       }
+    }
+  }
+
+  /** (a function of its own: a fraction passed on as it came in is not boxed anew for each of 1,100 men) */
+  _stepSoldiers(dt, time, terrain, playing) {
+    for (let i = 0; i < this.soldiers.length; i++) {
+      const s = this.soldiers[i];
+      if (s.alive) {
+        if (s.stageHold > time) s.moveX = s.moveZ = 0;
+        // Injured whole body: knocked down (or getting up), he stays where his body lies.
+        if (s.bodyDown) s.moveX = s.moveZ = 0;
+        const fall = s.update(dt, time, terrain, this.physics);
+        if (fall > 0) this.combat.damageSoldier(s, fall, null, 0, -1, 0, false, 'FALL');
+        continue;
+      }
+      if (s.isPlayer && !playing) continue;
+      // Strategic reserves stay in the HQ's rear staging (off the map) until committed, and are permadeath: a
+      // reservist who has fallen is gone for good.
+      if (s.reserve && !s.committed) continue;
+      if (s.permadeath && s.everSpawned) continue;
+      s.respawnTimer -= dt;
+      if (s.respawnTimer <= 0 && this.capture.tickets[s.team] > 0 && !this.capture.over) this.spawnSoldier(s);
     }
   }
 

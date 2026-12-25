@@ -18,6 +18,8 @@
  * Frames: world x / y (up) / z; body x left, y up, z forward (the game's convention). `R` is row-major body → world
  * (its columns are the body's left, up and forward in the world). No allocation per step.
  */
+// @ts-ignore -- plain JS module
+import { hypot2, hypot3 } from '../core/math.js';
 
 export const DRONE_SPEC = {
   // 7" quad carrying an RPG warhead; impact fused
@@ -116,12 +118,12 @@ export class DroneFlight {
     } else {
       // angle: the wanted body up from the heading frame, tilted forward by pitch and right by roll
       const tp = this.sp * S.tilt, tr = this.sr * S.tilt;
-      const fx = R[2], fz = R[8], fl = Math.hypot(fx, fz) || 1, hx = fx / fl, hz = fz / fl; // heading
+      const fx = R[2], fz = R[8], fl = hypot2(fx, fz) || 1, hx = fx / fl, hz = fz / fl; // heading
       const lx = hz, lz = -hx; // its left
       // up_d: (0,1,0) tipped toward forward by tp (nose down) and toward the right by tr (right side down)
       const sp = Math.sin(tp), sr = Math.sin(tr), cp = Math.cos(tp), cr = Math.cos(tr);
       let ux = hx * sp * cr - lx * sr, uy = cp * cr, uz = hz * sp * cr - lz * sr;
-      const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
+      const ul = hypot3(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
       // error: current up × wanted up, in body axes
       const bx = R[1], by = R[4], bz = R[7];
       const ex = by * uz - bz * uy, ey = bz * ux - bx * uz, ez = bx * uy - by * ux;
@@ -148,7 +150,7 @@ export class DroneFlight {
     this.current = on ? 0.3 + S.iMax * Math.pow(tf, 1.5) : 0;
     this.mahUsed += this.current * h / 3.6;
     // ---- forces
-    const sp = Math.hypot(this.v[0], this.v[1], this.v[2]);
+    const sp = hypot3(this.v[0], this.v[1], this.v[2]);
     const ax = (R[1] * this.thrust - S.cd * sp * this.v[0]) / m;
     const ay = (R[4] * this.thrust - S.cd * sp * this.v[1]) / m - G;
     const az = (R[7] * this.thrust - S.cd * sp * this.v[2]) / m;
@@ -158,7 +160,7 @@ export class DroneFlight {
 
   /** Rotates the body by the small rotation vector (x, y, z) in body axes (Rodrigues). */
   rotateBody(x: number, y: number, z: number): void {
-    const a = Math.hypot(x, y, z);
+    const a = hypot3(x, y, z);
     if (a < 1e-9) return;
     const kx = x / a, ky = y / a, kz = z / a, c = Math.cos(a), s = Math.sin(a), t = 1 - c;
     const r00 = c + kx * kx * t, r01 = kx * ky * t - kz * s, r02 = kx * kz * t + ky * s;
@@ -177,10 +179,10 @@ export class DroneFlight {
   orthonormalize(): void {
     const R = this.R;
     let fx = R[2], fy = R[5], fz = R[8];
-    let l = Math.hypot(fx, fy, fz) || 1; fx /= l; fy /= l; fz /= l;
+    let l = hypot3(fx, fy, fz) || 1; fx /= l; fy /= l; fz /= l;
     let ux = R[1], uy = R[4], uz = R[7];
     const d = ux * fx + uy * fy + uz * fz; ux -= fx * d; uy -= fy * d; uz -= fz * d;
-    l = Math.hypot(ux, uy, uz) || 1; ux /= l; uy /= l; uz /= l;
+    l = hypot3(ux, uy, uz) || 1; ux /= l; uy /= l; uz /= l;
     const lx = uy * fz - uz * fy, ly = uz * fx - ux * fz, lz = ux * fy - uy * fx;
     R[0] = lx; R[3] = ly; R[6] = lz; R[1] = ux; R[4] = uy; R[7] = uz; R[2] = fx; R[5] = fy; R[8] = fz;
   }
@@ -193,9 +195,9 @@ export class DroneFlight {
     const S = this.spec, R = this.R;
     // wanted horizontal acceleration → tilt (forward / right in the heading frame)
     // (plus what drag takes at the wanted speed, so it reaches it)
-    const vt = Math.hypot(vx, vz), dk = S.cd * vt / S.kg;
+    const vt = hypot2(vx, vz), dk = S.cd * vt / S.kg;
     const axw = clamp((vx - this.v[0]) * 1.4 + dk * vx, -16, 16), azw = clamp((vz - this.v[2]) * 1.4 + dk * vz, -16, 16);
-    const fx = R[2], fz = R[8], fl = Math.hypot(fx, fz) || 1, hx = fx / fl, hz = fz / fl;
+    const fx = R[2], fz = R[8], fl = hypot2(fx, fz) || 1, hx = fx / fl, hz = fz / fl;
     const aF = axw * hx + azw * hz, aR = -(axw * hz - azw * hx);
     this.sp = clamp(Math.atan2(aF, G) / S.tilt, -1, 1);
     this.sr = clamp(Math.atan2(aR, G) / S.tilt, -1, 1);
@@ -214,7 +216,7 @@ export class DroneFlight {
    * up flies over the target and hits the ground behind it.
    */
   strike(tx: number, ty: number, tz: number, tvx: number, tvz: number, speed: number, cruise: number): void {
-    const p = this.p, dx = tx - p[0], dz = tz - p[2], h = Math.hypot(dx, dz) || 1e-3, ux = dx / h, uz = dz / h;
+    const p = this.p, dx = tx - p[0], dz = tz - p[2], h = hypot2(dx, dz) || 1e-3, ux = dx / h, uz = dz / h;
     // the most it can close in at, straight at the target, without going faster than `speed` over the ground
     const al = tvx * ux + tvz * uz, sq = al * al - (tvx * tvx + tvz * tvz) + speed * speed;
     let vc = clamp(sq > 0 ? Math.sqrt(sq) - al : speed * 0.3, speed * 0.3, speed);

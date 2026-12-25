@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, damp } from '../core/math.js';
+import { clamp, damp, hypot3 } from '../core/math.js';
 import { tailSpinRate } from './air-crash.js';
 
 const _qT = new THREE.Quaternion();
@@ -62,7 +62,7 @@ export function stepHelicopter(v, dt) {
     _qC.conjugate();
     _qT.multiply(_qC);
     if (_qT.w < 0) { _qT.x = -_qT.x; _qT.y = -_qT.y; _qT.z = -_qT.z; _qT.w = -_qT.w; }
-    const s = Math.hypot(_qT.x, _qT.y, _qT.z);
+    const s = hypot3(_qT.x, _qT.y, _qT.z);
     let wx = 0, wy = 0, wz = 0;
     if (s > 1e-5) {
       const k = Math.min((2 * Math.atan2(s, _qT.w)) * 5.5, 3.5) / s;

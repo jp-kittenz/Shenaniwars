@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CONFIG, GROUP } from '../core/config.js';
-import { clamp } from '../core/math.js';
+import { clamp, hypot2, hypot3 } from '../core/math.js';
 
 /** Packs Rapier interaction groups. */
 export const groups = (member, filter) => ((member << 16) | filter) >>> 0;
@@ -118,7 +118,7 @@ export class PhysicsSystem {
   _addProp(p) {
     this.createPropCollider(p);
     if (NO_COLLIDER.has(p.type)) return;
-    const reach = (p.r || Math.hypot(p.hx, p.hz)) + 1;
+    const reach = (p.r || hypot2(p.hx, p.hz)) + 1;
     const c0x = this._hc(p.x - reach), c1x = this._hc(p.x + reach);
     const c0z = this._hc(p.z - reach), c1z = this._hc(p.z + reach);
     for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) this._hash[cz * this._hashN + cx].push(p);
@@ -185,10 +185,10 @@ export class PhysicsSystem {
     const end = Math.min(res.toi, 1e4), half = this.map.terrain.half, ex = ox + dx * end, ez = oz + dz * end;
     if (ex < -half || ex > half || ez < -half || ez > half || oy + dy * end > this.groundAt(ex, ez) - 0.03) return;
     if (ox < -half || ox > half || oz < -half || oz > half || oy < this.groundAt(ox, oz) + 0.03) return;
-    let a = 0, b = end; const flat = Math.hypot(dx, dz);
+    let a = 0, b = end; const flat = hypot2(dx, dz);
     if (flat > 1e-3) for (let t = 0, st = 1 / flat; t < end; t += st) { const u = Math.min(end, t + st); if (oy + dy * u < this.groundAt(ox + dx * u, oz + dz * u)) { a = t; b = u; break; } }
     for (let i = 0; i < 16; i++) { const m = (a + b) / 2; if (oy + dy * m < this.groundAt(ox + dx * m, oz + dz * m)) b = m; else a = m; }
-    const x = ox + dx * b, z = oz + dz * b, e = 0.5, gx = this.groundAt(x - e, z) - this.groundAt(x + e, z), gz = this.groundAt(x, z - e) - this.groundAt(x, z + e), l = Math.hypot(gx, 1, gz);
+    const x = ox + dx * b, z = oz + dz * b, e = 0.5, gx = this.groundAt(x - e, z) - this.groundAt(x + e, z), gz = this.groundAt(x, z - e) - this.groundAt(x, z + e), l = hypot3(gx, 1, gz);
     res.hit = true; res.toi = b; res.nx = gx / l; res.ny = 1 / l; res.nz = gz / l; res.target = this._terrainRef;
   }
 
@@ -210,12 +210,12 @@ export class PhysicsSystem {
   /** True when nothing static blocks the segment a->b. */
   losClear(ax, ay, az, bx, by, bz) {
     const dx = bx - ax, dy = by - ay, dz = bz - az;
-    const len = Math.hypot(dx, dy, dz);
+    const len = hypot3(dx, dy, dz);
     if (len < 0.5) return true;
     // Terrain first, in JS (MM1: a Rapier ray through the 2 m heightfield cost ~20 µs over 300 m): sample the ground
     // under the segment every 2 m; a sample 5 cm above the line blocks it. Only a clear profile casts the ray, and
     // that ray only tests props and structures.
-    const T = this.map.terrain, steps = Math.ceil(Math.hypot(dx, dz) / 2);
+    const T = this.map.terrain, steps = Math.ceil(hypot2(dx, dz) / 2);
     for (let i = 1; i < steps; i++) {
       const f = i / steps;
       if (T.baseHeight(ax + dx * f, az + dz * f) > ay + dy * f + 0.05) return false;

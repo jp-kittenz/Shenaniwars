@@ -1,3 +1,5 @@
+// @ts-ignore -- plain JS module
+import { hypot2, hypot3 } from '../core/math.js';
 import { SUPPRESSION } from '../systems/ballistics.ts';
 import { Play, type PlayParts, type SquadPlays } from './squad-play.ts';
 import { Cap as CapClass, RHO_DECISIVE, RHO_INEFFECTIVE, rhoPen, classify, capabilityStats, FUTILE_UNTIL, MODULE_AIM, FLANK_AIM, rhoFlank, aspectZone } from './capability.ts';
@@ -420,7 +422,7 @@ export class PerceptionAndUtilityEngine {
    */
   private fileRecon(s: SoldierLike, t: number, tx: number, tz: number, vx: number, vz: number, hidden: number, time: number): void {
     if (!reporterQuality((s as any).role | 0, (s as any).profile | 0, RQ)) return;
-    const g = this.game, dist = Math.hypot(tx - s.pos.x, tz - s.pos.z), optics = RQ[1];
+    const g = this.game, dist = hypot2(tx - s.pos.x, tz - s.pos.z), optics = RQ[1];
     let comp = 0, strength = 1, threat = 0.3, decay = 0.012, flags = 0;
     if (t < this.S) {
       const e = g.soldiers[t];
@@ -451,11 +453,11 @@ export class PerceptionAndUtilityEngine {
       threat = ev.def.armor === 'heavy' ? 0.9 : ev.def.armor === 'medium' ? 0.7 : 0.45;
       decay = 0.03;
     }
-    const sp = Math.hypot(vx, vz), base = (g.map as any).bases ? (g.map as any).bases[s.team] : null;
+    const sp = hypot2(vx, vz), base = (g.map as any).bases ? (g.map as any).bases[s.team] : null;
     let posture: number = RPosture.DEFENDING;
     if (sp < 0.6) posture = hidden < 0.35 ? RPosture.AMBUSH_HIDDEN : RPosture.DEFENDING;
     else if (base) {
-      const bf = g.capture.flags[base.flag], toX = bf.x - tx, toZ = bf.z - tz, d = Math.hypot(toX, toZ) || 1;
+      const bf = g.capture.flags[base.flag], toX = bf.x - tx, toZ = bf.z - tz, d = hypot2(toX, toZ) || 1;
       const cos = (vx * toX + vz * toZ) / (sp * d);
       posture = cos > 0.3 ? RPosture.ADVANCING : cos < -0.3 ? (sp > 4 ? RPosture.ROUTED : RPosture.RETREATING) : RPosture.DEFENDING;
       decay = Math.max(decay, 0.02);
@@ -562,7 +564,7 @@ export class PerceptionAndUtilityEngine {
         // at short range, a launcher a little further (a hovering or slow helicopter is a fair rocket target).
         // Anything higher, further or fast stays air defence's job (reported, not engaged).
         if (e.def.kind !== 'heli') return 0;
-        const d = Math.hypot(e.pos.x - s.pos.x, e.pos.y - s.pos.y, e.pos.z - s.pos.z);
+        const d = hypot3(e.pos.x - s.pos.x, e.pos.y - s.pos.y, e.pos.z - s.pos.z);
         // (120 m is as far as he fires an unguided rocket at one, ai-agent.js: beyond that he looks for armour)
         const rocket = s.cls === SoldierClass.AT && d < 120 && s.launcher !== null && s.launcher.ammo + s.launcher.reserve > 0 && Math.abs(e.speed) < 25;
         if (d > (rocket ? 260 : 150) || e.altitude > (rocket ? 120 : 90) || !this.canHurt(s, e)) return 0;
@@ -624,7 +626,7 @@ export class PerceptionAndUtilityEngine {
         if (!(def.vsVehicle[armor] > 0.05)) continue;
         // MM1: a direct-fire gun that cannot perforate the face it sees (ρ_pen < 0.65) is no threat to that hull: the
         // crew picks something it can hurt (artillery fires on areas and is exempt).
-        if (!e.isAircraft && !def.artillery && rhoPen(def.id, Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z), e, v.pos.x, v.pos.z) < RHO_INEFFECTIVE) continue;
+        if (!e.isAircraft && !def.artillery && rhoPen(def.id, hypot2(e.pos.x - v.pos.x, e.pos.z - v.pos.z), e, v.pos.x, v.pos.z) < RHO_INEFFECTIVE) continue;
         return true;
       }
       return false;
@@ -663,7 +665,7 @@ export class PerceptionAndUtilityEngine {
       if (!visible && age > (time < HUNT_UNTIL[o] && HUNT_ID[o] === t ? 14 : 7)) continue;
       const p = this.priority(s, e);
       if (p <= 0) continue;
-      const d = Math.hypot(mem.lkpX[i] - s.pos.x, mem.lkpZ[i] - s.pos.z);
+      const d = hypot2(mem.lkpX[i] - s.pos.x, mem.lkpZ[i] - s.pos.z);
       // Threat assessment: lethal against what I am × aiming at me × my vulnerability (proximity in the 1/(1+d)).
       let score = p * (visible ? 1 : 0.3) / (1 + d / 90) * (t === cur ? 1.3 : 1) * this.threatFactor(s, e, visible);
       // Milestone 4: the squad's observed Nemesis, and a grieving man's killer, are fired on first whenever they
@@ -687,7 +689,7 @@ export class PerceptionAndUtilityEngine {
     // short of anything it cannot walk / drive through), so the soldier suppresses the exit corner and searches
     // the way it went instead of staring at the wall it disappeared behind.
     if (!bestVisible) {
-      const age = time - mem.lkpT[best], vx = mem.vx[best], vz = mem.vz[best], sp = Math.hypot(vx, vz);
+      const age = time - mem.lkpT[best], vx = mem.vx[best], vz = mem.vz[best], sp = hypot2(vx, vz);
       if (age > 0.3 && age < 6 && sp > 0.8) {
         const T = Math.min(age, 3 + Math.min(3, sp * 0.4)), nav = this.game.nav, veh = t >= this.S;
         const L = Math.min(sp * T, 40), ux = vx / sp, uz = vz / sp;
@@ -711,7 +713,7 @@ export class PerceptionAndUtilityEngine {
   private threatFactor(s: SoldierLike, e: SoldierLike | VehicleLike, visible: boolean): number {
     const v = s.vehicle, meArmoured = !!v && (v.def.armor === 'heavy' || v.def.armor === 'medium');
     let lethal = 1, vulnerable = 1, aiming = 0;
-    const dx = s.pos.x - e.pos.x, dz = s.pos.z - e.pos.z, d = Math.hypot(dx, dz) || 1;
+    const dx = s.pos.x - e.pos.x, dz = s.pos.z - e.pos.z, d = hypot2(dx, dz) || 1;
     if (e.kind === 'soldier') {
       const at = !!(e.launcher && e.launcher.ammo + e.launcher.reserve > 0);
       lethal = v ? (at ? 2.6 : 0.6) : at ? 1.25 : 1;
@@ -759,7 +761,7 @@ export class PerceptionAndUtilityEngine {
       if (shooterId < 0) continue;
       const slot = mem.alloc(o, shooterId);
       if (mem.flags[slot] & PF.VISIBLE) continue;
-      const d = Math.hypot(s.pos.x - x, s.pos.z - z);
+      const d = hypot2(s.pos.x - x, s.pos.z - z);
       const err = d * 0.08;
       mem.flags[slot] |= PF.HEARD;
       mem.lkpX[slot] = x + (hash01(o, shooterId + (time | 0)) - 0.5) * 2 * err;
@@ -858,7 +860,7 @@ export class PerceptionAndUtilityEngine {
     const threatW = threats.centroid(C2), hasThreat = threatW > 0;
     const tcx = C2[0], tcz = C2[1];
     const t = a.target, visible = t !== null && a.targetVisible;
-    const tdist = t ? Math.hypot(a.lastSeenX - s.pos.x, a.lastSeenZ - s.pos.z) : 1e9;
+    const tdist = t ? hypot2(a.lastSeenX - s.pos.x, a.lastSeenZ - s.pos.z) : 1e9;
     const threatened = hasThreat && (visible || time - st.lastHitAt[o] < 4 || sup > 0.25);
     const protection = inCover ? this.cover.protection(st.coverNode[o], threats) : -0.5;
     const danger = this.radio.inDangerZone(s.team, s.pos.x, s.pos.z, 12, time);
@@ -884,7 +886,7 @@ export class PerceptionAndUtilityEngine {
     if (armorTarget && !(t as VehicleLike).isAircraft) {
       const tv = t as VehicleLike;
       const fy = tv.yaw;
-      const toMeX = s.pos.x - tv.pos.x, toMeZ = s.pos.z - tv.pos.z, dm = Math.hypot(toMeX, toMeZ) || 1;
+      const toMeX = s.pos.x - tv.pos.x, toMeZ = s.pos.z - tv.pos.z, dm = hypot2(toMeX, toMeZ) || 1;
       aspect = Math.acos(clamp((Math.sin(fy) * toMeX + Math.cos(fy) * toMeZ) / dm, -1, 1)); // 0 = we face its front
     }
 
@@ -1134,7 +1136,7 @@ export class PerceptionAndUtilityEngine {
     // counts bodies in the circle); his moves are kept inside it. Breaking off badly hurt (retreat) still goes.
     if (q && fo && fo.owner !== s.team && best !== Action.RETREAT && best !== Action.BOARD && best !== Action.HOLD &&
       (q.capState === 'in the circle' || q.capState === 'capturing' || q.capState === 'final assault') && fd2 < 20 * 20 && a.hasGoal) {
-      const R = AI_TUNING.captureRadius - 3, gx = a.goalX - fo.x, gz = a.goalZ - fo.z, gd = Math.hypot(gx, gz);
+      const R = AI_TUNING.captureRadius - 3, gx = a.goalX - fo.x, gz = a.goalZ - fo.z, gd = hypot2(gx, gz);
       if (gd > R) {
         const x = fo.x + (gx / gd) * R, z = fo.z + (gz / gd) * R;
         if (!g.nav.blocked(x, z)) { a.goalX = x; a.goalZ = z; } else a.hasGoal = false;
@@ -1309,7 +1311,7 @@ export class PerceptionAndUtilityEngine {
         if (post >= 0 && q) {
           const px = q.plan.x[post], pz = q.plan.z[post];
           if (noLine && (s.pos.x - px) ** 2 + (s.pos.z - pz) ** 2 < 8 * 8 && !a.hasGoal) {
-            const dx = a.lastSeenX - s.pos.x, dz = a.lastSeenZ - s.pos.z, d = Math.hypot(dx, dz) || 1, side = o & 1 ? 1 : -1;
+            const dx = a.lastSeenX - s.pos.x, dz = a.lastSeenZ - s.pos.z, d = hypot2(dx, dz) || 1, side = o & 1 ? 1 : -1;
             const x = s.pos.x - (dz / d) * side * 4, z = s.pos.z + (dx / d) * side * 4;
             if (!g.nav.blocked(x, z) && (x - px) ** 2 + (z - pz) ** 2 < 10 * 10) { this.go(a, x, z, false); break; }
           }
@@ -1320,7 +1322,7 @@ export class PerceptionAndUtilityEngine {
           break;
         }
         if (noLine && !a.hasGoal) {
-          const dx = a.lastSeenX - s.pos.x, dz = a.lastSeenZ - s.pos.z, d = Math.hypot(dx, dz) || 1, side = o & 1 ? 1 : -1;
+          const dx = a.lastSeenX - s.pos.x, dz = a.lastSeenZ - s.pos.z, d = hypot2(dx, dz) || 1, side = o & 1 ? 1 : -1;
           const x = s.pos.x + (dx / d) * 6 - (dz / d) * side * 4, z = s.pos.z + (dz / d) * 6 + (dx / d) * side * 4;
           if (!g.nav.blocked(x, z)) { this.go(a, x, z, false); break; }
         }
@@ -1332,7 +1334,7 @@ export class PerceptionAndUtilityEngine {
         else if (st.coverNode[o] >= 0) this.go(a, this.cover.x[st.coverNode[o]], this.cover.z[st.coverNode[o]], false);
         else if (time - st.actionStart[o] > 1.5 && rand(st.rng, o) < 0.35 * dtT * 4) {
           // Short lateral shuffles under fire.
-          const dx = a.lastSeenX - s.pos.x, dz = a.lastSeenZ - s.pos.z, d = Math.hypot(dx, dz) || 1, side = rand(st.rng, o) < 0.5 ? 1 : -1;
+          const dx = a.lastSeenX - s.pos.x, dz = a.lastSeenZ - s.pos.z, d = hypot2(dx, dz) || 1, side = rand(st.rng, o) < 0.5 ? 1 : -1;
           const x = s.pos.x - (dz / d) * side * 3, z = s.pos.z + (dx / d) * side * 3;
           if (!g.nav.blocked(x, z)) this.go(a, x, z, false); else a.hasGoal = false;
         } else if (!a.hasGoal || this.arrivedAt(s, a.goalX, a.goalZ, 1.2)) a.hasGoal = false;
@@ -1375,7 +1377,7 @@ export class PerceptionAndUtilityEngine {
           if (this.arrivedAt(s, this.cover.x[cn], this.cover.z[cn], 1.5)) { st.arrived[o] = 1; a.hasGoal = false; stance = Stance.CROUCH; }
         } else if (obj) {
           // No cover in reach: short rush toward the objective instead.
-          const dx = obj.x - s.pos.x, dz = obj.z - s.pos.z, d = Math.hypot(dx, dz) || 1;
+          const dx = obj.x - s.pos.x, dz = obj.z - s.pos.z, d = hypot2(dx, dz) || 1;
           this.go(a, s.pos.x + (dx / d) * 15, s.pos.z + (dz / d) * 15, true);
           if (time - st.actionStart[o] > 4) st.arrived[o] = 1;
         } else st.arrived[o] = 1;
@@ -1464,7 +1466,7 @@ export class PerceptionAndUtilityEngine {
             const nearLip = (W[0].x - s.pos.x) ** 2 + (W[0].z - s.pos.z) ** 2 < 3 * 3;
             if (!walking && !nearLip && !tv.inHold(s.pos)) { (a as any).rampK = 0; this.go(a, W[0].x, W[0].z, true); tv.holdDoors(2); a.fireMode = 0; break; }
             let k = Math.min((a as any).rampK | 0, W.length - 1);
-            const A = a as any, dk = Math.hypot(W[k].x - s.pos.x, W[k].z - s.pos.z);
+            const A = a as any, dk = hypot2(W[k].x - s.pos.x, W[k].z - s.pos.z);
             // (the first point, behind the lip, only needs reaching roughly: the stick queues up there)
             if (dk < (k === 0 ? 2.0 : 0.5)) { k++; A.rampBest = 1e9; }
             // No headway for 4 s (blocked by something on the way): on to the next point, or into the seat.
@@ -1512,7 +1514,7 @@ export class PerceptionAndUtilityEngine {
         if (tank) {
           const k = st.slot[o] % 8, h = tank.yaw, cs = Math.cos(h), sn = Math.sin(h);
           const lx = SCREEN_X[k], lz = SCREEN_Z[k];
-          this.go(a, tank.pos.x + cs * lx + sn * lz, tank.pos.z - sn * lx + cs * lz, Math.hypot(tank.pos.x - s.pos.x, tank.pos.z - s.pos.z) > 15);
+          this.go(a, tank.pos.x + cs * lx + sn * lz, tank.pos.z - sn * lx + cs * lz, hypot2(tank.pos.x - s.pos.x, tank.pos.z - s.pos.z) > 15);
         }
         a.fireMode = visible ? 1 : 0;
         break;
@@ -1521,7 +1523,7 @@ export class PerceptionAndUtilityEngine {
         // Danger close: step out of the friendly impact zone and wait.
         const dz = this.radio;
         const cx = dz.dangerX[danger], cz = dz.dangerZ[danger], r = dz.dangerR[danger] + 18;
-        const dx = s.pos.x - cx, dzz = s.pos.z - cz, d = Math.hypot(dx, dzz) || 1;
+        const dx = s.pos.x - cx, dzz = s.pos.z - cz, d = hypot2(dx, dzz) || 1;
         if (d < r) this.go(a, cx + (dx / d) * r, cz + (dzz / d) * r, true); else a.hasGoal = false;
         a.fireMode = visible ? 1 : 0;
         stance = d >= r ? Stance.CROUCH : Stance.STAND;
@@ -1537,7 +1539,7 @@ export class PerceptionAndUtilityEngine {
           break;
         }
         const l = q && q.leader >= 0 ? g.soldiers[q.leader] : null;
-        if (l) this.formationSlot(o, l.pos.x, l.pos.z, q ? q.heading : 0, C2), this.keepSlot(o, a, l, C2), this.go(a, C2[0], C2[1], Math.hypot(l.pos.x - s.pos.x, l.pos.z - s.pos.z) > 40);
+        if (l) this.formationSlot(o, l.pos.x, l.pos.z, q ? q.heading : 0, C2), this.keepSlot(o, a, l, C2), this.go(a, C2[0], C2[1], hypot2(l.pos.x - s.pos.x, l.pos.z - s.pos.z) > 40);
         a.fireMode = visible ? 1 : 0;
         break;
       }
@@ -1623,7 +1625,7 @@ export class PerceptionAndUtilityEngine {
       case Action.CREW_WAIT: {
         // Stand by the vehicle that needs a crew; otherwise hold near the crew squad's base.
         if (this.hooks && this.hooks.crewPost(s, C2)) {
-          if (!this.arrivedAt(s, C2[0], C2[1], 3)) this.go(a, C2[0], C2[1], Math.hypot(C2[0] - s.pos.x, C2[1] - s.pos.z) > 40);
+          if (!this.arrivedAt(s, C2[0], C2[1], 3)) this.go(a, C2[0], C2[1], hypot2(C2[0] - s.pos.x, C2[1] - s.pos.z) > 40);
           else a.hasGoal = false;
           a.fireMode = visible ? 1 : 0;
           break;
@@ -1684,7 +1686,7 @@ export class PerceptionAndUtilityEngine {
             const k = st.slot[o], ang = k * 2.4, r = roof ? 1.5 + (k % 3) * 1 : 3 + (k % 4) * 2.5;
             gx = ox + Math.cos(ang) * r; gz = oz + Math.sin(ang) * r;
           }
-          this.go(a, gx, gz, lagging || (!rushing && !trail && Math.hypot(ox - s.pos.x, oz - s.pos.z) > 30));
+          this.go(a, gx, gz, lagging || (!rushing && !trail && hypot2(ox - s.pos.x, oz - s.pos.z) > 30));
           if (roof) { a.upB = fl.hostIndex; a.upK = roofK; this.stats.roofAssaults++; }
           // Marching fire: shooting at what is in sight while still moving on.
           a.fireMode = rushing ? (visible ? 1 : a.target && time - a.lastSeenTime < 4 ? 2 : 0) : visible && tdist < 230 ? 1 : 0;
@@ -1787,7 +1789,7 @@ export class PerceptionAndUtilityEngine {
     if (visible) { a.fireMode = 1; return; }
     if (a.target && a.know >= 3 && time - a.lastSeenTime < 8 && time >= a.noLineUntil) { a.fireMode = 2; return; }
     a.fireMode = 0;
-    const dx = q.playEX - s.pos.x, dz = q.playEZ - s.pos.z, d = Math.hypot(dx, dz);
+    const dx = q.playEX - s.pos.x, dz = q.playEZ - s.pos.z, d = hypot2(dx, dz);
     if (d > 200 || d < 8) return;
     const y = this.game.map.terrain.height(q.playEX, q.playEZ) + 1;
     if (time - P.lineT[o] > 1) {
@@ -1810,7 +1812,7 @@ export class PerceptionAndUtilityEngine {
       let front = back ? 1e9 : -1e9;
       for (let i = 0; i < q.count; i++) { const m = q.members[i]; if (P.el[m] < 0 || P.el[m] === P.el[o]) continue; const k = along(S[m].pos.x, S[m].pos.z); front = back ? Math.min(front, k) : Math.max(front, k); }
       if (Math.abs(front) > 1e8) front = me;
-      far = back ? -clamp(me - front + 9, 12, 22) : Math.min(clamp(front + 9 - me, 9, 19), Math.hypot(q.playEX - s.pos.x, q.playEZ - s.pos.z) - 22);
+      far = back ? -clamp(me - front + 9, 12, 22) : Math.min(clamp(front + 9 - me, 9, 19), hypot2(q.playEX - s.pos.x, q.playEZ - s.pos.z) - 22);
       if (!back && far < 5) return false;
     }
     const lane = clamp(P.lane[o] - side, -6, 6);
@@ -1822,7 +1824,7 @@ export class PerceptionAndUtilityEngine {
         let best = -1, bs = 0.15; const n = Math.min(24, this.cover.grid.query(x, z, 6, IDS));
         for (let j = 0; j < n; j++) {
           const c = IDS[j]; if (this.cover.floor[c] || !this.cover.valid(c) || !this.cover.available(c, o, time)) continue;
-          const v = this.cover.protection(c, this.threats) - Math.hypot(this.cover.x[c] - x, this.cover.z[c] - z) / 15; if (v > bs) { bs = v; best = c; }
+          const v = this.cover.protection(c, this.threats) - hypot2(this.cover.x[c] - x, this.cover.z[c] - z) / 15; if (v > bs) { bs = v; best = c; }
         }
         this.cover.release(this.st.coverNode[o], o); this.st.coverNode[o] = best;
         if (best >= 0) { this.cover.reserve(best, o, time + 10); P.x[o] = this.cover.x[best]; P.z[o] = this.cover.z[best]; }
@@ -1855,7 +1857,7 @@ export class PerceptionAndUtilityEngine {
       // The stairs to that post did not work out for this soldier (blocked, collapsed): hold where it is.
       a.hasGoal = false; this.occupyStance = Stance.CROUCH;
     } else if (!there) {
-      this.go(a, px, pz, upB < 0 && Math.hypot(px - s.pos.x, pz - s.pos.z) > 25); a.upB = upB; this.occupyStance = Stance.STAND;
+      this.go(a, px, pz, upB < 0 && hypot2(px - s.pos.x, pz - s.pos.z) > 25); a.upB = upB; this.occupyStance = Stance.STAND;
       if (upB >= 0) this.stats.upperMoves++;
     }
     else {
@@ -1983,7 +1985,7 @@ export class PerceptionAndUtilityEngine {
       const ma = m.ai;
       if (ma && ma.fireMode > 0 && ma.target) {
         // Line of fire: from m toward its target.
-        const fx = ma.lastSeenX - m.pos.x, fz = ma.lastSeenZ - m.pos.z, fl = Math.hypot(fx, fz) || 1, ux = fx / fl, uz = fz / fl;
+        const fx = ma.lastSeenX - m.pos.x, fz = ma.lastSeenZ - m.pos.z, fl = hypot2(fx, fz) || 1, ux = fx / fl, uz = fz / fl;
         // Does the segment s → goal pass in front of the muzzle within 25 m and 1.5 m of the line?
         for (let t = 0.25; t <= 1; t += 0.25) {
           const px = s.pos.x + (gx - s.pos.x) * t - m.pos.x, pz = s.pos.z + (gz - s.pos.z) * t - m.pos.z;
@@ -2067,13 +2069,13 @@ export class PerceptionAndUtilityEngine {
       // (or it is at the right angle, or he is there, and the smoke he came behind now hides the tank from him: on, to where he sees past it)
       const late = (HUNT_THERE[o] > 0 && time - HUNT_THERE[o] > (smoky ? 0.5 : 3)) || (open && smoky);
       if (!Number.isNaN(HUNT_X[o]) && !late) for (let k = 0; k < 4 && best > 0; k++) {
-        const eta = Math.hypot(HUNT_X[o] - s.pos.x, HUNT_Z[o] - s.pos.z) / 6 + k * 1.5, px = HUNT_X[o] - tv.pos.x - vx * eta, pz = HUNT_Z[o] - tv.pos.z - vz * eta, R = Math.hypot(px, pz);
+        const eta = hypot2(HUNT_X[o] - s.pos.x, HUNT_Z[o] - s.pos.z) / 6 + k * 1.5, px = HUNT_X[o] - tv.pos.x - vx * eta, pz = HUNT_Z[o] - tv.pos.z - vz * eta, R = hypot2(px, pz);
         if (R > 28 && R < 110 && fx * px + fz * pz < 0.8 * R) best = -1e9;
       }
       for (let i = 0; i < 27 && best > -1e9; i++) {
         const lead = late ? 0 : 3 + 4 * (i % 3), R = (late ? 32 : 45) + 25 * (((i / 3) | 0) % 3), ang = (late ? 0.9 : 0.7) + 0.3 * ((i / 9) | 0), cx = tv.pos.x + vx * lead, cz = tv.pos.z + vz * lead;
         const side = (s.pos.x - cx) * fz - (s.pos.z - cz) * fx >= 0 ? 1 : -1, c = Math.cos(ang) * R, n = Math.sin(ang) * R * side, x = cx + fx * c + fz * n, z = cz + fz * c - fx * n;
-        const walk = Math.hypot(x - s.pos.x, z - s.pos.z);
+        const walk = hypot2(x - s.pos.x, z - s.pos.z);
         if (walk > 95 || !late && walk > 5.5 * (lead + 6) && Math.abs(vx) + Math.abs(vz) > 1 || nav.blocked(x, z) || this.game.map.terrain.height(x, z) < 0.6) continue;
         const cost = walk + (this.cover.grid.query(x, z, 6, IDS) > 0 ? -10 : 0);
         if (cost < best && late && this.smokeBetween(x, z, cx, cz, time)) continue;
@@ -2115,7 +2117,7 @@ export class PerceptionAndUtilityEngine {
   private smokeRun(o: number, q: SquadBlackboard | null, tv: VehicleLike, time: number): void {
     if (q === null || time < q.runSmoke || Number.isNaN(HUNT_X[o])) return;
     const s = this.game.soldiers[o], st = this.st, mx = s.pos.x + (HUNT_X[o] - s.pos.x) * 0.25, mz = s.pos.z + (HUNT_Z[o] - s.pos.z) * 0.25;
-    const dx = tv.pos.x - mx, dz = tv.pos.z - mz, d = Math.hypot(dx, dz) || 1, k = Math.min(14, d * 0.35), x = mx + (dx / d) * k, z = mz + (dz / d) * k;
+    const dx = tv.pos.x - mx, dz = tv.pos.z - mz, d = hypot2(dx, dz) || 1, k = Math.min(14, d * 0.35), x = mx + (dx / d) * k, z = mz + (dz / d) * k;
     let by = -1, bd = 45 * 45;
     for (let i = 0; i < q.count; i++) {
       const m = this.game.soldiers[q.members[i]];
@@ -2137,7 +2139,7 @@ export class PerceptionAndUtilityEngine {
     const q = s.squad as SquadBlackboard | null;
     if (q) { if (time < q.nextSmoke) return; q.nextSmoke = time + 25; }
     st.smokeReadyAt[o] = 1e9;
-    const dx = tcx - s.pos.x, dz = tcz - s.pos.z, d = Math.hypot(dx, dz) || 1;
+    const dx = tcx - s.pos.x, dz = tcz - s.pos.z, d = hypot2(dx, dz) || 1;
     const k = Math.min(10, d * 0.4);
     const x = s.pos.x + (dx / d) * k, z = s.pos.z + (dz / d) * k;
     this.smoke.deploy(x, this.game.map.terrain.height(x, z) + 1, z, 7, 16, time);
@@ -2156,7 +2158,7 @@ export class PerceptionAndUtilityEngine {
       if (k >= 0 && (o === q || o.team !== q.team || !o.alive || (o.cx - x) ** 2 + (o.cz - z) ** 2 > 220 * 220)) continue;
       for (let i = 0; i < o.cTarget.length; i++) {
         const t = o.cTarget[i]; if (t < 0 || time - o.cT[i] > 12) continue;
-        const dx = x - o.cX[i], dz = z - o.cZ[i], d = Math.hypot(dx, dz); if (d > 300) continue;
+        const dx = x - o.cX[i], dz = z - o.cZ[i], d = hypot2(dx, dz); if (d > 300) continue;
         let seen = false; for (let j = 0; j < n && !seen; j++) seen = OUT_SEEN[j] === t;
         if (seen || n >= OUT_SEEN.length) continue;
         OUT_SEEN[n++] = t;
@@ -2164,7 +2166,7 @@ export class PerceptionAndUtilityEngine {
         sx += dx * w; sz += dz * w;
       }
     }
-    const l = Math.hypot(sx, sz);
+    const l = hypot2(sx, sz);
     if (!n || l < 1e-6) return 0;
     out[0] = sx / l; out[1] = sz / l;
     return n;
@@ -2178,7 +2180,7 @@ export class PerceptionAndUtilityEngine {
     const g = this.game, s = g.soldiers[o], q = s.squad as SquadBlackboard | null, px = s.pos.x, pz = s.pos.z;
     const known = q ? this.wayOut(q, px, pz, OUT_DIR) : 0, ax = OUT_DIR[0], az = OUT_DIR[1];
     // (a few steps in any direction are no walk into the enemy; further off it must not lead toward him)
-    const clear = (x: number, z: number): boolean => { const d = Math.hypot(x - px, z - pz); return !known || d < 12 || ((x - px) * ax + (z - pz) * az) / d > -0.2; };
+    const clear = (x: number, z: number): boolean => { const d = hypot2(x - px, z - pz); return !known || d < 12 || ((x - px) * ax + (z - pz) * az) / d > -0.2; };
     if (q) {
       for (let i = 0; i < q.count; i++) {
         const m = g.soldiers[q.members[i]];
@@ -2197,7 +2199,7 @@ export class PerceptionAndUtilityEngine {
     }
     if (best) { out[0] = best.x; out[1] = best.z; return; }
     let ux = ax, uz = az;
-    if (!known) { const tx = this.st.threatX[o], tz = this.st.threatZ[o], l = Math.hypot(tx, tz) || 1; ux = -tx / l; uz = -tz / l; }
+    if (!known) { const tx = this.st.threatX[o], tz = this.st.threatZ[o], l = hypot2(tx, tz) || 1; ux = -tx / l; uz = -tz / l; }
     // (not into the sea: the nearest dry way that still leads off)
     const T = g.map.terrain;
     for (let k = 0; k < 5; k++) {
@@ -2268,7 +2270,7 @@ export class PerceptionAndUtilityEngine {
       // Nothing more a medic can do here (Tier-1 cap without an ambulance / tent).
       if (FO && FO.medical && !(m as any).downed && m.health >= FO.medical.capFor(m, s) - 1) continue;
       if (FO && FO.medical && FO.medical.stabilised(m)) continue; // tourniquet on, waiting for the litter
-      const d = Math.hypot(m.pos.x - s.pos.x, m.pos.z - s.pos.z);
+      const d = hypot2(m.pos.x - s.pos.x, m.pos.z - s.pos.z);
       if (!(m as any).downed && d > 35) continue;
       const sc = ((m as any).downed ? 100 : 0) + (60 - m.health) * 0.5 - d * 0.6 + (m.squad === s.squad ? 8 : 0);
       if (sc > bs) { bs = sc; best = m.id; }

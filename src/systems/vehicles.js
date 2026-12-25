@@ -5,6 +5,7 @@ import { HEADLIGHT } from '../entities/vehicle-visual.js';
 import { createVehicleBatches } from '../entities/vehicle-batch.js';
 import { telState, telUpdate } from '../entities/tel-launch.js';
 import { VEHICLE_DEFS } from '../entities/vehicle-defs.js';
+import { Deck } from '../world/terrain.js';
 
 /** Lays deck `d` (hold floor or ramp) of the parked aircraft `v`: middle `zc` ahead of its own, half length `hl`, heights at the ends. */
 function layDeck(d, v, s, c, zc, hl, y0, y1) {
@@ -70,7 +71,7 @@ export class VehicleSystem {
     this.list = spawns.map((s, i) => new Vehicle(ctx, VEHICLE_DEFS[s.type], s, i));
     for (const v of this.list) if (v.spawn.pool) {
       v.pooled = true; v.poolable = true; v.alive = false; v.wreckTimer = 0; v.respawnTimer = Infinity;
-      v.body.setEnabled(false); v.trailer?.body.setEnabled(false); v.visual.root.visible = false;
+      v.setEnabled(false); v.visual.root.visible = false;
     }
     this._smoke = 0;
     game.bus.on('flares', (v) => game.particles.flares(v.pos.x, v.pos.y - 0.5, v.pos.z, v.vel.x, v.vel.y, v.vel.z));
@@ -149,8 +150,7 @@ export class VehicleSystem {
    */
   loadCargo(carrier, v, atRamp = false) {
     v.cargoOf = carrier;
-    v.body.setEnabled(false);
-    v.trailer?.body.setEnabled(false);
+    v.setEnabled(false);
     v.stow = null;
     if (atRamp === 'parked') {
       // Driven up the ramp into the hold on its own wheels and stopped on its spot: lashed down where it stands.
@@ -281,8 +281,7 @@ export class VehicleSystem {
     const x = carrier.pos.x - fx * (carrier.def.half[2] + 4), z = carrier.pos.z - fz * (carrier.def.half[2] + 4);
     const y = Math.max(carrier.pos.y - 3, v.terrain.height(x, z) + v.def.ride + 0.3);
     const yaw = carrier.yaw;
-    v.body.setEnabled(true);
-    v.trailer?.body.setEnabled(true);
+    v.setEnabled(true);
     v.body.setTranslation({ x, y, z }, true);
     v.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
     v.body.setLinvel({ x: carrier.vel.x * 0.25, y: -2, z: carrier.vel.z * 0.25 }, true);
@@ -422,7 +421,7 @@ export class VehicleSystem {
       // The hold floor is walkable whenever the aircraft stands still on the ground; the ramp only once it is down.
       const parked = v.alive && v.grounded > 0 && v.altitude < 1 && Math.abs(v.speed) < 0.6;
       const on = parked && open > 0.85;
-      if (!v._decks) { v._decks = [{ alive: false, group: v.id, kind: 'ramp' }, { alive: false, group: v.id, kind: 'floor' }]; T.decks.push(...v._decks); }
+      if (!v._decks) { v._decks = [new Deck({ group: v.id, kind: 'ramp' }), new Deck({ group: v.id, kind: 'floor' })]; T.decks.push(...v._decks); }
       v.rampDown = on;
       if (!parked) { v._decks[0].alive = v._decks[1].alive = false; continue; }
       const s = Math.sin(v.yaw), c = Math.cos(v.yaw), gy = v.pos.y - v.def.ride, floor = gy + R.floor;
@@ -545,8 +544,7 @@ export class VehicleSystem {
           v.visual.root.visible = false;
           // Park the body out of the simulation entirely until it respawns.
           if (!v.def.static) { v.body.setLinvel({ x: 0, y: 0, z: 0 }, false); v.body.setAngvel({ x: 0, y: 0, z: 0 }, false); }
-          v.body.setEnabled(false);
-          v.trailer?.body.setEnabled(false);
+          v.setEnabled(false);
           v.respawnTimer = v.poolable ? Infinity : CONFIG.match.vehicleRespawnTime;
           // A field-built emplacement that was destroyed goes back to the HQ store (sappers can raise it again).
           if (v.poolable) v.pooled = true;

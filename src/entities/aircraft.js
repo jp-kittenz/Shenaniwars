@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp } from '../core/math.js';
+import { clamp, hypot2, hypot3 } from '../core/math.js';
 
 const _q = new THREE.Quaternion();
 const _f = new THREE.Vector3();
@@ -29,7 +29,7 @@ function stepAssisted(v, dt) {
   const P = fl.assisted ? ASSIST_TRANSPORT : ASSIST_COMBAT;
   let A = v._assist;
   if (!A || !A.on) {
-    const sp = Math.hypot(lv.x, lv.y, lv.z) || 1;
+    const sp = hypot3(lv.x, lv.y, lv.z) || 1;
     const path = Math.asin(clamp(lv.y / sp, -0.9, 0.9));
     // (the nose attitude at hand-over, e.g. rotated ~13° on the take-off roll, eases into the trim angle of attack
     // instead of snapping to the flight path)
@@ -114,7 +114,7 @@ export function stepJet(v, dt) {
   // alone let it run off the end of a 440 m strip).
   if (piloted && c.brake && v.grounded > 0) {
     // (over the ground: on a carrier, over her moving deck)
-    const lv0 = body.linvel(), gs = v._groundShip, rx = gs ? lv0.x - gs.vel.x : lv0.x, rz = gs ? lv0.z - gs.vel.z : lv0.z, hs = Math.hypot(rx, rz);
+    const lv0 = body.linvel(), gs = v._groundShip, rx = gs ? lv0.x - gs.vel.x : lv0.x, rz = gs ? lv0.z - gs.vel.z : lv0.z, hs = hypot2(rx, rz);
     if (hs > 1) { const dv = Math.min(hs, 8 * dt) / hs, m0 = v.mass; body.applyImpulse({ x: -rx * dv * m0, y: 0, z: -rz * dv * m0 }, true); }
   }
 
@@ -123,7 +123,7 @@ export function stepJet(v, dt) {
   _f.set(0, 0, 1).applyQuaternion(_q);
   _u.set(0, 1, 0).applyQuaternion(_q);
   _l.set(1, 0, 0).applyQuaternion(_q);
-  const speed = Math.hypot(lv.x, lv.y, lv.z);
+  const speed = hypot3(lv.x, lv.y, lv.z);
   const fs = lv.x * _f.x + lv.y * _f.y + lv.z * _f.z;
   const ratio = clamp(fs / fl.stall, 0, 1.7);
   const onGround = v.grounded > 0;

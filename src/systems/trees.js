@@ -1,3 +1,4 @@
+import { hypot2 } from '../core/math.js';
 import * as THREE from 'three';
 import { KINDS, SPECIES, treeShapes } from '../world/tree-models.js';
 import { placement, propTint, treeSpecies } from '../world/prop-geometry.js';
@@ -137,7 +138,7 @@ export class TreeField {
     const lists = KINDS.map(() => /** @type {any[]} */ ([]));
     let y0 = 1e9, y1 = -1e9;
     for (const p of c.props) if (p.type === 'tree') { lists[KINDS.indexOf(treeSpecies(p.id))].push(p); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y + 17); }
-    const b = { id, x: c.x, z: c.z, y: (y0 + y1) / 2, r: Math.hypot(this.manager.size * 0.71 + 6, (y1 - y0) / 2 + 2), near: false, casts: false, shown: false, lists: lists.map((props, k) => {
+    const b = { id, x: c.x, z: c.z, y: (y0 + y1) / 2, r: hypot2(this.manager.size * 0.71 + 6, (y1 - y0) / 2 + 2), near: false, casts: false, shown: false, lists: lists.map((props, k) => {
       const data = new Float32Array(props.length * WORDS);
       const out = { n: props.length, data, props };
       props.forEach((p, i) => { p._tree = { list: out, i, kind: k, slot: 0 }; this._write(p); });
@@ -303,7 +304,7 @@ export class TreeField {
     const picture = [];
     let key = '';
     for (const b of this.shown) {
-      const d = Math.hypot(b.x - cam.position.x, b.z - cam.position.z) - this.manager.size * 0.71;
+      const d = hypot2(b.x - cam.position.x, b.z - cam.position.z) - this.manager.size * 0.71;
       b.near = d < this.near + (b.near ? 14 : 0);
       b.casts = d < this.render.quality.shadowFar;
       _sph.center.set(b.x, b.y, b.z); _sph.radius = b.r;
@@ -338,14 +339,14 @@ export class TreeField {
    * the same list, turning far picks it again.
    */
   _horizon(cam) {
-    const W = this._wide, e = cam.matrixWorld.elements, flat = Math.hypot(e[8], e[10]), yaw = Math.atan2(-e[8], -e[10]);
+    const W = this._wide, e = cam.matrixWorld.elements, flat = hypot2(e[8], e[10]), yaw = Math.atan2(-e[8], -e[10]);
     const half = flat < 0.75 ? 9 : Math.atan(Math.tan(cam.fov * Math.PI / 360) * cam.aspect) * 1.15, turn = Math.abs(Math.atan2(Math.sin(yaw - W.yaw), Math.cos(yaw - W.yaw)));
     if (!W.dirty && turn + half < W.half && !(W.half > 6 && half < 6)) return;
     W.dirty = false; W.yaw = yaw; W.half = half > 6 ? 9 : half + 0.42;
     const out = [], x = cam.position.x, z = cam.position.z, r = this.manager.size;
     for (const b of this.blocks) {
       if (!b || b.shown) continue;
-      const dx = b.x - x, dz = b.z - z, d = Math.hypot(dx, dz), a = Math.atan2(dx, dz) - yaw;
+      const dx = b.x - x, dz = b.z - z, d = hypot2(dx, dz), a = Math.atan2(dx, dz) - yaw;
       if (d < r * 2 || Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < W.half + r / d) out.push(b);
     }
     let n = 0;

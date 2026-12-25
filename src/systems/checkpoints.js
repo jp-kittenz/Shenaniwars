@@ -1,3 +1,4 @@
+import { hypot2 } from '../core/math.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -80,7 +81,7 @@ export class Checkpoints {
     if (L) for (const loc of L.locations) if (L.owner(loc) === team && loc.max > 0 && loc.current / loc.max < 0.35 && (loc.x - x) ** 2 + (loc.z - z) ** 2 < 500 * 500) low++;
     out[CpFn.SUPPLY_DEPOT] = Math.min(1, 0.2 + low * 0.25);
     out[CpFn.RELIEF_ZONE] = depth < 0.5 ? 0.45 : 0.1;
-    const ops = g.ai.commanders[team].ops.filter((o) => o.active && o.major && Math.hypot(o.venueX - x, o.venueZ - z) < 400).length;
+    const ops = g.ai.commanders[team].ops.filter((o) => o.active && o.major && hypot2(o.venueX - x, o.venueZ - z) < 400).length;
     out[CpFn.ASSEMBLY_ZONE] = Math.min(1, 0.15 + ops * 0.4);
     let lower = 0;
     const h = T.height(x, z);
@@ -165,7 +166,7 @@ export class Checkpoints {
       if (k === 0 && cp.assets.includes(Asset.GATES)) continue; // the gate gap
       const a0 = k * Math.PI * 2 / RAYS, a1 = (k + 1) * Math.PI * 2 / RAYS;
       this.at(cp, a0, 1, P); const x0 = P[0], z0 = P[1]; this.at(cp, a1, 1, P); const x1 = P[0], z1 = P[1];
-      const len = Math.hypot(x1 - x0, z1 - z0), mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, ry = Math.atan2(x1 - x0, z1 - z0) + Math.PI / 2, gy = ground(mx, mz);
+      const len = hypot2(x1 - x0, z1 - z0), mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, ry = Math.atan2(x1 - x0, z1 - z0) + Math.PI / 2, gy = ground(mx, mz);
       if (fence === Asset.SANDBAGS) parts.push(box(len, 0.7, 0.5, mx, gy + 0.35, mz, BAG, ry));
       else if (fence === Asset.HVM_FENCE) { parts.push(box(len, 0.9, 0.9, mx, gy + 0.45, mz, 0x8a8f7a, ry)); parts.push(box(len, 0.08, 0.95, mx, gy + 0.92, mz, DARK, ry)); }
       else { parts.push(box(len, 2.4, 0.06, mx, gy + 1.2, mz, 0x7c8184, ry)); parts.push(cyl(0.05, 0.05, 2.6, x0, ground(x0, z0) + 1.3, z0, STEEL, 5)); }
@@ -189,7 +190,7 @@ export class Checkpoints {
         case Asset.WATCHTOWER: { const t = plinth(lx, lz, 1.4, 1.4, BAG); for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) parts.push(cyl(0.1, 0.12, 5.5, lx + dx, t + 2.75, lz + dz, WOOD, 5)); parts.push(box(2.8, 0.15, 2.8, lx, t + 5.5, lz, WOOD)); parts.push(box(2.8, 1, 0.1, lx, t + 6, lz + 1.4, BAG)); parts.push(prism(3.2, 0.9, 3.2, lx, t + 6.6, lz, DARK)); 
           // Ladder up the back (local −z): two rails and rungs on a steep strip; the deck and ladder are walkable.
           const L0 = lz - 1.4, L1 = lz - 4.0, gyL = ground(lx, L1), rise = t + 5.55 - gyL, run = L0 - L1, tilt = Math.atan2(run, rise);
-          for (const sx of [-0.35, 0.35]) parts.push(box(0.07, Math.hypot(rise, run), 0.07, lx + sx, gyL + rise / 2, (L0 + L1) / 2, WOOD, 0, tilt));
+          for (const sx of [-0.35, 0.35]) parts.push(box(0.07, hypot2(rise, run), 0.07, lx + sx, gyL + rise / 2, (L0 + L1) / 2, WOOD, 0, tilt));
           for (let k = 1; k < 10; k++) { const f = k / 10; parts.push(box(0.7, 0.05, 0.05, lx, gyL + rise * f, L1 + run * f, WOOD)); }
           const pl = g.structures && g.structures.addPlatform ? g.structures.addPlatform(wx(lx, lz), wz(lx, lz), cp.yaw, 1.4, y0 + t + 5.58) : null;
           cp.posts.push({ x: wx(lx, lz), z: wz(lx, lz), y: y0 + t + 5.6, platform: pl }); break; }
@@ -236,7 +237,7 @@ export class Checkpoints {
         if (!T.inBounds(x, z, 60) || g.nav.blocked(x, z) || T.height(x, z) < 1 || T.roadAt(x, z) > 0.4) continue;
         let road = false;
         for (let j = 0; j < 8 && !road; j++) if (T.roadAt(x + Math.sin(j * 0.785) * 25, z + Math.cos(j * 0.785) * 25) > 0.4) road = true;
-        if (!road || this.list.some((c) => Math.hypot(c.x - x, c.z - z) < 200) || !this.clearGround(x, z, 16)) continue;
+        if (!road || this.list.some((c) => hypot2(c.x - x, c.z - z) < 200) || !this.clearGround(x, z, 16)) continue;
         if (this.create(team, x, z, a, 'seed')) made++;
       }
     }
@@ -288,7 +289,7 @@ export class Checkpoints {
       let def = 0, att = 0, attTeam = -1, nearest = null, nd = 1e9;
       for (const s of g.soldiers) {
         if (!s.alive || s.pow || s.downed) continue;
-        const d = Math.hypot(s.pos.x - c.x, s.pos.z - c.z);
+        const d = hypot2(s.pos.x - c.x, s.pos.z - c.z);
         if (d > 45) continue;
         if (s.team === c.team) def++; else { att++; attTeam = s.team; if (d < nd && s.squad) { nd = d; nearest = s; } }
       }
@@ -313,7 +314,7 @@ export class Checkpoints {
     if (g.learning && c.team !== team) g.learning.resolveGadget(c, -0.4);
     // Crates and fuel: every looter near it rearms.
     let n = 0;
-    for (const s of g.soldiers) if (s.alive && s.team === team && Math.hypot(s.pos.x - c.x, s.pos.z - c.z) < 45) { for (const w of s.weapons) if (w.reserve !== Infinity) w.reserve = Math.max(w.reserve, w.def.reserve); n++; }
+    for (const s of g.soldiers) if (s.alive && s.team === team && hypot2(s.pos.x - c.x, s.pos.z - c.z) < 45) { for (const w of s.weapons) if (w.reserve !== Infinity) w.reserve = Math.max(w.reserve, w.def.reserve); n++; }
     if (c.loc) c.loc.current = 0;
     // Intel dossiers: the checkpoint side's other checkpoints and build sites become verified reports.
     let intel = 0;

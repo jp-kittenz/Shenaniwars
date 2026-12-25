@@ -1217,7 +1217,7 @@ export class VehicleDamageSystem {
   stepRopes(dt: number): void {
     for (let i = this.nRopes - 1; i >= 0; i--) {
       const R = this.ropes[i], a = R.tower, b = R.car;
-      if (!a.alive || !b.alive || !a.body.isEnabled() || !b.body.isEnabled() || a.cargoOf || b.cargoOf) { this.dropRope(i); this.stats.towDone++; continue; }
+      if (!a.alive || !b.alive || !a.enabled || !b.enabled || a.cargoOf || b.cargoOf) { this.dropRope(i); this.stats.towDone++; continue; }
       b._towed = true;
       this.hitch(a, R.tEnd, RA); this.hitch(b, R.end, RB);
       let nx = RA[0] - RB[0], ny = RA[1] - RB[1], nz = RA[2] - RB[2];

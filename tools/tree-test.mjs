@@ -162,7 +162,7 @@ try {
     const x = p.x - side, z = p.z, top = 9.5 * p.scale;
     look(p.x + 4, p.z + 24, p.x - 3, p.z, 2.5, 7);
     const a0 = calm(() => crown(p, 0)), chips = M.stats.chips;
-    const hold = () => { v.body.setEnabled(true); v.body.setTranslation({ x, y: T.height(x, z) + top + 1.5 + v.def.ride, z }, true); v.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true); v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); v.body.setAngvel({ x: 0, y: 0, z: 0 }, true); v._lastVel.set(0, 0, 0); v.rotorSpeed = 1; };
+    const hold = () => { v.setEnabled(true); v.body.setTranslation({ x, y: T.height(x, z) + top + 1.5 + v.def.ride, z }, true); v.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true); v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); v.body.setAngvel({ x: 0, y: 0, z: 0 }, true); v._lastVel.set(0, 0, 0); v.rotorSpeed = 1; };
     hold(); v.teleported();
     await run(150, hold);
     // +x of the picture: away from the hub
@@ -182,7 +182,7 @@ try {
     say('the crown comes back when it has gone', Math.abs(q.x - a0.x) < 0.12, `${(q.x - a0.x).toFixed(2)} m`);
     // a jet (or the fastest thing with wings) low over it, along +x
     const j = g.vehicles.list.find((w) => w.def.kind === 'jet' && !w.occupied && !w._lash && w.alive && !w.stowedIn) || g.vehicles.list.find((w) => w.def.kind === 'jet' && !w.occupied && w.alive && !w.stowedIn) || v, y = T.height(p.x, p.z) + 9 * p.scale + 7, V = 85, dt = 1 / 60, z0 = p.z + 3; let x = p.x - 130;
-    const fly = () => { x += V * dt; j.body.setEnabled(true); j.body.setTranslation({ x, y, z: z0 }, true); j.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); j.body.setLinvel({ x: V, y: 0, z: 0 }, true); j.body.setAngvel({ x: 0, y: 0, z: 0 }, true); j._lastVel.set(V, 0, 0); };
+    const fly = () => { x += V * dt; j.setEnabled(true); j.body.setTranslation({ x, y, z: z0 }, true); j.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); j.body.setLinvel({ x: V, y: 0, z: 0 }, true); j.body.setAngvel({ x: 0, y: 0, z: 0 }, true); j._lastVel.set(V, 0, 0); };
     j._lash = null; fly(); j.teleported();
     let far = 0, back = 0; const at = [];
     for (let i = 0; i < 36; i++) { await run(6, x < p.x + 260 ? fly : null); const o = calm(() => crown(p, 0)).x - a0.x; far = Math.max(far, o); if (far > 0.1) back = Math.min(back, o); at.push(o.toFixed(2)); }

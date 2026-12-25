@@ -1,5 +1,5 @@
 import { CONFIG } from '../core/config.js';
-import { clamp } from '../core/math.js';
+import { clamp, hypot2 } from '../core/math.js';
 import { K, buildingParts, buildingPortals } from '../world/buildings.js';
 
 const MAX_PATH_POINTS = 48;
@@ -478,7 +478,7 @@ export class NavigationSystem {
    */
   stampBuilding(b, sign) {
     const n = this.n, c = Math.cos(b.rot), sn = Math.sin(b.rot);
-    const r = Math.hypot(b.w, b.d) / 2 + 4;
+    const r = hypot2(b.w, b.d) / 2 + 4;
     const c0x = this.toCell(b.x - r), c1x = this.toCell(b.x + r), c0z = this.toCell(b.z - r), c1z = this.toCell(b.z + r);
     const local = (cx, cz, out) => { const dx = this.cx(cx) - b.x, dz = this.cx(cz) - b.z; out.x = dx * c - dz * sn; out.z = dx * sn + dz * c; return out; };
     const L = { x: 0, z: 0 };
@@ -601,10 +601,10 @@ export class NavigationSystem {
       for (let cx = c0x; cx <= c1x; cx++) {
         const dx = this.cx(cx) - p.x, dz = this.cx(cz) - p.z;
         let d;
-        if (p.r > 0) d = Math.hypot(dx, dz) - p.r;
+        if (p.r > 0) d = hypot2(dx, dz) - p.r;
         else {
           const lx = Math.abs(dx * c - dz * s) - p.hx, lz = Math.abs(dx * s + dz * c) - p.hz;
-          d = Math.hypot(Math.max(lx, 0), Math.max(lz, 0));
+          d = hypot2(Math.max(lx, 0), Math.max(lz, 0));
         }
         const i = cz * this.n + cx;
         if (infantry && d < 1.3) this.propI[i] += sign;
@@ -646,7 +646,7 @@ export class NavigationSystem {
    * in the dynamic vehicle layer.
    */
   _stampDyn(x, z, yaw, hx, hz, sign, arr = this.dynV, quiet = false) {
-    const n = this.n, c = Math.cos(yaw), s = Math.sin(yaw), r = Math.hypot(hx, hz);
+    const n = this.n, c = Math.cos(yaw), s = Math.sin(yaw), r = hypot2(hx, hz);
     for (let cz = this.toCell(z - r); cz <= this.toCell(z + r); cz++) for (let cx = this.toCell(x - r); cx <= this.toCell(x + r); cx++) {
       const dx = this.cx(cx) - x, dz = this.cx(cz) - z;
       // Local frame: +z along the heading (sin yaw, cos yaw).
@@ -728,7 +728,7 @@ export class NavigationSystem {
     for (let k = 0; k < count * 4; k += 4) {
       const x = circles[k], z = circles[k + 1], rad = circles[k + 2], w = circles[k + 3], at = (v) => clamp(Math.floor((v + this.half) / size), 0, n - 1);
       for (let cz = at(z - rad); cz <= at(z + rad); cz++) for (let cx = at(x - rad); cx <= at(x + rad); cx++) {
-        const d = Math.hypot(-this.half + (cx + 0.5) * size - x, -this.half + (cz + 0.5) * size - z);
+        const d = hypot2(-this.half + (cx + 0.5) * size - x, -this.half + (cz + 0.5) * size - z);
         if (d < rad) { const i = cz * n + cx; L[i] = Math.min(24, L[i] + w * (1 - d / rad)); }
       }
     }
