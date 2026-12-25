@@ -362,14 +362,16 @@ export class Medical {
   pickCasualties(v, M, time, range) {
     const g = this.fo.game, FO = this.fo, team = v.team, B = g.ai.board;
     const D = this.D.begin(v.id + 9000, time, 0.6, 0);
-    const cand = this._cand || (this._cand = []);
-    cand.length = 0;
-    for (const s of g.soldiers) {
-      if (!s.alive || !s.downed || s.vehicle || s.team !== team) continue;
+    // (each man's cluster is counted among the side's casualties alone, listed once; the candidates' cards are kept)
+    const cand = this._cand || (this._cand = []), cards = this._cards || (this._cards = []), down = this._down || (this._down = []);
+    cand.length = 0; down.length = 0;
+    for (const s of g.soldiers) if (s.alive && s.downed && !s.vehicle && s.team === team) down.push(s);
+    const litters = down.length ? this.litterSeats(v, true) : 0;
+    for (const s of down) {
       const d = hypot2(s.pos.x - v.pos.x, s.pos.z - v.pos.z);
       if (d > range) continue;
       let n = 0;
-      for (const o of g.soldiers) if (o.alive && o.downed && !o.vehicle && o.team === team && (o.pos.x - s.pos.x) ** 2 + (o.pos.z - s.pos.z) ** 2 < 30 * 30) n++;
+      for (const o of down) if ((o.pos.x - s.pos.x) ** 2 + (o.pos.z - s.pos.z) ** 2 < 30 * 30) n++;
       const taken = this.amb.some((a) => a !== v && a.alive && a.medevac && a.medevac.state === MSTATE.OUTBOUND && (a.medevac.x - s.pos.x) ** 2 + (a.medevac.z - s.pos.z) ** 2 < 30 * 30);
       const danger = B ? B.strengthNear(team, s.pos.x, s.pos.z, 120, time, 30) : 0;
       // Time he has: 40 s of bleeding, or the tourniquet's 3 minutes once a medic has stabilised him.
@@ -377,8 +379,10 @@ export class Medical {
       const left = this.stableUntil[s.id] > time ? this.stableUntil[s.id] - time : 40 - (time - FO.downT[s.id]) + (this.arrestT[s.id] >= 0 ? -28 : 0);
       // He would be dead before the ambulance gets there: not a run (a medic's tourniquet buys the time first).
       if (eta > left) { this.stats.medevacTooLate = (this.stats.medevacTooLate || 0) + 1; continue; }
-      medevacAnswers(n, taken, danger, eta, left, this.litterSeats(v, true), A5);
-      cand.push({ s, n, d, a: Float32Array.from(A5), danger });
+      medevacAnswers(n, taken, danger, eta, left, litters, A5);
+      const card = cards[cand.length] || (cards[cand.length] = { s, n: 0, d: 0, a: new Float32Array(5), danger: 0 });
+      card.s = s; card.n = n; card.d = d; card.a.set(A5); card.danger = danger;
+      cand.push(card);
       // MM1 radio quick order: a MEDEVAC called on a grid puts the casualties there first.
       const P = this.priority && this.priority[team], called = P && time < P.until && (P.x - s.pos.x) ** 2 + (P.z - s.pos.z) ** 2 < 150 * 150 ? 2 : 0;
       D.propose(cand.length - 1, n * 0.5 - d / 900 - danger * 0.05 + called);
