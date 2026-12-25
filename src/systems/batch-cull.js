@@ -5,7 +5,8 @@ const _pv = new THREE.Matrix4(), _frustum = new THREE.Frustum(), _sphere = new T
 const P = new Float64Array(24);
 /** What is in sight, to be sorted. @type {{id: number, z: number, start: number, count: number}[]} */
 const list = [], pool = /** @type {typeof list} */ ([]);
-const nearFirst = (a, b) => a.z - b.z, farFirst = (a, b) => b.z - a.z;
+// (whole numbers back: a difference is a new object for every comparison)
+const nearFirst = (a, b) => (a.z < b.z ? -1 : a.z > b.z ? 1 : 0), farFirst = (a, b) => (b.z < a.z ? -1 : b.z > a.z ? 1 : 0);
 
 /**
  * Which instances of a BatchedMesh a pass draws: those shown and in sight of its camera. Does what three's own

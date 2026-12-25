@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SharedLights } from './shared-lights.js';
 import { ownShadowMaterial } from './shadow-materials.js';
+import { hiddenRoot } from '../entities/still-walk.js';
 import { CSM } from 'three/addons/csm/CSM.js';
 import { isMobileDevice, qualityProfile } from '../core/config.js';
 import { clamp } from '../core/math.js';
@@ -17,24 +18,6 @@ const SUN_STEP = 0.6;
 /** Seconds of steady frames before the resolution governor goes a step back up. */
 const UP_WAIT = 45;
 const OUT_MAX = 3;
-
-// Hidden subtrees are not walked by the per-frame world-matrix update (three walks all ~5600 objects every frame,
-// hidden ones too: parked vehicles' full models behind their far proxies, pooled effects, stowed parts). A subtree
-// skipped while hidden is marked stale and recomputed, children included, the frame it shows again. Nothing reads a
-// hidden object's matrixWorld directly; getWorldPosition and friends update their own chain as before.
-THREE.Object3D.prototype.updateMatrixWorld = function (force) {
-  if (this.matrixAutoUpdate) this.updateMatrix();
-  if (this.matrixWorldNeedsUpdate || force || this._mwStale) {
-    if (this.matrixWorldAutoUpdate === true) {
-      if (this.parent === null) this.matrixWorld.copy(this.matrix);
-      else this.matrixWorld.multiplyMatrices(this.parent.matrixWorld, this.matrix);
-    }
-    this.matrixWorldNeedsUpdate = false; this._mwStale = false;
-    force = true;
-  }
-  const ch = this.children;
-  for (let i = 0, l = ch.length; i < l; i++) { const c = ch[i]; if (c.visible) c.updateMatrixWorld(force); else c._mwStale = true; }
-};
 
 const _cc = new THREE.Color();
 const _vp = new THREE.Matrix4(), _ivp = new THREE.Matrix4(), _sv = new THREE.Vector3(), _fw = new THREE.Vector3();
@@ -722,16 +705,15 @@ gl_FragColor.a = HEAT_A;`);
         // (re-measured every few seconds: parts open, fold, get added)
         if (o._cullR === undefined || (f + k) % 180 === 0) o._cullR = cullRadius(o);
         // (from its matrix, not its position: ships set their matrix directly and leave the position at the origin)
-        if (top && o.matrixAutoUpdate) o.updateMatrix();
-        const e = top ? o.matrix.elements : o.matrixWorld.elements;
-        _csph.center.set(e[12], e[13], e[14]);
+        if (top && o.matrixAutoUpdate) _csph.center.copy(o.position);
+        else { const e = top ? o.matrix.elements : o.matrixWorld.elements; _csph.center.set(e[12], e[13], e[14]); }
         _csph.radius = o._cullR * Math.max(o.scale.x, o.scale.y, o.scale.z);
         if (_frus.intersectsSphere(_csph)) continue;
         let seen = false;
         for (let j = 0; j < ns; j++) if (_sfr[j].intersectsSphere(_csph)) { seen = true; break; }
         if (seen) continue;
         // (its root's world matrix stays current while hidden: the aircraft lights read it)
-        if (top) o.matrixWorld.copy(o.matrix);
+        if (top) hiddenRoot(o);
         o.visible = false; H.push(o);
       }
     }

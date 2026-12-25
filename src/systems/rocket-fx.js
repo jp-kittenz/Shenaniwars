@@ -168,6 +168,15 @@ function glowTexture() {
   return t;
 }
 
+/** The first `n` numbers of an attribute are new. @param {any} a @param {number} n */
+function send(a, n) { a.clearUpdateRanges(); a.addUpdateRange(0, n); a.needsUpdate = true; }
+/** Draws the first `n` of an instanced mesh, all of them new. @param {any} m @param {number} n */
+function show(m, n) {
+  m.count = n; m.visible = n > 0;
+  m.instanceMatrix.needsUpdate = true;
+  if (m.instanceColor) m.instanceColor.needsUpdate = true;
+}
+
 /** Four-point star with a soft core (the long spikes vertical), as a lens flare. */
 function starTexture() {
   const S = 128, c = document.createElement('canvas');
@@ -513,25 +522,8 @@ export class RocketFX {
 
   _camD(x, y, z) { const c = this.render.camera.position; return (x - c.x) ** 2 + (y - c.y) ** 2 + (z - c.z) ** 2; }
 
-  /** @param {number} dt @param {{dark:number, windK?:number}} env */
-  update(dt, env) {
-    this.time += dt;
-    for (const m of [this._rods, this._flares, this._glows, this._dots]) {
-      m.count = m === this._dots ? this._nDots : this._nBodies; m.visible = m.count > 0;
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    }
-    this._nBodies = 0; this._nDots = 0;
-    const cam = this.render.camera;
-    this._pxScale = this.render.pixelHeight * 0.5 / Math.tan((cam.fov * Math.PI) / 360);
-    this.material.uniforms.uMinPx.value = 2.5 / this._pxScale;
-    const u = this.material.uniforms;
-    u.uTime.value = this.time;
-    u.uLight.value = Math.max(0.14, 1 - ((env && env.dark) || 0) * 0.86);
-    const fog = this.render.scene.fog;
-    if (fog) { u.uFogColor.value.copy(fog.color); u.uFogDensity.value = /** @type {any} */ (fog).density || 0; }
-    const wk = env && env.windK !== undefined ? env.windK : 1;
-    const wx = this.wind.x * wk, wz = this.wind.z * wk;
+  /** Ages, moves, grows and fades every live puff in a wind of `wx`, `wz`; how many still live. @param {number} dt @param {number} wx @param {number} wz */
+  _puffs(dt, wx, wz) {
     const { pos, vel, data, col, base, t, life } = this;
     let n = this._alive;
     for (let i = 0; i < n;) {
@@ -582,6 +574,27 @@ export class RocketFX {
       col[i4 + 3] = k;
       i++;
     }
+    return n;
+  }
+
+  /** @param {number} dt @param {{dark:number, windK?:number}} env */
+  update(dt, env) {
+    this.time += dt;
+    show(this._rods, this._nBodies); show(this._flares, this._nBodies); show(this._glows, this._nBodies); show(this._dots, this._nDots);
+    this._nBodies = 0; this._nDots = 0;
+    const cam = this.render.camera;
+    this._pxScale = this.render.pixelHeight * 0.5 / Math.tan((cam.fov * Math.PI) / 360);
+    this.material.uniforms.uMinPx.value = 2.5 / this._pxScale;
+    const u = this.material.uniforms;
+    u.uTime.value = this.time;
+    u.uLight.value = Math.max(0.14, 1 - ((env && env.dark) || 0) * 0.86);
+    const fog = this.render.scene.fog;
+    if (fog) { u.uFogColor.value.copy(fog.color); u.uFogDensity.value = /** @type {any} */ (fog).density || 0; }
+    const wk = env && env.windK !== undefined ? env.windK : 1;
+    const wx = this.wind.x * wk, wz = this.wind.z * wk;
+    // (a function of its own: with what follows the loop in one, the compiled code was thrown away at the first line after
+    // it and gone back to every few frames for the rest of the match)
+    const n = this._puffs(dt, wx, wz);
     this._alive = n;
     if (this._next >= n) this._next = 0;
     this.mesh.visible = n > 0;
@@ -590,9 +603,7 @@ export class RocketFX {
     if (this.render.post) { const u = this.material.uniforms; u.uNear.value = cam.near; u.uFar.value = cam.far; }
     // Only the live range is drawn and uploaded.
     this.geo.instanceCount = n;
-    for (const [a, w] of [[this._aPos, 3], [this._aData, 4], [this._aCol, 4]]) {
-      if (n > 0) { a.clearUpdateRanges(); a.addUpdateRange(0, n * w); a.needsUpdate = true; }
-    }
+    if (n > 0) { send(this._aPos, n * 3); send(this._aData, n * 4); send(this._aCol, n * 4); }
 
     if (this.light) {
       const gl = this._glow;

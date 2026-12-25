@@ -455,12 +455,20 @@ export class AtmosphereSystem {
       const near = lit && (v.pos.x - cam.x) ** 2 + (v.pos.z - cam.z) ** 2 < far * far;
       // (drawn with the torches' beams, all in one call)
       let own = near && !g.flashlights;
-      if (near && g.flashlights) for (const b of h.beams.children) { b.updateWorldMatrix(true, false); if (!g.flashlights.lamp(b.matrixWorld)) own = true; }
+      if (near) {
+        // (one way up to the scene for all lamps of a vehicle)
+        h.beams.updateWorldMatrix(true, false);
+        for (const b of h.beams.children) {
+          if (b.matrixAutoUpdate) b.updateMatrix();
+          b.matrixWorld.multiplyMatrices(h.beams.matrixWorld, b.matrix);
+          if (g.flashlights && !g.flashlights.lamp(b.matrixWorld)) own = true;
+        }
+      }
       h.beams.visible = own;
       if (near && n + 2 <= cap) {
         // a soft glow sprite on each lens (the lamp seen through the haze)
         for (const b of h.beams.children) {
-          b.getWorldPosition(_v);
+          _v.setFromMatrixPosition(b.matrixWorld);
           const o = n * 3, o4 = n * 4;
           this._headPos[o] = _v.x; this._headPos[o + 1] = _v.y; this._headPos[o + 2] = _v.z;
           this._headGlow[o4] = 2.4; this._headGlow[o4 + 1] = 2.2; this._headGlow[o4 + 2] = 1.8; this._headGlow[o4 + 3] = h.maxAlt ? 1.4 : 0.9;

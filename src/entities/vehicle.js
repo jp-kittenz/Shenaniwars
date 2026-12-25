@@ -11,7 +11,6 @@ import { startCrash, stepCrash } from './air-crash.js';
 import { setupTrackAnim, stepTrackAnim } from './track-anim.js';
 import { stepJet } from './aircraft.js';
 import { batchable, finish } from './vehicle-batch.js';
-import { stillWalk } from './still-walk.js';
 import { telLocked, telPitch } from './tel-launch.js';
 import { stockFor, fuelBurn, kitsFor } from '../ai/logistics.ts';
 
@@ -474,7 +473,7 @@ export class Vehicle {
     setupTrackAnim(this);
     // (everything built so far under one node: the far proxy stands in for it; later additions — pennant, chute —
     // stay outside and show either way)
-    { const vr = this.visual.root, full = new THREE.Group(); while (vr.children.length) full.add(vr.children[0]); vr.add(full); if (this.visual.glass) vr.add(this.visual.glass); this.visual.full = full; this.visual.proxy = null; this._proxyOn = false; stillWalk(vr); }
+    { const vr = this.visual.root, full = new THREE.Group(); while (vr.children.length) full.add(vr.children[0]); vr.add(full); if (this.visual.glass) vr.add(this.visual.glass); this.visual.full = full; this.visual.proxy = null; this._proxyOn = false; }
     for (const h of this.visual.hatches) this._hasHatch[h.seat] = 1;
     this.doorOpen = new Float32Array(this.visual.doors.length);
     // Fields other systems keep on the vehicle, declared here so that every vehicle has the same shape (hidden class):
