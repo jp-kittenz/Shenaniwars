@@ -41,12 +41,14 @@ export class Crowd {
       const cx = CX[i];
       if (cx === 0x7fffffff) continue;
       const a = soldiers[i], cz = CZ[i];
-      const ra = a.stance === 2 || a.downed ? R_PRONE : R_UP;
-      for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) {
-        const h = (Math.imul(cx + ox, 73856093) ^ Math.imul(cz + oz, 19349663)) & MASK;
-        if (gives[i] <= 0 && !free[h]) continue;
-        for (let j = head[h]; j >= 0; j = next[j]) {
-          if (j <= i || CX[j] !== cx + ox || CZ[j] !== cz + oz) continue;
+      const ra = a.stance === 2 || a.downed ? R_PRONE : R_UP, fixed = gives[i] <= 0;
+      for (let oz = -1; oz <= 1; oz++) for (let ox = -1, hz = Math.imul(cz + oz, 19349663); ox <= 1; ox++) {
+        const h = (Math.imul(cx + ox, 73856093) ^ hz) & MASK;
+        // (a bucket lists its men from the highest number down: at the first one not above this man's there is none left to look at)
+        let j = head[h];
+        if (j <= i || (fixed && !free[h])) continue;
+        for (; j > i; j = next[j]) {
+          if (CX[j] !== cx + ox || CZ[j] !== cz + oz) continue;
           const b = soldiers[j];
           if (Math.abs(a.pos.y - b.pos.y) > 1.4) continue;
           const rb = b.stance === 2 || b.downed ? R_PRONE : R_UP, min = ra + rb;
