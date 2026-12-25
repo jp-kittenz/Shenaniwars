@@ -134,7 +134,7 @@ export class VehicleSystem {
     for (let i = 0; i < this.list.length; i++) {
       const v = this.list[i];
       if (M && v.isAircraft !== air) M.to((air = v.isAircraft) ? AIR : VEH);
-      if (v.cargoOf) { this._ride(v); continue; }
+      if (v.cargoOf) { this._ride(v, dt); continue; }
       if (v.chute) this._chuteDrag(v);
       v.fixedUpdate(dt);
     }
@@ -208,8 +208,8 @@ export class VehicleSystem {
   }
 
   /** Cargo vehicle on its way in (driving up), stowed (riding in the hold) or rolling out over the ramp. */
-  _ride(v) {
-    const c = v.cargoOf, dt = 1 / 60;
+  _ride(v, dt) {
+    const c = v.cargoOf;
     if (!c.alive) { v.loading = null; v.sliding = null; this.dropCargo(c, v); return; }
     const L = v.loading, S = v.sliding;
     let x, y, z, yaw = c.yaw, pitch = 0;
