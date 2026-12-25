@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import * as THREE from 'three';
 import { LOCK_CONE, LOCK_TIME } from '../weapons/lock-on.ts';
 import { CONFIG } from '../core/config.js';
@@ -300,6 +301,7 @@ export class PlayerController {
       this.shake = Math.max(this.shake, clamp(1.6 - d / (radius * 5), 0, 1));
     });
     game.bus.on('player:damaged', (amount) => { this.shake = Math.max(this.shake, clamp(amount / 60, 0.15, 0.6)); });
+    settle(this, ['shake']);
   }
 
   /** Switches control to another soldier (team change) and rebuilds the view model. */

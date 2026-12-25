@@ -31,6 +31,7 @@
  * The outcome of a hit (hit / blast / trauma) is NONE, KNOCK (a temporary ragdoll), DOWN or DEATH; combat.js acts on
  * it. `last*` fields describe the last hit for the blood / gore effects (trauma-fx.js).
  */
+import { settle } from '../core/shape.ts';
 import { POSE_CAPACITY } from '../entities/soldier-skeleton.ts';
 import { Role, SKIN_SNIPER, SKIN_AIRCREW } from '../ai/roles.ts';
 
@@ -169,7 +170,9 @@ export class Anatomy {
   };
   private acc = 0;
   private readonly game: any;
-  constructor(game: any) { this.game = game; }
+  constructor(game: any) { this.game = game;
+    settle(this, ['lx', 'hh']);
+  }
 
   reset(): void {
     this.bloodVolume.fill(100); this.bleedRate.fill(0); this.shockLevel.fill(0); this.airwayPatency.fill(1);

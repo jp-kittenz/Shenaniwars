@@ -11,6 +11,7 @@
  * too few men left, casualties, pinned, contact lost, the enemy on top of it, or new orders. A play is only ever begun with
  * men who are together, on their feet and in contact, so nobody is left acting one out alone.
  */
+import { settle } from '../core/shape.ts';
 import { Action, Order, Posture, SoldierClass } from './types.ts';
 import type { AgentStateBuffers } from './agent-state.ts';
 import type { SquadBlackboard } from './squad-convoy.ts';
@@ -62,7 +63,9 @@ export class SquadPlays {
   /** The nearest armour it knows of. */
   private ad = 1e9;
 
-  constructor(game: any, st: AgentStateBuffers) { this.game = game; this.st = st; this.parts = new PlayParts(st.n); }
+  constructor(game: any, st: AgentStateBuffers) { this.game = game; this.st = st; this.parts = new PlayParts(st.n);
+    settle(this, ['ex', 'ez', 'mx', 'mz', 'ed', 'eAge', 'ad']);
+  }
 
   /** Called with each squad tick (4 Hz), after its posture is settled. */
   tick(q: SquadBlackboard, time: number): void {

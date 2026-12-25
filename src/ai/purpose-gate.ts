@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 /**
  * Four-question purpose gate: one arbiter for soldiers, squads and the theater commander.
  *
@@ -64,6 +65,10 @@ export class GateContext {
   pinned = false;
   /** The way there favours going on foot (no drivable route, or a stealthy approach). */
   footFavoured = false;
+
+  constructor() {
+    settle(this, ['nextDist']);
+  }
 }
 
 export class GateResult {

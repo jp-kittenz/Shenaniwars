@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { ScopeView } from './scope.js';
 import { OpsPanel } from './ops-panel.js';
 import { elSize } from '../core/el-size.js';
@@ -112,6 +113,7 @@ export class Hud {
     });
     bus.on('notice', (text) => this.notice(text, '#fff'));
     bus.on('player:damaged', (amount) => { this.damageFlash = Math.min(1, this.damageFlash + amount / 45); });
+    settle(this, ['_noticeTimer']);
   }
 
   /** Clean Feed: every HUD element (tickets, minimap, radio, crosshair, status, ops panel) hidden or shown. */

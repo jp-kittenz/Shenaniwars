@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG, GROUP } from '../core/config.js';
@@ -143,6 +144,7 @@ export class FieldOps {
     const bus = game.bus;
     bus.on('kill', (attacker, victim) => this._onKill(attacker, victim));
     bus.on('shake', (x, y, z, k) => { if (k >= 6) { const i = this.blastK++ % 32; this.blastX[i] = x; this.blastZ[i] = z; this.blastT[i] = game.time; } });
+    settle(this, ['_hhYaw'], ['_cids', '_sids', '_hhYaw', 'mineGadget', '_laneP', 'dossiers']);
   }
 
   note(line) { this.log.push(`t${this.game.time.toFixed(0)} ${line}`); if (this.log.length > 300) this.log.shift(); }

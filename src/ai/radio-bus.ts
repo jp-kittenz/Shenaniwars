@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { MsgState, RADIO_TYPE_COUNT, RadioType } from './types.ts';
 
 /**
@@ -39,6 +40,10 @@ export class RadioMessage {
   outcome = '';
   /** Times a provider had to hand it back (danger close, damage...). */
   handbacks = 0;
+
+  constructor() {
+    settle(this, ['x', 'y', 'z', 'vx', 'vz', 'time', 'expires', 'claimTime', 'firstClaim', 'aliveT']);
+  }
 }
 
 export interface RadioListener { onRadio(msg: RadioMessage): void }

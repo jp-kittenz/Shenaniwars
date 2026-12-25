@@ -6,6 +6,7 @@
  *   heavy — main battle tanks        heli / jet — aircraft
  */
 
+import { settle } from '../core/shape.ts';
 import { ARSENAL, CATS, ALIAS } from '../weapons/arsenal-data.js';
 
 /** @typedef {'soft'|'light'|'heavy'|'heli'|'jet'} ArmorClass */
@@ -370,6 +371,7 @@ export class WeaponState {
     this.stockLoaded = undefined;
     /** @type {number|undefined} */
     this.stockReserve = undefined;
+    settle(this, ['cooldown', 'reloadTimer', 'reloadDuration', 'stockLoaded', 'ammo']);
   }
   refill() {
     this.ammo = this.stockLoaded ?? this.def.mag;

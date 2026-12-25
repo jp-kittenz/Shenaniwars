@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { hypot2, hypot3 } from '../core/math.js';
 import * as THREE from 'three';
 import { CONFIG, GROUP } from '../core/config.js';
@@ -157,6 +158,10 @@ export class Ship {
     this.backOff = undefined; this.backOffFrom = undefined; this._bp = undefined; this._top = undefined; this._lp = undefined; this._stages = undefined;
     this._updateMatrix();
     this.prev.copy(this.mat); this.frame0.copy(this.mat);
+    settle(this, [
+      'speed', 'throttle', '_clearT', 'yawRate', 'rudder', '_replan', 'chaffUntil', 'tvx', '_top', '_lp', 'ashmNext', 'listDir', 'sinking',
+      'abandonT', 'tvz', 'respawnAt', 'backOff', 'respawns'
+    ]);
   }
 
   /** Local → world (point). */

@@ -16,6 +16,7 @@
  *
  * No allocation per hit: module tables are built once per vehicle type, per-vehicle state is fixed typed arrays.
  */
+import { settle } from '../core/shape.ts';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { ammoOf, resolveImpact, Outcome, spallCone, SPALL, AmmoKind, Mat, isKinetic, deflect, OUT3, type AmmoProfile } from '../systems/ballistics.ts';
@@ -308,6 +309,7 @@ export class VehicleDamageState {
     const p = armourOfDef(def);
     this.era = new Uint8Array(8);
     this.era[0] = p.era[0]; this.era[1] = p.era[1]; this.era[4] = p.era[2]; this.era[5] = p.era[3];
+    settle(this, ['wear', 'cond', 'smokeAt', 'cookAt', 'cookTnt', 'fireUntil', 'fireNext', 'fireSince', 'flood', 'blowUntil']);
   }
   reset(def: any): void {
     this.integ.fill(1);

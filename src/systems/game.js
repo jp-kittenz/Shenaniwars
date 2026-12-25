@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { AirLedger } from './air-ledger.js';
 import { Airspace } from '../ai/airspace.js';
 import { VehicleDamageSystem, armourOfDef, ERA_KE, ERA_CE } from '../entities/vehicle-damage.ts';
@@ -150,6 +151,7 @@ export class Game {
     this.fps = 0;
     /** The frame rate chosen in the menu (FPS_CAPS; 0 automatic), and when the next frame of it is due. */
     this.fpsCap = 0; this._due = 0;
+    settle(this, [], ['_airPicture', 'fireStats']);
   }
 
   async _init(canvas, touchLayer, quality, onProgress) {

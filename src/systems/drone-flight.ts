@@ -19,6 +19,7 @@
  * (its columns are the body's left, up and forward in the world). No allocation per step.
  */
 // @ts-ignore -- plain JS module
+import { settle } from '../core/shape.ts';
 import { hypot2, hypot3 } from '../core/math.js';
 
 export const DRONE_SPEC = {
@@ -69,6 +70,7 @@ export class DroneFlight {
   constructor(kind: DroneKind) {
     this.kind = kind;
     this.spec = DRONE_SPEC[kind];
+    settle(this, ['sr', 'sy', 'thrust', 'current', 'mahUsed', 'distK', 'throttle', 'sp', 'blockT', 'link']);
   }
 
   get mass(): number { return this.spec.kg; }

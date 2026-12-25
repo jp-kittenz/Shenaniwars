@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { clamp } from '../core/math.js';
 
 const MAX_VOICES = 28;
@@ -21,6 +22,7 @@ export class AudioSystem {
     /** far-report layers allowed right now (refilled over time: a big battle stays a rumble, not a wall of noise) */
     this._farBudget = 6;
     bus.on('sound', (kind, x, y, z) => this.play(kind, x, y, z));
+    settle(this, ['_lifeT', '_farBudget']);
   }
 
   /** Must be called from a user gesture (autoplay policy). */

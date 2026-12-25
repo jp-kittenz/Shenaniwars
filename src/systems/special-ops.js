@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { CONFIG } from '../core/config.js';
 import { BASES, BASE } from '../world/layout.js';
 import { Deliberation, Domain } from '../ai/deliberation.ts';
@@ -116,6 +117,7 @@ export class SpecialOps {
     bus.on('kill', (by, v) => { const op = by && by.squad && by.squad.sfOp; if (op && v && op.victim === v.id) this.struck(by.squad, op); });
     bus.on('spawn', (s) => { const q = s.squad; if (q && q.sfOp && q.sfName && !s.isPlayer) this.fallen(s, q); });
     bus.on('vehicle:destroyed', (v, by) => { const op = by && by.squad && by.squad.sfOp; if (op && !op.steal && op.vehicle === v.id) this.struck(by.squad, op); });
+    settle(this, [], ['_s2', '_c', '_pg', 'tried', 'flight', '_p', '_sit', '_d']);
   }
 
   /**

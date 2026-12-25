@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 /**
  * Diegetic radio nets (Milestone 4): the air net and the ground vehicle net carry structured, typed packets —
  * never spoken lines and never on-screen text (the visual radio UI is quarantined to MM1; ?debug shows the tower
@@ -26,7 +27,9 @@ export class TacticalNet {
   /** Squelch hook (audio): called with the sender position. */
   squelch: ((x: number, z: number, team: number) => void) | null = null;
 
-  constructor(name: string) { this.name = name; }
+  constructor(name: string) { this.name = name;
+    settle(this, [], ['_shown']);
+  }
 
   send(type: number, team: number, sender: number, subject: number, x: number, z: number, priority: number, time: number): number {
     // One live packet per (type, subject): a repeat refreshes it.

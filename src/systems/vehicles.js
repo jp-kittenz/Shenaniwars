@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { Vehicle, PROXY_STATS, pennantKit, prebakeProxy, stepBake } from '../entities/vehicle.js';
@@ -85,6 +86,7 @@ export class VehicleSystem {
     this._ropes = new THREE.LineSegments(ropeGeo, new THREE.LineBasicMaterial({ color: 0x2b2a24 }));
     this._ropes.frustumCulled = false;
     game.render.scene.add(this._ropes);
+    settle(this, ['_wash'], ['_laneT', '_wash', 'drops']);
   }
 
   /** Updates fast-rope lines hanging from hovering helicopters. */

@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { hypot2, hypot3 } from '../core/math.js';
 import { airMissileStep, airMissileLaunch, missileStats } from './missile-guidance.js';
 import * as THREE from 'three';
@@ -87,6 +88,10 @@ const NEAR_D = new Float32Array(24);
  * @property {any} [air]        aircraft a gun round was laid on with lead (resolved against its motion, _airShot)
  */
 
+/** Fields of a shell or missile that hold fractions, and those only some of them have (see core/shape.ts). */
+const SHOT_LATE = ['point', 'tvx', 'tvy', 'tvz', 'tax', 'tay', 'taz', 'cmT', 'stalled', 'gLoad', 'fxAcc', 'lost', 'skin', 'weap', '_navThr'];
+const SHOT = ['life', 'age', 'energy', 'flown', '_engT', '_r0', '_fl0', 'gax', 'gay', 'gaz', 'ax', 'ay', 'az', 'tvx', 'tvy', 'tvz', 'tax', 'tay', 'taz', 'cmT', 'gLoad', 'fxAcc'];
+
 /**
  * Everything that deals damage: hitscan fire (with optional explosive
  * splash), pooled ballistic / guided / homing projectiles and bombs, blast
@@ -114,6 +119,7 @@ export class CombatSystem {
       slot: i, pos: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0, age: 0, def: /** @type {any} */ (null),
       shooter: null, excludeBody: null, target: null, guide: null, mount: 0, flareChecked: false, proxHit: null, vls: null, energy: 1, flown: 0, launcher: null, lostWhy: null, _eng: null, _engT: null, _defLog: null, _r0: 0, _fl0: 0, gax: 0, gay: 0, gaz: 0, ax: 0, ay: 0, az: 0, armDark: false,
     }));
+    for (const p of this.projectiles.items) settle(p, SHOT, SHOT_LATE, SHOT);
     game.bus.on('vehicle:destroyed', (v, attacker) => this._onVehicleDestroyed(v, attacker));
     /** Milestone 5 ballistics counters: vehicle hit outcomes (index = Outcome), exit rays, walls punched. */
     /** Air-target missile counters (missile-guidance.js: launches, stalls, gimbal breaks, decoys, notch, clutter, fuzes). */
@@ -121,6 +127,7 @@ export class CombatSystem {
     this.stats = { hitsSoldier: 0, vehHits: [0, 0, 0, 0, 0], exitRays: 0, wallPunch: 0, shellExits: 0, shellRicochets: 0, ffHolds: 0 };
     /** M2-3: the hit point of the round being resolved (hitscan), for the anatomy zone. */
     this._hpx = 0; this._hpy = 0; this._hpz = 0; this._hpSet = false; this._blastK = 0;
+    settle(this, ['_flown', '_nx', '_ny', '_nz', '_hpx', '_hpy', '_hpz'], ['_lastDir', '_hasN', '_flown', '_lastDirect', '_lastDef', '_facts', '_nx', '_ny', '_nz', 'craters']);
   }
 
   /**

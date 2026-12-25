@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 // @ts-ignore -- plain JS module
 import { hypot2 } from '../core/math.js';
 // @ts-ignore -- plain JS module
@@ -157,7 +158,15 @@ export class SquadBlackboard {
   /** Special forces (special-ops.js). */
   sf: any = undefined; sfName: any = undefined; sfStatus: any = undefined; sfOp: any = undefined; sfWaitT = NaN; sfWaitAt: any = undefined; sfT = NaN; quiet: any = undefined;
 
-  constructor(id: number, team: number, kind: number) { this.id = id; this.team = team; this.kind = kind; }
+  constructor(id: number, team: number, kind: number) { this.id = id; this.team = team; this.kind = kind;
+    settle(this, [
+      'nemesis', 'transportT', 'waitCool', 'battalionId', 'destX', 'destZ', 'navFailT', 'dropT', 'dropX', 'dropZ', 'noRideUntil', 'nextCas',
+      'nextExtract', 'extractT', 'planX', 'axisX', 'axisZ', 'transportFailT', 'oppFlag', 'suppressionAvg', 'boundUntil', 'flankX', 'flankZ',
+      'flankUntil', 'planZ', 'playT0', 'playTurnT', 'playAX', 'playAZ', 'playCX', 'playCZ', 'playEX', 'playEZ', 'nextFireMission', 'playCool',
+      'assaultUntil', 'memPeak', 'nextSmoke', 'playPinT', 'playPeelT', 'reorgUntil', 'recoverUntil', 'lastOpEnd', 'coverUntil', 'noLiftUntil',
+      'recoverX', 'pinnedT', 'recoverZ', 'reserveT', 'landedAt', 'runSmoke', 'nextLogistics'
+    ]);
+  }
 
   addMember(soldierId: number): boolean {
     if (this.count >= MAX_MEMBERS) return false;
@@ -249,7 +258,12 @@ export class ConvoyGroup {
   trailHead = 0;
   trailCount = 0;
   leaderId = -1;
-  constructor(id: number) { this.id = id; }
+  constructor(id: number) { this.id = id;
+    settle(this, [
+      'destX', 'destZ', 'formedT', 'rallyX', 'rallyZ', 'lastLZ', 'speedCap', 'departT', 'maxGap', 'travel', 'waitT', 'haltT', 'haltS', 'leadDivT',
+      'viaX', 'viaZ', 'contactUntil'
+    ]);
+  }
 
   /** Records the leader's position every few metres; restarts when the leader changes. */
   record(leaderId: number, x: number, z: number): void {

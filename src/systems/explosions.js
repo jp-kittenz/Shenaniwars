@@ -20,6 +20,7 @@
  */
 
 
+import { settle } from '../core/shape.ts';
 import { hypot2, hypot3 } from '../core/math.js';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
@@ -77,6 +78,7 @@ export class ExplosionSystem {
       this.uxoMesh.count = 0; this.uxoMesh.frustumCulled = false;
       scene.add(this.uxoMesh);
     }
+    settle(this, [], ['_uxoIds']);
   }
 
   /**

@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { hypot2 } from '../core/math.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -46,6 +47,7 @@ export class Checkpoints {
     this.works = (fieldWorks(g) || { works: null }).works;
     g.bus.on('shake', (x, y, z, k) => { if (k >= 6) this.blast(x, z, k); });
     this._t = 0;
+    settle(this, [], ['_mt']);
   }
 
   note(t) { this.log.push(`t${this.fo.game.time.toFixed(0)} ${t}`); if (this.log.length > 80) this.log.shift(); this.fo.note(t); }

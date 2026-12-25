@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { hypot2, hypot3 } from '../core/math.js';
 import { CONFIG, MAX_SUBSTEPS } from '../core/config.js';
 import * as THREE from 'three';
@@ -45,6 +46,7 @@ export class NavalWeapons {
     for (const s of sys.list) this._arm(s);
     // a respawnable craft's new hull comes armed
     game.bus.on('ship:respawn', (s) => this._arm(s));
+    settle(this, [], ['_later']);
   }
 
   /** Builds a ship's mounts (weapon states, ammunition, turret links). */

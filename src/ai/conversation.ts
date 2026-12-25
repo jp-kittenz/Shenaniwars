@@ -18,6 +18,7 @@
  * 18 s, per squad per 6 s, at most one pending answer per man; a side-wide budget (3, one more every 4 s) that only
  * bond lines may overdraw. All state is typed arrays; lines carry string references (names), assembled lazily.
  */
+import { settle } from '../core/shape.ts';
 import { RCh, Sev, Ph, LF } from './radio-dialogue.ts';
 import { Role } from './roles.ts';
 import { BondTier } from './social.ts';
@@ -53,6 +54,7 @@ export class Conversation {
     this.manT = new Float32Array(Math.max(1024, game.soldiers ? game.soldiers.length : 0)).fill(-1e9);
     this.squadT.fill(-1e9);
     if (game.bus) game.bus.on('flag:changed', (f: any, team: number) => this.onFlag(f, team));
+    settle(this, ['refillT']);
   }
 
   reset(): void {

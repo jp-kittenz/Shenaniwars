@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 /**
  * Procedural walking with a gun (first person). Not a canned bob loop: the torso's motion is worked out each frame from
  * how the soldier is actually moving, and every step is a little different.
@@ -35,6 +36,10 @@ export class GaitSway {
   strike = 0; strikeLat = 0;
   private seed = 0x2f6b1;
   private wasGrounded = true;
+
+  constructor() {
+    settle(this, ['stepK', 'stepLat', 'stepKt', 'seed']);
+  }
 
   private rnd(): number {
     this.seed = (Math.imul(this.seed, 1103515245) + 12345) & 0x7fffffff;

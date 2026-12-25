@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import * as THREE from 'three';
 
 /**
@@ -304,6 +305,7 @@ export class RocketFX {
     }
     this._nBodies = 0;
     this._pxScale = 500;
+    settle(this, ['_flashMax', '_flash']);
   }
 
   /**

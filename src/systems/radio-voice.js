@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 /**
  * Radio voice: the words a call is made with. Every intent has wording pools in three registers — calm, urgent
  * (stress, high importance) and terse (a laconic temperament) — and a speaker's temperament (from his id: steady,
@@ -241,7 +242,9 @@ export function dirWord(ax, az, bx, bz) { const a = Math.atan2(bx - ax, bz - az)
 export function confWord(c) { return c >= 0.8 ? 'confirmed' : c >= 0.6 ? 'fairly sure' : c >= 0.4 ? 'probable' : 'unconfirmed'; }
 
 export class Voice {
-  constructor() { this.recent = new Map(); this.seed = 0x2545f491; }
+  constructor() { this.recent = new Map(); this.seed = 0x2545f491;
+    settle(this, ['seed']);
+  }
 
   rnd() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; }
 

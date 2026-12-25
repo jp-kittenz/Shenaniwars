@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { sidearmIdx } from './downed.js';
@@ -74,6 +75,7 @@ export class Hospital {
       if (site) this.sites.push(site);
     }
     if (g.render && g.render.scene) this._build(g.render.scene);
+    settle(this, [], ['_used']);
   }
 
   // ------------------------------------------------------------------------------------------ site

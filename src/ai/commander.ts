@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { NavalPlanner } from './naval-planner.ts';
 import {
   OpStatus, OP_STATUS_NAMES, TIME_SLOT_NAMES, WEATHER_NAMES, MEDIUM_NAMES as DIST_NAMES, STYLE_NAMES, BEHAVIOR_NAMES, TRANSPORT_NAMES, FALLBACK_NAMES, Fallback,
@@ -189,6 +190,14 @@ export class Operation {
   slot = 2; waitSlot = -1; weather = 2;
   /** Distance medium, execution style, planned fallback, planned participant population, area label. */
   dist = 0; style = 1; fallbackPlan = 0; plannedPop = 0; area = '';
+
+  constructor() {
+    settle(this, [
+      'start', 'phaseTime', 'progressAt', 'bestV', 'airStart', 'targetSeen', 'intelAge', 'deadline', 'reviewAt', 'importance', 'dist', 'progressPct',
+      'dropX', 'dropZ', 'stageX', 'stageZ', 'mainYaw', 'sbfX', 'sbfZ', 'remain', 'required', 'minDist', 'goT', 'tx', 'tz', 'venueX', 'venueZ',
+      'enemyAtStart', 'marchLimit', 'lossMark', 'killMark', 'readiness', 'lossSeen', 'nextFireCall', 'volunteerAt'
+    ]);
+  }
 }
 const _p2 = new Float32Array(2);
 const _roles = new Int32Array(16);
@@ -332,6 +341,7 @@ export class TheaterCommander implements VehicleTasking {
     for (let f = 0; f < F; f++) this.ownerSnap[f] = game.capture.flags[f].owner;
     for (let i = 0; i < MAX_OPS; i++) this.ops.push(new Operation());
     this.naval = new NavalPlanner(game, this, this.delib, (t) => this.note(t), (t) => this.log(t));
+    settle(this, ['declineT', 'lastAirSeen', 'wingUntil', 'breachT', 'focusUntil', 'focusSince']);
   }
 
   reset(): void {

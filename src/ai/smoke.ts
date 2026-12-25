@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import type { GameLike } from './types.ts';
 
 /** Smoke colours (Milestone 4 diegetic signals): white screens, green marks an LZ / MEDEVAC, red marks a CAS / artillery target. */
@@ -19,6 +20,10 @@ export class SmokeField {
   private next = 0;
   private emitTimer = 0;
   private puff = 0;
+
+  constructor() {
+    settle(this, ['puff']);
+  }
 
   /** Deploys a cloud; returns its slot. */
   deploy(x: number, y: number, z: number, radius: number, duration: number, time: number, color = 0): number {

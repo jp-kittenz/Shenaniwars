@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 /**
  * Air picture: what each side's search radars (MRT-53 / 96L6E, `def.type === 'radar'`, crewed, sensors intact)
  * hold in the sky, refreshed every 0.5 s with no allocation.
@@ -20,6 +21,7 @@ class AirPicture {
     /** enemy aircraft held by each side's radars (vehicle list indices) */
     this.tr = new Int32Array(2 * MAX_TRACKS); this.nt = new Int32Array(2);
     this.stats = { cues: 0, tracks: 0, masked: 0 };
+    settle(this, ['at']);
   }
 
   update() {

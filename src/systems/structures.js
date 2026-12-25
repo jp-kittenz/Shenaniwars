@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { CONFIG, GROUP } from '../core/config.js';
 import { clamp } from '../core/math.js';
 import { groups } from './physics.js';
@@ -41,6 +42,7 @@ export class StructureSystem {
     this.repair = new Map();
     this.stats = { colliders: 0, destroyed: 0 };
     for (const b of this.list) this.stats.colliders += b.colliders.length;
+    settle(this, [], ['platforms', 'phash']);
   }
 
   _c(v) { return clamp(Math.floor((v + this.half) / CELL), 0, this.n - 1); }

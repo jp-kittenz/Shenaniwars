@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import * as THREE from 'three';
 import { partLevels } from './vehicle-lod.js';
 import { CONFIG, GROUP } from '../core/config.js';
@@ -502,6 +503,10 @@ export class Vehicle {
     /** Trunks it leans on (tree-motion.js). @type {any} */ this._trunks = null;
     if (ctx.scene) ctx.scene.add(this.visual.root);
     this._syncVisual();
+    settle(this, [
+      'rotorSpeed', '_doorT', 'fuel', 'steerAngle', 'oppNext', 'crates', 'cratesMax', '_combatT', 'oppFlag', 'flareUntil', 'flareReadyAt',
+      'chaffUntil', 'wreckTimer', 'craftSlot', '_wheelGone', 'thrustMul', 'idleTime', 'mobility', 'towSpeedMul', '_flipTimer'
+    ], ['stow', 'loading']);
   }
 
   _restHeight(x, z) {

@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { Deliberation, Domain } from '../ai/deliberation.ts';
 import { treatmentCap, TIER1_CAP, TIER2_CAP, CPR_WINDOW, CPR_WORK, cprAnswers, playDeadAnswers, medevacAnswers } from '../ai/emergent.ts';
 import { Cap, can, Profile, SOLDIER_CAPACITY } from '../ai/roles.ts';
@@ -42,6 +43,7 @@ export class Medical {
     this.log = [];
     fo.dutyHandlers[Duty.CPR] = (o, dt) => this.cprTick(o, dt);
     fo.dutyHandlers[Duty.PLAY_DEAD] = (o) => { this.feignUntil[o] = fo.game.time + 1.2; fo.game.soldiers[o].feignUntil = this.feignUntil[o]; };
+    settle(this, [], ['_cand', 'priority']);
   }
 
   note(t) { this.log.push(`t${this.fo.game.time.toFixed(0)} ${t}`); if (this.log.length > 80) this.log.shift(); }

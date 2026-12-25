@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 // @ts-ignore -- plain JS module
 import { BASES, BASE } from '../world/layout.js';
 // @ts-ignore -- plain JS module
@@ -52,6 +53,10 @@ export class SeatTicket {
   squadId = -1;
   expires = 0;
   state: number = TicketState.FREE;
+
+  constructor() {
+    settle(this, ['expires']);
+  }
 }
 
 /** Vehicle controller modes. */
@@ -248,6 +253,19 @@ export class VehicleManifest {
     }
     this.lastHealth = v.health;
     for (let i = 0; i < v.def.mounts.length; i++) if (v.def.mounts[i].aa) this.aaCapable = true;
+    settle(this, [
+      'taskT', 'objectiveTime', 'idleSince', 'talkAt', 'modeTime', 'waitUntil', 'supportT', 'tx', 'hideX', 'hideZ', 'radarToggleAt', 'noDriverT',
+      'taskPrevT', 'fireX', 'fireZ', 'boardFirstT', 'dismountX', 'dismountZ', 'destCheck', 'bestAt', 'transitStart', 'gStillT', 'gStillX', 'gStillZ',
+      'bestD', 'liftLookAt', 'capT', 'digAt', 'destZ', 'lastHealth', 'hitT', 'damageRate', 'selfFireAt', 'airSince', 'tz', 'unloadUntil',
+      'freeSince', 'dropX', 'dropZ', 'destX', 'prepAsked', 'waitX', 'waitZ', 'prepUntil', 'radarUntil', 'flareReadyAt', 'evadeUntil', 'declineUntil',
+      'seadUntil', 'noeT', 'armDarkT', 'armAt', 'armSeen', 'cargoInT', 'missionErr', 'spotAt', 'smokeReadyAt', 'runUX', 'runUZ', 'maydayX',
+      'maydayZ', 'nextDrop', 'svcAt', 'fireBlockT', 'wayZ', 'wayT', 'refitAt', 'towAt', 'fireTurnT', 'escortUntil', 'logiT', 'holdSince', 'rearmT',
+      'towStep', 'wayX', 'loadSince', 'nextHullDown', 'svcX', 'svcZ', 'linedT', 'flybyT', 'flybyUntil', 'riderWaitUntil', 'riderT', 'riderStill',
+      'mechHoldUntil', 'turnUntil'
+    ], [
+      'gStillT', 'airSince', 'gStillX', 'gStillZ', 'capP', 'capT', 'shot0', 'passBase', 'sead', 'seadUntil', 'armE', 'armShot0', 'armAt', 'armDarkT',
+      'armSeen', 'taxiQ', 'towT', 'bugOuts', 'seadDone', 'seadPasses', 'dryLogged', 'lined', 'linedT', 'turnUntil'
+    ]);
   }
 
   setMode(m: number, time: number): void { if (this.mode !== m) { this.mode = m; this.modeTime = time; } }
@@ -400,6 +418,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     this.freeTickets = new Int32Array(cap);
     for (let i = 0; i < cap; i++) { this.tickets.push(new SeatTicket()); this.freeTickets[this.freeCount++] = cap - 1 - i; }
     radio.subscribe(RadioType.AIR_THREAT, this);
+    settle(this, ['friendlyMaskT']);
   }
 
   /** Withholds (or releases) a vehicle from AI crews; open reservations on it are cancelled. */

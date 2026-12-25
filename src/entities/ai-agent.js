@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { suppressionSpread, allyInCone, ammoOf, propArmour, buildingArmour } from '../systems/ballistics.ts';
 import { MODULE_AIM, FLANK_AIM, flankAimPoint, moduleAimPoint, canWallBang, capabilityStats } from '../ai/capability.ts';
 import { MASK_LOS } from '../systems/physics.js';
@@ -66,6 +67,16 @@ export class AIAgent {
     this.aaPX = NaN; this.aaPY = NaN; this.aaPZ = NaN; this.aaAcquisitions = 0; this.aaBarrage = 0; this.noRevUntil = NaN; this.revGiveUps = 0;
     this.rampBest = undefined; this.rampT = undefined; this.boardAt = undefined; this._roofT = NaN; this._roof = NaN; this.noChase = NaN; this.capModAt = undefined; this.wingEngT = NaN;
     this.bfmMode = undefined; this.bfmRevAt = NaN; this.bfmSide = 0; this.evadeUntil = NaN; this.evadeYaw = NaN; this.mdef = undefined; this.mdefSeen = NaN; this.cas = undefined; this.casRelease = undefined; this.gateAlt = undefined;
+    settle(this, [
+      'lastX', 'lastZ', 'driveX', 'driveZ', 'hAlt', 'hvx', 'hlvx', 'hlvz', 'turnRev', 'carrotX', 'carrotZ', 'avoidT', 'avoidYaw', 'progressX',
+      'cornerV', 'clearAhead', 'sidestep', 'sideX', 'sideZ', 'flGX', 'flGZ', 'dodgeX', 'dodgeZ', 'dodgeUntil', 'progressZ', 'detourX', 'detourZ',
+      'detourUntil', 'scanVel', 'scanPitch', 'scanTargetPitch', 'arriveR', 'nearZ', 'reverseTimer', 'flBadUntil', 'giveUpZ', 'giveUpT', 'stuck',
+      'wedgeX', 'wedgeZ', 'wedgeT', 'lastYaw', 'jetZ', 'progressYaw', 'yieldX', 'yieldZ', 'yieldUntil', 'speedCap', 'jetX', 'lastSeenX', 'lastSeenY',
+      'lastSeenZ', 'lastSeenTime', 'acquireTime', 'jetPullUntil', 'jDx', 'jRollErr', 'jPitchErr', 'shuffleT', 'taxiZ', 'burstPause', 'jetVX',
+      'jetVZ', 'artyX', 'artyY', 'artyZ', 'artyUntil', 'bfmMode', 'jetAlt', 'rampBest', 'rampT', 'artySpread', 'stuckX', 'stuckZ', 'stuckGoalX',
+      'stuckGoalZ', 'stuckTotal', 'lofOkUntil', 'reconX', 'reconY', 'reconZ', 'reconUntil', 'lofBlockedAt', 'noLineUntil', 'landYaw', 'gateAlt',
+      'heliAlt', 'glideK', 'siegeY', 'siegeUntil', 'capHeldAt', 'taxiX', 'goAround', 'capModAt', 'shipOx', 'shipOz', 'shipOut'
+    ], ['glideK', '_rwChk', 'capHeldAt', 'boardInto', 'shipShots', 'whiskerRecover', 'shipOx', 'shipOz', 'shipOut', 'tug']);
   }
 
   reset() {

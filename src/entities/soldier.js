@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { hypot2, hypot3 } from '../core/math.js';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
@@ -193,6 +194,12 @@ export class Soldier {
     this.vengeTarget = undefined; this.feignUntil = NaN; this._ambush = undefined; this._ropeT = NaN; this.downFireT = NaN; this._dfT = NaN; this.patT = NaN; this._inFire = NaN;
     this._litterT = undefined; this._litterV = undefined; this._litterHold = undefined;
     this.dragCover = undefined; this._dragFor = undefined; this.dragStyle = undefined;
+    settle(this, [
+      'mortarTarget', '_readyT', 'stepOver', 'velY', '_avT', 'exitAt', 'learningGraceTimer', 'muzzleFlash', 'vengeTarget', 'health',
+      'lastDamageTime', 'vital', 'mobility', '_mlpWoundT', 'tripRisk', 'stumbleT', 'knockT', 'wading', 'treatedT', '_litterT', 'painT', 'bailT',
+      'adrenT', 'transT', 'transDur', 'paceMul', 'revoltT', '_dstT', '_dragFor', 'dragStyle', 'shelledT', '_rkT', 'freedT', 'stageHold', 'lootT',
+      'spotted'
+    ], ['armor', 'stripped', 'revoltT', '_dst', '_dstT', 'shelledT', '_rkT', 'freedT', '_leg2']);
   }
 
   /** @param {string[]} loadout */

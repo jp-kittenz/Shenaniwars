@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import * as THREE from 'three';
 import { NCU_ACT } from '../entities/soldier-rig.js';
 import { Insert, Order, RadioType } from '../ai/types.ts';
@@ -43,6 +44,7 @@ export class ShipRaids {
     this.codes = [0, 0];
     this.stats = { launched: 0, docs: [0, 0], boarded: 0, extracted: 0, lostAboard: 0, aborted: 0, byPlayer: 0 };
     game.bus.on('ship:doc', (sol, s, i) => this._taken(sol, s, i));
+    settle(this, [], ['_c']);
   }
 
   // ------------------------------------------------------------------------------------------- intelligence

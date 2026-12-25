@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { fieldWorks } from './level-batch.js';
@@ -47,6 +48,7 @@ export class ProceduralTrenchBuilder {
     this.roofMat = this.scene ? lit(new THREE.MeshLambertMaterial({ color: 0x6b5a3c })) : null;
     if (this.scene && R.sample) R.sample(this.roofGeo, this.roofMat);
     this.stats = { networks: [0, 0, 0, 0, 0], segments: 0, metres: 0, crawlMetres: 0, bunkers: 0, bunkersLost: 0, cells: 0, imrAssists: 0 };
+    settle(this, [], ['_cp']);
   }
 
   // ---------------------------------------------------------------- layout

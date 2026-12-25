@@ -1,3 +1,4 @@
+import { settle } from '../core/shape.ts';
 import { MsgState, RadioType } from '../ai/types.ts';
 import { NetType } from '../ai/nets.ts';
 import { Comp } from '../ai/intel.ts';
@@ -69,6 +70,7 @@ export class RadioLog {
     if (ai && ai.groundNet) this._wrapNet(ai.groundNet, Channel.GROUND);
     if (ai && ai.recon) this._wrapRecon(ai.recon);
     for (const f of game.capture.flags) this.flagOwner.set(f.id, f.owner);
+    settle(this, [], ['_bt', '_ctx']);
   }
 
   /**

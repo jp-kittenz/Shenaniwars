@@ -20,6 +20,7 @@
  * (src/ai/deliberation.ts); Q6 moves on to the next best when one fails. The trace and the PERMA steps go into the
  * commander's journal and the naval radio net.
  */
+import { settle } from '../core/shape.ts';
 import { Deliberation } from './deliberation.ts';
 import { Order, Insert } from './types.ts';
 
@@ -58,6 +59,7 @@ export class NavalPlanner {
     this.game = game; this.host = host; this.delib = delib; this.note = note; this.log = log;
     this.cool = new Float32Array(64 * 16);
     this.next = FIRST + host.team * 3;
+    settle(this, ['next']);
   }
 
   reset(): void { this.ops.length = 0; this.cool.fill(0); this.next = FIRST + this.host.team * 3; }
