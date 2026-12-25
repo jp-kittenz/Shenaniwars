@@ -698,18 +698,30 @@ export class NavigationSystem {
    * +4 route cost per cell inside, so vehicle routes bend round them where a way round exists.
    */
   setDanger(team, circles, count) {
-    const L = this.dangerV[team], old = this._danger[team];
-    const stamp = (x, z, r, sign) => {
-      for (let cz = this.toCell(z - r); cz <= this.toCell(z + r); cz++) for (let cx = this.toCell(x - r); cx <= this.toCell(x + r); cx++) {
-        const dx = this.cx(cx) - x, dz = this.cx(cz) - z;
-        if (dx * dx + dz * dz > r * r) continue;
-        const i = cz * this.n + cx;
-        L[i] = Math.max(0, Math.min(255, L[i] + sign * 4));
-      }
-    };
-    for (let k = 0; k < old.length; k += 3) stamp(old[k], old[k + 1], old[k + 2], -1);
+    const old = this._danger[team];
+    // Most zones are where they were two seconds ago: those stay as they are, matched one for one. (Sixteen at most, 4
+    // each: a cell never reaches 255, so taking one off and laying it again would leave what is there.)
+    let kept = 0, same = 0;
+    for (let k = 0; k < count; k++) for (let j = 0; j * 3 < old.length; j++) {
+      if ((kept & (1 << j)) !== 0 || old[j * 3] !== circles[k * 3] || old[j * 3 + 1] !== circles[k * 3 + 1] || old[j * 3 + 2] !== circles[k * 3 + 2]) continue;
+      kept |= 1 << j; same |= 1 << k; break;
+    }
+    for (let j = 0; j * 3 < old.length; j++) if ((kept & (1 << j)) === 0) this._stampDanger(team, old[j * 3], old[j * 3 + 1], old[j * 3 + 2], -4);
+    for (let k = 0; k < count; k++) if ((same & (1 << k)) === 0) this._stampDanger(team, circles[k * 3], circles[k * 3 + 1], circles[k * 3 + 2], 4);
     old.length = 0;
-    for (let k = 0; k < count * 3; k += 3) { stamp(circles[k], circles[k + 1], circles[k + 2], 1); old.push(circles[k], circles[k + 1], circles[k + 2]); }
+    for (let k = 0; k < count * 3; k++) old.push(circles[k]);
+  }
+
+  /** @param {number} team @param {number} x @param {number} z @param {number} r @param {number} add */
+  _stampDanger(team, x, z, r, add) {
+    const L = this.dangerV[team], n = this.n, c0 = this.toCell(x - r), c1 = this.toCell(x + r), z1 = this.toCell(z + r), rr = r * r;
+    for (let cz = this.toCell(z - r); cz <= z1; cz++) {
+      const dz = this.cx(cz) - z, zz = dz * dz, row = cz * n;
+      for (let cx = c0; cx <= c1; cx++) {
+        const dx = this.cx(cx) - x;
+        if (dx * dx + zz <= rr) L[row + cx] += add;
+      }
+    }
   }
 
   /**
