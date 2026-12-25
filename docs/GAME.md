@@ -616,7 +616,7 @@ and "Respawnable craft at work" below.)
   water, a rifle round is spent within about 1.8 m.
 - **Armour**: effective thickness grows with the impact angle. Rounds ricochet past their angle limit (APFSDS 72°,
   AP / ball 68°, HEAT 78°), continuing with 45 % of their energy. Reactive bricks add 110 mm against darts or 380 mm
-  against HEAT, once each; sapper cope cages add 140 mm against top-attack HEAT.
+  against HEAT, once each; sapper cope cages stop half of the single-stage charges that come from above, but no heavy shell or bomb.
 - **Spall and exits**: a penetration sends a spall cone into the vehicle (wider for HEAT). A kinetic core with
   penetration left exits the far side and carries on, so a 12.7 mm round or a dart can go through a light vehicle and
   hit what is behind it.
@@ -826,7 +826,8 @@ breathing, tremor and soreness; all posed in `PlayerController._poseViewModel`).
 
 One **director** owns every decision; each bot's agent only carries out what it is told (moving, stance, aim, fire,
 vehicle controls). The director runs a fixed 60 Hz clock: each soldier perceives five times a second and thinks six
-times a second, the same everywhere on the map (nothing degrades away from the camera). Line-of-sight raycasts go
+times a second. More than 400 m from you, soldiers with nothing to react to do so half as often, past 800 m a quarter as
+often; any noise, hit or target wakes them at once. Line-of-sight raycasts go
 through one prioritised queue with a per-frame budget that grows with the headcount and halves when the AI runs over
 budget.
 
@@ -841,7 +842,8 @@ Decisions are layered:
 4. **Battalions** form from squads that work together.
 5. **The theatre commander** of each side plans operations.
 
-No behaviour is scripted: every choice is a list of options weighed through the same gate.
+Choices are lists of options weighed through the same gate. The exception are three squad drills (bounding overwatch, centre
+peel, marching fire) that a squad, once it has begun one, carries through for up to 20 seconds.
 
 ### 8.2 The decision gate (Q1–Q6)
 
@@ -956,8 +958,8 @@ reputation of the enemies they actually saw kill their comrades; past a threshol
 ### 8.5 Vehicles
 
 **Crewing**: crews take seats through atomic seat tickets, preferring the vehicle family they were mustered for.
-Squads board a carrier only if it has room for all but one of them; the carrier waits for everyone who reserved a
-seat, then leaves.
+Squads board a carrier only if it has room for all but one of them (two for a squad of seven or more); squads going the same
+way share it. The carrier waits for everyone who reserved a seat, then leaves; a heavy transport wants a third of its seats taken.
 
 **One controller per vehicle archetype**:
 
@@ -1091,10 +1093,11 @@ exfiltration. Fallbacks: go to ground, retreat, extract under green smoke, or go
 **No operation stalls.** Special operations have a time budget for every stage and must keep closing on their goal
 (the infiltration point, the observation point, the target, home). A stalled stage moves on: the team goes with
 whoever has gathered, acts on the intel it has, walks when its helicopter has not come within two minutes, goes loud
-when the stalk stalls, and breaks off a failed execution. A team stuck on the way home is released where it stands.
-Each operation ends within 15 minutes, waits at most two minutes for darkness, and takes a second, closer look
-(140 m) before calling a target lost. Targets inside the enemy's walled base (until its siege) or more than 1.1 km
-away are not picked. Standard operations wait at most 150 s for their time window. A logistic run that has not got
+when the stalk stalls, and breaks off a failed execution. A team stuck on the way home tries other ways, then asks to be fetched.
+Each operation ends within 15 minutes, waits at most 30 seconds for darkness, and takes a second, closer look
+(140 m) before calling a target lost. Targets inside the enemy's walled base (until its siege), well guarded ones, or
+those more than 1.1 km away (3.5 km with a helicopter) are not picked. These raids still nearly always fail.
+Standard operations wait at most 150 s for their time window. A logistic run that has not got
 closer to its destination for 150 s hands its job back: a resupply ticket goes to another truck, a supply run turns
 for home.
 
@@ -1112,10 +1115,12 @@ supply, overwatch and more), an organic outline found by probing the ground, and
 be destroyed, looted for ammunition and intelligence, then repurposed or demolished.
 
 **Grand strategy and the 25 war tactics**: every 60 s each side picks a grand strategy (Maneuver, Attrition, Fabian,
-BSIA, Inkspot, Countermeasure, Guerrilla) that leans its operation choices. The game recognises, per side, which of 25
+BSIA, Inkspot, Countermeasure, Guerrilla) that steers what it attacks, with how much, how deep, and when it defends.
+The game recognises, per side, which of 25
 classic tactics its behaviour amounts to: bounding overwatch, marching fire, centre peel, recon by fire, tank desant,
 shoot and scoot, trench raiding, SOSRA breaching, creeping barrage, envelopment / pincer / swarming, oblique order,
-inverted wedge, defeat in detail, skirmishing, defence in depth, air interdiction and others. None of them is scripted.
+inverted wedge, defeat in detail, skirmishing, defence in depth, air interdiction and others. The first three are drills the
+squad commits to; several of the others seldom or never pass a check of what the men really do (`ai-architecture.md`).
 
 **Naval planning** (src/ai/naval-planner.ts): every 6 s the commander weighs what the respawnable craft and the
 amphibious ship could do. Each option goes through the same Q1–Q5 gate as a land operation, best first, and Q6 moves
@@ -1191,11 +1196,12 @@ from where they stand (`src/ai/capability.ts`, inside the Q1 / Q5 gate):
 ### 8.11 Scale: 250 vs 250 (sized for 500 v 500)
 
 - Each side has up to 8 active battalions (16 in all) of 20–35 troops, and two 25-strong PMC contracts (3.4).
-- Every per-soldier array is allocated for **1,000 slots** once (MM2's 500 v 500 changes counts, not layouts). The
+- The AI's per-soldier arrays are allocated for **2,048 slots** once: with ships' companies, reserves and hospital staff there are
+  about 1,150 soldiers. The
   ObservationBoard holds 384 records per side, the stimulus ring 1,024 events per side, the social system 900
   corpses, and the HIGH graphics tier 4,500 settled debris pieces.
-- Every soldier runs the same decision gate and Micro-MLP, wherever the camera is. Perception runs at 5 Hz and
-  tactics at 6 Hz (10 buckets of 50 soldiers per frame).
+- Every combat soldier runs the same decision gate and Micro-MLP, wherever the camera is. Perception runs at 5 Hz and
+  tactics at 6 Hz, for calm soldiers far from you a half or a quarter of that (8.1).
 - The motor layer runs on a cadence set by what each soldier is doing:
 
   | Rate | Who |
@@ -1893,15 +1899,13 @@ equivalents (behaviour). Display names come from the naming registry.
 
 ## 12. Known limits
 
-- Performance has been measured in headless software rendering, not on phones; `?bots=50` and the graphics tiers are
-  the knobs for weaker devices.
+- On the weakest target phone (Snapdragon 685) the game does not run smoothly yet: 7 to 9 FPS measured with Batch 1, the goal is 30.
+  `?bots=50` and the graphics tiers are the knobs for weaker devices. Other figures here are from headless desktop runs.
 - Aircraft are scaled to about 75 % of real size.
 - Vehicle routes stay on dry land; amphibious hulls swim only where they are driven.
 - Trenches render wider than their nominal width (they are cut into the 2 m terrain grid).
 - Window glass renders opaque, so a soldier at an intact upper window is hard to see from outside.
 - Single player only; there is no netcode. The radio is text, with no spoken voice lines.
-- The Android app has been built and its signature verified, but not yet run on a phone or emulator. Performance
-  on phones is unmeasured.
 - The MM1 graphics pass is global (lighting, rim, brackets). The soldiers, vehicles, props and map landmarks have
   not been individually re-modelled.
 - Steel sheds (warehouses, hangars) are not breached: their walls do not voxelise.

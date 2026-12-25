@@ -1,4 +1,180 @@
-# AI architecture: what exists, what this update changes
+# AI architecture
+
+Two parts. **"The AI as it stands"** is current: checked against the code on 25 December 2026 (`batch3-cpu`, after
+`573381f`). **"The log"** below it is the history, one section per update in the order they were made. Each describes the game
+of its day; what no longer holds is listed at the end of the first part and marked in place.
+
+How the game plays is in [`GAME.md`](GAME.md). All figures in both parts are from headless desktop runs unless they say
+"phone": they compare builds, they do not predict a phone.
+
+# The AI as it stands
+
+## Who decides what
+
+| Level | Where | How often | Decides |
+|---|---|---|---|
+| Side | `commander.ts`, `tactics.ts`, `frontline.ts`, `naval-planner.ts` | each commander once a second; frontline 1.5 s; naval 6 s; grand strategy 60 s | operations, who takes part, defences, reserves, ships |
+| Battalion | `battalion.ts` | 2.5 s | which squads fight as one; up to 8 a side, 5 squads each |
+| Squad | `squad-convoy.ts`, `squad-play.ts`, `positions.ts` | 4 Hz | posture, positions, drills, requests, convoys |
+| Vehicle | `vehicle-orchestrator.ts`, `vehicle-pilot.js`, `vehicle-crew.js`, `vehicle-park.ts` | 4 Hz, driving 15 to 30 Hz | crews, seats, tasks, driving and flying |
+| Soldier | `perception-utility.ts` | looks 5 Hz, decides 6 Hz | what he sees, what he does |
+| Body | `src/entities/ai-agent.js` | 15 to 30 Hz | walking, aiming, firing: carries out, decides nothing |
+
+- **`director.ts`** runs it all on a fixed 60 Hz clock, at most 4 ticks a frame. The big periodic jobs (commanders, frontline, danger
+  layers, battalions, nets, siege targets) take turns, one a frame.
+- **The gate.** Options go through the questions of `deliberation.ts` (why, necessary, benefit, outcome, resources), best first;
+  the next one gets its turn when one fails. `purpose-gate.ts` is the short form for breaking off a move or re-tasking a squad.
+  The exception is a squad drill: once begun, its men play their parts instead of weighing again.
+- **What they know** comes from `intel.ts`: own sightings, the squad's, the side's observation board (384 records), recon
+  reports. Rays for lines of sight come from one queue, 20 to 48 a frame, fewer while the AI step is over 1.75 ms.
+- **Learning** (`micro-mlp.ts`, `src/systems/learning.js`) bends the worth of an action by 0.5 to 1.5 and of an operation by 0.75 to 1.25.
+  It holds 500 slots: the combat soldiers. Reserves, sailors and hospital staff are outside it.
+
+**How many.** 250 a side fight. With reserves, hospital staff, ships' companies and aircrews there are about 1,150 soldier objects.
+Per-soldier arrays hold 2,048 (`SOLDIER_CAPACITY`); past the end of one, a pilot once got a time step of NaN and hung in the air.
+
+## Who thinks less often (`calm.ts`)
+
+The same decisions for everybody; only how often depends on the player's soldier (not on the camera).
+
+| Rate | Who |
+|---|---|
+| Full | within 400 m of the player; his squad; pilots, SAM and SPAAG crews; anyone with a target or an enemy in sight, firing, suppressed, or hit in the last 15 s |
+| Half | calm and further than 400 m |
+| Quarter | further than 800 m, no enemy near, nothing seen, heard or passed on lately |
+
+A noise, hit, near miss, cue or target brings him back to full rate at once, for at least 5 s. `?aitiers=0` turns it off.
+
+## Commander
+
+- **Eight operation types** (direct capture, assault, pressure, air assault, siege, strike, hunt, defence), each a purpose, a medium and
+  a method. At most 14 at once, 7 of them on the ground (one more for the main effort) and 3 defences.
+- **Grand strategy** (`DOCTRINE` in `tactics.ts`) really steers since 23 December. Each of the seven sets how much each type of operation
+  is worth (0.6 to 1.5), the bar for an attack, the force wanted, squads per attack (2 to 4), pincers, the weighted wing, how deep to go,
+  when a threatened flag gets a formal defence and with how many squads, and how many air assaults may run at once (1 to 3).
+- **Loss of a commander.** A battalion whose commander is killed or lies wounded gets no attack or move orders, joins no operation and calls no
+  fires for 25 s plus 5 s a squad.
+- **Naval planner.** Landings, raids, demonstrations, withdrawals, strikes, gunfire, rescue and supply by sea go through the same
+  gate; `src/naval/craft-ops.js` and `naval-ai.js` carry them out.
+
+## The 25 tactics: which are real
+
+Three are drills the squad commits to (`squad-play.ts`): **bounding overwatch** and **center peel** for up to 20 s, **marching fire**
+for up to 14 s. They end on casualties, heavy suppression, lost contact, too few men, armour close by or new orders. The others are
+recognised from what the side does, and a name is only as good as its check. `tools/tactic-audit` judges claimed stretches by where
+the men are, never by the name:
+
+| Tactic | Claimed stretches that pass |
+|---|---|
+| Recon by fire | 89 to 90 % |
+| Shoot and scoot, center peel | 68 to 71 % |
+| Bounding overwatch | 63 to 65 % |
+| Marching fire | 58 to 60 % |
+| Tank desant | 48 % |
+| Skirmishing, defeat in detail | 11 of 16, 3 of 8 (few cases) |
+| Trench raiding, SOSRA, envelopment, pincer, oblique order | seldom or never |
+| Creeping barrage, defense in depth, swarming | never |
+| Air interdiction | 9 % in one run; 13 of 97 to 47 of 117 over eight builds of a day |
+| Inverted wedge | 19 of 25, but the check is weak: do not count it |
+| The seven grand strategies | change the battle; none reaches what its check asks for |
+
+18 matches, rounds B and I; the rows with few cases are from round B. Sources: `tools/tactic-audit/batch1.md`, `batch2.md`, `phaseb.md`,
+`docs/receipts/phase-i`.
+
+## Transport
+
+- **Seats are booked man by man**: within 180 m of a parked carrier, 150 m of one that came for them.
+- **Squads share a ride** when they have the same objective and order or their goals are within 300 m of each other. Special forces ride alone.
+- **Heavy transports** (14 seats or more) wait for 35 % of the seats.
+- **Extraction** goes to a checked landing zone, follows a squad that moved on, splits one that is too big for the helicopter, and
+  falls back to a ground carrier.
+- Seats filled went from 45 to 61 % with this. Heavy helicopters stay nearly empty (16 %): one squad of 5 or 6 books 21 seats.
+
+## Special forces (`src/systems/special-ops.js`, `flight-plan.js`)
+
+- **Their own pool:** no regular orders, no garrison, no shared ride. Teams of 5 to 9 by type of operation. A launch needs a worth of 0.75 and
+  150 s since the side's last one.
+- **Targets:** isolated ones. Each enemy known within 250 m takes worth off, and from 7 on (a man 1, a vehicle 3, a held flag 4) the target is left
+  alone. Darkness and a fight near by add worth. Reach: 1,100 m on foot, 3,500 m with a helicopter.
+- **On the way in:** weapons tight, round known enemies, air defence and the target itself. Met on the way: smoke, and home. Within
+  80 m of the target they finish the job instead.
+- **On target:** a rocket from up to 260 m, or a charge (5 s to set, 15 s fuse), with a time limit for each type. Then the way home as a stage of
+  its own; after three blocked ways they ask to be fetched.
+- **It counts as won only if the team did it itself and somebody lives.**
+- **State: not solved.** On the final code 0 of 9 operations over three seeds reached the target. No stealth or spotting bonus: that was decided.
+
+## Against armour, drones, cages
+
+- **Rocket men** walk round to where the side is open and the line is clear, behind smoke, for 26 s at most (`huntTank`). 4 of 24 tanks destroyed in
+  staged scenes, 0 before; in at least 18 of the 24 no rocket leaves in the first 20 s.
+- **Bot drones** start on what the pilot, his squad or the side's board knows. Recon drones report to the recon board; FPV hits go through the
+  armour code. Nothing hunts drones.
+- **Cope cage**, for whatever comes from above: catches half of the single-stage shaped charges and weakens the rest, does little against tandem
+  charges, never holds a 500 kg bomb or a 152 / 155 mm shell. It is a number only: there is no model of it.
+
+## Paths
+
+- `navigation.js`: searches get 1.6 ms a frame, up to four times that when the oldest request has waited, and go on in the next
+  frame where they stopped.
+- A goal that moves by less than 12 m (a slot in the formation) bends the path a man has instead of asking for a new one: 17.6 to
+  5.4 requests per man and minute.
+- **Last resorts, both counted:** a man who gets nowhere for 40 s climbs out to open ground; a hull after 80 s is set on the nearest open ground, never
+  near the player.
+
+## Not decided here
+
+| What | Where |
+|---|---|
+| Wounds, downed, hospitals | `src/systems/anatomy.ts`, `downed.js`, `medical.js`, `hospital.js` |
+| Reinforcement waves | `src/systems/respawn-staging.ts` |
+| Ships' companies, ship aviation, docks, coastal guns, ship raids | `src/naval/crew.js`, `naval-air.js`, `dock-ops.js`, `coastal.js`, `ship-raid.js` |
+| Field duties, supply, checkpoints | `src/systems/field-ops.js`, `logistics.js`, `logistic-ops.js`, `checkpoints.js` |
+| Talk on the radio | `radio-dialogue.ts`, `conversation.ts`, `radio-bus.ts` (requests), `nets.ts` (packets) |
+
+Hospital staff run on job lists; ships' companies are real soldiers with one job each. Neither runs the full combat AI.
+
+## Checks
+
+| Command | What it answers |
+|---|---|
+| `npm run typecheck`, `npm test` | the rules and pure functions still hold |
+| `node tools/tactic-audit/…` (its `README.md`) | is a tactic real, with pictures |
+| `node tools/tactic-audit/tank-drill.mjs` | rifle squads against a tank |
+| `node tools/sf-funnel.mjs` | how far special operations get |
+| `node tools/op-outcomes.mjs` | how operations end |
+| `node tools/transport-test.mjs`, `vehicle-occupants-test.mjs` | rides (occupants: two known failures, a third about 1 run in 8) |
+| `node tools/soak-test.mjs` | does anything hang in a long match (600 s: seed 1 passes, seeds 2 and 3 each fail on one stuck vehicle or man) |
+| `?debug` on a desktop, aim at a soldier or vehicle | what he is doing and why |
+
+Two battles of different builds are different battles: compare over several seeds, never one.
+
+## Open
+
+- Special operations fail; heavy helicopters fly nearly empty; rocket men seldom get their shot off.
+- Creeping barrage, SOSRA, trench raids, pincer and swarming are names more than behaviour.
+- The simulation is too heavy for the target phone (Snapdragon 685: `game` 85 to 110 ms a frame with Batch 1). Measured so far and planned next:
+  `docs/receipts/batch3`, `docs/specs/wasm-audit.md`. Decided against for now: one physics step a frame, AI every second frame,
+  small systems at half rate.
+
+## What in the log no longer holds
+
+| The log says | Now |
+|---|---|
+| Milestone 0: no cognitive LOD | same decisions, but calm men far from the player think less often |
+| Milestone 0: a 2,280 m map | 8 km² main island in a sea of 5.4 km a side, with NOVEMBER and PAPA |
+| Milestone 0: Pampalona has no transport helicopter | it has (roster, part 2) |
+| Milestones 3 and 4: bleeding out in 40 s, medics heal to 45 / 90 % | organs, blood and wounds (`anatomy.ts`, GAME.md 8.25); no hit points |
+| Milestone 4 and later: special operations up to 1.1 km, two minutes' wait for darkness | 3.5 km with a helicopter, 30 s |
+| Milestone 5: "nothing is scripted", strategies lean by 0.85 to 1.2 | three committed drills; strategies steer far more than the lean |
+| Milestone 5: a cope cage adds 140 mm | see above |
+| Major Milestone 1: 600 slots; naval vessels, ragdoll, dialogue not implemented | 2,048 slots; all three are in |
+| Any "x of y assaults" or timing before 23 December | another game: scale, map and transport have changed since |
+
+---
+
+# The log
+
+## Where it began: what existed, and the first update
 
 Inspection of the combined-arms AI before the operations / vehicle-integration
 update, and the reasoning behind the changes. Measurements are from
@@ -650,6 +826,8 @@ getting out of static weapons (searchlights, HMG turrets).
 ## Milestone 0: uniform brain, purpose gate, 5.2 km² island, crews, air
 
 ### Stage 1 — one brain everywhere, the four-question purpose gate
+
+> **Superseded:** calm soldiers far from the player now think less often (`calm.ts`, first part).
 - **No cognitive LOD.** Perception and tactics no longer depend on the camera (the old "abstract" tier cut cover
   seeking to 30 % and turned bounding into plain advancing far from the camera, so what a player watched was
   more hesitant than the battle elsewhere). Tactics run in ten round-robin buckets (~166 ms per soldier), the AI
@@ -669,6 +847,8 @@ getting out of static weapons (searchlights, HMG turrets).
   separation, and moves that would cross a firing squadmate's muzzle line step round behind it.
 
 ### Stage 2 — the 2280 m map
+
+> **Superseded:** the main island is 8 km² now, in a sea of 5.4 km a side, with PAPA in the north.
 Layout positions spread ×1.7 east–west and ×1.25 north–south (the mainland moved 200 m north); every site,
 building, street, road width and base stays 1:1. **MIKE**: a multi-storey town around a hall whose roof holds the
 flag; capture volume roof −1.5…+4 m while the hall stands, ground level once it is rubble; attackers route up the
@@ -1451,6 +1631,8 @@ Probe: `npm run build && node tools/m4-report.mjs [seconds] [simseed]` (scripted
 
 ### Stage 3: two-tier medicine, CPR, playing dead, MEDEVAC, POWs (emergent.ts, medical.js, field-ops.js)
 
+> **Superseded:** healing limits and bleeding times went with the anatomy system (GAME.md 8.25).
+
 - Tier 1 (a medic in the field) caps at 45 %; Tier 2 (a medic at an ambulance or Medical Tent, or an SF medic) at
   90 %. Light wounds heal only up to the wound ceiling; a casualty on the ground does not heal by himself; a
   tourniquet stabilises a downed man for three minutes.
@@ -1994,6 +2176,8 @@ Scale: 100 v 100 (bots and reserves as before). Every new per-soldier buffer is 
 
 ### The 25 war tactics (`src/ai/tactics.ts`)
 
+> **Superseded:** three tactics are committed drills now, and the grand strategies steer much more (first part).
+
 - **Nothing is scripted.** Once a second the module recognises, per side, which tactics the Q1–Q6 behaviour amounts
   to:
   - Micro: Bounding Overwatch, Marching Fire, Center Peel, Recon by Fire, Tank Desant, Shoot and Scoot, Trench
@@ -2162,6 +2346,8 @@ Every vehicle is damaged only through its modules (vehicle-damage.ts). There is 
 - **Save files** store module integrity in place of hit points.
 
 ### Special operations: fewer, only when worth it
+
+> **Superseded:** targets, reach and rules are new since 24 December (first part).
 
 - **Pacing.** A side launches at most one special operation per 150 s. After an operation ends, it rests for 2 minutes.
 - **Importance bar.** A candidate needs importance ≥ 0.75. A second operation alongside a running one needs ≥ 0.85.
@@ -2420,6 +2606,8 @@ Quarantined (not implemented): 500 v 500, the respawn overhaul, AnatomyModule / 
 vessels and conversational dialogue, the 2K22 Tunguska.
 
 ### Scale and capacities
+
+> **Superseded:** the arrays hold 2,048 soldiers, the observation board 384 records a side.
 
 | | MM1 |
 |---|---|
@@ -2913,3 +3101,24 @@ whether it flew.
   stand-to-air times, real dogfights (more than 20 s, under 1.6 km, both manoeuvring), airspace and SEAD counters,
   and ground stuck events per 100 km with cause and a driving history.
 - Run: `npx vite build && AIR_OUT=out.json node tools/air-audit.mjs 600 <seed>`.
+
+## After the air war: 8 to 25 December 2026
+
+Shorter than the sections above: the details stand in the commits and receipts named.
+
+| When | What changed for the AI | Where |
+|---|---|---|
+| 8 Dec | Contracted reserves, the new radio with orders from and to the player; reinforcements in waves (on foot, by parachute, fast-rope); soldiers answer each other | `72e2f91`, `8cd36eb` |
+| 9 to 10 Dec | Kneeling, soldiers no longer walk through each other; eased steering, no stop and go, nobody crouches without a threat | `a53f9d9`, `bfb3a43` |
+| 15 Dec | Downed men crawl, shoot back, are dragged; field hospitals with staff, ambulances and evacuation flights | `3d9473b`, `d5eaf99`, `5a5bf1e`, `adb1651` |
+| 15 to 16 Dec | 8 km² island, the sea and PAPA; twelve warships with crews, weapons, aircraft, harbours, raids and landings | `61bd13a`, `1a7b425` to `f541b15` |
+| 17 Dec | Boats that respawn, and the naval planner; vehicles drive aboard themselves; arrays to 2,048 | `1d3b826`, `ac77243` |
+| 22 Dec | Ships push each other apart instead of sailing through | `ae1bbd4` |
+| 23 Dec | Calm tiers, big jobs in turns, path searches in slices; one clock for men, vehicles and ships | `96a0231`, `671d94e`, `9146ae8` |
+| 23 Dec | **Squad drills.** Passing stretches: bounding 15 to 75 %, marching fire 14 to 74 %, center peel 16 to 51 % | `4cec6c2`, `e83d1cc`, `tools/tactic-audit/batch1.md` |
+| 23 Dec | **Transport and commanders.** Seats filled 45 to 61 %, shared loads 0 to 25, air assaults 75 to 28 % of operations, defences 0 to 8; pinned strategies used to give identical battles, now all seven differ | `e5ff32c`, `tools/tactic-audit/batch2.md` |
+| 23 Dec | Way round a tank's flank, drones that report and hit, one cage rule, no gaps between ground triangles, causes of stuck men | `c3234f0`, `tools/tactic-audit/phaseb.md` |
+| 24 Dec | **Special forces rules, loss of a commander,** rockets from the side, peeling away from the enemy, helicopter ramps that count as down | `7d4c723`, `docs/receipts/phase-h.md`, `phase-i` |
+| 24 Dec | Start strength of reused operations; flights round known enemies; teams that cannot walk home are fetched | `2eca4cd`, `6de8e93` to `438ae30`, `docs/receipts/phase-k` |
+| 25 Dec | Less garbage, steady object shapes, remembered body reads: built to leave decisions alone, and checked against the build before | `docs/receipts/batch1` to `batch3` |
+| 25 Dec | Ships leave switched-off pieces out of their moving body. The physics step is cheaper, but the battle is no longer the same as before | `c29402c`, `docs/receipts/batch3` |
