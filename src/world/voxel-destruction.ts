@@ -24,6 +24,7 @@ import { breaksAt, trunkGap } from '../systems/tree-motion.js';
 // @ts-ignore (plain JS module)
 import { LevelBatch } from '../systems/level-batch.js';
 import { treeSpecies } from './prop-geometry.js';
+import { hypot2 } from '../core/math.js';
 
 /** How many of the newest hulks are drawn from the real model. */
 const hulksKept = (game: any): number => { const n = tierOf(game).wrecks; return n >= 72 ? 16 : n >= 54 ? 10 : 6; };
@@ -886,11 +887,11 @@ export class TreeDestruction {
       // down, so a helicopter settling into a clearing is never hung up on a tree collider.
       if (v.isAircraft) {
         if (!(v.altitude < 14)) continue;
-        const h = v.def.half, sy = Math.sin(v.yaw), cy = Math.cos(v.yaw), reach = Math.hypot(h[0], h[2]) + 1.5;
+        const h = v.def.half, sy = Math.sin(v.yaw), cy = Math.cos(v.yaw), reach = hypot2(h[0], h[2]) + 1.5;
         // (the airframe can span several hash cells: sample its corners and centre)
         const seen = this._near || (this._near = new Set());
         seen.clear();
-        for (const [ox, oz] of [[0, 0], [reach, reach], [reach, -reach], [-reach, reach], [-reach, -reach]]) for (let j = 0, ps = P.propsNear(v.pos.x + ox, v.pos.z + oz); j < ps.length; j++) { const p = ps[j]; seen.add(p); }
+        for (let c = 0; c < 5; c++) for (let j = 0, ps = P.propsNear(v.pos.x + (c === 0 ? 0 : c < 3 ? reach : -reach), v.pos.z + (c === 0 ? 0 : c & 1 ? reach : -reach)); j < ps.length; j++) { const p = ps[j]; seen.add(p); }
         for (const p of seen) {
           if (p.type !== 'tree' || p.felled) continue;
           const dx = p.x - v.pos.x, dz = p.z - v.pos.z, lx = dx * cy - dz * sy, lz = dx * sy + dz * cy;

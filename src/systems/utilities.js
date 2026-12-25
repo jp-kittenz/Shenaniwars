@@ -332,13 +332,14 @@ export class Utilities {
     if ((this._mineT = (this._mineT || 0) + 1) % 3) return; // (every third frame)
     // (those on foot, gathered once for all the mines)
     const F = this._foot || (this._foot = []);
-    F.length = 0;
-    if (this.mines.some((m) => m.on && m.kind === 'ap')) for (const s of g.soldiers) if (s.alive && !s.vehicle) F.push(s);
+    let nF = 0;
+    if (this.mines.some((m) => m.on && m.kind === 'ap')) for (const s of g.soldiers) if (s.alive && !s.vehicle) F[nF++] = s;
     for (const m of this.mines) {
       if (!m.on || time < m.armAt) continue;
       let boom = false;
       if (m.kind === 'ap') {
-        for (const s of F) {
+        for (let i = 0; i < nF; i++) {
+          const s = F[i];
           if (Math.abs(s.pos.x - m.x) > 1 || !s.alive || s.vehicle || s.team === m.team) continue;
           if ((s.pos.x - m.x) ** 2 + (s.pos.z - m.z) ** 2 < 0.8 && Math.abs(s.pos.y - m.y) < 1.2) { boom = true; break; }
         }

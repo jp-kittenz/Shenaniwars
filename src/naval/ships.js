@@ -41,6 +41,8 @@ const BALLAST_RISE = 3.0;
 const STILL_TOL = 0.01;
 // (the hull as one compound collider, among her pieces: `_piece`)
 const SHELL = -1;
+/** What a body is given to move by (`_placeBody`): plain numbers, one of each for all the ships. */
+const _at = { x: 0.1, y: 0.1, z: 0.1 }, _turn = { x: 0.1, y: 0.1, z: 0.1, w: 0.1 };
 /** Metres from the player beyond which a ship's helm and the swell under her are looked at every fourth step. */
 const DISTANT = 400;
 /** A vehicle or aircraft on the move this near a ship has her body follow her every step (m). */
@@ -1300,7 +1302,8 @@ export class ShipSystem {
     }
     W.x = s.pos.x; W.y = s.heave; W.z = s.pos.z; W.pitch = s.pitch; W.yaw = s.yaw; W.roll = s.roll;
     _q.setFromEuler(_e.set(s.pitch, s.yaw, s.roll, 'YXZ'));
-    const p = { x: s.pos.x, y: s.heave, z: s.pos.z }, q = { x: _q.x, y: _q.y, z: _q.z, w: _q.w };
+    const p = _at, q = _turn;
+    p.x = s.pos.x; p.y = s.heave; p.z = s.pos.z; q.x = _q.x; q.y = _q.y; q.z = _q.z; q.w = _q.w;
     // (put right without a velocity: a centimetre made good in one step would read as 0.6 m/s to whatever touches her)
     if (lying) { b.setTranslation(p, false); b.setRotation(q, false); return; }
     if (b.isSleeping()) b.wakeUp();

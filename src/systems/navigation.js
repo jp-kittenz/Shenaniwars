@@ -271,8 +271,8 @@ export class NavigationSystem {
     const c0x = this.toCell(x - r), c1x = this.toCell(x + r), c0z = this.toCell(z - r), c1z = this.toCell(z + r);
     for (let rz = Math.floor(c0z / REG); rz <= Math.floor(c1z / REG); rz++) {
       for (let rx = Math.floor(c0x / REG); rx <= Math.floor(c1x / REG); rx++) {
-        for (const [ax, az] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const x2 = rx + ax, z2 = rz + az;
+        for (let k = 0; k < 5; k++) {
+          const x2 = rx + (k === 1 ? 1 : k === 2 ? -1 : 0), z2 = rz + (k === 3 ? 1 : k === 4 ? -1 : 0);
           if (x2 >= 0 && z2 >= 0 && x2 < this.rn && z2 < this.rn) this.regDirty[z2 * this.rn + x2] = 1;
         }
       }
