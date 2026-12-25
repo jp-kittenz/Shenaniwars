@@ -14,7 +14,7 @@ import { VoxelDestruction } from '../world/voxel-destruction.ts';
 import { DynamicCoverGrid } from './navigation.js';
 import { ProceduralTrenchBuilder } from './trenches.js';
 import * as THREE from 'three';
-import { CONFIG, MAX_SUBSTEPS, chosenSubsteps } from '../core/config.js';
+import { CONFIG, MAX_SUBSTEPS, chosenSubsteps, defaultSubsteps } from '../core/config.js';
 import { EventBus } from '../core/event-bus.js';
 import { StateStore } from '../core/state-store.js';
 import { generateMap } from '../world/map-generator.js';
@@ -139,7 +139,7 @@ export class Game {
     this.time = 0;
     this._acc = 0;
     /** `?substeps=N` (core/config.js); 0: the usual limit. */
-    this.substeps = chosenSubsteps();
+    this.substeps = chosenSubsteps() || defaultSubsteps();
     /** For the debug readout: seconds of play by the clock on the wall and by the game's, physics steps, frames. */
     this.clock = { real: 0, sim: 0, steps: 0, frames: 0 };
     this._last = 0;

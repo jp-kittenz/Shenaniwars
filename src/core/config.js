@@ -109,11 +109,16 @@ const MOBILE_QUALITY = {
 };
 
 /**
- * How many fixed physics steps a slow frame may catch up with: 4 by default, `?substeps=N` (1..4) to compare on a device.
- * The whole game's clock is held to it: below 60 / N frames a second (15 by default) everything, men, vehicles, ships and
- * timers, runs in slow motion together, and every frame has less to do.
+ * How many fixed physics steps a slow frame may catch up with at most; `?substeps=N` (1..4) to compare on a device.
+ * The whole game's clock is held to it: below 60 / N frames a second everything, men, vehicles, ships and timers, runs in
+ * slow motion together, and every frame has less to do.
  */
 export const MAX_SUBSTEPS = 4;
+/**
+ * The limit a device starts with: 2 on phones and tablets, where four steps in a slow frame make the next one slower still;
+ * 4 elsewhere. MAX STEPS in the pause menu changes it. @param {boolean} [mobile]
+ */
+export function defaultSubsteps(mobile = isMobileDevice()) { return mobile ? 2 : MAX_SUBSTEPS; }
 /** @returns {number} 0: not asked for */
 export function chosenSubsteps() {
   const n = parseInt((typeof location !== 'undefined' && new URLSearchParams(location.search).get('substeps')) || '', 10);
