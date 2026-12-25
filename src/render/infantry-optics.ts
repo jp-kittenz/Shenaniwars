@@ -85,7 +85,7 @@ export class InfantryOptics {
       this.acc = 0;
       const night = A ? A.dark > 0.45 : false;
       let n = 0;
-      for (const s of g.soldiers) {
+      for (let i = 0, ss = g.soldiers; i < ss.length; i++) { const s = ss[i];
         if (s.isPlayer) continue;
         const down = night && s.alive && s.goggle > 0 && !s.vehicle;
         s.opticBits = down ? InstanceBit.NVG_DOWN : 0;

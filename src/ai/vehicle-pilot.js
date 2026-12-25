@@ -355,6 +355,7 @@ function avoid(a, v, want) {
     if (px * px + pz * pz > (look + 2) * (look + 2)) continue;
     AV_SX[ns] = px; AV_SZ[ns] = pz; ns++;
   }
+  const half = nav.half, cell = nav.cell, last = nav.n - 1;
   let oncoming = false;
   let best = 0, bestScore = -1e9, bestClear = look;
   for (let k = 0; k < FEELERS; k++) {
@@ -362,7 +363,12 @@ function avoid(a, v, want) {
     const yaw = want + off;
     const dx = Math.sin(yaw), dz = Math.cos(yaw);
     let clear = look;
-    if (checkNav) for (let d = 2; d < clear; d += 2) if (nav.blocked(ox + dx * d, oz + dz * d, true)) { clear = d - 1; break; }
+    // (nav.blocked, written out: this is the innermost look of every driver, and each fraction handed over is an object)
+    if (checkNav) for (let d = 2; d < clear; d += 2) {
+      let cx = Math.floor((ox + dx * d + half) / cell), cz = Math.floor((oz + dz * d + half) / cell);
+      cx = cx < 0 ? 0 : cx > last ? last : cx; cz = cz < 0 ? 0 : cz > last ? last : cz;
+      if (nav.blockedCell(cz * nav.n + cx, true)) { clear = d - 1; break; }
+    }
     for (let i = 0; i < nv; i++) {
       const px = AV_PX[i], pz = AV_PZ[i];
       const along = px * dx + pz * dz;
@@ -475,9 +481,9 @@ function freeHull(a, v, g) {
 /** Straight-out exit from a garage bay (see driveGround). Returns true while it is in control. */
 function bayExit(a, v) {
   const c = v.controls, bases = a.game.map.bases || [];
-  for (const b of bases) {
+  for (let i = 0, bs = bases; i < bs.length; i++) { const b = bs[i];
     if (!b.bays || (v.pos.x - b.x) ** 2 + (v.pos.z - b.z) ** 2 > 460 * 460) continue;
-    for (const bay of b.bays) {
+    for (let j = 0, bayList = b.bays; j < bayList.length; j++) { const bay = bayList[j];
       let dx = bay.ax - bay.x, dz = bay.az - bay.z;
       const L = hypot2(dx, dz) || 1; dx /= L; dz /= L;
       const px = v.pos.x - bay.x, pz = v.pos.z - bay.z;
@@ -1009,7 +1015,7 @@ const ROOF_CLEAR = 9, ROOF_AHEAD = [0.8, 1.6, 2.4, 3.2, 4, 4.8];
 /** Top of the highest thing standing under the next seconds of flight. */
 function roofAhead(physics, terrain, p, lv) {
   let top = -1e9;
-  for (const s of ROOF_AHEAD) {
+  for (let i = 0, ss = ROOF_AHEAD; i < ss.length; i++) { const s = ss[i];
     const x = p.x + lv.x * s, z = p.z + lv.z * s, g = Math.max(terrain.height(x, z), 0), d = physics.obstacleAlong(x, g + 60, z, 0, -1, 0, 57);
     if (d < 57) top = Math.max(top, g + 60 - d);
   }
@@ -1330,7 +1336,7 @@ export function flyJet(a, v, dt) {
     c.brake = false; // (left on from the stand / the loading point)
     // The runway it stands on (its own base, or an airstrip it landed at), in the direction it is facing.
     let rw = null, bd = 1e12;
-    for (const r of g.map.runways) {
+    for (let i = 0, rs = g.map.runways; i < rs.length; i++) { const r = rs[i];
       const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2, d = (cx - p.x) ** 2 + (cz - p.z) ** 2;
       if (d < bd) { bd = d; rw = r; }
     }
@@ -1413,7 +1419,7 @@ export function flyJet(a, v, dt) {
           const t0 = detourTarget(a, v, _tl) ? { x: _tl[0], z: _tl[1] } : D0.q[0], err = angleDelta(v.yaw, Math.atan2(t0.x - p.x, t0.z - p.z));
           // Hold short: another aircraft moving just ahead, or one rolling on the runway nearby.
           const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
-          for (const o of g.vehicles.list) {
+          for (let j = 0, os = g.vehicles.list; j < os.length; j++) { const o = os[j];
             if (o === v || !o.alive || !o.isAircraft) continue;
             const dx = o.pos.x - p.x, dz = o.pos.z - p.z, d = hypot2(dx, dz);
             const ahead = d < 40 && (dx * fx + dz * fz) / (d || 1) > 0.5 && Math.abs(o.speed) > 0.6;
@@ -1480,7 +1486,7 @@ export function flyJet(a, v, dt) {
       // (only the strip that is left ahead, +30 m: a jet lined up mid-strip sat for minutes braked for a helicopter
       // parked on its pad 190 m past the end of the runway)
       const alNow = (p.x - rw.x0) * rw.dx + (p.z - rw.z0) * rw.dz, remain = (rev ? alNow : rw.len - alNow) + 30;
-      for (const o of g.vehicles.list) {
+      for (let n = 0, oList = g.vehicles.list; n < oList.length; n++) { const o = oList[n];
         if (o === v || !o.alive || !o.isAircraft || !(o.grounded > 0) || o.altitude > 3) continue;
         const dx = o.pos.x - p.x, dz = o.pos.z - p.z, fwd = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx);
         if (fwd < 0 || side > 14 + o.def.half[0] || fwd > remain) continue;
@@ -1937,7 +1943,7 @@ export function aircraftGuard(a, v, dt) {
   if (g.time < (a.sepNext || 0)) { if (a.sepWith) separate(a, v, c, a.sepWith); return; }
   a.sepNext = g.time + 0.15; a.sepWith = null;
   let worst = null, wt = 0, wm = 1e9;
-  for (const o of g.vehicles.list) {
+  for (let i = 0, os = g.vehicles.list; i < os.length; i++) { const o = os[i];
     if (o === v || !o.alive || !o.isAircraft || o.altitude < 1.5) continue;
     const rx = o.pos.x - p.x, ry = o.pos.y - p.y, rz = o.pos.z - p.z;
     if (rx * rx + rz * rz > 200 * 200 || Math.abs(ry) > 40) continue;

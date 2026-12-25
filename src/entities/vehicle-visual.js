@@ -80,7 +80,7 @@ export const HEADLIGHT = {
         float a = opacity * path * fall * start * dust;
         gl_FragColor = vec4(uColor * a, a);
       }`,
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, toneMapped: false,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, fog: false, toneMapped: false,
   }),
 };
 export const BEAM_GEO = (() => {

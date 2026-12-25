@@ -214,7 +214,7 @@ export class VehiclePark {
     }
     // Slot occupancy follows where vehicles actually stand; stale reservations lapse.
     for (let t = 0; t < 2; t++) {
-      for (const s of this.slots[t]) {
+      for (let j = 0, ss = this.slots[t]; j < ss.length; j++) { const s = ss[j];
         if (s.occ >= 0) {
           const o = list[s.occ];
           if (!o || !o.alive || (o.pos.x - s.x) ** 2 + (o.pos.z - s.z) ** 2 > 36) s.occ = -1;

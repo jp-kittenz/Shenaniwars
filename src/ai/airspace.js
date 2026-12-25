@@ -57,8 +57,8 @@ export class Airspace {
     // Known enemy air defence for each side.
     for (let s = 0; s < 2; s++) {
       const T = this.threats[s]; T.length = 0;
-      for (const b of this._bases) if (b.team !== s) T.push({ x: b.x, z: b.z, r: 460, v: null, kind: 'base' });
-      for (const v of list) {
+      for (let i = 0, bs = this._bases; i < bs.length; i++) { const b = bs[i]; if (b.team !== s) T.push({ x: b.x, z: b.z, r: 460, v: null, kind: 'base' }); }
+      for (let j = 0, vs = list; j < vs.length; j++) { const v = vs[j];
         if (!v.alive || v.team === s || v.team < 0) continue;
         const ty = v.def.type;
         if (ty !== 'sam' && ty !== 'spaag') continue;
@@ -70,7 +70,7 @@ export class Airspace {
     // Scores.
     const C0 = this.control[0], C1 = this.control[1];
     C0.fill(0);
-    for (const v of list) {
+    for (let n = 0, vList = list; n < vList.length; n++) { const v = vList[n];
       if (!v.alive || !v.isAircraft || !v.occupied || v.grounded > 0 || v.altitude < 15) continue;
       const fighter = v.weapons && v.weapons.some((w) => w.def.homing === 'air');
       const sg = v.team === 0 ? 1 : -1;
@@ -81,8 +81,8 @@ export class Airspace {
     }
     for (let s = 0; s < 2; s++) {
       // Ground-based air defence (true positions: it covers its sky whether the enemy knows it or not).
-      for (const b of this._bases) if (b.team === s) this._splat(C0, b.x, b.z, 460, s === 0 ? 0.9 : -0.9);
-      for (const v of list) {
+      for (let bI = 0, bList = this._bases; bI < bList.length; bI++) { const b = bList[bI]; if (b.team === s) this._splat(C0, b.x, b.z, 460, s === 0 ? 0.9 : -0.9); }
+      for (let vI = 0, vAll = list; vI < vAll.length; vI++) { const v = vAll[vI];
         if (!v.alive || v.team !== s || !v.occupied) continue;
         const ty = v.def.type;
         if (ty === 'sam') this._splat(C0, v.pos.x, v.pos.z, 950, s === 0 ? 0.8 : -0.8);
@@ -171,7 +171,7 @@ export class Airspace {
       if (Math.max(Math.abs(x), Math.abs(z)) > this.half - 160) continue;
       if (this.threatAt(team, x, z) > 0.6) continue;
       let front = 0;
-      if (flags) for (const f of flags) if (!f.base && hypot2(f.x - x, f.z - z) < 500) front += f.owner === team ? 0.15 : 0.35;
+      if (flags) for (let i = 0, fs = flags; i < fs.length; i++) { const f = fs[i]; if (!f.base && hypot2(f.x - x, f.z - z) < 500) front += f.owner === team ? 0.15 : 0.35; }
       const c = C[k];
       const s = H[k] * 1.2 + W[k] * 1.5 + front + (c > 1.2 ? -1 : c < -0.35 ? 0.2 : 0.6 - Math.abs(c) * 0.5) - (fromX !== undefined ? hypot2(fromX - x, fromZ - z) / 3000 : 0);
       if (s > bs) { bs = s; best = k; }

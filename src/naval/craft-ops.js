@@ -291,7 +291,7 @@ export class CraftOps {
 
   /** After the ships moved: the people aboard in their places, the stowed craft in the well deck. */
   place() {
-    for (const c of this.craft) {
+    for (let j = 0, cs = this.craft; j < cs.length; j++) { const c = cs[j];
       if (!c.cargo.length || c.sunk) continue;
       const S = c.L.seats || [];
       c.cargo.forEach((u, i) => {
@@ -310,7 +310,7 @@ export class CraftOps {
         u.ship = c;
       });
     }
-    for (const C of this.climbers) {
+    for (let n = 0, Cs = this.climbers; n < Cs.length; n++) { const C = Cs[n];
       const u = C.u;
       if (!u.alive) continue;
       C.from(_v); C.to(_w);
@@ -1235,10 +1235,10 @@ export class CraftOps {
    * ramp, along the well), the way a loadmaster waves a vehicle aboard. Off at the beach it is backed out straight.
    */
   _driveStep(dt) {
-    for (const c of this.craft) {
+    for (let i = 0, cs = this.craft; i < cs.length; i++) { const c = cs[i];
       const t = c.task;
       if (!t || !t.drives) continue;
-      for (const D of t.drives) {
+      for (let j = 0, Ds = t.drives; j < Ds.length; j++) { const D = Ds[j];
         if (D.done) continue;
         const v = D.v, u = this._crewDriver(v, c.team);
         if (!v.alive || !u || !c.alive) { this._driveEnd(c, t, D, false); continue; }

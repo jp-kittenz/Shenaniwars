@@ -344,7 +344,7 @@ export class BattalionManager {
   /** Every 2.5 s. */
   tick(time: number, radio: any): void {
     const g = this.game, sqs = this.sq();
-    for (const q of sqs) if (q && q.id < MAX_SQUADS) this.readSquad(q);
+    for (let qI = 0, qs = sqs; qI < qs.length; qI++) { const q = qs[qI]; if (q && q.id < MAX_SQUADS) this.readSquad(q); }
     // Existing battalions: membership, splinters, telemetry, succession, absorption, amalgamation.
     for (let b = 0; b < MAX_BATTALIONS; b++) {
       if (!this.active[b]) continue;
@@ -368,7 +368,7 @@ export class BattalionManager {
         spread += Math.hypot(this.sx[id] - this.cx[b], this.sz[id] - this.cz[b]);
       }
       let vh = 0, vn = 0;
-      for (const v of g.vehicles.list) {
+      for (let vI = 0, vs = g.vehicles.list; vI < vs.length; vI++) { const v = vs[vI];
         if (!v.alive || !v.occupied || v.team !== this.team[b] || v.isAircraft) continue;
         const d0 = v.driver as any;
         if (!d0 || !d0.squad || this.squadBn[d0.squad.id] !== b) continue;
@@ -395,7 +395,7 @@ export class BattalionManager {
       if (this.strengthPct[b] < 25 || (this.nsq[b] <= 1 && this.salive[this.squads[base]] <= 3)) this.amalgamate(b);
     }
     // Absorption: independent squads in a battalion's 140 m bubble weigh joining (Q1–Q6).
-    for (const q of sqs) {
+    for (let qI2 = 0, qList = sqs; qI2 < qList.length; qI2++) { const q = qList[qI2];
       if (!q || q.id >= MAX_SQUADS || this.squadBn[q.id] >= 0 || !this.eligibleSquad(q) || (this.arms[q.id] & Arm.SF)) continue;
       for (let b = 0; b < MAX_BATTALIONS; b++) {
         if (!this.active[b] || this.team[b] !== q.team || this.nsq[b] >= MAX_BN_SQUADS) continue;
@@ -416,7 +416,7 @@ export class BattalionManager {
     }
     // Coalescence: independent pairs holding a formation-grade affinity for 12 s.
     const list: number[] = [];
-    for (const q of sqs) if (q && q.id < MAX_SQUADS && this.squadBn[q.id] < 0 && this.eligibleSquad(q) && !(this.arms[q.id] & Arm.SF)) list.push(q.id);
+    for (let qI3 = 0, qAll = sqs; qI3 < qAll.length; qI3++) { const q = qAll[qI3]; if (q && q.id < MAX_SQUADS && this.squadBn[q.id] < 0 && this.eligibleSquad(q) && !(this.arms[q.id] & Arm.SF)) list.push(q.id); }
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
       const a = sqs[list[i]], b2 = sqs[list[j]], k = list[i] * MAX_SQUADS + list[j];
       if (a.team !== b2.team || this.squadBn[a.id] >= 0 || this.squadBn[b2.id] >= 0) { this.pairT[k] = 0; continue; }
@@ -424,7 +424,7 @@ export class BattalionManager {
       this.pairT[k] = aff >= FORM_AFFINITY ? this.pairT[k] + 2.5 : 0;
       if (this.pairT[k] >= FORM_HOLD && this.activeOn(a.team) < ACTIVE_BATTALIONS_PER_SIDE) {
         const ids = [a.id, b2.id];
-        for (const id of list) if (ids.length < MAX_BN_SQUADS && id !== a.id && id !== b2.id && sqs[id].team === a.team && this.squadBn[id] < 0 && this.affinityOf(a, sqs[id]) >= FORM_AFFINITY) ids.push(id);
+        for (let idI = 0, idList = list; idI < idList.length; idI++) { const id = idList[idI]; if (ids.length < MAX_BN_SQUADS && id !== a.id && id !== b2.id && sqs[id].team === a.team && this.squadBn[id] < 0 && this.affinityOf(a, sqs[id]) >= FORM_AFFINITY) ids.push(id); }
         this.form(a.team, ids, `fought together for ${this.pairT[k].toFixed(0)} s (affinity ${aff.toFixed(2)})`);
         this.pairT[k] = 0;
       }

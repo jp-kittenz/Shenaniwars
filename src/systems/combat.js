@@ -318,8 +318,11 @@ export class CombatSystem {
           if (miss2 < SUPPRESSION.crackR * SUPPRESSION.crackR) { NEAR[nNear] = i; NEAR_T[nNear] = along; NEAR_D[nNear] = Math.sqrt(Math.max(0, miss2)); nNear++; }
         }
         const h = hitLayout(s);
-        // Cheap bounding test before the three hit spheres.
-        if (raySphere(ox, oy, oz, dx, dy, dz, p.x, h[9], p.z, 1.15) < 0) continue;
+        // Cheap bounding test before the three hit spheres (raySphere, written out: every man on the map, at every round).
+        const bx = p.x - ox, by = h[9] - oy, bz = p.z - oz, bt = bx * dx + by * dy + bz * dz;
+        if (bt < 0) continue;
+        const bd = bx * bx + by * by + bz * bz - bt * bt;
+        if (bd > 1.15 * 1.15 || bt - Math.sqrt(1.15 * 1.15 - bd) < 0) continue;
         let t = raySphere(ox, oy, oz, dx, dy, dz, h[0], h[1], h[2], 0.23);
         const isHead = t >= 0;
         if (t < 0) t = raySphere(ox, oy, oz, dx, dy, dz, h[3], h[4], h[5], 0.42);

@@ -286,7 +286,7 @@ export class PlayerController {
     // (in the renderer's view-model scene, on its camera: drawn over the world, never cut by the near plane)
     game.render.vmCamera.add(this.viewRoot);
     this.flash = new THREE.Mesh(starGeometry(6, 0.2, 0.045),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.35, 0.8), transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide }));
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.35, 0.8), transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide, forceSinglePass: true }));
     this.flash.visible = false;
     this.flash.matrixAutoUpdate = false;
     this.viewRoot.add(this.flash);

@@ -400,7 +400,7 @@ export class TheaterCommander implements VehicleTasking {
     this.nextStanding = time + 14;
     const flags = this.game.capture.flags, soldiers = this.game.soldiers, list = this.game.vehicles.list;
     const friendlyWithin = (x: number, z: number, r: number): boolean => {
-      for (const s of soldiers) if (s.alive && s.team === this.team && (s.pos.x - x) ** 2 + (s.pos.z - z) ** 2 < r * r) return true;
+      for (let i = 0, ss = soldiers; i < ss.length; i++) { const s = ss[i]; if (s.alive && s.team === this.team && (s.pos.x - x) ** 2 + (s.pos.z - z) ** 2 < r * r) return true; }
       return false;
     };
     let calls = 0;
@@ -581,7 +581,7 @@ export class TheaterCommander implements VehicleTasking {
   private anyOpOn(f: number): boolean { for (const op of this.ops) if (op.active && op.flag === f) return true; return false; }
 
   private opOnFlag(f: number): Operation | null {
-    for (const op of this.ops) if (op.active && op.flag === f && op.type !== OpType.AIR_ASSAULT) return op;
+    for (let i = 0, opList = this.ops; i < opList.length; i++) { const op = opList[i]; if (op.active && op.flag === f && op.type !== OpType.AIR_ASSAULT) return op; }
     return null;
   }
 
@@ -1403,7 +1403,7 @@ export class TheaterCommander implements VehicleTasking {
   private lastReport(t: number, out: Float32Array): number {
     let best = 1e9;
     const time = this.game.time;
-    for (const q of this.squads.squads) {
+    for (let i = 0, qs = this.squads.squads; i < qs.length; i++) { const q = qs[i];
       if (q.team !== this.team) continue;
       for (let k = 0; k < q.cTarget.length; k++) {
         if (q.cTarget[k] !== t) continue;
@@ -3028,7 +3028,7 @@ export class TheaterCommander implements VehicleTasking {
    */
   private garrisonShort(f: number, q: SquadBlackboard): boolean {
     let have = 0;
-    for (const o of this.squads.squads) if (o !== q && o.team === this.team && o.garrison === f && o.alive > 0) have += o.alive;
+    for (let i = 0, os = this.squads.squads; i < os.length; i++) { const o = os[i]; if (o !== q && o.team === this.team && o.garrison === f && o.alive > 0) have += o.alive; }
     return have < this.garrisonNeed(f);
   }
 
@@ -3042,7 +3042,7 @@ export class TheaterCommander implements VehicleTasking {
     if (this.rearFlagQuiet(f)) return 0;
     const flags = this.game.capture.flags, fl = flags[f];
     let d = 1e9;
-    for (const o of flags) if (o.owner !== this.team) d = Math.min(d, Math.hypot(o.x - fl.x, o.z - fl.z));
+    for (let i = 0, os = flags; i < os.length; i++) { const o = os[i]; if (o.owner !== this.team) d = Math.min(d, Math.hypot(o.x - fl.x, o.z - fl.z)); }
     return d < 300 ? 5 : d < 480 ? 4 : 3;
   }
 
@@ -3247,7 +3247,7 @@ export class TheaterCommander implements VehicleTasking {
     let front = 0;
     for (let o = 0; o < F; o++) if (this.adj[f * F + o] && flags[o].owner !== this.team) front++;
     let held = 0;
-    for (const o of this.squads.squads) if (o !== q && o.team === this.team && (o.garrison === f || (o.order === Order.DEFEND && o.objective === fl))) held++;
+    for (let i = 0, os = this.squads.squads; i < os.length; i++) { const o = os[i]; if (o !== q && o.team === this.team && (o.garrison === f || (o.order === Order.DEFEND && o.objective === fl))) held++; }
     return front * 1.2 + this.enemyNear[f] * 0.4 + (fl.base ? (this.ownExposed() ? 2.5 : 0.5) : 0) - held * 1.6 - Math.hypot(fl.x - q.cx, fl.z - q.cz) / 400;
   }
 

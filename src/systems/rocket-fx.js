@@ -290,7 +290,7 @@ export class RocketFX {
       transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
     this._flares = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), flareMat, N);
     const glowMat = new THREE.MeshBasicMaterial({ map: glowTexture(), color: new THREE.Color(2.2, 1.25, 0.55), toneMapped: false, fog: false,
-      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
     this._glows = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), glowMat, N);
     const dotMat = new THREE.MeshBasicMaterial({ map: dotTexture(), color: new THREE.Color(3.0, 2.1, 1.2), toneMapped: false, fog: false,
       transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });

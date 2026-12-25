@@ -203,14 +203,14 @@ export class NavalWeapons {
     const radar = s.modules.radar > 0.3;
     // the nearest enemy warship (radar picture), enemy armour and craft, enemy aircraft
     let ship = null, sd = ASHM_RANGE * ASHM_RANGE;
-    for (const o of sys.list) {
+    for (let i = 0, os = sys.list; i < os.length; i++) { const o = os[i];
       if (!o.alive || o.team === team) continue;
       const d = (o.pos.x - s.pos.x) ** 2 + (o.pos.z - s.pos.z) ** 2;
       if (d < sd) { sd = d; ship = o; }
     }
     s.track = ship;
     const hasHmg = s.mounts.some((m) => m.kind === 'hmg' && m.hp > 0);
-    for (const m of s.mounts) {
+    for (let j = 0, ms = s.mounts; j < ms.length; j++) { const m = ms[j];
       if (!this._ok(s, m)) { m.target = null; continue; }
       if (m.kind === 'gun') this._gunTarget(s, m, ship, Math.sqrt(sd));
       else if (m.kind === 'ciws') { if (!m.pdBusy) this._airTarget(s, m, CIWS_AIR, false); }
@@ -255,7 +255,7 @@ export class NavalWeapons {
     const g = this.game;
     let tg = m.target && m.target.alive && m.target.isAircraft ? m.target : null, bd = range * range;
     if (tg && (tg.pos.x - s.pos.x) ** 2 + (tg.pos.z - s.pos.z) ** 2 > bd) tg = null;
-    if (!tg) for (const v of g.vehicles.list) {
+    if (!tg) for (let i = 0, vs = g.vehicles.list; i < vs.length; i++) { const v = vs[i];
       if (!v.alive || !v.isAircraft || !v.occupied || v.team === s.team || v.altitude < 8) continue;
       const d = (v.pos.x - s.pos.x) ** 2 + (v.pos.y - s.pos.y) ** 2 + (v.pos.z - s.pos.z) ** 2;
       if (d >= bd) continue;
@@ -392,7 +392,7 @@ export class NavalWeapons {
       if (p._navThr && p._navThr.alive) continue;
       const team = p.shooter.team, vx = p.vel.x, vy = p.vel.y, vz = p.vel.z, v2 = vx * vx + vy * vy + vz * vz;
       if (v2 < 400) continue;
-      for (const s of sys.list) {
+      for (let j = 0, ss = sys.list; j < ss.length; j++) { const s = ss[j];
         if (!s.alive || s.team === team) continue;
         const rx = s.pos.x - p.pos.x, rz = s.pos.z - p.pos.z, ry = s.pos.y + 5 - p.pos.y, r2 = rx * rx + ry * ry + rz * rz;
         if (r2 > 1700 * 1700) continue;
@@ -420,8 +420,8 @@ export class NavalWeapons {
   /** Each tracked inbound: chaff / jamming, area SAM, point-defence missile, CIWS, outermost layer first. */
   _defend(dt) {
     const g = this.game;
-    for (const s of g.ships.list) for (const m of s.mounts) m.pdBusy = false;
-    for (const r of this.threats) {
+    for (let i = 0, ss = g.ships.list; i < ss.length; i++) { const s = ss[i]; for (let j = 0, ms = s.mounts; j < ms.length; j++) { const m = ms[j]; m.pdBusy = false; } }
+    for (let k = 0, rs = this.threats; k < rs.length; k++) { const r = rs[k];
       if (!r.alive) continue;
       const s = r.ship, p = r.p;
       if (!s.alive) continue;
@@ -443,7 +443,7 @@ export class NavalWeapons {
 
   _pdLaunch(s, r, ...kinds) {
     const g = this.game;
-    for (const k of kinds) for (const m of s.mounts) {
+    for (let i = 0, ks = kinds; i < ks.length; i++) { const k = ks[i]; for (let j = 0, ms = s.mounts; j < ms.length; j++) { const m = ms[j];
       if (m.kind !== k || m.pdAmmo <= 0 || !this._ok(s, m)) continue;
       const w = m.wpd;
       if (k === 'vls') { s.toWorld(m.lx, m.ly + 1, m.lz, _o); _d.set(0, 1, 0); }
@@ -460,7 +460,7 @@ export class NavalWeapons {
         g.bus.emit('sound', 'missile', _o.x, _o.y, _o.z);
         return true;
       }
-    }
+    } }
     return false;
   }
 

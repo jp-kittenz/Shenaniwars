@@ -63,11 +63,11 @@ const _pi = new THREE.Matrix4();
 function proxySig(v) {
   const vis = v.visual, cab = batchedCab(v);
   let s = (vis.gear && vis.gear.visible ? 1 : 0) + (!cab && vis.interior.visible ? 2 : 0) + (v.alive ? 4 : 0);
-  for (const m of vis.mounts) if (m) s += m.yaw.rotation.y * 13.1 + m.pitch.rotation.x * 7.3 + (m.pitch.visible ? 0.5 : 0);
+  for (let j = 0, ms = vis.mounts; j < ms.length; j++) { const m = ms[j]; if (m) s += m.yaw.rotation.y * 13.1 + m.pitch.rotation.x * 7.3 + (m.pitch.visible ? 0.5 : 0); }
   if (vis.trailer) s += vis.trailer.rotation.y * 3.7 + vis.trailer.rotation.x * 2.9;
   for (let i = 0; i < v.hatchOpen.length; i++) s += v.hatchOpen[i] * (i + 1.7);
   for (let i = 0; i < v.doorOpen.length; i++) s += v.doorOpen[i] * (i + 2.3);
-  for (const r of vis.rotors) s += r.node.rotation.x + r.node.rotation.y * 1.3 + r.node.rotation.z * 1.7;
+  for (let n = 0, rs = vis.rotors; n < rs.length; n++) { const r = rs[n]; s += r.node.rotation.x + r.node.rotation.y * 1.3 + r.node.rotation.z * 1.7; }
   // (parts shown or hidden: spent rounds, damage, lights)
   let k = 0;
   const F = vis.full;
@@ -1299,7 +1299,8 @@ export class Vehicle {
     // (written in place: each fraction handed to a function that the compiler does not take in is a boxed number)
     const P = this.curPos, V = this.vel, last = this._lastVel;
     P.x = tx; P.y = ty; P.z = tz;
-    this.curQuat.set(q.x, q.y, q.z, q.w);
+    const Q = /** @type {any} */ (this.curQuat);
+    Q._x = q.x; Q._y = q.y; Q._z = q.z; Q._w = q.w; Q._onChangeCallback();
     V.x = lx; V.y = ly; V.z = lz;
     this.airspeed = V.length();
     if (this.alive && this.enabled) {
@@ -1513,10 +1514,10 @@ export class Vehicle {
     // Full quality at any range: no distance-based level of detail on vehicles.
     // (a cabin's interior only through the tinted glass up close: past 60 m it is not to be made out)
     vis.interior.visible = this.seatView || vis.ins.open || (!!vis.cabin && camDistSq < CABIN2 * (vis.interior.visible ? 1.21 : 1));
-    if (vis.doorGlass.length && vis.doorGlass[0].visible !== vis.interior.visible) for (const g of vis.doorGlass) g.visible = vis.interior.visible;
+    if (vis.doorGlass.length && vis.doorGlass[0].visible !== vis.interior.visible) for (let i = 0, gs = vis.doorGlass; i < gs.length; i++) { const g = gs[i]; g.visible = vis.interior.visible; }
     if (vis.glass) vis.glass.visible = true;
     this._animateParts();
-    for (const r of vis.rotors) {
+    for (let j = 0, rs = vis.rotors; j < rs.length; j++) { const r = rs[j];
       const a = this.rotorSpeed * r.rate * r.dir * dt;
       if (a === 0) continue;
       if (r.axis === 'y') r.node.rotation.y += a; else if (r.axis === 'z') r.node.rotation.z += a; else r.node.rotation.x += a;
@@ -1561,7 +1562,7 @@ export class Vehicle {
       if (mv.rounds) mv.rounds.forEach((r, k) => { r.visible = this.tel ? !this.tel.gone[k] : !w || w.ammo > k; });
       else mv.pitch.visible = !w || w.ammo > 0;
     }
-    if (vis.spinners.length && this.alive && this.occupied) for (const s of vis.spinners) s.node.rotation.y += s.rate * dt;
+    if (vis.spinners.length && this.alive && this.occupied) for (let n = 0, ss = vis.spinners; n < ss.length; n++) { const s = ss[n]; s.node.rotation.y += s.rate * dt; }
     if (!this._detailOn) { this._detailOn = true; for (const d of vis.detail) d.visible = true; }
     if (vis.wheels) vis.wheels.visible = true;
     // parked and unmanned, not right beside the camera: the baked proxy. A part that moves or shows / hides takes
@@ -1606,8 +1607,8 @@ export class Vehicle {
     if (shadow !== this._shadowOn) {
       this._shadowOn = shadow;
       if (B) B.detachShade(this);
-      for (const m of vis.casters) m.castShadow = shadow;
-      if (vis._proxyCasters) for (const m of vis._proxyCasters) m.castShadow = shadow;
+      for (let mI = 0, ms = vis.casters; mI < ms.length; mI++) { const m = ms[mI]; m.castShadow = shadow; }
+      if (vis._proxyCasters) for (let mI2 = 0, mList = vis._proxyCasters; mI2 < mList.length; mI2++) { const m = mList[mI2]; m.castShadow = shadow; }
     }
     // (right by the camera it draws itself; its shadow, in every shadow map again, comes from the batches)
     if (B) {

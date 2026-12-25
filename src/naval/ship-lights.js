@@ -63,12 +63,12 @@ export class ShipLights {
     const night = THREE.MathUtils.smoothstep(dark, 0.2, 0.93);
     const pool = this.game.water?.uniforms?.uShipLamps?.value;
     // the work lamps of the nearest lit ship within 450 m are mirrored in the water (water.js)
-    if (pool) for (const p of pool) p.w = 0;
+    if (pool) for (let j = 0, ps = pool; j < ps.length; j++) { const p = ps[j]; p.w = 0; }
     let mirrored = 450 * 450;
     let n = 0;
     const near = this._near;
     near.length = 0;
-    for (const s of this.sys.list) {
+    for (let sI = 0, ss = this.sys.list; sI < ss.length; sI++) { const s = ss[sI];
       const lighting = s.visual?.lighting;
       if (s.sunk || !s.alive || s.abandon) {
         lighting?.update(0, 0, false);
@@ -90,7 +90,7 @@ export class ShipLights {
       const mirror = pool && lit && power > 0 && d2 < mirrored;
       let np = 0;
       const sig = this._signal(s, t);
-      for (const l of s.L.lights) {
+      for (let lI = 0, ls = s.L.lights; lI < ls.length; lI++) { const l = ls[lI];
         const k = KIND[l.kind === 'passage' && alarm > 0.32 ? 'emergency' : l.kind];
         if (!k) continue;
         let on = 0;

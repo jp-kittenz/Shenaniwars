@@ -65,7 +65,7 @@ export class FireSystem {
         tex = new THREE.CanvasTexture(cv);
       }
       const plane = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
-      this.glowMesh = new THREE.InstancedMesh(plane, new THREE.MeshBasicMaterial({ map: tex, color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: true }), MAX);
+      this.glowMesh = new THREE.InstancedMesh(plane, new THREE.MeshBasicMaterial({ map: tex, color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, fog: true }), MAX);
       this.glowMesh.count = 0; this.glowMesh.visible = false; this.glowMesh.frustumCulled = false;
       scene.add(this.glowMesh);
       this._m = new THREE.Matrix4(); this._p = new THREE.Vector3(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3();

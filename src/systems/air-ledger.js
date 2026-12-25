@@ -174,7 +174,7 @@ export class AirLedger {
   /** On a runway strip, or within 9 m of a taxiway leg of the airfield graph (not the stand / door legs). */
   _onMovementArea(v) {
     const rws = this.game.map.runways || [];
-    for (const rw of rws) {
+    for (let k = 0, rwList = rws; k < rwList.length; k++) { const rw = rwList[k];
       const al = (v.pos.x - rw.x0) * rw.dx + (v.pos.z - rw.z0) * rw.dz, la = (v.pos.x - rw.x0) * -rw.dz + (v.pos.z - rw.z0) * rw.dx;
       if (al < -60 || al > rw.len + 60 || Math.abs(la) > 260) continue;
       if (al > -10 && al < rw.len + 10 && Math.abs(la) < 22) return true;

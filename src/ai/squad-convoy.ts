@@ -1085,7 +1085,7 @@ export class SquadAndConvoyManager {
   private foldStrays(time: number): void {
     const soldiers = this.game.soldiers;
     if (!this.strayT.length) this.strayT = new Float32Array(soldiers.length);
-    for (const q of this.squads) {
+    for (let j = 0, qs = this.squads; j < qs.length; j++) { const q = qs[j];
       if (q.kind !== SquadKind.INFANTRY || q.dismounted < 1 || q.alive < 2 || (q as any).sfName || (q as any).held) continue;
       const ride = q.vehicle >= 0 && q.dismounted * 2 <= q.alive ? this.game.vehicles.list[q.vehicle] : null;
       const mx = ride ? ride.pos.x : q.cx, mz = ride ? ride.pos.z : q.cz;
@@ -1099,7 +1099,7 @@ export class SquadAndConvoyManager {
         if (this.strayT[s.id] === 0) { this.strayT[s.id] = time; continue; }
         if (time - this.strayT[s.id] < 60) continue;
         let best: SquadBlackboard | null = null, bd = 150 * 150;
-        for (const o of this.squads) {
+        for (let k = 0, os = this.squads; k < os.length; k++) { const o = os[k];
           if (o === q || o.team !== q.team || o.kind !== SquadKind.INFANTRY || o.dismounted < 2 || o.count >= 7 || (o as any).sfName || (o as any).held || o.order === Order.AIRLIFT) continue;
           const d = (o.cx - s.pos.x) ** 2 + (o.cz - s.pos.z) ** 2;
           if (d < bd) { bd = d; best = o; }

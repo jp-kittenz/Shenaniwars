@@ -8,6 +8,27 @@
 /** What is the same for every material of a render, beside the lights three marks itself (`needsUpdate`). */
 const SAME = new Set(['directionalShadowMatrix', 'spotLightMatrix', 'pointShadowMatrix', 'CSM_cascades']);
 
+/** Numbers in a uniform of each type of plain floats (gl.FLOAT, FLOAT_VEC2 ... FLOAT_MAT4). */
+const WIDE = /** @type {Record<number, number>} */ ({ 0x1406: 1, 0x8b50: 2, 0x8b51: 3, 0x8b52: 4, 0x8b5b: 9, 0x8b5c: 16 });
+
+/**
+ * three remembers what each uniform was set to in a list that takes anything, where every fraction is an object of its own:
+ * some 30 KB of them a frame. Lists of plain numbers instead; they start at 0, as the uniforms themselves do.
+ * @param {any[]} seq
+ */
+function plainCaches(seq) {
+  for (let i = 0; i < seq.length; i++) {
+    const u = seq[i], n = WIDE[u.type];
+    if (u.seq) plainCaches(u.seq);
+    else if (n && u.size === undefined && Array.isArray(u.cache)) {
+      const c = new Float64Array(n);
+      // (one set already keeps what it was set to)
+      for (let k = 0; k < n && k < u.cache.length; k++) c[k] = u.cache[k];
+      u.cache = c;
+    }
+  }
+}
+
 /**
  * Takes the place of three's own upload loop. The class is not exported: it is reached through a program once there is one.
  * @param {any} renderer  @returns {boolean} whether it is in place
@@ -19,6 +40,11 @@ export function spareUniforms(renderer) {
   if (Uniforms._spare) { Uniforms._spare = renderer; return true; }
   if (typeof Uniforms.upload !== 'function') return true;
   Uniforms._spare = renderer;
+  const set = Uniforms.prototype.setValue;
+  Uniforms.prototype.setValue = function (/** @type {any} */ gl, /** @type {string} */ name, /** @type {any} */ value, /** @type {any} */ textures) {
+    if (this._plain === undefined) { this._plain = true; plainCaches(this.seq); }
+    set.call(this, gl, name, value, textures);
+  };
   Uniforms.upload = (/** @type {any} */ gl, /** @type {any[]} */ seq, /** @type {any} */ values, /** @type {any} */ textures) => {
     const frame = Uniforms._spare.info.render.frame;
     for (let i = 0, n = seq.length; i !== n; ++i) {

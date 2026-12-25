@@ -82,7 +82,7 @@ export class Overwatch {
 
   tick(time) {
     const g = this.fo.game, D = this.fo.duty;
-    for (const s of g.soldiers) {
+    for (let i = 0, ss = g.soldiers; i < ss.length; i++) { const s = ss[i];
       if ((s.role !== Role.SNIPER && s.role !== Role.MARKSMAN && !this.sfOverwatch(s)) || !s.alive || s.isPlayer || s.vehicle || s.pow || s.downed || !s.squad) continue;
       if (time < this._next[s.id]) continue;
       this._next[s.id] = time + 5 + (s.id % 5);

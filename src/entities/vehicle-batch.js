@@ -286,6 +286,7 @@ export class VehicleBatches {
     this._keys = new WeakMap();
     /** @type {Set<any>} vehicles with instances in the batches */
     this.active = new Set();
+    this._syncOne = (v) => this._sync(v);
     /** Materials only seen once the match is on: material, receives shadows, in a stand-in (endLoading). @type {[THREE.Material, boolean, boolean][]} */
     this.late = [];
     this._frame = -1;
@@ -429,7 +430,8 @@ export class VehicleBatches {
     if (f === this._frame) return;
     this._frame = f;
     if (this._warm > 0 && --this._warm === 0) for (const c of this.classes.values()) for (const p of c.pages) p.mesh.visible = p.live > 0;
-    for (const v of this.active) this._sync(v);
+    // (a set gone through with for-of makes an object at every step)
+    this.active.forEach(this._syncOne);
   }
 
   _sync(v) {

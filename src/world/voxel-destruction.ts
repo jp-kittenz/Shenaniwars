@@ -880,7 +880,7 @@ export class TreeDestruction {
     this.acc = 0;
     const G = this.game, P = G.physics;
     if (!P || !P.propsNear) return;
-    for (const v of G.vehicles.list) {
+    for (let i = 0, vs = G.vehicles.list; i < vs.length; i++) { const v = vs[i];
       if (!v.alive) continue;
       // Aircraft low over the trees (landing, hovering, taxiing): any trunk under the airframe's footprint goes
       // down, so a helicopter settling into a clearing is never hung up on a tree collider.
@@ -890,7 +890,7 @@ export class TreeDestruction {
         // (the airframe can span several hash cells: sample its corners and centre)
         const seen = this._near || (this._near = new Set());
         seen.clear();
-        for (const [ox, oz] of [[0, 0], [reach, reach], [reach, -reach], [-reach, reach], [-reach, -reach]]) for (const p of P.propsNear(v.pos.x + ox, v.pos.z + oz)) seen.add(p);
+        for (const [ox, oz] of [[0, 0], [reach, reach], [reach, -reach], [-reach, reach], [-reach, -reach]]) for (let j = 0, ps = P.propsNear(v.pos.x + ox, v.pos.z + oz); j < ps.length; j++) { const p = ps[j]; seen.add(p); }
         for (const p of seen) {
           if (p.type !== 'tree' || p.felled) continue;
           const dx = p.x - v.pos.x, dz = p.z - v.pos.z, lx = dx * cy - dz * sy, lz = dx * sy + dz * cy;
@@ -905,14 +905,14 @@ export class TreeDestruction {
       if (!heavy) {
         const push = was * v.def.mass;
         if (push < SNAP_MIN) continue;
-        for (const p of P.propsNear(v.pos.x, v.pos.z)) {
+        for (let k = 0, pList = P.propsNear(v.pos.x, v.pos.z); k < pList.length; k++) { const p = pList[k];
           if (p.type !== 'tree' || p.felled || push < breaksAt(p) || leaves(v, p) || trunkGap(v, p) > 0.4) continue;
           _how.kind = 'vehicle'; _how.momentum = push; this.fell(p, away(v, p), _how); this.stats.byVehicle++;
         }
         continue;
       }
       const list = P.propsNear(v.pos.x, v.pos.z);
-      for (const p of list) {
+      for (let n = 0, pAll = list; n < pAll.length; n++) { const p = pAll[n];
         if (p.type !== 'tree' || p.felled || leaves(v, p)) continue;
         if ((p.x - v.pos.x) ** 2 + (p.z - v.pos.z) ** 2 < (v.def.half[2] + 0.6) ** 2) { _how.kind = 'vehicle'; _how.momentum = was * v.def.mass; this.fell(p, away(v, p), _how); this.stats.byVehicle++; }
       }

@@ -205,13 +205,13 @@ export class FieldOps {
     // Freed prisoners recover their pace on friendly ground (or after two minutes).
     if ((this._freeT = (this._freeT || 0) - dt) <= 0) {
       this._freeT = 2;
-      for (const s of g.soldiers) if (s.paceMul && s.paceMul < 1 && !s.pow && s.freedT && (time - s.freedT > 120 || g.capture.flags.some((f) => f.owner === s.team && (f.x - s.pos.x) ** 2 + (f.z - s.pos.z) ** 2 < 60 * 60))) { s.paceMul = 1; s.freedT = 0; }
+      for (let i = 0, ss = g.soldiers; i < ss.length; i++) { const s = ss[i]; if (s.paceMul && s.paceMul < 1 && !s.pow && s.freedT && (time - s.freedT > 120 || g.capture.flags.some((f) => f.owner === s.team && (f.x - s.pos.x) ** 2 + (f.z - s.pos.z) ** 2 < 60 * 60))) { s.paceMul = 1; s.freedT = 0; } }
     }
     this._socT -= dt;
     if (this._socT <= 0) {
       this._socT = 1; this.social.tick(time);
       // A vengeance push ends with its duty.
-      for (const s of g.soldiers) if (s.vengeTarget >= 0 && this.duty.kind[s.id] !== Duty.VENGEANCE) s.vengeTarget = -1;
+      for (let j = 0, sList = g.soldiers; j < sList.length; j++) { const s = sList[j]; if (s.vengeTarget >= 0 && this.duty.kind[s.id] !== Duty.VENGEANCE) s.vengeTarget = -1; }
     }
   }
 
@@ -331,16 +331,16 @@ export class FieldOps {
         if (this.stats.copeCages <= 12) this.note(`${this._who(s)} welds a cope cage onto ${v.def.label} ${v.id}`);
       }
     };
-    for (const v of g.vehicles.list) {
+    for (let i = 0, vs = g.vehicles.list; i < vs.length; i++) { const v = vs[i];
       if (!v.alive || v.isAircraft || v.speed > 1.5 || v.pooled || (v.dmgState && v.dmgState.cage > 0)) continue;
       if (v.def.armor !== 'heavy' && v.def.armor !== 'medium') continue;
       if (v.def.static) continue;                              // (a coastal gun in its emplacement is no vehicle to weld a cage on)
       const team = v.occupied ? v.team : v.spawn.team;
       let busy = false;
-      for (const s of g.soldiers) if (D.kind[s.id] === Duty.COPE_CAGE && D.ref[s.id] === v.id) { busy = true; break; }
+      for (let j = 0, ss = g.soldiers; j < ss.length; j++) { const s = ss[j]; if (D.kind[s.id] === Duty.COPE_CAGE && D.ref[s.id] === v.id) { busy = true; break; } }
       if (busy) continue;
       let best = null, bd = 120 * 120;
-      for (const s of g.soldiers) {
+      for (let k = 0, sList = g.soldiers; k < sList.length; k++) { const s = sList[k];
         if (!s.alive || s.role !== Role.SAPPER || s.team !== team || s.vehicle || s.downed || s.pow || s.isPlayer || D.active(s.id, time) || this.job[s.id] >= 0) continue;
         if (this.st.suppression[s.id] > 0.4) continue;
         const d = (s.pos.x - v.pos.x) ** 2 + (s.pos.z - v.pos.z) ** 2;
@@ -379,16 +379,16 @@ export class FieldOps {
     this._mechT = time + 4;
     if (!this.mechPost) { this.mechPost = new Map(); this.stats.mechPosted = 0; }
     const flags = g.capture.flags, supplies = g.map.supplies || [];
-    const front = (team, x, z) => { let d = 1e9; for (const f of flags) if (f.owner === 1 - team) d = Math.min(d, Math.hypot(f.x - x, f.z - z)); return d; };
+    const front = (team, x, z) => { let d = 1e9; for (let i = 0, fs = flags; i < fs.length; i++) { const f = fs[i]; if (f.owner === 1 - team) d = Math.min(d, Math.hypot(f.x - x, f.z - z)); } return d; };
     const posts = [[], []];
     for (const team of [0, 1]) {
-      for (const p of supplies) {
+      for (let j = 0, ps = supplies; j < ps.length; j++) { const p = ps[j];
         const owner = p.team >= 0 ? p.team : p.flag !== undefined && p.flag >= 0 ? flags[p.flag].owner : -1;
         if (owner !== team) continue;
         posts[team].push({ x: p.x, z: p.z });
       }
-      for (const c of this.cps.list) if (!c.dead && c.team === team) posts[team].push({ x: c.x, z: c.z });
-      for (const p of posts[team]) {
+      for (let k = 0, cs = this.cps.list; k < cs.length; k++) { const c = cs[k]; if (!c.dead && c.team === team) posts[team].push({ x: c.x, z: c.z }); }
+      for (let pI = 0, pList = posts[team]; pI < pList.length; pI++) { const p = pList[pI];
         p.front = front(team, p.x, p.z);
         // Under attack: a contested flag or fresh enemy contact within 120 m is no workshop.
         p.hot = flags.some((f) => f.contestedBy === 1 - team && Math.hypot(f.x - p.x, f.z - p.z) < 120) || (g.ai.board && g.ai.board.strengthNear(team, p.x, p.z, 120, time, 30) > 2);
@@ -397,9 +397,9 @@ export class FieldOps {
     }
     // Landed friendly aircraft (where aviation mechanics belong).
     const air = [[], []];
-    for (const v of g.vehicles.list) if (v.alive && v.isAircraft && v.altitude < 1.5 && Math.abs(v.speed) < 2) air[v.occupied ? v.team : v.spawn.team].push({ x: v.pos.x, z: v.pos.z, n: 0 });
+    for (let vI = 0, vs = g.vehicles.list; vI < vs.length; vI++) { const v = vs[vI]; if (v.alive && v.isAircraft && v.altitude < 1.5 && Math.abs(v.speed) < 2) air[v.occupied ? v.team : v.spawn.team].push({ x: v.pos.x, z: v.pos.z, n: 0 }); }
     for (const [, p] of this.mechPost) { const L = p.air ? air[p.team] : posts[p.team]; for (const q of L) if (Math.hypot(q.x - p.x, q.z - p.z) < 25) q.n++; }
-    for (const s of g.soldiers) {
+    for (let sI = 0, ss = g.soldiers; sI < ss.length; sI++) { const s = ss[sI];
       if (!s.alive || s.role !== Role.MECHANIC || s.vehicle || s.downed || s.pow || s.isPlayer || (s.reserve && !s.committed)) { this.mechPost.delete(s.id); continue; }
       if (this.st.action[s.id] === 15) continue; // repairing
       if (s.desantV >= 0) { this.mechPost.delete(s.id); if (D.kind[s.id] === Duty.MECH_POST) D.clear(s.id); continue; } // riding his tank
@@ -407,7 +407,7 @@ export class FieldOps {
       const aviation = s.profile === 13;
       const cur = this.mechPost.get(s.id);
       let best = null, bs = 1e12;
-      for (const p of aviation ? air[s.team] : posts[s.team]) {
+      for (let pI2 = 0, pAll = aviation ? air[s.team] : posts[s.team]; pI2 < pAll.length; pI2++) { const p = pAll[pI2];
         if (p.hot) continue;
         const mine = cur && Math.hypot(cur.x - p.x, cur.z - p.z) < 25;
         if (p.n >= (aviation ? 2 : 3) && !mine) continue;
@@ -1328,9 +1328,9 @@ export class FieldOps {
    */
   masked(team, x, z, r) {
     const g = this.game, rr = (r + 6) * (r + 6);
-    for (const s of this.sites) if (s.team === team && !s.dead && (s.x - x) ** 2 + (s.z - z) ** 2 < rr) return true;
+    for (let i = 0, ss = this.sites; i < ss.length; i++) { const s = ss[i]; if (s.team === team && !s.dead && (s.x - x) ** 2 + (s.z - z) ** 2 < rr) return true; }
     if (g.logistics && g.logistics.nearestCrate(team, x, z, r + 3, null) >= 0) return true;
-    for (const b of g.structures.near(x, z)) {
+    for (let j = 0, bs = g.structures.near(x, z); j < bs.length; j++) { const b = bs[j];
       const bd = g.map.buildings[b];
       if (!bd || (bd.x - x) ** 2 + (bd.z - z) ** 2 > (r + 12) ** 2) continue;
       for (const sol of g.soldiers) if (sol.alive && sol.team === team && !sol.vehicle && (sol.pos.x - bd.x) ** 2 + (sol.pos.z - bd.z) ** 2 < 100) return true;
@@ -1411,7 +1411,7 @@ export class FieldOps {
 
   _mortarTick(time) {
     const g = this.game, B = g.ai.board;
-    for (const s of g.soldiers) {
+    for (let j = 0, ss = g.soldiers; j < ss.length; j++) { const s = ss[j];
       if (s.role !== Role.MORTAR || s.skin !== Role.MORTAR || !s.alive || s.vehicle || s.pow || s.downed) continue;
       let m = this.mortars.get(s.id);
       if (!m) { m = { ws: new WeaponState('mortar82'), set: 0, t: 0, tx: 0, tz: 0 }; this.mortars.set(s.id, m); }

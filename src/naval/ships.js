@@ -813,7 +813,7 @@ export class ShipSystem {
   _fillWalkBins() {
     {
       for (const bin of this.walkBins.values()) bin.length = 0;
-      for (const s of this.list) {
+      for (let i = 0, ss = this.list; i < ss.length; i++) { const s = ss[i];
         const n = Math.ceil((s.radius + 3) / WALK_BIN);
         for (let j = s.binZ - n; j <= s.binZ + n; j++) {
           for (let k = s.binX - n; k <= s.binX + n; k++) {
@@ -1119,7 +1119,7 @@ export class ShipSystem {
   update(dt) {
     this.time += dt;
     const me = this.game.player && this.game.player.pos;
-    for (const s of this.list) {
+    for (let i = 0, ss = this.list; i < ss.length; i++) { const s = ss[i];
       if (s.sunk && s.respawnAt !== undefined && this.time >= s.respawnAt) this.respawn(s);
       if (s.sunk) continue;
       s.frame0.copy(s.mat);
@@ -1128,7 +1128,7 @@ export class ShipSystem {
       this._doors(s, dt);
     }
     this._gangwayStep(dt);
-    for (const sh of this.list) if (sh.L.gate && !sh.sunk) this._gateStep(sh, dt);
+    for (let j = 0, shs = this.list; j < shs.length; j++) { const sh = shs[j]; if (sh.L.gate && !sh.sunk) this._gateStep(sh, dt); }
   }
 
   /**
@@ -1351,19 +1351,19 @@ export class ShipSystem {
   render(dt, cam) {
     // (through a scope a ship is as large as one that much nearer)
     const R = this.game.render, zoom = Math.max(1, Math.tan(R.baseFov * Math.PI / 360) / Math.tan(R.camera.fov * Math.PI / 360));
-    for (const gw of this.gangways || []) {
+    for (let i = 0, gws = this.gangways || []; i < gws.length; i++) { const gw = gws[i];
       const d = hypot3(gw.deck.x - cam.x, gw.deck.y0 - cam.y, gw.deck.z - cam.z) / zoom;
       const far = d > LINES_TO * (gw.far ? 0.9 : 1), U = gw.inner.userData;
       if (far !== !!gw.far) { gw.far = far; gw.lines.visible = !far && gw.ship.atBerth && !gw.ship.sunk; }
       U.level = levelAt(d, SHIP_FROM, U.level);
     }
-    for (const s of this.list) {
+    for (let j = 0, ss = this.list; j < ss.length; j++) { const s = ss[j];
       if (s.sunk) { if (s.visual.root.visible) s.visual.root.visible = false; continue; }
       this._syncVisual(s);
       if (s._doorDirty) this._syncDoors(s);
       s.toLocal(cam.x, cam.y, cam.z, _l);
       const V = s.visual, h = V.half, level = levelAt(hypot3(Math.max(0, h.min.x - _l.x, _l.x - h.max.x), Math.max(0, h.min.y - _l.y, _l.y - h.max.y), Math.max(0, h.min.z - _l.z, _l.z - h.max.z)) / zoom, SHIP_FROM, V.level);
-      if (level !== V.level) { V.level = level; for (const m of V.levels) m.userData.level = level; V.doors.visible = level < 4; }
+      if (level !== V.level) { V.level = level; for (let k = 0, ms = V.levels; k < ms.length; k++) { const m = ms[k]; m.userData.level = level; } V.doors.visible = level < 4; }
       // interior geometry near the camera only
       const box = s.visual.int.geometry.boundingBox, near = !!box && box.distanceToPoint(_l) < (s.visual.int.visible ? 44 : 40);
       if (s.visual.int.visible !== near) { s.visual.int.visible = near; s.visual.docs.visible = near; }

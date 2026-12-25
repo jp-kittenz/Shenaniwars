@@ -528,7 +528,7 @@ export class Hud {
       cmd.zones(this._zones);
       const COL = ['rgba(255,140,60,0.95)', 'rgba(190,120,255,0.95)', 'rgba(255,215,90,0.95)'];
       ctx.lineWidth = 2; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      for (const zn of this._zones) {
+      for (let j = 0, zns = this._zones; j < zns.length; j++) { const zn = zns[j];
         const x = px(zn.x), z = pz(zn.z), r = Math.max(5, zn.r * scale);
         if (x < -r || z < -r || x > size + r || z > size + r) continue;
         ctx.strokeStyle = COL[zn.purpose];
@@ -540,7 +540,7 @@ export class Hud {
       ctx.setLineDash([]);
       // Transports tied to a squad: drop point while carrying, waiting point on standby; open extraction requests.
       const orch = g.ai.orchestrator;
-      for (const v of g.vehicles.list) {
+      for (let vI = 0, vs = g.vehicles.list; vI < vs.length; vI++) { const v = vs[vI];
         if (!v.alive || v.team !== me.team) continue;
         const m = orch.manifests[v.id];
         if (m.supports < 0 && m.squadId < 0) continue;
@@ -551,7 +551,7 @@ export class Hud {
       }
       // Planned convoys: members linked in order (dashed while forming up), chevron at the head.
       const list = g.vehicles.list;
-      for (const c of g.ai.squads.convoys) {
+      for (let cI = 0, cList = g.ai.squads.convoys; cI < cList.length; cI++) { const c = cList[cI];
         if (!c.active || c.team !== me.team || c.count < 2) continue;
         ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.5; ctx.setLineDash(c.state === 'assembling' ? [3, 3] : []);
         ctx.beginPath();
@@ -562,7 +562,7 @@ export class Hud {
         ctx.save(); ctx.translate(hx, hz); ctx.rotate(-a);
         ctx.beginPath(); ctx.moveTo(-5, 3); ctx.lineTo(0, 9); ctx.lineTo(5, 3); ctx.stroke(); ctx.restore();
       }
-      for (const msg of g.ai.radio.messages) {
+      for (let msgI = 0, msgs = g.ai.radio.messages; msgI < msgs.length; msgI++) { const msg = msgs[msgI];
         if (msg.type !== 5 || msg.team !== me.team || (msg.state !== 1 && msg.state !== 2) || msg.expires < g.time) continue;
         const x = px(msg.x), z = pz(msg.z);
         ctx.strokeStyle = 'rgba(255,90,90,0.95)'; ctx.lineWidth = 2;
@@ -587,7 +587,7 @@ export class Hud {
       }
     }
 
-    for (const f of g.capture.flags) {
+    for (let fI = 0, fs = g.capture.flags; fI < fs.length; fI++) { const f = fs[fI];
       // Off-map flags are pinned to the edge so the player always knows where objectives are.
       const x = clamp(px(f.x), 9, size - 9), z = clamp(pz(f.z), 9, size - 9);
       ctx.beginPath();
@@ -609,7 +609,7 @@ export class Hud {
         ctx.fillRect(x - 5, z - 5, 10, 10); ctx.strokeRect(x - 5, z - 5, 10, 10);
       }
     }
-    for (const v of g.vehicles.list) {
+    for (let vI2 = 0, vList = g.vehicles.list; vI2 < vList.length; vI2++) { const v = vList[vI2];
       if (!v.alive || (v.occupied && v.team !== me.team && !this._visibleEnemy(v))) continue;
       ctx.fillStyle = v.occupied ? teams[v.team].css : '#e8e8e8';
       ctx.save();
@@ -619,7 +619,7 @@ export class Hud {
       ctx.fillRect(-3.5, -l / 2, 7, l);
       ctx.restore();
     }
-    for (const s of g.soldiers) {
+    for (let sI = 0, ss = g.soldiers; sI < ss.length; sI++) { const s = ss[sI];
       if (!s.alive || s === me || s.vehicle) continue;
       if (s.team !== me.team && s.spotted <= 0) continue; // enemies only appear while revealed by gunfire
       ctx.fillStyle = teams[s.team].css;

@@ -647,7 +647,7 @@ export class AIAgent {
   _activityYaw() {
     const s = this.s, g = this.game;
     let best = NaN, bd = 35 * 35;
-    for (const v of g.vehicles.list) {
+    for (let i = 0, vs = g.vehicles.list; i < vs.length; i++) { const v = vs[i];
       if (!v.alive || Math.abs(v.speed) < 3 || v.def.kind !== 'ground') continue;
       const dx = v.pos.x - s.pos.x, dz = v.pos.z - s.pos.z, d = dx * dx + dz * dz;
       if (d < bd) { bd = d; best = Math.atan2(dx, dz); }

@@ -646,7 +646,7 @@ export class LogisticsSystem {
 
   /** The supply source a halted vehicle stands at: a Bay 1 within 7 m, or a halted supply truck within 8 m. */
   _sourceAt(v) {
-    for (const L of this.locations) {
+    for (let j = 0, Ls = this.locations; j < Ls.length; j++) { const L = Ls[j];
       if (this.owner(L) !== v.team || (L.max !== Infinity && L.current < 1)) continue;
       if ((L.bay1.x - v.pos.x) ** 2 + (L.bay1.z - v.pos.z) ** 2 < 7 * 7) return L;
     }

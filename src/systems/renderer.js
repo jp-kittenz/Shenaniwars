@@ -684,7 +684,7 @@ gl_FragColor.a = HEAT_A;`);
         if (o._cullR === undefined || (f + k) % 180 === 0) o._cullR = cullRadius(o);
         // (from its matrix, not its position: ships set their matrix directly and leave the position at the origin)
         if (top && o.matrixAutoUpdate) _csph.center.copy(o.position);
-        else { const e = top ? o.matrix.elements : o.matrixWorld.elements; _csph.center.set(e[12], e[13], e[14]); }
+        else { const e = top ? o.matrix.elements : o.matrixWorld.elements, c = _csph.center; c.x = e[12]; c.y = e[13]; c.z = e[14]; }
         _csph.radius = o._cullR * Math.max(o.scale.x, o.scale.y, o.scale.z);
         if (_frus.intersectsSphere(_csph)) continue;
         let seen = false;

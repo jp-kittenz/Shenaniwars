@@ -303,13 +303,13 @@ export class TreeField {
     this._frustum.setFromProjectionMatrix(this._vp);
     const picture = [];
     let key = '';
-    for (const b of this.shown) {
+    this.shown.forEach((b) => {
       const d = hypot2(b.x - cam.position.x, b.z - cam.position.z) - this.manager.size * 0.71;
       b.near = d < this.near + (b.near ? 14 : 0);
       b.casts = d < this.render.quality.shadowFar;
       _sph.center.set(b.x, b.y, b.z); _sph.radius = b.r;
       if (this._frustum.intersectsSphere(_sph)) { picture.push(b); key += `${b.id}${b.near ? 'n' : 'f'} `; }
-    }
+    });
     if (this.dirty || key !== this._was) {
       this._was = key;
       let near = 0, far = 0;
@@ -330,8 +330,8 @@ export class TreeField {
       else if (this.dirty || this._casts[c] !== k2) { this._casts[c] = k2; this.sets.forEach((S, k) => this._fill(S.N, c + 1, casts, k, null)); }
     });
     this.dirty = false;
-    for (const S of this.sets) S.use();
-    for (const S of this.sets) { S.near.visible = S.N.lists.some((L) => L.n > 0); S.far.visible = S.F.lists[0].n > 0; S.wide.visible = S.H.lists[0].n > 0; }
+    for (let i = 0, Ss = this.sets; i < Ss.length; i++) { const S = Ss[i]; S.use(); }
+    for (let j = 0, SList = this.sets; j < SList.length; j++) { const S = SList[j]; S.near.visible = S.N.lists.some((L) => L.n > 0); S.far.visible = S.F.lists[0].n > 0; S.wide.visible = S.H.lists[0].n > 0; }
   }
 
   /**

@@ -1062,7 +1062,7 @@ export class Game {
       const r = Math.max(Math.sqrt(reach2), T ? _tc.distanceTo(v.pos) + D.half[2] + D.half[0] + 1 : 0,
         moving ? v.def.half[2] + 3 + Math.abs(v.speed) * (v.isAircraft ? 4.5 : 2) + (v.isAircraft ? 32 : 0) : 0) + 2;
       let n = 0;
-      if (grid) n = grid.queryRadius(v.pos.x, v.pos.z, r, _rk, 0, S);
+      if (grid) { const Q = grid.at; Q[0] = v.pos.x; Q[1] = v.pos.z; Q[2] = r; n = grid.queryAt(_rk, 0, S); }
       else { for (let k = 0; k < S && n < _rk.length; k++) _rk[n++] = k; }
       // Soldiers in the path of a moving vehicle step aside (they hear and see it coming), sideways away from the
       // hull's line, unless they are pinned in place by something else (seated, climbing, ragdoll).

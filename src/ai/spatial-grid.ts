@@ -17,6 +17,8 @@ export class SpatialGrid {
   private readonly inserted: Int32Array;
   private readonly cursor: Int32Array;
   private insertedCount = 0;
+  /** What queryAt looks about: x, z and radius. */
+  readonly at = new Float64Array(3);
 
   constructor(worldSize: number, cellSize: number, capacity: number) {
     this.cell = cellSize;
@@ -66,6 +68,13 @@ export class SpatialGrid {
    * @returns number of ids written to `out`
    */
   queryRadius(x: number, z: number, r: number, out: Int32Array, idMin = 0, idMax = 0x7fffffff): number {
+    const Q = this.at; Q[0] = x; Q[1] = z; Q[2] = r;
+    return this.queryAt(out, idMin, idMax);
+  }
+
+  /** The same, about `at` (x, z, r): for those who ask hundreds of times a frame (each fraction handed over is an object). */
+  queryAt(out: Int32Array, idMin: number, idMax: number): number {
+    const x = this.at[0], z = this.at[1], r = this.at[2];
     const n = this.n, inv = 1 / this.cell, r2 = r * r;
     let c0x = Math.floor((x - r + this.half) * inv), c1x = Math.floor((x + r + this.half) * inv);
     let c0z = Math.floor((z - r + this.half) * inv), c1z = Math.floor((z + r + this.half) * inv);

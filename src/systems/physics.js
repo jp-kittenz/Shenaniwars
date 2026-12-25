@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { quickBodies, stepped } from './body-reads.js';
 import { CONFIG, GROUP } from '../core/config.js';
 import { clamp, hypot2, hypot3 } from '../core/math.js';
 
@@ -33,6 +34,7 @@ export class PhysicsSystem {
    */
   static async create(map) {
     await RAPIER.init();
+    quickBodies(RAPIER);
     return new PhysicsSystem(map);
   }
 
@@ -67,7 +69,7 @@ export class PhysicsSystem {
     for (const p of map.props) this._addProp(p);
     // Rapier builds its query acceleration structure during a step; prime it so
     // ray queries work before the first simulated frame.
-    this.world.step();
+    this.world.step(); stepped();
   }
 
   _buildTerrain() {
@@ -149,6 +151,7 @@ export class PhysicsSystem {
    */
   step() {
     const w = this.world;
+    stepped();
     if (!w.physicsPipeline) { w.step(this.events, this.hooks); return; }
     w.physicsPipeline.step(w.gravity, w.integrationParameters, w.islands, w.broadPhase, w.narrowPhase, w.bodies, w.colliders,
       w.softBodies, w.impulseJoints, w.multibodyJoints, w.ccdSolver, this.events, this.hooks);

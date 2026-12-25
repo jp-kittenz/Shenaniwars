@@ -187,7 +187,7 @@ export class WarTactics {
     const base = flags.find((f: any) => f.base && f.owner === team);
     const enemyBase = flags.find((f: any) => f.base && f.owner === 1 - team);
     const ax = base && enemyBase ? enemyBase.x - base.x : 0, az = base && enemyBase ? enemyBase.z - base.z : 1, al = Math.hypot(ax, az) || 1;
-    for (const op of C.ops) {
+    for (let n = 0, opList = C.ops; n < opList.length; n++) { const op = opList[n];
       if (!op.active || op.flag < 0) continue;
       if (op.type === OT.DEFEND) {
         defend++;
@@ -210,14 +210,14 @@ export class WarTactics {
     }
     // Where every squad was 40 s ago (one sample every 5 s).
     const slot = Math.floor(time / 5) % 9, old = (slot + 1) % 9, T = this.track;
-    for (const q of squads) if (q.team === team && q.id < 256) { const k = (q.id * 9 + slot) * 2; T[k] = q.dismounted >= 2 ? q.cx : NaN; T[k + 1] = q.cz; }
+    for (let qI = 0, qs = squads; qI < qs.length; qI++) { const q = qs[qI]; if (q.team === team && q.id < 256) { const k = (q.id * 9 + slot) * 2; T[k] = q.dismounted >= 2 ? q.cx : NaN; T[k + 1] = q.cz; } }
     // What is really happening at each flag that is not ours: who closes on it (15 m in that time) or fights close to it,
     // from which sides, and who is stronger there. An operation on paper is no envelopment.
     for (let f = 0; f < flags.length; f++) {
       const fl = flags[f];
       if (byFlag[f] === 0 || fl.owner === team) continue;
       const yaws = this.yaws, going = this.going; let ny = 0, bins = 0, bearings = 0;
-      for (const q of squads) {
+      for (let qI2 = 0, qList = squads; qI2 < qList.length; qI2++) { const q = qList[qI2];
         if (!q.alive || q.team !== team || q.kind !== 0 || q.dismounted < 2 || q.id >= 256) continue;
         const d = Math.hypot(q.cx - fl.x, q.cz - fl.z), k = (q.id * 9 + old) * 2;
         if (d > 260 || ny >= yaws.length || Number.isNaN(T[k])) continue;
@@ -228,7 +228,7 @@ export class WarTactics {
       }
       if (ny > 0) {
         let us = 0, them = 0;
-        for (const m of g.soldiers) if (m.alive && !m.vehicle && (m.pos.x - fl.x) ** 2 + (m.pos.z - fl.z) ** 2 < 150 * 150) { if (m.team === team) us++; else them++; }
+        for (let mI = 0, ms = g.soldiers; mI < ms.length; mI++) { const m = ms[mI]; if (m.alive && !m.vehicle && (m.pos.x - fl.x) ** 2 + (m.pos.z - fl.z) ** 2 < 150 * 150) { if (m.team === team) us++; else them++; } }
         if (them >= 2 && us >= 2.5 * them) this.mark(team, Tactic.DEFEAT_IN_DETAIL);
       }
       let wide = 0, side = 0, moving = 0;
@@ -247,7 +247,7 @@ export class WarTactics {
     // Oblique order: most of the attackers are on one wing and well ahead, the few on the other are held back.
     let ln = 0, l0 = 1e9, l1 = -1e9;
     const lat = this.lat, fwd = this.fwd, men = this.men;
-    for (const q of squads) {
+    for (let qI3 = 0, qAll = squads; qI3 < qAll.length; qI3++) { const q = qAll[qI3];
       if (!q.alive || q.team !== team || q.kind !== 0 || q.dismounted < 2 || q.id >= 256 || ln >= lat.length) continue;
       const k = (q.id * 9 + old) * 2; if (Number.isNaN(T[k])) continue;
       if (((q.cx - T[k]) * ax + (q.cz - T[k + 1]) * az) / al < 15 && q.contactCentroid(time, 10, C2) === 0) continue;

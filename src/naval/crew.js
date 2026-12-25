@@ -573,7 +573,7 @@ export class ShipCrew {
     if (p[3] >= 0 && d < 2.6) this.sys.setDoor(sh, p[3], 1, 2.5);
     // someone close ahead (on his way, or standing): he slows behind him, and steps round one who is standing
     let k = 1, side = 0;
-    if (d > 0.01) for (const o of sh.crew) {
+    if (d > 0.01) for (let i = 0, os = sh.crew; i < os.length; i++) { const o = os[i];
       if (o === s || !o.alive || !o.pinned) continue;
       const oj = o.crewJob, ox = oj.lx - j.lx, oz = oj.lz - j.lz;
       if (Math.abs(oj.ly - j.ly) > 1.2 || Math.abs(ox) > 1.6 || Math.abs(oz) > 1.6) continue;

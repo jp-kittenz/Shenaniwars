@@ -392,11 +392,11 @@ export class VehicleSystem {
    */
   _stations() {
     const g = this.game;
-    for (const st of g.map.supplies || []) {
+    for (let i = 0, sts = g.map.supplies || []; i < sts.length; i++) { const st = sts[i];
       const team = st.team;
       if (team < 0) continue;
       const vr2 = (st.r + 8) * (st.r + 8);
-      for (const v of this.list) {
+      for (let j = 0, vs = this.list; j < vs.length; j++) { const v = vs[j];
         if (!v.alive || (v.occupied ? v.team : v.spawn.team) !== team || Math.abs(v.speed) > 3) continue;
         if (v.isAircraft && v.altitude > 3) continue;
         if ((v.pos.x - st.x) ** 2 + (v.pos.z - st.z) ** 2 > vr2) continue;

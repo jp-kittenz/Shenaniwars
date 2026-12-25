@@ -126,8 +126,8 @@ export class NavalAir {
   update(dt) {
     void dt;
     this._syncDecks();
-    for (const s of this.game.ships.list) if (s.alive && !s.sunk && s.wing && s.wing.length) this._aircrewStep(s);
-    for (const v of this.list) {
+    for (let i = 0, ss = this.game.ships.list; i < ss.length; i++) { const s = ss[i]; if (s.alive && !s.sunk && s.wing && s.wing.length) this._aircrewStep(s); }
+    for (let j = 0, vs = this.list; j < vs.length; j++) { const v = vs[j];
       const s = v.navShip;
       if (!s || v.spawn.lost) continue;
       this._home(v);
@@ -519,7 +519,7 @@ export class NavalAir {
 
   /** Fixed step: the deck crew's moves, catapult strokes and arresting wires. */
   fixedUpdate(h) {
-    for (const v of this.list) {
+    for (let i = 0, vs = this.list; i < vs.length; i++) { const v = vs[i];
       if (!v.alive || !v.navShip) { v.navLaunch = null; continue; }
       if (v.navLaunch) { this._launchStep(v, h); continue; }
       const a = v.driver && v.driver.ai;

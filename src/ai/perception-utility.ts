@@ -308,7 +308,7 @@ export class PerceptionAndUtilityEngine {
       // (the manned aircraft are picked out of all the vehicles once a step, for everybody)
       if (this.airT !== time) {
         this.airT = time; this.air.length = 0;
-        for (const av of g.vehicles.list) if (av.isAircraft && av.alive && av.occupied) this.air.push(av);
+        for (let j = 0, avs = g.vehicles.list; j < avs.length; j++) { const av = avs[j]; if (av.isAircraft && av.alive && av.occupied) this.air.push(av); }
       }
       const list = this.air;
       for (let i = 0; i < list.length && n < CAND.length; i++) {

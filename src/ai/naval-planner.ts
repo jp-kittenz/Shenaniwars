@@ -178,7 +178,7 @@ export class NavalPlanner {
     const running = (k: string) => this.ops.filter((o) => !o.done && o.kind === k).length;
 
     // --- search and rescue: where one of our ships went down (survivors in the water and in the liferafts)
-    for (const site of C.sar) {
+    for (let j = 0, sites = C.sar; j < sites.length; j++) { const site = sites[j];
       // (people in the rafts last: the search goes on while any are out there)
       if (site.team !== team || site.cleared || site.taken || time - site.t > (site.rafts > 0 ? 1800 : 420)) continue;
       const sw = this.swimmers(site.x, site.z), lives = sw + site.rafts;
@@ -191,7 +191,7 @@ export class NavalPlanner {
     }
 
     // --- anti-ship strike: an enemy warship within reach of a missile boat with missiles left
-    for (const o of g.ships.list) {
+    for (let oI = 0, os = g.ships.list; oI < os.length; oI++) { const o = os[oI];
       if (!o.alive || o.team === team || o.abandon || o.atBerth || o.stowedIn || (o.def.small && o.def.cls !== 'missileboat' && o.def.cls !== 'patrolboat')) continue;
       const mbs = C.free(team, 'missileboat').filter((c: any) => c.mounts.some((m: any) => m.kind === 'ashm' && m.ashm > 0));
       const mb = this.nearestFree(mbs, o.pos.x, o.pos.z);
@@ -209,7 +209,7 @@ export class NavalPlanner {
         const mbs = C.free(team, 'missileboat').filter((c: any) => g.navalWeapons && g.navalWeapons.lacmLeft(c) > 0);
         const mb = this.nearestFree(mbs, fl.x, fl.z);
         let ours = 0;
-        for (const u of g.soldiers) if (u.alive && u.team === team && Math.hypot(u.pos.x - fl.x, u.pos.z - fl.z) < 70) ours++;
+        for (let uI = 0, us = g.soldiers; uI < us.length; uI++) { const u = us[uI]; if (u.alive && u.team === team && Math.hypot(u.pos.x - fl.x, u.pos.z - fl.z) < 70) ours++; }
         // (in reach from the sea: her own range from a firing point off the coast, or a mobile radar truck's circle)
         const reach = mb ? this.lacmFeasible(mb, fl.x, fl.z) : null;
         const n = Math.min(4, Math.max(2, Math.round(H.enemyEst[f] / 2)));
@@ -228,7 +228,7 @@ export class NavalPlanner {
       // --- naval gunfire support: ours attacking a coastal flag
       if (fl.owner !== team && this.cooled(NavOpt.FIRE_SUPPORT, f, time)) {
         let att = 0;
-        for (const q of g.ai.squads.squads) if (q.team === team && q.alive > 0 && Math.hypot(q.cx - fl.x, q.cz - fl.z) < 260) att++;
+        for (let qI = 0, qs = g.ai.squads.squads; qI < qs.length; qI++) { const q = qs[qI]; if (q.team === team && q.alive > 0 && Math.hypot(q.cx - fl.x, q.cz - fl.z) < 260) att++; }
         const boat = this.nearestFree([...C.free(team, 'patrolboat'), ...C.free(team, 'missileboat')], fl.x, fl.z);
         add({ id: NavOpt.FIRE_SUPPORT, name: `NGFS ${fl.name}`, util: 0.8 + att * 0.3 + H.enemyEst[f] * 0.05, why: `${att} squad${att === 1 ? '' : 's'} of ours fighting for ${fl.name} by the shore`,
           q: [att > 0, H.enemyEst[f] > 0.5, Math.min(1, 0.35 + att * 0.15), guns ? 0.3 : 0.85, !!boat],
@@ -341,11 +341,11 @@ export class NavalPlanner {
     }
 
     // --- withdrawal: a squad of ours worn down by the water's edge, far from friends: taken off by sea
-    for (const q of g.ai.squads.squads) {
+    for (let qI2 = 0, qList = g.ai.squads.squads; qI2 < qList.length; qI2++) { const q = qList[qI2];
       if (q.team !== team || q.kind !== 0 || q.alive === 0 || q.alive > 3 || q.navalLanding || q.held) continue;
       if ((q.suppressionAvg || 0) < 0.35) continue;
       let friend = 1e9;
-      for (const o of flags) if (o.owner === team) friend = Math.min(friend, Math.hypot(o.x - q.cx, o.z - q.cz));
+      for (let oI2 = 0, oList = flags; oI2 < oList.length; oI2++) { const o = oList[oI2]; if (o.owner === team) friend = Math.min(friend, Math.hypot(o.x - q.cx, o.z - q.cz)); }
       if (friend < 700) continue;
       const B = C.beach(q.cx, q.cz);
       if (!B || B.inland > 160) continue;

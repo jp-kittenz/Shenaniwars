@@ -730,7 +730,7 @@ export class Utilities {
     if (!this.mineMesh) return;
     const g = this.game, p = g.player, detector = p.alive && p.weapon && p.weapon.id === 'metaldet';
     let n = 0;
-    for (const m of this.mines) {
+    for (let i = 0, ms = this.mines; i < ms.length; i++) { const m = ms[i];
       if (!m.on) continue;
       // own side's mines are known; enemy mines show only to a metal detector within 4 m
       const seen = m.team === p.team || (detector && (m.x - p.pos.x) ** 2 + (m.z - p.pos.z) ** 2 < 16);
@@ -740,10 +740,10 @@ export class Utilities {
     }
     this.mineMesh.count = n; this.mineMesh.instanceMatrix.needsUpdate = true;
     n = 0;
-    for (const o of this.glows) { _m.makeRotationZ(1.57).setPosition(o.x, o.y, o.z); this.glowMesh.setMatrixAt(n++, _m); }
+    for (let j = 0, os = this.glows; j < os.length; j++) { const o = os[j]; _m.makeRotationZ(1.57).setPosition(o.x, o.y, o.z); this.glowMesh.setMatrixAt(n++, _m); }
     this.glowMesh.count = n; this.glowMesh.instanceMatrix.needsUpdate = true;
-    for (const k of DRONE_KINDS) { this.droneMesh[k].count = 0; this.propMesh[k].count = 0; }
-    for (const d of this.drones) {
+    for (let kI = 0, ks = DRONE_KINDS; kI < ks.length; kI++) { const k = ks[kI]; this.droneMesh[k].count = 0; this.propMesh[k].count = 0; }
+    for (let dI = 0, ds = this.drones; dI < ds.length; dI++) { const d = ds[dI];
       if (d === this.piloting || d.gone) continue;
       const R = d.f.R, dm = this.droneMesh[d.kind], pm = this.propMesh[d.kind];
       _rm.set(R[0], R[1], R[2], d.x, R[3], R[4], R[5], d.y, R[6], R[7], R[8], d.z, 0, 0, 0, 1);
@@ -751,9 +751,9 @@ export class Utilities {
       // (stopped props are not a blur)
       if (d.f.thrust > 1) pm.setMatrixAt(pm.count++, _rm);
     }
-    for (const k of DRONE_KINDS) { this.droneMesh[k].instanceMatrix.needsUpdate = true; this.propMesh[k].instanceMatrix.needsUpdate = true; }
+    for (let kI2 = 0, kList = DRONE_KINDS; kI2 < kList.length; kI2++) { const k = kList[kI2]; this.droneMesh[k].instanceMatrix.needsUpdate = true; this.propMesh[k].instanceMatrix.needsUpdate = true; }
     n = 0;
-    for (const o of this.thrown) { if (n >= 64) break; _m.makeTranslation(o.x, o.y, o.z); this.thrownMesh.setMatrixAt(n++, _m); }
+    for (let oI = 0, oList = this.thrown; oI < oList.length; oI++) { const o = oList[oI]; if (n >= 64) break; _m.makeTranslation(o.x, o.y, o.z); this.thrownMesh.setMatrixAt(n++, _m); }
     this.thrownMesh.count = n; this.thrownMesh.instanceMatrix.needsUpdate = true;
     void _zero;
   }

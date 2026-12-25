@@ -77,7 +77,7 @@ export class CoastalBatteries {
     const range = v.weapons[0].def.range;
     // enemy warships first (nearest), then landing craft and amphibious vehicles afloat
     let tg = null, bd = range * range;
-    for (const s of g.ships ? g.ships.list : []) {
+    for (let i = 0, ss = g.ships ? g.ships.list : []; i < ss.length; i++) { const s = ss[i];
       if (!s.alive || s.team === G.team) continue;
       const d = (s.pos.x - v.pos.x) ** 2 + (s.pos.z - v.pos.z) ** 2;
       if (d < bd && this._clear(v.pos.x, v.pos.y + 4, v.pos.z, s.pos.x, 12, s.pos.z)) { bd = d; tg = s; }
@@ -85,7 +85,7 @@ export class CoastalBatteries {
     if (!tg) {
       bd = range * range;
       const T = g.map.terrain, wl = CONFIG.world.waterLevel;
-      for (const u of g.vehicles.list) {
+      for (let j = 0, us = g.vehicles.list; j < us.length; j++) { const u = us[j];
         if (!u.alive || !u.occupied || u.team === G.team || u.isAircraft || u.def.static) continue;
         const d = (u.pos.x - v.pos.x) ** 2 + (u.pos.z - v.pos.z) ** 2;
         if (d >= bd || T.baseHeight(u.pos.x, u.pos.z) > wl - 0.5) continue;

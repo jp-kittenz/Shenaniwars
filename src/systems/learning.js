@@ -316,7 +316,7 @@ export class LearningSystem {
     const prev = this.flagOwner[f.id];
     this.flagOwner[f.id] = owner;
     const r = (f.radius || CONFIG.match.captureRadius || 16) + 10;
-    for (const s of this.game.soldiers) {
+    for (let i = 0, ss = this.game.soldiers; i < ss.length; i++) { const s = ss[i];
       if (!s.alive || s.isPlayer || (s.pos.x - f.x) ** 2 + (s.pos.z - f.z) ** 2 > r * r) continue;
       if (s.team === owner) this.reward(s, 'objective', 0, 0, 0, 0, 0.8);
       else if (s.team === prev) this.reward(s, 'objective lost', 0, 0, 0, 0, -0.5);
@@ -506,7 +506,7 @@ export class LearningSystem {
   commanderAssess(team, cmd) {
     const g = this.game, M = this.mlp;
     let elig = 0;
-    for (const s of g.soldiers) if (s.team === team && this.isEligibleLearningInfantry(s)) elig++;
+    for (let j = 0, ss = g.soldiers; j < ss.length; j++) { const s = ss[j]; if (s.team === team && this.isEligibleLearningInfantry(s)) elig++; }
     M.publish(team, elig, this.slotsOf[team]);
     if (!this.enabled) return;
     const flags = g.capture.flags, F = g.ai.frontline, L = g.logistics, B = g.ai.board, t = g.time;
