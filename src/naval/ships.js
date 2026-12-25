@@ -314,19 +314,22 @@ export class ShipSystem {
     if (c) return c;
     const N = this.nav, n = N.n;
     c = new Float32Array(n * n).fill(1e6);
-    const q = [];
-    for (let k = 0; k < n * n; k++) if (N.depth[k] < T + 3) { c[k] = 0; q.push(k); }
-    // grassfire (8-neighbour, chamfer)
+    for (let k = 0; k < n * n; k++) if (N.depth[k] < T + 3) c[k] = 0;
+    // grassfire (8-neighbour, chamfer): down the grid from its west, north and the two corners between, then back up
     for (let pass = 0; pass < 2; pass++) {
-      const order = pass === 0 ? [0, n, 1] : [n - 1, -1, -1];
-      for (let j = order[0]; j !== order[1]; j += order[2]) for (let i = order[0]; i !== order[1]; i += order[2]) {
-        const k = j * n + i;
-        for (const [di, dj, w] of pass === 0 ? [[-1, 0, 1], [0, -1, 1], [-1, -1, 1.41], [1, -1, 1.41]] : [[1, 0, 1], [0, 1, 1], [1, 1, 1.41], [-1, 1, 1.41]]) {
-          const ii = i + di, jj = j + dj;
-          if (ii < 0 || jj < 0 || ii >= n || jj >= n) continue;
-          const v = c[jj * n + ii] + w * NAV;
-          if (v < c[k]) c[k] = v;
+      const s = pass === 0 ? 1 : -1, side = NAV, slant = 1.41 * NAV;
+      for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) {
+        const j = s > 0 ? b : n - 1 - b, i = s > 0 ? a : n - 1 - a, k = j * n + i;
+        let m = c[k];
+        if (m === 0) continue;
+        if (a > 0) { const v = c[k - s] + side; if (v < m) m = Math.fround(v); }
+        if (b > 0) {
+          const up = k - s * n;
+          let v = c[up] + side; if (v < m) m = Math.fround(v);
+          if (a > 0) { v = c[up - s] + slant; if (v < m) m = Math.fround(v); }
+          if (a < n - 1) { v = c[up + s] + slant; if (v < m) m = Math.fround(v); }
         }
+        c[k] = m;
       }
     }
     this._clr.set(key, c);
