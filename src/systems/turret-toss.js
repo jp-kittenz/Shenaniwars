@@ -12,6 +12,8 @@ export class TurretToss {
     this.game = game;
     /** @type {{mesh: THREE.Mesh, vx: number, vy: number, vz: number, wx: number, wy: number, wz: number, t: number}[]} */
     this.flying = [];
+    /** Thrown turrets whose simpler versions are still to be baked. @type {THREE.Mesh[]} */
+    this.baking = [];
     this.stats = { tossed: 0 };
     // (its own material: the lying wrecks' is drawn batched, and one shared by both makes three.js check its shader at every switch)
     const R = game.render, m = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -29,8 +31,10 @@ export class TurretToss {
     const geo = bakeHulk(v, { only: node, burnt: 1, pivot: pv });
     if (!geo) return;
     const mesh = new THREE.Mesh(geo, this.mat);
-    // (its simpler versions, for when it lies there: WreckRing)
-    mesh.userData.simple = [0, 1, 2].map((level) => bakeHulk(v, { only: node, burnt: 1, pivot: pv, level }));
+    // (its simpler versions, for when it lies there: WreckRing. One a frame from the next on, as it stands now)
+    const at = node.matrixWorld.clone(), simple = mesh.userData.simple = /** @type {any[]} */ ([]);
+    mesh.userData.bake = () => { if (simple.length < 3) simple.push(bakeHulk(v, { only: node, burnt: 1, pivot: pv, level: simple.length, at })); return simple.length < 3; };
+    this.baking.push(mesh);
     mesh.position.copy(pv); mesh.castShadow = true; mesh.receiveShadow = true;
     g.render.scene.add(mesh);
     node.visible = false;
@@ -43,6 +47,7 @@ export class TurretToss {
 
   update(dt) {
     const g = this.game, T = g.map.terrain;
+    if (this.baking.length && !this.baking[0].userData.bake()) this.baking.shift();
     for (let i = this.flying.length - 1; i >= 0; i--) {
       const f = this.flying[i], p = f.mesh.position;
       f.t += dt;

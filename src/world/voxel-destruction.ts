@@ -16,6 +16,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { levelAt } from './mesh-lod.js';
 import { buildingParts, K, SOLID } from './buildings.js';
 // @ts-ignore (plain JS module)
 import { bakeHulk, hulkMaterial } from '../entities/wreck-bake.js';
@@ -966,6 +967,8 @@ export class WreckRing {
   /** Newest hulks drawn from the real model (the rest fall back to the plain box). */
   readonly hulk: any[] = [];
   private hulkOrder: number[] = [];
+  /** Versions of hulks still to be baked, one a frame. */
+  private readonly later: { i: number, it: any, v: any, k: number, bake: () => any, geo: any }[] = [];
 
   add(v: any): void {
     if (!v || v.isAircraft || v.def.static || v.def.kind !== 'ground') return;
@@ -975,20 +978,32 @@ export class WreckRing {
     // close by, and as the simpler versions the vehicle itself was drawn with further off.
     const R = this.game.render, burnt = v.deathKind === 'wreck' ? 0 : 1;
     if (this.batch && v.visual) {
-      const c = R.camera.position, near = (v.pos.x - c.x) ** 2 + (v.pos.z - c.z) ** 2 < 60 * 60;
-      const geo = [near ? {} : { level: 0 }, { level: 0 }, { level: 1 }, { level: 2 }].map((o, k) => (k === 1 && !near ? null : bakeHulk(v, { burnt, ...o })));
-      if (geo[0]) {
-        const it = this.batch.add(v.pos.x, v.pos.z, HULK_FROM);
-        // (a turret lifted off by the cook-off has come down by now: it lies there with the hull)
-        const T = v._tossMesh;
-        const S: any[] = T ? [T.geometry, ...T.userData.simple] : [];
-        if (T) { T.updateMatrixWorld(true); for (const g of S) if (g) g.applyMatrix4(T.matrixWorld); }
-        geo.forEach((g, k) => { const t = S[near || k ? k : 1]; if (g) this.batch.set(it, k, t ? mergeGeometries([g, t], false) : g); });
+      const c = R.camera.position, far = Math.hypot(v.pos.x - c.x, v.pos.z - c.z), near = far < 60;
+      const kinds: any[] = near ? [{}, { level: 0 }, { level: 1 }, { level: 2 }] : [{ level: 0 }, null, { level: 1 }, { level: 2 }];
+      v.visual.root.updateMatrixWorld(true);
+      const at = (v.visual.full || v.visual.root).matrixWorld.clone(), it = this.batch.add(v.pos.x, v.pos.z, HULK_FROM);
+      // (a turret lifted off by the cook-off has come down by now: it lies there with the hull)
+      const T = v._tossMesh;
+      if (T) { while (T.userData.bake()); T.updateMatrixWorld(true); }
+      const turret: any[] = T ? [T.geometry, ...T.userData.simple] : [];
+      const bake = (k: number): any => {
+        const g = bakeHulk(v, { burnt, at, ...kinds[k] }), t = turret[near || k ? k : 1];
+        if (t) t.applyMatrix4(T.matrixWorld);
+        return g && t ? mergeGeometries([g, t], false) : g;
+      };
+      // The version for where it is looked at from now, the others after it, each baked in one frame and taken into the
+      // batch in the next: all in one was a hitch of its own.
+      let first = levelAt(far, HULK_FROM, 0);
+      if (!kinds[first]) first = 0;
+      const now = bake(first);
+      if (now) {
+        this.batch.set(it, first, now);
+        for (let k = 0; k < kinds.length; k++) if (k !== first && kinds[k]) this.later.push({ i, it, v, k, bake: () => bake(k), geo: null });
         this.hulk[i] = it;
         this.hulkOrder.push(i);
         const keep = hulksKept(this.game);
         while (this.hulkOrder.length > keep) this.simplify();
-      }
+      } else this.batch.remove(it);
     }
     if (v._tossMesh) { v._tossMesh.removeFromParent(); v._tossMesh.geometry.dispose(); v._tossMesh = null; }
     const h = v.def.half;
@@ -1053,6 +1068,18 @@ export class WreckRing {
 
   /** IMR-2 dozers clear hulks they drive into (1 Hz). */
   update(dt: number): void {
+    // (unless the hulk has gone since, or its vehicle is back in use)
+    const L = this.later[0];
+    if (L) {
+      if (this.hulk[L.i] !== L.it || (!L.geo && L.v.alive)) this.later.shift();
+      else if (!L.geo) { L.geo = L.bake(); if (!L.geo) this.later.shift(); }
+      else {
+        this.later.shift();
+        this.batch.set(L.it, L.k, L.geo);
+        // (making room for it may have cost this very hulk its place: what was just taken in goes with it)
+        if (this.hulk[L.i] !== L.it) { this.batch.all.add(L.it); this.batch.remove(L.it); }
+      }
+    }
     this.acc += dt;
     if (this.acc < 1) return;
     this.acc = 0;

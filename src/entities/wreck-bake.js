@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { partLevels } from './vehicle-lod.js';
 
-const _m = new THREE.Matrix4(), _mi = new THREE.Matrix4(), _c = new THREE.Color();
+const _m = new THREE.Matrix4(), _b = new THREE.Matrix4(), _mi = new THREE.Matrix4(), _c = new THREE.Color();
 
 /**
  * Bakes a vehicle's shown model into one vertex-coloured geometry, for a hulk that stays on the battlefield after the
@@ -9,8 +9,9 @@ const _m = new THREE.Matrix4(), _mi = new THREE.Matrix4(), _c = new THREE.Color(
  * or relative to `pivot` (a Vector3) when given. `only` bakes just that subtree, `skip` leaves one out.
  * `burnt` (0..1) chars it: soot-black with rust and grey ash in patches; otherwise it is only dulled and dirtied.
  * `level` takes the parts' simpler versions (vehicle-lod.js: 0 from 30 m, 1 from 120 m, 2 from 350 m) in place of the model.
+ * `at` is the world matrix the subtree (`only`, else the shown model) stood at, for a version baked some frames later.
  * Glass, custom shaders, sprites and lines are left out.
- * @param {any} v vehicle @param {{only?: THREE.Object3D, skip?: THREE.Object3D, burnt?: number, pivot?: THREE.Vector3, level?: number}} [o]
+ * @param {any} v vehicle @param {{only?: THREE.Object3D, skip?: THREE.Object3D, burnt?: number, pivot?: THREE.Vector3, level?: number, at?: THREE.Matrix4}} [o]
  * @returns {THREE.BufferGeometry|null}
  */
 export function bakeHulk(v, o = {}) {
@@ -45,8 +46,11 @@ export function bakeHulk(v, o = {}) {
   const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Uint8Array(nv * 3);
   const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
   const burnt = o.burnt || 0, px = o.pivot ? o.pivot.x : 0, py = o.pivot ? o.pivot.y : 0, pz = o.pivot ? o.pivot.z : 0;
+  // (from where it stands now back to where it stood)
+  const back = o.at && !o.at.equals(top.matrixWorld) ? new THREE.Matrix4().copy(top.matrixWorld).invert().premultiply(o.at) : null;
   let vo = 0, io = 0;
   const put = (n, M) => {
+    if (back) M = _b.multiplyMatrices(back, M);
     const S = simple && simple.get(n), g = S ? S.geo : n.geometry, count = S ? S.from.length : g.attributes.position.count, e = M.elements, ps = g.attributes.position, ns = g.attributes.normal, cs = n.material.vertexColors ? g.attributes.color : null;
     const mc = n.material.color || _c.setRGB(1, 1, 1);
     _mi.copy(M).invert().transpose();
