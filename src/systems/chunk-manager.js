@@ -11,6 +11,7 @@ import { groundMaterial } from '../world/ground-material.js';
 import { cyl, box, merge } from '../world/geo.js';
 import { canBatch } from './batch-space.js';
 import { quickBatch, nearShadowOnly } from './batch-cull.js';
+import { meter } from './frame-meter.js';
 import { ChunkBatch, small } from './chunk-batch.js';
 
 /** Destructible prop types (hidden one by one when destroyed). */
@@ -146,6 +147,7 @@ export class ChunkManager {
   /** Building geometry of a chunk at a LOD (interiors, furniture and glass only at high detail). */
   _buildingGeometry(c, lod) {
     if (!c.buildings.length) return null;
+    meter.boxes++;
     const out = _written; out.n = 0;
     for (const b of c.buildings) emitParts(b, buildingParts(b), lod, out);
     if (!out.n) return null;

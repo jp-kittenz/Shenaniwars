@@ -1,3 +1,4 @@
+import { DebugPanel } from './debug-panel.js';
 import { settle } from '../core/shape.ts';
 import { ScopeView } from './scope.js';
 import { OpsPanel } from './ops-panel.js';
@@ -90,10 +91,10 @@ export class Hud {
     this._slow = 0;
     this._noticeTimer = 0;
     this.damageFlash = 0;
-    this.debug = new URLSearchParams(location.search).has('debug');
-    this.el.debug.classList.toggle('hidden', !this.debug);
-    this._dbg = this.el.debug.appendChild(document.createElement('span'));
-    this._fps = 60;
+    /** ?debug or the menu's DEBUG button. */
+    this.readout = new DebugPanel(game, this.el.debug);
+    this.debug = false;
+    this.setDebug(new URLSearchParams(location.search).has('debug'));
 
     const bus = game.bus;
     bus.on('kill', (attacker, victim, cause) => this._feed(attacker, victim, cause));
@@ -221,8 +222,7 @@ export class Hud {
     this.ops.update(dt);
     g.render.damage = this.damageFlash + (s.alive ? clamp(1 - s.health / 45, 0, 0.6) : g.playerCtl.overhead ? 0 : 0.5);
     if (this._noticeTimer > 0 && (this._noticeTimer -= dt) <= 0) e.notice.classList.remove('show');
-    this._fps += (1 / Math.max(dt, 0.001) - this._fps) * 0.05;
-    if (this.debug) this._spikes(g);
+    if (this.debug) this.readout.update();
     // FPS readout: frames actually presented (game._frame counts them over half-second windows)
     if (g.fps && g.fps !== this._c.fps) {
       const f = this._c.fps = g.fps;
@@ -357,10 +357,6 @@ export class Hud {
           e.captureBar.style.background = here.v < 0 ? CONFIG.teams[0].css : CONFIG.teams[1].css;
         }
       }
-      if (this.debug) {
-        this._dbg.textContent = document.body.classList.contains('touch') ? this._gpu(g) : `${this._gpu(g)}\n` +
-          `chunks ${g.chunks.stats.visible}/${g.chunks.stats.built} built\n${g.ai.statsLine()}` + this._explain(g);
-      }
     }
     if ((this._mapTimer -= dt) <= 0) { this._mapTimer = 0.125; this._drawMinimap(); }
   }
@@ -368,93 +364,7 @@ export class Hud {
   /** @param {boolean} on the debug readout (?debug or the menu's DEBUG button) */
   setDebug(on) {
     this.debug = on;
-    this.el.debug.classList.toggle('hidden', !on);
-  }
-
-  /**
-   * Debug readout: the frames of the last two seconds one by one. An average hides the hitches: this keeps the time
-   * between frames as shown on screen, and how often the resolution governor changed the canvas size (each time every
-   * render target is made anew). Called every frame while the readout is on.
-   */
-  _spikes(g) {
-    const now = performance.now(), F = this._ft || (this._ft = { ms: new Float32Array(300), n: 0, last: now, since: now, res: g.render.resScale, resizes: 0, total: 0, cpu: 0, line: '' });
-    const d = now - F.last, scale = g.render.resScale;
-    F.last = now;
-    if (d > 1500) { F.n = 0; F.since = now; return; }        // (paused, or the readout was off)
-    if (F.n < F.ms.length) F.ms[F.n++] = d;
-    if (scale !== F.res) { F.res = scale; F.resizes++; F.total++; }
-    if (now - F.since < 2000 || !F.n) return;
-    const a = F.ms.slice(0, F.n).sort(), slow = a.length - a.findLastIndex((x) => x <= 34) - 1;
-    F.line = `frame ms: median ${a[a.length >> 1].toFixed(0)}  p95 ${a[Math.min(a.length - 1, Math.floor(a.length * 0.95))].toFixed(0)}  max ${a[a.length - 1].toFixed(0)}  over 34: ${slow}/${a.length}\n`
-      + `main thread ${g.render.cpuAvg.toFixed(0)} ms  DPR changes ${F.resizes} (${F.total} in all)${g.render.governor.note ? '  ' + g.render.governor.note : ''}\n`;
-    F.n = 0; F.since = now; F.resizes = 0;
-  }
-
-  /**
-   * Debug readout, once a frame: where the frame before went. `gap` ms from its start to the start of this one, of which the
-   * game's own steps took `sim` and handing the picture over `draw`; the rest is waiting (for the graphics chip, the screen,
-   * or the browser clearing memory between frames). The slowest of the last two seconds is kept apart; `meter` ms this readout's own
-   * counting took are taken out of the frame, not blamed on the game.
-   */
-  timed(gap, sim, draw, meter = 0) {
-    const T = this._tm || (this._tm = { n: 0, gap: 0, sim: 0, draw: 0, worst: [0, 0, 0], since: performance.now(), line: '', gc: 0, small: 0 }), now = performance.now();
-    if (!this._gc && typeof FinalizationRegistry !== 'undefined') {
-      // Clearings of the memory, small ones (about a millisecond, several a second) and full ones (the long pauses) apart. An
-      // object nobody holds is reported gone after either; one that has been held through two small ones has moved to the
-      // old part of the memory, which only a full one clears. So one is held for three small ones, then let go.
-      let held = null, till = 0, by = 0;
-      const lay = () => { held = {}; till = T.small + 3; by = performance.now() + 20000; R.register(held, 1); };
-      const R = this._gc = new FinalizationRegistry((full) => {
-        if (full) { T.gc++; lay(); return; }
-        T.small++; R.register({}, 0);
-        if (held && (T.small >= till || performance.now() > by)) held = null;
-      });
-      R.register({}, 0); lay();
-    }
-    gap -= meter;
-    if (gap > 0 && gap < 1500) { T.n++; T.gap += gap; T.sim += sim; T.draw += draw; if (gap > T.worst[0]) T.worst = [gap, sim, draw]; }
-    if (now - T.since < 2000 || !T.n) return;
-    const f = (g, s, d) => `game ${s.toFixed(0)} draw ${d.toFixed(0)} wait ${Math.max(0, g - s - d).toFixed(0)}`, W = T.worst, G = this.game.gpuTimer;
-    T.line = `${f(T.gap / T.n, T.sim / T.n, T.draw / T.n)}  GPU ${G.ms < 0 ? '?' : G.ms.toFixed(0)}  slowest ${W[0].toFixed(0)}: ${f(W[0], W[1], W[2])}  GCs full ${T.gc} small ${T.small}\n`;
-    T.n = 0; T.gap = T.sim = T.draw = 0; T.worst = [0, 0, 0]; T.since = now;
-  }
-
-  /** Debug readout: play by the clock on the wall and by the game's own (it lags when frames are too slow to catch up), physics steps a frame since the last text, light and weather. */
-  _clock(g) {
-    const C = g.clock, L = this._clockWas || (this._clockWas = { steps: 0, frames: 0 }), E = g.environment, n = C.frames - L.frames;
-    const at = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-    if (n > 0) { this._stepsPer = ((C.steps - L.steps) / n).toFixed(1); L.steps = C.steps; L.frames = C.frames; }
-    const tod = E.timeOfDay === 'NIGHT' || E.timeOfDay === 'MIDNIGHT' ? 'night' : E.timeOfDay === 'DUSK' || E.timeOfDay === 'SUNSET' ? 'dusk' : 'day';
-    return `time ${at(C.real)}  sim ${at(C.sim)}  steps ${this._stepsPer || '-'}/f${g.substeps ? ` (max ${g.substeps})` : ''}  tod ${tod} (${E.weather === 'LIGHT_RAIN' || E.weather === 'HEAVY_STORM' ? 'rain' : 'clear'})\n`;
-  }
-
-  /** Debug readout: what a frame costs the GPU. One frame in every two seconds is broken down by owner. */
-  _gpu(g) {
-    const S = g.renderStats, R = g.render, now = performance.now();
-    if (now - (this._gpuAt || -1e9) > 2000) { this._gpuAt = now; S.begin(); }   // (summed up after this frame's render)
-    const s = S.last, k = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${(n / 1000).toFixed(0)}k`);
-    const head = `${g.fps || this._fps.toFixed(0)} fps${g.fpsCap ? ` (cap ${g.fpsCap})` : g._lock30 ? ' (locked to 30)' : ''}  ${R.qualityName}${R.mobile ? ' mobile' : ' desktop'}  multi_draw ${S.device.multiDraw ? 'YES' : 'NO'}${g.vehicles.batches ? '' : ' (vehicles unbatched)'}\n`
-      + ((this._ft && this._ft.line) || 'frame ms: sampling…\n') + ((this._tm && this._tm.line) || '');
-    if (!s) return `${head}${this._clock(g)}sampling…`;
-    const P = s.passes, L = s.lights;
-    // (the longest lines first: on a phone the lower ones have the medical buttons beside them)
-    return `${head}${this._clock(g)}DPR ${(R.devicePixelRatio * R.resScale).toFixed(2)} (${s.dprMin.toFixed(2)}-${s.dprMax.toFixed(2)} of ${(window.devicePixelRatio || 1).toFixed(2)}) ${s.width}x${s.height}${s.outWidth !== s.width ? ` > ${s.outWidth}x${s.outHeight}` : ''}  geo ${s.geometries} tex ${s.textures} prog ${s.programs}\n`
-      + `AA ${[s.msaa ? `${s.msaa}x` : S.device.canvasAA ? 'canvas' : '', s.fxaa ? 'FXAA' : ''].filter(Boolean).join('+') || 'off'}  sharp ${s.sharp || 'off'}  SSAO ${s.ssao ? 'on' : 'off'}  lights ${L.total}: ${L.dir} sun ${L.hemi} sky ${L.point} point ${L.spot} spot\n`
-      + `calls ${s.calls}: main ${P.main} shadow ${P.shadow} post ${P.post} other ${P.viewmodel + P.smoke + P.other}  tris ${k(s.tris)} (shadow ${k(s.shadowTris)})\n`
-      // (triangles and pieces count every pass: a model that also casts into two shadow maps stands three times in them)
-      + ` tris main+shadow pieces\n${s.owners.slice(0, 9).map((o) => `${k(o.tris).padStart(5)} ${String(o.calls - o.shadow).padStart(3)}+${String(o.shadow).padEnd(2)} ${String(o.draws).padStart(4)} ${o.owner}`).join('\n')}`;
-  }
-
-  /** ?debug: what the AI knows about the soldier or vehicle under the crosshair (refreshed twice a second). */
-  _explain(g) {
-    const now = performance.now();
-    if (now - (this._explainAt || 0) > 500) {
-      this._explainAt = now;
-      const cam = g.render.camera, d = cam.getWorldDirection(this._explainDir || (this._explainDir = cam.position.clone()));
-      const t = g.ai.explainAt(cam.position.x, cam.position.y, cam.position.z, d.x, d.y, d.z);
-      this._explainText = t ? `\n--- under the crosshair ---\n${t}` : '';
-    }
-    return this._explainText || '';
+    this.readout.set(on);
   }
 
   /** HQ pips, and the phase banner: countdown to an exposed base, siege orders, incoming barrage. */

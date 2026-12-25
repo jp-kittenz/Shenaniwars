@@ -124,10 +124,13 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 #fps.mid { color: #ffd36b; }
 #fps.low { color: #ff7a6b; }
 #debug { position: absolute; left: calc(10px + var(--sl)); top: 130px; font: 500 10px/1.35 ui-monospace, monospace; white-space: pre; background: var(--glass); padding: 4px 6px; border-radius: 4px; max-height: calc(100% - 140px); max-width: calc(100% - 20px); overflow: hidden; }
-/* (touch, laid out for 780 x 360: 16 lines between the radio bar and the BLOOD bar. Each line has its own backing, so the
-   short ones at the bottom end left of the medical buttons and none reaches the NVG button; the AI lines are left out) */
-.touch #debug { top: calc(160px + var(--st)); font: 500 8.5px/10.2px ui-monospace, monospace; letter-spacing: 0; padding: 0; background: none; border-radius: 0; max-height: none; max-width: none; pointer-events: none; z-index: 5; }
+/* (touch, laid out for 780 x 360: 17 lines between the radio bar and the BLOOD bar. Each line has its own backing, so the
+   short ones at the bottom end left of the medical buttons. The panel lets touches through, its two buttons do not) */
+.touch #debug { top: calc(158px + var(--st)); font: 500 8.5px/10.2px ui-monospace, monospace; letter-spacing: 0; padding: 0; background: none; border-radius: 0; max-height: none; max-width: none; overflow: visible; pointer-events: none; z-index: 5; }
 .touch #debug span { background: rgba(9, 14, 18, 0.62); -webkit-box-decoration-break: clone; box-decoration-break: clone; padding: 0 3px; }
+.dbg-bar { display: flex; gap: 6px; margin-top: 4px; }
+.touch .dbg-bar { position: absolute; left: 226px; top: -29px; margin: 0; }
+.dbg-btn { pointer-events: auto; height: 26px; min-width: 48px; padding: 0 8px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(10, 16, 20, 0.72); color: #dfe9ee; font: 700 9px/1 system-ui, sans-serif; letter-spacing: 0.04em; -webkit-appearance: none; appearance: none; outline: none; }
 
 /* ---------- Touch controls ---------- */
 #touch { position: absolute; inset: 0; touch-action: none; }

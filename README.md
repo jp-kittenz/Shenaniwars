@@ -54,6 +54,11 @@ cd android && ./gradlew assembleRelease      # → app/build/outputs/apk/release
 zipalign -p 4 … && apksigner sign --ks <your keystore> …   # sign to install
 ```
 
+`./gradlew assembleDebug` gives a debug APK: the page can be looked into over USB (`chrome://inspect`), and the debug
+readout (DEBUG in the menu) also shows heat, free memory and the exact WebView version (`android/app/src/debug`). Release
+builds have neither: `webContentsDebuggingEnabled` is left out of `capacitor.config.json` on purpose, Capacitor then goes by
+whether the APK is debuggable. Setting it to `true` would open release builds as well.
+
 Signing keys are not in the repository. An update has to be signed with the same key as the installed copy;
 otherwise uninstall the old one first.
 

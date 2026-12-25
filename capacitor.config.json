@@ -3,7 +3,6 @@
   "appName": "Shenaniwars",
   "webDir": "dist",
   "android": {
-    "backgroundColor": "#0b1014",
-    "webContentsDebuggingEnabled": false
+    "backgroundColor": "#0b1014"
   }
 }

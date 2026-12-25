@@ -10,6 +10,7 @@ import { WEAPONS as _WDEFS } from '../entities/weapons.js';
 applyNamingRegistry(_VDEFS, _WDEFS);
 import { IndirectFire, AmmoPools, GearPickups } from './ballistics.ts';
 import { tierKey } from '../core/quality.js';
+import { meter, PHYS, VEH, SHIPS, AIR, AI, MEN, NAV, FX, OTHER } from './frame-meter.js';
 import { RenderStats, GpuTimer } from './render-stats.js';
 import { VoxelDestruction } from '../world/voxel-destruction.ts';
 import { DynamicCoverGrid } from './navigation.js';
@@ -745,7 +746,7 @@ export class Game {
     // (from here, not from `now`: the callback often runs late — the browser waits for the screen or the GPU — and that
     // wait is no work of the main thread)
     const t0 = performance.now();
-    if (this.hud && this.hud.debug) this.hud.timed(t0 - (this._t0 || t0), this._simMs || 0, this._drawMs || 0, this._meterMs || 0);
+    if (meter.on) { meter.book(t0, t0 - (this._t0 || t0), this._simMs || 0, this._drawMs || 0, this._meterMs || 0, this.render, this.mode === 'playing'); meter.begin(t0); }
     this._t0 = t0;
     try {
       // (set again by the player's camera when it is at a vehicle seat this frame)
@@ -753,14 +754,16 @@ export class Game {
       if (this.mode === 'replay') this.theater.view(dt);
       else if (this.mode === 'playing' || this.mode === 'menu') this._simulate(dt);
       else if (this.mode === 'over') this._simulate(dt * 0.25); // slow-motion epilogue
-      const t1 = performance.now(), G = this.gpuTimer, timed = this.hud && this.hud.debug && G.begin();
+      const t1 = performance.now(), G = this.gpuTimer, timed = meter.on && G.begin();
       this.render.render(dt);
+      if (meter.on) meter.end();
       if (timed) G.end();
       this._simMs = t1 - t0; this._drawMs = performance.now() - t1;
       // (main-thread work of the frame: the resolution governor sheds pixels only when the GPU is what is slow)
       const R = this.render, w = performance.now() - t0;
       // (the debug readout's own count, once in two seconds, is no part of the drawing: kept out of both)
-      this._meterMs = this.renderStats.end() ? performance.now() - t0 - w : 0;
+      this._meterMs = 0;
+      if (this.renderStats.end()) { this._meterMs = performance.now() - t0 - w; meter.sampling = true; }
       R.cpuAvg += (Math.min(w, 250) - R.cpuAvg) * 0.05;
     } catch (err) {
       this.stop();
@@ -795,6 +798,8 @@ export class Game {
     const playing = this.mode === 'playing';
     this.time += dt;
     const input = this.input, player = this.player;
+    // (the debug readout's clock: which part the time from here on goes to)
+    const M = meter.on ? meter : null;
 
     // 1) Intent: human input, then bot brains.
     input.update();
@@ -805,10 +810,14 @@ export class Game {
       if (input.take('freecam')) this.freecam.toggle();
       if (this.freecam.on) this.freecam.update(dt); else this.playerCtl.update(dt);
     }
+    if (M) M.to(AI);
     this.ai.update(dt);
+    if (M) M.to(AIR);
     this.atc.update(dt);
     this.nav.now = this.time;
+    if (M) M.to(NAV);
     this.nav.update();
+    if (M) M.to(SHIPS);
 
     // 2) Fixed-step rigid-body simulation, interpolated for rendering.
     const h = CONFIG.fixedDt;
@@ -818,64 +827,88 @@ export class Game {
     this.ships.update(dt);
     this.shipCrew.update(dt);
     this.navalWeapons.update(dt);
+    if (M) M.to(AIR);
     this.navalAir.update(dt);
+    if (M) M.to(SHIPS);
     this.dockOps.update(dt);
     this.shipRaids.update(dt);
     this.coastal.update(dt);
     this.navalAI.update(dt);
     this.craftOps.update(dt);
     let stepped = 0;
+    if (M) M.to(SHIPS);
+    const from = M ? M.t : 0;
     while (this._acc >= h) {
+      if (M) { M.to(SHIPS); M.steps++; }
       this.ships.fixedUpdate(h);
+      if (M) M.to(AIR);
       this.navalAir.fixedUpdate(h);
+      if (M) M.to(VEH);
       this.vehicles.fixedUpdate(h);
+      if (M) M.to(PHYS);
       this.physics.step();
+      if (M) M.to(VEH);
       this.vehicles.capture();
       this._acc -= h; this.clock.steps++; stepped += h;
     }
+    if (M) { M.to(VEH); M.step = M.t - from; }
     if (stepped) this.vehicles.aim(stepped);
     this.vehicles.interpolate(this._acc / h);
+    if (M) M.to(SHIPS);
     this.ships.carry();
     this.shipCrew.place();
     this.shipRaids.place(); this.navalAI.place(); this.craftOps.place();
 
     // 3) Kinematic soldiers (seated ones follow their interpolated vehicle).
+    if (M) M.to(MEN);
     this._stepSoldiers(dt, this.time, this.map.terrain, playing);
+    if (M) M.to(NAV);
     // soldiers do not overlap (separation pass)
     if (!this.crowd || this.crowd.next.length < this.soldiers.length) this.crowd = new Crowd(Math.max(1024, this.soldiers.length));
     this.crowd.update(this.soldiers);
+    if (M) M.to(MEN);
     {
       const cp = this.render.camera.position;
       this.bipeds.update(dt, cp.x, cp.z);
     }
+    if (M) M.to(VEH);
     this._roadkill();
 
     // 4) Combat resolution and match rules.
+    if (M) M.to(FX);
     this.combat.update(dt);
+    if (M) M.to(MEN);
     this.anatomy.update(dt);
     this.downed.update(dt);
     this.hospital.update(dt);
     this.inventory.update(dt);
+    if (M) M.to(OTHER);
     this.utilities.update(dt);
     this.staging.update(dt);
+    if (M) M.to(MEN);
     this.recoil.update(dt, this.soldiers.length);
     {
       const cp = this.render.camera.position;
       this.ragdoll.step(dt, cp.x, cp.z, this.player ? this.player.squad : null);
     }
+    if (M) M.to(VEH);
     this.vdmg.update(dt);
     this.turretTosser.update(dt);
     this.vehicleScars.update();
+    if (M) M.to(AIR);
     this.airCrashes.update(dt);
     this.airspace.update(dt);
     this.airLedger.update(dt);
+    if (M) M.to(OTHER);
     this.voxels.update(dt);
     this.baseDefence.update(dt);
     this.capture.update(dt);
     this.logistics.update(dt);
     this.fieldOps.update(dt);
     this.logisticOps.update(dt);
+    if (M) M.to(AI);
     this.learning.update(dt);
+    if (M) M.to(OTHER);
     this.radioLog.update(dt);
     this.radioDialogue.update(dt);
     this.bus.flush();
@@ -896,25 +929,34 @@ export class Game {
       this.sensors.update(dt);
     }
     else this._menuCamera(dt);
+    if (M) M.to(VEH);
     this.vehicles.update(dt, cam.position);
+    if (M) M.to(VEH);
     this.vehicleSignals.update(dt, cam.position);
+    if (M) M.to(OTHER);
     this.environment.update(dt);
     this.flashlights.update(dt, cam);
+    if (M) M.to(FX);
     this.fires.update(dt, cam.position);
     this.atmosphere.update(dt, cam.position);
     this.particles.update(dt);
     this.explosions.update(dt);
     this.rocketFX.update(dt, this.atmosphere);
+    if (M) M.to(OTHER);
     this.chunks.update(dt, cam.position);
     this.water.update(dt, cam.position, this.time);
+    if (M) M.to(SHIPS);
     this.ships.render(dt, cam.position);
     this.shipCrew.render(dt, cam.position);
     this.navalWeapons.render(cam.position);
     this.shipLights.render(dt, cam.position);
+    if (M) M.to(OTHER);
     this.water.interact(this, dt, cam.position);
     this.optics.update(dt);
     this.traumaFx.update(dt);
+    if (M) M.to(MEN);
     this.soldierRenderer.update(dt, cam, this.playerCtl.firstPerson && playing ? player : null);
+    if (M) M.to(OTHER);
     this.audio.setListener(cam.position.x, cam.position.y, cam.position.z, player.yaw);
     this.audio.ambient(dt, this.map.zones, this.atmosphere);
     this.soundscape.update(dt);

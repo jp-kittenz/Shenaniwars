@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { meter, CULL, MAIN, POST } from './frame-meter.js';
 import { ResolutionGovernor } from './resolution.js';
 import { SharedLights } from './shared-lights.js';
 import { ownShadowMaterial } from './shadow-materials.js';
@@ -736,6 +737,9 @@ gl_FragColor.a = HEAT_A;`);
 
   /** @param {number} dt */
   render(dt) {
+    // (the debug readout's clock; the shadow maps are told apart in frame-meter.js)
+    const M = meter.on ? meter : null;
+    if (M) M.to(CULL);
     this.shared.update(this.camera.position);
     this._govern();
     const r = this.renderer, cam = this.camera;
@@ -769,7 +773,9 @@ gl_FragColor.a = HEAT_A;`);
       r.setRenderTarget(this.finish ? this.finish.ldr : null);
       this._cullHide(cam);
       try { r.render(this.scene, cam); } finally { this._cullShow(); }
+      if (M) M.to(MAIN);
       this._drawViewModel();
+      if (M) M.to(POST);
       this._finish(false);
       return;
     }
@@ -779,6 +785,7 @@ gl_FragColor.a = HEAT_A;`);
       cu.uTime.value = (cu.uTime.value + dt) % 1000;
       cu.uLink.value.set(L.stat, L.noImage, L.analog || 0);
       p.quad.material = p.compositeMat;
+      if (M) M.to(POST);
       r.setRenderTarget(this.finish ? this.finish.ldr : null);
       r.render(p.quad, p.camera);
       this._finish(true);
@@ -787,6 +794,7 @@ gl_FragColor.a = HEAT_A;`);
     r.setRenderTarget(p.sceneRT);
     this._cullHide(cam);
     try { r.render(this.scene, cam); } finally { this._cullShow(); }
+    if (M) M.to(MAIN);
     this._drawViewModel();
     // M2-4: the diegetic sensor veil writes its pane mask (one draw call) against the scene's depth.
     const cu0 = p.compositeMat.uniforms;
@@ -810,6 +818,7 @@ gl_FragColor.a = HEAT_A;`);
       r.render(p.quad, p.camera);
     };
     p.brightMat.uniforms.tScene.value = p.sceneRT.texture;
+    if (M) M.to(POST);
     pass(p.brightMat, p.bright);
     const bu = p.blurMat.uniforms;
     bu.tInput.value = p.bright.texture; bu.dir.value.set(1 / p.blurA.width, 0);

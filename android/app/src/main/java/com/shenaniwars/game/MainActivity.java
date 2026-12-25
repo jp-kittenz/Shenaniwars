@@ -13,6 +13,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        DebugTools.register(this);
         super.onCreate(savedInstanceState);
         // Keep the screen on during a match; draw edge to edge (the game reads the safe-area insets).
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

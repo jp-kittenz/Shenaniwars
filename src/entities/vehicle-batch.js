@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ownShadowMaterial } from '../systems/shadow-materials.js';
 import { BatchSpace, writeAt, forgetRanges, canBatch } from '../systems/batch-space.js';
 import { cullBatch, pixelsOf } from '../systems/batch-cull.js';
+import { meter, CULL } from '../systems/frame-meter.js';
 import { partLevels, loadedLevels, levelAt, VEHICLE_FROM } from './vehicle-lod.js';
 
 /**
@@ -192,9 +193,9 @@ class Page {
     this.level = new Uint8Array(64);
     M.userData.page = this;                      // (render-stats.js: triangles by owner)
     const any = /** @type {any} */ (M), page = this;
-    any.onBeforeRender = function (r, scene, camera) { page.sent(); mgr._tick(r); pixelsOf(r, camera); cullBatch(M, camera, M.sortObjects, page.pick(0, page.main)); };
+    any.onBeforeRender = function (r, scene, camera) { const was = meter.on ? meter.to(CULL) : -1; page.sent(); mgr._tick(r); pixelsOf(r, camera); cullBatch(M, camera, M.sortObjects, page.pick(0, page.main)); if (was >= 0) meter.to(was); };
     // (a shadow never needs the finest version, and parts that cast none are left out)
-    any.onBeforeShadow = function (r, o, camera, shadowCamera) { page.sent(); mgr._tick(r); cullBatch(M, shadowCamera, false, page.pick(shadowCamera.userData.map > 1 ? 2 : 1, page.cast)); };
+    any.onBeforeShadow = function (r, o, camera, shadowCamera) { const was = meter.on ? meter.to(CULL) : -1; page.sent(); mgr._tick(r); cullBatch(M, shadowCamera, false, page.pick(shadowCamera.userData.map > 1 ? 2 : 1, page.cast)); if (was >= 0) meter.to(was); };
     // (an unseen instance: the page has its buffers and colour texture, so its shaders compile behind the loading screen)
     const unseen = pack(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3))
       .setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3)), cls.vc, cls.hdr);

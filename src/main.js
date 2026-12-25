@@ -1,3 +1,4 @@
+import { meter } from './systems/frame-meter.js';
 import './ui/styles.css';
 import { CONFIG, QUALITY, chosenSubsteps, defaultSubsteps, detectQuality } from './core/config.js';
 import { FPS_CAPS, Game } from './systems/game.js';
@@ -72,6 +73,7 @@ async function boot() {
     $('loading-text').textContent = label;
   });
   /** @type {any} */ (window).__game = game; // debugging / automated tests
+  /** @type {any} */ (window).__meter = meter;
 
   // --- Menus --------------------------------------------------------------------
   const menu = $('menu'), hud = $('hud'), over = $('gameover');

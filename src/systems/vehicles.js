@@ -1,3 +1,4 @@
+import { meter, VEH, AIR } from './frame-meter.js';
 import { settle } from '../core/shape.ts';
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
@@ -129,12 +130,15 @@ export class VehicleSystem {
     this.ctx.eye = this.game.player ? this.game.player.pos : null;
     // Tow ropes pull before the hulls step (their wheels then react to the rope like to any other force).
     if (this.game.vdmg) this.game.vdmg.stepRopes(dt);
+    const M = meter.on ? meter : null; let air = false;
     for (let i = 0; i < this.list.length; i++) {
       const v = this.list[i];
+      if (M && v.isAircraft !== air) M.to((air = v.isAircraft) ? AIR : VEH);
       if (v.cargoOf) { this._ride(v); continue; }
       if (v.chute) this._chuteDrag(v);
       v.fixedUpdate(dt);
     }
+    if (air && M) M.to(VEH);
     this._drops(dt);
   }
 
@@ -486,8 +490,10 @@ export class VehicleSystem {
     // (what a scope is pointed at is drawn as from that much nearer: `aim2` = cosine squared of the half-angle of its picture)
     const R = this.game.render, C = R.camera, m = C.matrixWorld.elements, h = Math.tan(C.fov * Math.PI / 360), zoom = Math.tan(R.baseFov * Math.PI / 360) / h;
     const scoped = zoom > 1.3, near2 = 1 / (zoom * zoom), aim2 = 1 / (1 + h * h * (1 + C.aspect * C.aspect));
+    const M = meter.on ? meter : null; let air = false;
     for (let i = 0; i < this.list.length; i++) {
       const v = this.list[i];
+      if (M && v.isAircraft !== air) M.to((air = v.isAircraft) ? AIR : VEH);
       const dx = v.pos.x - cam.x, dz = v.pos.z - cam.z;
       if (v.tel === undefined) telState(v);
       if (v.tel) telUpdate(v, dt, this.game);

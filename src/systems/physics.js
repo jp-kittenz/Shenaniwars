@@ -33,9 +33,15 @@ export class PhysicsSystem {
    * @returns {Promise<PhysicsSystem>}
    */
   static async create(map) {
-    await RAPIER.init();
+    // (the engine keeps its memory to itself: noted as it is loaded, so that the debug readout can say how large it has grown)
+    const load = WebAssembly.instantiate; let mem = null;
+    WebAssembly.instantiate = /** @type {any} */ (async (/** @type {any[]} */ ...a) => { const r = await load.apply(WebAssembly, a), e = (r.instance || r).exports; mem = (e && e.memory) || mem; return r; });
+    try { await RAPIER.init(); } finally { WebAssembly.instantiate = load; }
     quickBodies(RAPIER);
-    return new PhysicsSystem(map);
+    const P = new PhysicsSystem(map);
+    /** @type {WebAssembly.Memory|null} */
+    P.memory = mem;
+    return P;
   }
 
   /** @param {import('../world/map-generator.js').GameMap} map */

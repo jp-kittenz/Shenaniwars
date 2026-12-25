@@ -1,3 +1,4 @@
+import { meter, CULL } from './frame-meter.js';
 import * as THREE from 'three';
 
 const _pv = new THREE.Matrix4(), _frustum = new THREE.Frustum(), _sphere = new THREE.Sphere();
@@ -147,8 +148,8 @@ function planes(camera) {
  * @param {(r: any) => void} [before]  called ahead of each pass
  */
 export function quickBatch(mesh, before) {
-  mesh.onBeforeRender = (r, _s, camera) => { if (before) before(r); pixelsOf(r, camera); cullBatch(mesh, camera, mesh.sortObjects); };
-  mesh.onBeforeShadow = (r, _o, _c, shadowCamera) => { if (before) before(r); cullBatch(mesh, shadowCamera, false); };
+  mesh.onBeforeRender = (r, _s, camera) => { const was = meter.on ? meter.to(CULL) : -1; if (before) before(r); pixelsOf(r, camera); cullBatch(mesh, camera, mesh.sortObjects); if (was >= 0) meter.to(was); };
+  mesh.onBeforeShadow = (r, _o, _c, shadowCamera) => { const was = meter.on ? meter.to(CULL) : -1; if (before) before(r); cullBatch(mesh, shadowCamera, false); if (was >= 0) meter.to(was); };
 }
 
 /**

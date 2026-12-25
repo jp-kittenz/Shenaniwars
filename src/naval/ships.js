@@ -1,3 +1,4 @@
+import { meter } from '../systems/frame-meter.js';
 import { settle } from '../core/shape.ts';
 import { hypot2, hypot3 } from '../core/math.js';
 import * as THREE from 'three';
@@ -778,7 +779,7 @@ export class ShipSystem {
    */
   _shell(s, on) {
     if (on === !!s.shelled) return;
-    s.shelled = on;
+    s.shelled = on; meter.swaps++;
     if (on && !s.shell) s.shell = this._piece(s, SHELL);
     else if (s.shell) this._switch(s, SHELL, on);
     // (aboard her mother's dock none of them are on: craft-ops.js)
