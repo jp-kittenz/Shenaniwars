@@ -35,7 +35,7 @@ Old and new run at the same moment on one machine, 300 frames each. The machine'
 | Live `BufferGeometry` | 125,487 | 2,770 |
 | Live `BufferAttribute` | 378,002 | 9,851 |
 | JS heap after loading | 1,428 MB | 1,054 MB |
-| Full collection | 119, 122 ms | 53 ms |
+| Full collection, every reading | 119, 122, 148 ms | 53, 54, 56, 72, 86 ms |
 | Garbage a frame, seed 3 | 1,436 KB | 724 KB |
 | Deopts in the same 920 or so frames, seed 3 | 613 (666 per 1,000) | 186 (202 per 1,000) |
 
