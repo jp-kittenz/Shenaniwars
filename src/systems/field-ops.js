@@ -30,6 +30,7 @@ import { SOLDIER_CAPACITY, SKIN_MORTAR_B } from '../ai/roles.ts';
 import { breachChargeKg, canBreach, capabilityStats } from '../ai/capability.ts';
 import { buildingArmour, Mat } from './ballistics.ts';
 import { teamDisplayName } from '../core/manifests.ts';
+import { hypot2 } from '../core/math.js';
 
 /**
  * Field operations (Milestone 3, stages 2–4): what infantry does beyond shooting, all of it decided through the
@@ -1705,7 +1706,7 @@ export class FieldOps {
   _powFreedom(s, time) {
     const g = this.game, e = this.escortBy[s.id];
     const guard = e >= 0 ? g.soldiers[e] : null;
-    const guardDist = guard && guard.alive ? Math.hypot(guard.pos.x - s.pos.x, guard.pos.z - s.pos.z) : 1e9;
+    const guardDist = guard && guard.alive ? hypot2(guard.pos.x - s.pos.x, guard.pos.z - s.pos.z) : 1e9;
     // A rescue team of his side within 15 m.
     for (const q of this.squads) {
       if (q.team !== s.team || !q.sfOp || q.sfOp.pow !== s.id || q.alive === 0) continue;
@@ -1725,7 +1726,7 @@ export class FieldOps {
     let fire = 0, friends = 1e9;
     for (const o of g.soldiers) {
       if (o === s || !o.alive || o.team !== s.team || o.pow) continue;
-      const d = Math.hypot(o.pos.x - s.pos.x, o.pos.z - s.pos.z);
+      const d = hypot2(o.pos.x - s.pos.x, o.pos.z - s.pos.z);
       friends = Math.min(friends, d);
       if (d < 80 && time - (o.lastShotT || -9) < 3) fire++;
     }
@@ -1760,7 +1761,7 @@ export class FieldOps {
     for (const id of this.pows) {
       const v = g.soldiers[id];
       if (!v || v.team === s.team || v.pow !== 1 || this.escortBy[id] >= 0) continue;
-      if (Math.hypot(v.pos.x - s.pos.x, v.pos.z - s.pos.z) > 40) continue;
+      if (hypot2(v.pos.x - s.pos.x, v.pos.z - s.pos.z) > 40) continue;
       // One riflemen per prisoner, not in a close fight.
       const D = this.Ds.begin(o + 7000, g.time, 0.5, this.st.suppression[o]);
       D.propose(0, 1); D.next();

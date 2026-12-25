@@ -1,6 +1,7 @@
 import { overwatchScore } from '../ai/emergent.ts';
 import { Role, Profile } from '../ai/roles.ts';
 import { SfStage } from '../ai/op-records.ts';
+import { hypot2 } from '../core/math.js';
 
 /**
  * Field duties (Milestone 4): one slot per soldier for a job that field operations offers him — a sniper's
@@ -130,7 +131,7 @@ export class Overwatch {
     let bestU = -1, bx = 0, bz = 0, bb = -1, by = 0, bk = 1;
     const consider = (x, z, y, b, conceal, lvl = 1) => {
       this.stats.evaluated++;
-      const dist = Math.hypot(x - ax, z - az), travel = Math.hypot(x - s.pos.x, z - s.pos.z);
+      const dist = hypot2(x - ax, z - az), travel = hypot2(x - s.pos.x, z - s.pos.z);
       if (dist < 60 || dist > maxD || travel > maxT) return;
       if (dm && (x - q0.cx) ** 2 + (z - q0.cz) ** 2 > 150 * 150) return;
       if (sf && (x - q0.cx) ** 2 + (z - q0.cz) ** 2 > 350 * 350) return; // close enough to cover his team's withdrawal
@@ -155,7 +156,7 @@ export class Overwatch {
           let pk = -1, bd = -2;
           for (let k = 0; k < L.posts.length; k++) {
             floors.postWorld(bi, k, P4, L.k);
-            const dx = ax - P4[0], dz = az - P4[1], d = Math.hypot(dx, dz) || 1;
+            const dx = ax - P4[0], dz = az - P4[1], d = hypot2(dx, dz) || 1;
             const dot = (dx * P4[2] + dz * P4[3]) / d;
             if (dot > bd) { bd = dot; pk = k; }
           }
@@ -183,7 +184,7 @@ export class Overwatch {
     if (bestU <= 0) return;
     const D = this.fo.duty, o = s.id;
     if (sf) this.stats.sfPosts = (this.stats.sfPosts || 0) + 1;
-    const moving = Math.hypot(bx - s.pos.x, bz - s.pos.z) > 6;
+    const moving = hypot2(bx - s.pos.x, bz - s.pos.z) > 6;
     if (moving) { this.stats.moves++; if (bb >= 0) this.stats.roofs++; else if (bb === -2) this.stats.towers = (this.stats.towers || 0) + 1; else this.stats.ridges++; }
     this.stats.posts++;
     // Q1 a squad area to watch · Q2 his squad is not in a close fight he should join · Q3 the post's value ·

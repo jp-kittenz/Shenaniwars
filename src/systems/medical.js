@@ -4,6 +4,7 @@ import { treatmentCap, TIER1_CAP, TIER2_CAP, CPR_WINDOW, CPR_WORK, cprAnswers, p
 import { Cap, can, Profile, SOLDIER_CAPACITY } from '../ai/roles.ts';
 import { BondTier } from '../ai/social.ts';
 import { Duty } from './field-duty.js';
+import { hypot2 } from '../core/math.js';
 
 const A5 = new Float32Array(5);
 const MSTATE = { IDLE: 0, OUTBOUND: 1, LOADING: 2, INBOUND: 3 };
@@ -365,7 +366,7 @@ export class Medical {
     cand.length = 0;
     for (const s of g.soldiers) {
       if (!s.alive || !s.downed || s.vehicle || s.team !== team) continue;
-      const d = Math.hypot(s.pos.x - v.pos.x, s.pos.z - v.pos.z);
+      const d = hypot2(s.pos.x - v.pos.x, s.pos.z - v.pos.z);
       if (d > range) continue;
       let n = 0;
       for (const o of g.soldiers) if (o.alive && o.downed && !o.vehicle && o.team === team && (o.pos.x - s.pos.x) ** 2 + (o.pos.z - s.pos.z) ** 2 < 30 * 30) n++;
