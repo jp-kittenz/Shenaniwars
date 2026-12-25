@@ -11,6 +11,8 @@ export const MASK_SHOT = groups(0xffff, GROUP.WORLD | GROUP.TERRAIN | GROUP.VEHI
 export const MASK_PROPS = groups(0xffff, GROUP.WORLD);
 
 const HASH_CELL = 16;
+/** The list of every empty cell. @type {any[]} */
+const EMPTY = [];
 /** Props without collision (foliage soldiers and vehicles push through). */
 const NO_COLLIDER = new Set(['bush']);
 
@@ -71,7 +73,9 @@ export class PhysicsSystem {
     const hn = Math.ceil(CONFIG.world.size / HASH_CELL);
     this._hashN = hn;
     /** @type {import('../world/map-generator.js').Prop[][]} */
-    this._hash = Array.from({ length: hn * hn }, () => []);
+    // (nearly every one of the ~98,000 cells is empty: they share one empty list, which nobody writes to. A list each was
+    // a tenth of all objects a full garbage collection has to go through)
+    this._hash = Array.from({ length: hn * hn }, () => EMPTY);
     for (const p of map.props) this._addProp(p);
     // Rapier builds its query acceleration structure during a step; prime it so
     // ray queries work before the first simulated frame.
@@ -94,6 +98,7 @@ export class PhysicsSystem {
     const desc = RAPIER.ColliderDesc.heightfield(nr, nr, heights, { x: t.size, y: 1, z: t.size })
       .setCollisionGroups(groups(GROUP.TERRAIN, 0xffff)).setFriction(0.9);
     const col = this.world.createCollider(desc);
+    col.clearShapeCache();   // (a second copy of all heights, 24 MB)
     this.userData.set(col.handle, this._terrainRef = { kind: 'terrain', ref: null });
   }
 
@@ -119,6 +124,7 @@ export class PhysicsSystem {
     }
     desc.setCollisionGroups(groups(GROUP.WORLD, 0xffff));
     p.collider = this.world.createCollider(desc);
+    p.collider.clearShapeCache();   // (its shape once more as objects of ours: read from the engine if ever asked for)
     this.userData.set(p.collider.handle, { kind: 'prop', ref: p });
   }
 
@@ -129,7 +135,10 @@ export class PhysicsSystem {
     const reach = (p.r || hypot2(p.hx, p.hz)) + 1;
     const c0x = this._hc(p.x - reach), c1x = this._hc(p.x + reach);
     const c0z = this._hc(p.z - reach), c1z = this._hc(p.z + reach);
-    for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) this._hash[cz * this._hashN + cx].push(p);
+    for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) {
+      const k = cz * this._hashN + cx;
+      if (this._hash[k] === EMPTY) this._hash[k] = [p]; else this._hash[k].push(p);
+    }
   }
 
   _hc(v) { return clamp(Math.floor((v + this.map.terrain.half) / HASH_CELL), 0, this._hashN - 1); }

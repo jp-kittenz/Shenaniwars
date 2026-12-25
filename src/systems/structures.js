@@ -18,6 +18,8 @@ const _sf = new Float64Array(4);
  * (bridge) or the match ends.
  */
 const NONE = Object.freeze([]);
+/** The list of every empty cell of the grid. (Not the frozen one: another kind of list to the compiled loops) @type {number[]} */
+const EMPTY = [];
 
 export class StructureSystem {
   /**
@@ -32,10 +34,13 @@ export class StructureSystem {
     this.half = half;
     this.n = Math.ceil(CONFIG.world.size / CELL);
     /** @type {number[][]} building ids per hash cell */
-    this.hash = Array.from({ length: this.n * this.n }, () => []);
+    this.hash = Array.from({ length: this.n * this.n }, () => EMPTY);   // (one empty list for all empty cells: physics.js _hash)
     for (const b of this.list) {
       const r = buildingRadius(b);
-      for (let cz = this._c(b.z - r); cz <= this._c(b.z + r); cz++) for (let cx = this._c(b.x - r); cx <= this._c(b.x + r); cx++) this.hash[cz * this.n + cx].push(b.id);
+      for (let cz = this._c(b.z - r); cz <= this._c(b.z + r); cz++) for (let cx = this._c(b.x - r); cx <= this._c(b.x + r); cx++) {
+        const k = cz * this.n + cx;
+        if (this.hash[k] === EMPTY) this.hash[k] = [b.id]; else this.hash[k].push(b.id);
+      }
       this._addColliders(b);
     }
     /** Bridge repair progress (engineer-seconds). */
@@ -97,7 +102,7 @@ export class StructureSystem {
     const ph = this.game.physics, R = ph.R, world = ph.world;
     const parts = buildingParts(b);
     const cy = Math.cos(b.rot / 2), sy = Math.sin(b.rot / 2);
-    const c = Math.cos(b.rot), s = Math.sin(b.rot);
+    const c = Math.cos(b.rot), s = Math.sin(b.rot), ref = { kind: 'building', ref: b };
     for (const p of parts) {
       if (!SOLID.has(p.k)) continue;
       // Milestone 5: a voxelised part has its own chunk colliders (voxel-destruction.ts).
@@ -116,7 +121,8 @@ export class StructureSystem {
         .setRotation({ x: qx, y: qy, z: qz, w: qw })
         .setCollisionGroups(groups(GROUP.WORLD, 0xffff));
       const col = world.createCollider(desc);
-      ph.userData.set(col.handle, { kind: 'building', ref: b });
+      col.clearShapeCache();
+      ph.userData.set(col.handle, ref);
       b.colliders.push(col);
     }
   }
