@@ -96,6 +96,7 @@ export class DebugPanel {
     this.head = `build ${BUILD.commit} ${BUILD.branch} ${this.kind}`;
   }
 
+  /** The page's memory as Chromium tells it: used and total count typed arrays' memory too, the limit is for V8's own objects alone (so used may well be above it). */
   _memory(now) {
     const H = this.heap, P = this.game.physics, M = /** @type {any} */ (performance).memory;
     H.wasm = P && P.memory ? P.memory.buffer.byteLength / MB : 0;
@@ -200,7 +201,7 @@ export class DebugPanel {
       `${this._dprLine()}  DPR changes ${meter.dprs}`,
       `ent men ${men}/${g.soldiers.length} veh ${crewed}/${veh} ships ${ships}`,
       `shots ${g.combat.projectiles.active} puffs ${g.rocketFX._alive + g.particles._count}  col ${W.colliders.len()} bod ${W.bodies.len()}`,
-      `wasm ${H.wasm ? H.wasm.toFixed(1) : 'n/a'} jsHeap~ ${H.used ? `${H.used.toFixed(0)}/${H.total.toFixed(0)}/${H.limit.toFixed(0)} MB` : 'n/a'}`,
+      `wasm ${H.wasm ? H.wasm.toFixed(1) : 'n/a'} jsHeap~ ${H.used ? `${H.used.toFixed(0)}/${H.total.toFixed(0)} MB with arrays, V8 limit ${H.limit.toFixed(0)} without` : 'n/a'}`,
       N ? `therm ${N.thermal < 0 ? 'n/a' : `${N.thermal} ${THERMAL[N.thermal] || ''}`} headroom ${N.headroom >= 0 ? N.headroom.toFixed(2) : 'n/a'}` : `therm n/a (${this.kind === 'debug' ? 'asking' : this.kind})`,
       N ? `ram ${N.availMb}/${N.totalMb}${N.low ? ' LOW' : ''} appPss ${N.appPssMb} MB` : 'ram n/a',
     ];
