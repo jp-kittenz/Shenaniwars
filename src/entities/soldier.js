@@ -178,7 +178,7 @@ export class Soldier {
     this.desant = undefined; this.desantV = undefined; this.ncuAmb = undefined;
     this.naval = undefined; this.navalShip = undefined; this.post = undefined; this.crewJob = undefined;
     // (learning.js register(): the same values)
-    this.lifeGeneration = 0; this.tAlive = 0; this.tRoleTenure = 0; this.timeSinceLastCheckpoint = 0; this.learningGraceTimer = 0;
+    this.lifeGeneration = 0; this.learningGraceTimer = 0;
     this.hasCompletedSpecialistAction = false; this.roleBlendRemaining = 0;
     this._mlpProfile = 0; this._mlpPrevVeh = false; this._mlpPrevChute = false; this._mlpPrevPow = false;
     this._mlpElig = false; this._mlpCover = 0; this._mlpFront = 0; this._mlpMA = 0; this._mlpTraceT = 0; this._mlpShots = 0; this._mlpWoundT = -1e9;

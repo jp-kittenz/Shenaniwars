@@ -19,6 +19,9 @@ const DUTY_MA = [MA.OVERWATCH_SNIPE, MA.BUDDY_DRAG, MA.BUDDY_DRAG, MA.TAKE_COVER
 /** Actions the network never re-weighs: deterministic authority (danger-close holds, seat tickets, crew posts). */
 const FIXED = new Uint8Array(32); FIXED[Action.HOLD] = 1; FIXED[Action.BOARD] = 1; FIXED[Action.CREW_WAIT] = 1;
 
+/** A soldier's three clocks in `clock`, seconds of the simulation: alive, in his role, since his last checkpoint. */
+const ALIVE = 0, TENURE = 1, CHECKPOINT = 2;
+
 const X = new Float32Array(14), XC = new Float32Array(10), IDS = new Int32Array(128), G3 = new Uint32Array(3);
 
 /**
@@ -51,6 +54,8 @@ export class LearningSystem {
     this.win = [0, 1].map(() => ({ shots: 0, elevated: 0, eng: 0, closeUrban: 0, airRuns: 0, impacts: 0, rearContacts: 0, rearAttacks: 0, stealthDet: 0, lowVisDet: 0 }));
     this.seenBy = [new Float32Array(4096).fill(-1e9), new Float32Array(4096).fill(-1e9)];
     this.airRunT = new Float32Array(256).fill(-1e9);
+    /** (Flat, by soldier id: as fields of the soldiers each addition was a number object, some 38 KB a frame.) */
+    this.clock = new Float64Array(4096 * 3);
     this.flagOwner = new Int8Array(64).fill(-2);
     this.pendingOps = [[], []];
     this.stats = { eligible: 0, modulated: 0, rewardsByKind: {}, peerShares: 0, gadgets: 0, gadgetResolved: [0, 0, 0, 0], roleSwitches: 0, deathWrites: 0, vetWrites: 0, ops: 0, opsResolved: 0, pathMem: 0, maxActionMult: 1, minActionMult: 1 };
@@ -72,7 +77,7 @@ export class LearningSystem {
   get active() { return this.enabled; }
 
   _initSoldier(s) {
-    s.lifeGeneration = 0; s.tAlive = 0; s.tRoleTenure = 0; s.timeSinceLastCheckpoint = 0; s.learningGraceTimer = 0;
+    s.lifeGeneration = 0; this.clock.fill(0, s.id * 3, s.id * 3 + 3); s.learningGraceTimer = 0;
     s.hasCompletedSpecialistAction = false; s.roleBlendRemaining = 0;
     s._mlpProfile = s.profile | 0; s._mlpPrevVeh = false; s._mlpPrevChute = false; s._mlpPrevPow = false;
     s._mlpElig = false; s._mlpCover = 0; s._mlpFront = 0; s._mlpMA = MA.NONE; s._mlpTraceT = 0; s._mlpShots = 0; s._mlpWoundT = -1e9;
@@ -93,7 +98,7 @@ export class LearningSystem {
 
   onSpawn(s) {
     s.lifeGeneration = ((s.lifeGeneration + 1) >>> 0) || 1;
-    s.tAlive = 0; s.tRoleTenure = 0; s.timeSinceLastCheckpoint = 0; s.hasCompletedSpecialistAction = false; s.roleBlendRemaining = 0;
+    this.clock.fill(0, s.id * 3, s.id * 3 + 3); s.hasCompletedSpecialistAction = false; s.roleBlendRemaining = 0;
     s.learningGraceTimer = 0; s._mlpProfile = s.profile | 0; s._mlpShots = this._shots(s);
     // Respawn inheritance: the faction's living doctrine for his role.
     if (this.enabled && !s.isPlayer && s.id < MAX_SLOTS) this.mlp.inherit(s.id, s.team, roleRow(s.profile | 0));
@@ -103,7 +108,7 @@ export class LearningSystem {
 
   /** Per frame: timers, transitions, blends, checkpoints, doctrine decay, spatial commits, opponent windows. */
   update(dt) {
-    const g = this.game, M = this.mlp;
+    const g = this.game, M = this.mlp, C = this.clock;
     this.skipUpdates = this.enabled && !this.deterministic && g._simT0 !== undefined && performance.now() - g._simT0 > 14.5;
     // Doctrine decay first, before any coinciding veteran write-backs.
     if ((this.doctrineDecayTimer -= dt) <= 0) { this.doctrineDecayTimer += 60; if (this.enabled) M.decayDoctrine(); }
@@ -113,20 +118,21 @@ export class LearningSystem {
       if ((s._mlpPrevChute && !s.parachute) || (s._mlpPrevVeh && !s.vehicle) || (s._mlpPrevPow && !s.pow)) s.learningGraceTimer = 2.0;
       s._mlpPrevChute = !!s.parachute; s._mlpPrevVeh = !!s.vehicle; s._mlpPrevPow = !!s.pow;
       if (s.learningGraceTimer !== 0) s.learningGraceTimer = Math.max(0, s.learningGraceTimer - dt);
-      s.tAlive += dt; s.tRoleTenure += dt; s.timeSinceLastCheckpoint += dt;
+      const k = s.id * 3;
+      C[k + ALIVE] += dt; C[k + TENURE] += dt; C[k + CHECKPOINT] += dt;
       if (!this.enabled || s.id >= MAX_SLOTS) continue;
       // Mid-life role switch: outgoing role's write-back, then a 5 s target-tracking blend toward the new doctrine.
       const prof = s.profile | 0;
       if (prof !== s._mlpProfile) {
-        M.writeBack(s.id, s.team, roleRow(s._mlpProfile), MicroMLP.alpha(s.tRoleTenure, s.hasCompletedSpecialistAction));
+        M.writeBack(s.id, s.team, roleRow(s._mlpProfile), MicroMLP.alpha(C[k + TENURE], s.hasCompletedSpecialistAction));
         M.startRoleBlend(s.id, s.team, roleRow(prof));
-        s.roleBlendRemaining = 5; s.tRoleTenure = 0; s.timeSinceLastCheckpoint = 0; s._mlpProfile = prof; this.stats.roleSwitches++;
+        s.roleBlendRemaining = 5; C[k + TENURE] = 0; C[k + CHECKPOINT] = 0; s._mlpProfile = prof; this.stats.roleSwitches++;
       }
       if (s.roleBlendRemaining > 0) s.roleBlendRemaining = M.blendStep(s.id, dt, s.roleBlendRemaining);
       // Living veteran checkpoint every 60 s.
-      if (s.timeSinceLastCheckpoint >= 60) {
-        s.timeSinceLastCheckpoint = 0;
-        const a = 0.5 * MicroMLP.alpha(s.tAlive, s.hasCompletedSpecialistAction);
+      if (C[k + CHECKPOINT] >= 60) {
+        C[k + CHECKPOINT] = 0;
+        const a = 0.5 * MicroMLP.alpha(C[k + ALIVE], s.hasCompletedSpecialistAction);
         if (a > 0) { M.writeBack(s.id, s.team, roleRow(prof), a); this.stats.vetWrites++; }
       }
     }
@@ -271,7 +277,7 @@ export class LearningSystem {
       if (!victim.isPlayer && this.enabled && victim.id < MAX_SLOTS) {
         this.reward(victim, 'death', -1.0, 0, -0.3 * (1 - victim._mlpCover), 0, 0);
         // Death write-back into the faction's doctrine for his role.
-        const a = MicroMLP.alpha(victim.tAlive, victim.hasCompletedSpecialistAction);
+        const a = MicroMLP.alpha(this.clock[victim.id * 3 + ALIVE], victim.hasCompletedSpecialistAction);
         if (a > 0) { M.writeBack(victim.id, victim.team, roleRow(victim.profile | 0), a); this.stats.deathWrites++; }
       }
     }
