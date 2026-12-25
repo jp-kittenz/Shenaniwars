@@ -890,7 +890,7 @@ function damagedParts(b, state, intact) {
 /**
  * Appends the boxes of `parts` (filtered by LOD) to growable vertex arrays.
  * Flat-shaded, non-indexed (36 vertices per box). `tint` modulates colours.
- * @param {{pos: number[], nrm: number[], col: number[]}} out
+ * @param {{pos: Float32Array, nrm: Float32Array, col: Float32Array, n: number}} out
  */
 export function emitParts(b, parts, lod, out) {
   const c = Math.cos(b.rot), s = Math.sin(b.rot);
@@ -923,34 +923,56 @@ const FACES = [
 ];
 const TRI = [0, 1, 2, 0, 2, 3];
 
-/** Rotates a part-local vector by the part's tilt (rx about X, then rz about Z). */
-function tilt(p, v) {
-  let [x, y, z] = v;
-  if (p.rx) { const c = Math.cos(p.rx), s = Math.sin(p.rx); const y2 = y * c - z * s, z2 = y * s + z * c; y = y2; z = z2; }
-  if (p.rz) { const c = Math.cos(p.rz), s = Math.sin(p.rz); const x2 = x * c - y * s, y2 = x * s + y * c; x = x2; y = y2; }
-  return [x, y, z];
+/** Room for `more` numbers after the `out.n` already there. */
+function room(out, more) {
+  if (out.n + more <= out.pos.length) return;
+  const size = Math.max(out.n + more, out.pos.length * 2);
+  for (const k of ['pos', 'nrm', 'col']) { const a = new Float32Array(size); a.set(out[k]); out[k] = a; }
 }
 
+/** The four corners of the face being written, in the world. */
+const _q = new Float64Array(12);
+
+/**
+ * Appends one box: 36 vertices, flat-shaded. (A damaged building's chunk is written anew in the middle of a battle, thousands
+ * of boxes at a stroke: no list or vector is made on the way.)
+ * @param {{pos: Float32Array, nrm: Float32Array, col: Float32Array, n: number}} out  n: numbers written so far
+ */
 export function emitBox(out, p, bx, by, bz, c, s) {
   const r = ((p.c >> 16) & 255) / 255, g = ((p.c >> 8) & 255) / 255, bl = (p.c & 255) / 255;
   // sRGB-ish palette → linear-ish vertex colours (matches the rest of the world's colouring).
   let cr = r * r, cg = g * g, cb = bl * bl;
   // Light fixtures: colour + 1 marks the vertex emissive (decoded by the building material).
   if (p.k === K.LAMP) { cr += 1; cg += 1; cb += 1; }
-  for (const [n, corners] of FACES) {
+  room(out, 108);
+  const pos = out.pos, nrm = out.nrm, col = out.col, Q = _q;
+  // (the part's own tilt: rx about X, then rz about Z)
+  const rx = !!p.rx, rz = !!p.rz, xc = rx ? Math.cos(p.rx) : 1, xs = rx ? Math.sin(p.rx) : 0, zc = rz ? Math.cos(p.rz) : 1, zs = rz ? Math.sin(p.rz) : 0;
+  let o = out.n;
+  for (let f = 0; f < 6; f++) {
+    const n = FACES[f][0], corners = FACES[f][1];
     if (p.tread && (n[1] < 0 || n[2] > 0)) continue; // (a step's underside and back are never seen)
-    const nn = tilt(p, n);
-    const wnx = nn[0] * c + nn[2] * s, wnz = -nn[0] * s + nn[2] * c;
-    for (const t of TRI) {
-      const k = corners[t];
+    let x = n[0], y = n[1], z = n[2];
+    if (rx) { const y2 = y * xc - z * xs, z2 = y * xs + z * xc; y = y2; z = z2; }
+    if (rz) { const x2 = x * zc - y * zs, y2 = x * zs + y * zc; x = x2; y = y2; }
+    const wnx = x * c + z * s, wny = y, wnz = -x * s + z * c;
+    for (let i = 0; i < 4; i++) {
+      const k = /** @type {number[]} */ (corners[i]);
       // (a gable's top edge closes to a point)
-      const v = tilt(p, [p.gable && k[1] > 0 ? 0 : k[0] * p.hx, k[1] * p.hy, k[2] * p.hz]);
-      const lx = p.x + v[0], ly = p.y + v[1], lz = p.z + v[2];
-      out.pos.push(bx + lx * c + lz * s, by + ly, bz - lx * s + lz * c);
-      out.nrm.push(wnx, nn[1], wnz);
-      out.col.push(cr, cg, cb);
+      x = p.gable && k[1] > 0 ? 0 : k[0] * p.hx; y = k[1] * p.hy; z = k[2] * p.hz;
+      if (rx) { const y2 = y * xc - z * xs, z2 = y * xs + z * xc; y = y2; z = z2; }
+      if (rz) { const x2 = x * zc - y * zs, y2 = x * zs + y * zc; x = x2; y = y2; }
+      const lx = p.x + x, ly = p.y + y, lz = p.z + z;
+      Q[i * 3] = bx + lx * c + lz * s; Q[i * 3 + 1] = by + ly; Q[i * 3 + 2] = bz - lx * s + lz * c;
+    }
+    for (let i = 0; i < 6; i++, o += 3) {
+      const k = TRI[i] * 3;
+      pos[o] = Q[k]; pos[o + 1] = Q[k + 1]; pos[o + 2] = Q[k + 2];
+      nrm[o] = wnx; nrm[o + 1] = wny; nrm[o + 2] = wnz;
+      col[o] = cr; col[o + 1] = cg; col[o + 2] = cb;
     }
   }
+  out.n = o;
 }
 
 // ---------------------------------------------------------------- queries

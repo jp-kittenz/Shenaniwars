@@ -45,6 +45,9 @@ const UP = new THREE.Vector3(0, 1, 0);
  * @property {number} want
  */
 
+/** Where the buildings of a chunk are written, one chunk after another. */
+const _written = { pos: new Float32Array(3 << 15), nrm: new Float32Array(3 << 15), col: new Float32Array(3 << 15), n: 0 };
+
 /**
  * Spatial streaming of the world's render data. The map is cut into square
  * chunks; each chunk lazily builds a high and a low detail terrain patch plus
@@ -143,13 +146,13 @@ export class ChunkManager {
   /** Building geometry of a chunk at a LOD (interiors, furniture and glass only at high detail). */
   _buildingGeometry(c, lod) {
     if (!c.buildings.length) return null;
-    const out = { pos: [], nrm: [], col: [] };
+    const out = _written; out.n = 0;
     for (const b of c.buildings) emitParts(b, buildingParts(b), lod, out);
-    if (!out.pos.length) return null;
+    if (!out.n) return null;
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(out.pos), 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(out.nrm), 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(out.col), 3));
+    geo.setAttribute('position', new THREE.BufferAttribute(out.pos.slice(0, out.n), 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(out.nrm.slice(0, out.n), 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(out.col.slice(0, out.n), 3));
     geo.computeBoundingSphere();
     return geo;
   }
