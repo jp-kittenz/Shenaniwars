@@ -133,7 +133,8 @@ fighting (`src/systems/freecam.js`).
 
 ### 2.4 URL options (for testing)
 
-`?debug` (FPS, draw calls and an explanation overlay: aim at a soldier or vehicle to see what it is doing and why),
+`?debug` (or DEBUG in the menu: a readout of frame time by part, counts and memory, with COPY for the whole text and, on
+a phone, PAGE for the draw calls; and an explanation: aim at a soldier or vehicle to see what it is doing and why),
 `?q=low|medium|high`, `?bots=N` (soldiers per side), `?time=…`, `?weather=…`, `?daycycle=N`, `?nolearn` (learning
 off), `?simseed=N` (repeatable session, learning off unless `&learn=1`), `?noreserves`, `?ent=nameframe,emblem`
 (preview the entitlement cosmetics; section 8.12).

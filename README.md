@@ -32,9 +32,11 @@ node tools/vehicle-idle-report.mjs [secs] [simseed] [team]  # (after build) wher
 node tools/fx-shots.mjs [outDir] [q] [time] [dist]           # (after build) screenshots of airbursts, plumes, fire glow, embers
 node tools/gallery-shot.mjs <keys> <out.png> [yaw] [zoom]     # model sheet of the given vehicle def keys (dev server)
 node tools/trailer-shot.mjs [outDir] [defKey]                # (after build) drive a trailer rig through a turn, log the articulation
+node tools/debug-readout-test.mjs [1600x720|2340x1080|both]  # (after build) the ?debug readout: fits the screen, adds up, COPY / PAGE, off = nothing measured
 ```
 
-URL options: `?debug` (FPS / draw calls / chunks overlay), `?q=low|medium|high` (quality tier),
+URL options: `?debug` (performance readout: where the frame's time goes, counts, memory, with COPY and PAGE buttons; also DEBUG in the
+menu; line by line in `docs/receipts/batch3/README.md`, section 8), `?q=low|medium|high` (quality tier),
 `?bots=N` (soldiers per side, for testing), `?time=morning|midday|evening|night` and
 `?weather=clear|overcast|rain|fog` (also selectable in the menu), `?nolearn` (Micro-MLP off: every multiplier 1×;
 `?simseed=N` also turns it off unless `&learn=1` is added), `?ent=nameframe,emblem` (preview entitlement cosmetics; stubs). Dev previews (serve the repo root, e.g. with

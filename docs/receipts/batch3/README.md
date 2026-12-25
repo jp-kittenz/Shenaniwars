@@ -129,7 +129,7 @@ Desktop harness only. Nothing here is a phone figure.
 
 ## 7. For the next pass (ordered 25 December 2026; point 1 is done, section 8)
 
-Starts when the Snapdragon 685 figures of the Batch 2 APK are in. No Batch 3 APK before it is approved.
+Points 2 and 3 start when the Snapdragon 685 figures are in. The Batch 3 APK was approved and built the same day (section 8).
 
 1. **USB `chrome://inspect`, debug APKs only**, together with the approved Batch 3 APK build.
    - Delete the line `"webContentsDebuggingEnabled": false` from `capacitor.config.json`. Do not set it to `true`: that would switch it on in release builds too.
