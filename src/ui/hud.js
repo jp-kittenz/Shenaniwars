@@ -523,9 +523,11 @@ export class Hud {
     }
     for (let vI2 = 0, vList = g.vehicles.list; vI2 < vList.length; vI2++) { const v = vList[vI2];
       if (!v.alive || (v.occupied && v.team !== me.team && !this._visibleEnemy(v))) continue;
+      const x = px(v.pos.x), z = pz(v.pos.z);
+      if (x < -8 || z < -8 || x > size + 8 || z > size + 8) continue;   // (off the map's span: nothing of it would show)
       ctx.fillStyle = v.occupied ? teams[v.team].css : '#e8e8e8';
       ctx.save();
-      ctx.translate(px(v.pos.x), pz(v.pos.z));
+      ctx.translate(x, z);
       ctx.rotate(-v.yaw);
       const l = v.def.type === 'jeep' ? 7 : 10;
       ctx.fillRect(-3.5, -l / 2, 7, l);
@@ -534,8 +536,11 @@ export class Hud {
     for (let sI = 0, ss = g.soldiers; sI < ss.length; sI++) { const s = ss[sI];
       if (!s.alive || s === me || s.vehicle) continue;
       if (s.team !== me.team && s.spotted <= 0) continue; // enemies only appear while revealed by gunfire
+      // (most of the side is somewhere else on the map: the canvas took a circle for each of them all the same)
+      const x = px(s.pos.x), z = pz(s.pos.z);
+      if (x < -5 || z < -5 || x > size + 5 || z > size + 5) continue;
       ctx.fillStyle = teams[s.team].css;
-      ctx.beginPath(); ctx.arc(px(s.pos.x), pz(s.pos.z), 3.2, 0, 6.283); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, z, 3.2, 0, 6.283); ctx.fill();
     }
     // Radio pings: pulsing rings (clamped to the edge when off the map's span).
     for (let i = this._pings.length - 1; i >= 0; i--) {
