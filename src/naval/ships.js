@@ -431,13 +431,16 @@ export class ShipSystem {
       if (c) return c;
       const m = this.models.get(mk);
       const prep = (list) => list.map((x) => { if (!x.attributes.normal) x.computeVertexNormals(); return x; });
-      // (the generator's parts are cloned so a second build stays possible; merge() disposes what it eats)
+      // (the generator's loose parts, some 120,000 geometries for the fleet, are used up here and let go: held for the match
+      // they were 375 MB for every full collection to walk through. A second build makes them anew from the definition)
+      const { ext, int, glass } = m.ext ? m : buildShipModel(def);
+      m.ext = m.int = m.glass = null;
       c = {
-        ext: stack(merge(prep(m.ext.map((x) => x.clone())), 0, true), SHIP_LODS),
-        int: m.int.length ? compact(merge(prep(m.int.map((x) => x.clone())), 0, true)) : new THREE.BufferGeometry(),
-        glass: m.glass.length ? stack(merge(prep(m.glass.map((x) => x.clone())), 0, false), SHIP_LODS) : null,
+        ext: stack(merge(prep(ext), 0, true), SHIP_LODS),
+        int: int.length ? compact(merge(prep(int), 0, true)) : new THREE.BufferGeometry(),
+        glass: glass.length ? stack(merge(prep(glass), 0, false), SHIP_LODS) : null,
       };
-      if (m.int.length) c.int.computeBoundingBox();
+      if (int.length) c.int.computeBoundingBox();
       geoCache.set(mk, c);
       return c;
     };
