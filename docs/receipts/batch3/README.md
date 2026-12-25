@@ -127,7 +127,7 @@ Desktop harness only. Nothing here is a phone figure.
 - `vehicle-occupants`: 20, 21 and 21 of 23. The known two fail each time. The third miss, "riders are thrown clear", is chance: a destroyed tank does 70 damage to a random part of each rider, and a hit to the head kills. Repeated 24 times on each build: 3 scenes with one man lost, 3 of 120 men, on both.
 - `craft-sim`, 300 s of landing craft at work: no errors. `transport` 6 of 6 and `npm test` 14 of 14 as in section 5.
 
-## 7. For the next pass (ordered 25 December 2026, nothing of it done yet)
+## 7. For the next pass (ordered 25 December 2026; point 1 is done, section 8)
 
 Starts when the Snapdragon 685 figures of the Batch 2 APK are in. No Batch 3 APK before it is approved.
 
@@ -138,6 +138,46 @@ Starts when the Snapdragon 685 figures of the Batch 2 APK are in. No Batch 3 APK
 2. **What holds the 1.0 to 1.1 GB JS and typed-array heap?** (desktop figure, medium, after a forced collection, the same in Batch 2 and Batch 3)
    - A real LMK risk on the Snapdragon 685: it stands in the sandboxed renderer process, next to the GPU buffers and textures in the app process. Weigh both.
    - Take a heap snapshot at minute 1 and at minute 20, sorted by owner: typed arrays against objects, and what is loaded at the start against what grows (some 50 to 75 MB in 20 minutes).
-   - Known so far: the navigation grids are about 220 MB by their dimensions (`worker.md`); Rapier's WASM memory is 74 MB. Whether the heap figure includes the latter has to be checked. The rest has not been traced.
+   - Known so far: the navigation grids are about 220 MB by their dimensions (`worker.md`); WASM memory is 74.3 MB, of which Rapier has 68.5 and three.js's mesh simplifier 5.75. Whether the heap figure includes it has to be checked. The rest has not been traced.
    - On the phone: `adb shell dumpsys meminfo com.shenaniwars.game` and the same for the `sandboxed_process` of the WebView.
 3. **`CLAUDE.md` goes to `port-v14-features`** with the merge of `batch3-cpu`, so that branches made from it inherit it. Check that it is there after the merge.
+
+## 8. Batch 3 debug APK: the readout and USB inspection (25 December 2026)
+
+**Two pages on a phone** (PAGE), one text on a desktop. Pictures: `readout-*.jpg`, taken in the desktop harness; in the 2340 x 1080 ones Android's answers are made up to show the longest lines.
+
+| Line | What it is |
+|---|---|
+| `build … wv … simd coi sab dtq` | commit, branch, debug / release / web; WebView version (from Android itself in the debug APK) |
+| `x0.57 tried: …` | the scaler's last answer, with the time it was given, on a line of its own. Stays until the next trial has an answer; COPY has all of them |
+| `game / draw / wait` | average over about a second (before: over two seconds), this readout's own work taken out |
+| `step 28 ms x 2.0 = 56 of game 85` | all fixed steps: ships, vehicles, Rapier |
+| `game phys veh ships air ai nav fx other` | add up to `game`. `phys` is Rapier's step alone; `ai` includes `men` (soldiers' bodies, wounds and models), shown again in brackets; `air` is aircraft, tower and air defence; paths the AI asks for on the spot count as `ai` |
+| `draw cull shadow main post` | time to hand the draws over, no `gl.finish()`. Not the GPU's time |
+| `slowest …` | the slowest frame of the last two seconds, its parts and what happened in it. `GC?`: word of the clearing came one frame later |
+| `ent`, `shots`, `puffs`, `col`, `bod` | alive / all men, crewed / working vehicles, ships, projectiles, smoke and particles, Rapier's colliders and bodies |
+| `wasm`, `jsHeap~` | Rapier's memory exactly (68.5 MB; the 74.3 of section 6 counted the mesh simplifier's 5.75 as well); the page's heap roughly: used / reserved / limit |
+| `therm`, `ram`, `appPss` | asked every 15 s, debug APK only. `appPss` is the app process, not the page's |
+
+- `jsHeap~` may stand still for minutes on end: Chromium rounds and holds the figure back on purpose (seen here: 48 MB more in six seconds, the figure did not move). COPY says when it last moved. For real figures: `dumpsys meminfo`, or a heap snapshot in `chrome://inspect`.
+- Garbage per frame (`alloc`) is left out: with that heap figure it cannot be told on the phone.
+- A page's clock is good to 0.1 ms. The averages are finer than that, a single frame's parts are not.
+- Page 1 counts no draws by owner, so it disturbs the frame least. Page 2 does so once in two seconds, as before; that frame is kept out of the averages.
+- `poll` marks a frame in which Android was asked, in case that alone costs time on the phone.
+
+**Cost** (desktop hypothesis): 183 clock readings a frame, 0.04 ms; the text, twice a second, brings the readout to about 0.2 ms, shown as `meter`. 24 pairs of runs with it on and off, twice: median +0.6 and -0.2 ms of 11.5, pairs from -5.9 to +5.6, so nothing measurable. Off, a frame pays only comparisons.
+
+**The battle is untouched:** the same to the last bit as before, readout off (seeds 3 and 4, 5 minutes) and on (seed 3, 3 minutes).
+
+**USB inspection**, read from the packed APKs:
+
+| | Debug | Release |
+|---|---|---|
+| `webContentsDebuggingEnabled` in the config | not there | not there |
+| `android:debuggable` in the manifest | true | not there |
+| So Capacitor sets `setWebContentsDebuggingEnabled` | **true** | **false** |
+| Diagnostics plugin in the code | yes | no |
+
+- The Android side is compiled but has not run on a phone. Its page side is tested against a stand-in (`tools/debug-readout-test.mjs`).
+- `npm test` and the readout test at 1600 x 720 and 2340 x 1080 pass; `e2e` 36 of 36.
+- APK: `Shenaniwars-SD685-batch3-573381f-debug.apk`, sha256 `eaf50f65bfea…`, signed like the Batch 2 one, so it installs over it.
