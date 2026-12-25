@@ -171,7 +171,8 @@ export class Downed {
     if (!s.ai || s.downed || time < (s._bcT || 0)) return;
     s._bcT = time + 1.5;
     let best = null, bd = 14 * 14;
-    for (const v of S) {
+    for (let i = 0; i < S.length; i++) {
+      const v = S[i];
       if (!v.alive || !v.downed || v.team === s.team || v.feignUntil > time || v.vehicle) continue;
       const d2 = (v.pos.x - s.pos.x) ** 2 + (v.pos.z - s.pos.z) ** 2;
       if (d2 < bd && g.physics.losClear(s.pos.x, s.pos.y + 1.5, s.pos.z, v.pos.x, v.pos.y + 0.3, v.pos.z)) { bd = d2; best = v; }
@@ -197,7 +198,8 @@ export class Downed {
   _nearestEnemy(s, r) {
     const g = this.game, time = g.time;
     let best = null, bd = r * r;
-    for (const e of g.soldiers) {
+    for (let i = 0, S = g.soldiers; i < S.length; i++) {
+      const e = S[i];
       if (!e.alive || e.team === s.team || e.downed || e.pow || (e.feignUntil > time)) continue;
       const d2 = (e.pos.x - s.pos.x) ** 2 + (e.pos.z - s.pos.z) ** 2;
       if (d2 < bd) { bd = d2; best = e; }

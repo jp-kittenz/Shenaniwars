@@ -11,6 +11,31 @@ const SAME = new Set(['directionalShadowMatrix', 'spotLightMatrix', 'pointShadow
 /** Numbers in a uniform of each type of plain floats (gl.FLOAT, FLOAT_VEC2 ... FLOAT_MAT4). */
 const WIDE = /** @type {Record<number, number>} */ ({ 0x1406: 1, 0x8b50: 2, 0x8b51: 3, 0x8b52: 4, 0x8b5b: 9, 0x8b5c: 16 });
 
+const _one = new Float32Array(1), _three = new Float32Array(3), _all = new Float32Array(16);
+/**
+ * three's own setters of the three commonest types, for one kind of memory each. (Fractions go to the GPU in a list: handed
+ * over one by one each is an object.) @type {Record<number, (this: any, gl: any, v: any) => void>}
+ */
+const SET = {
+  0x1406(gl, v) {
+    if (this.cache[0] === v) return;
+    _one[0] = this.cache[0] = v; gl.uniform1fv(this.addr, _one);
+  },
+  0x8b51(gl, v) {
+    const c = this.cache; let x, y, z;
+    if (v.x !== undefined) { x = v.x; y = v.y; z = v.z; } else if (v.r !== undefined) { x = v.r; y = v.g; z = v.b; } else { x = v[0]; y = v[1]; z = v[2]; }
+    if (c[0] === x && c[1] === y && c[2] === z) return;
+    _three[0] = c[0] = x; _three[1] = c[1] = y; _three[2] = c[2] = z;
+    gl.uniform3fv(this.addr, _three);
+  },
+  0x8b5c(gl, v) {
+    const c = this.cache, e = v.elements || v; let same = true;
+    for (let i = 0; i < 16; i++) { const x = e[i]; if (c[i] !== x) { c[i] = x; same = false; } }
+    if (same) return;
+    _all.set(c); gl.uniformMatrix4fv(this.addr, false, _all);
+  },
+};
+
 /**
  * three remembers what each uniform was set to in a list that takes anything, where every fraction is an object of its own:
  * some 30 KB of them a frame. Lists of plain numbers instead; they start at 0, as the uniforms themselves do.
@@ -25,6 +50,7 @@ function plainCaches(seq) {
       // (one set already keeps what it was set to)
       for (let k = 0; k < n && k < u.cache.length; k++) c[k] = u.cache[k];
       u.cache = c;
+      if (SET[u.type]) u.setValue = SET[u.type];
     }
   }
 }

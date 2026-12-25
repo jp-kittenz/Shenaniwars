@@ -466,6 +466,9 @@ export class VehicleSystem {
     }
   }
 
+  /** Whether an enemy on foot is within 60 m of a vehicle. (A function of its own: written in the loop over all vehicles it made an object for each of them.) */
+  _enemyBy(v) { return this.game.soldiers.some((s) => s.alive && !s.pow && !s.vehicle && s.team !== v.spawn.team && (s.pos.x - v.pos.x) ** 2 + (s.pos.z - v.pos.z) ** 2 < 60 * 60); }
+
   update(dt, cam) {
     this.ctx.time = this.game.time;
     this._supply(dt);
@@ -530,7 +533,7 @@ export class VehicleSystem {
           const p = this.game.player;
           const nearPlayer = p.alive && (p.pos.x - v.pos.x) ** 2 + (p.pos.z - v.pos.z) ** 2 < 40 * 40;
           // (nor from under the hands of enemies who have just driven its crew off: it went back to its pad with their charge half set)
-          const taken = nearPlayer || this.game.soldiers.some((s) => s.alive && !s.pow && !s.vehicle && s.team !== v.spawn.team && (s.pos.x - v.pos.x) ** 2 + (s.pos.z - v.pos.z) ** 2 < 60 * 60);
+          const taken = nearPlayer || this._enemyBy(v);
           if (!taken) { v.idleTime = 0; this._parkFor(v); v.reset(); }
         }
         continue;

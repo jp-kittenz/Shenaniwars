@@ -128,7 +128,7 @@ export class TreeField {
     for (const k of KINDS) { const s = treeShapes(k); this.shapes[k] = { near: s.near.geometry(), far: s.far.geometry(), wide: s.wide.geometry() }; }
     this._materials();
     this.sets = KINDS.map((k) => this._set(k));
-    this._was = ''; /** @type {string[]} */ this._casts = []; this.dirty = true;
+    /** What the picture was filled with: block numbers, twice, plus one if near. @type {number[]} */ this._was = []; /** @type {string[]} */ this._casts = []; this.dirty = true;
     /** The view the horizon's trees were last picked for. */
     this._wide = { yaw: 9, half: 0, dirty: true };
     this._frustum = new THREE.Frustum(); this._vp = new THREE.Matrix4();
@@ -302,16 +302,16 @@ export class TreeField {
     this._vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this._frustum.setFromProjectionMatrix(this._vp);
     const picture = [];
-    let key = '';
+    const was = this._was; let n = 0, other = this.dirty;
     this.shown.forEach((b) => {
       const d = hypot2(b.x - cam.position.x, b.z - cam.position.z) - this.manager.size * 0.71;
       b.near = d < this.near + (b.near ? 14 : 0);
       b.casts = d < this.render.quality.shadowFar;
       _sph.center.set(b.x, b.y, b.z); _sph.radius = b.r;
-      if (this._frustum.intersectsSphere(_sph)) { picture.push(b); key += `${b.id}${b.near ? 'n' : 'f'} `; }
+      if (this._frustum.intersectsSphere(_sph)) { const q = b.id * 2 + (b.near ? 1 : 0); picture.push(b); if (was[n] !== q) { was[n] = q; other = true; } n++; }
     });
-    if (this.dirty || key !== this._was) {
-      this._was = key;
+    if (other || was.length !== n) {
+      was.length = n;
       let near = 0, far = 0;
       this.sets.forEach((S, k) => { near += this._fill(S.N, 0, picture, k, true); far += this._fill(S.F, 0, picture, k, false); });
       this.stats.near = near; this.stats.far = far;

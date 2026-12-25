@@ -490,8 +490,8 @@ export class ChunkManager {
       const q = this.render.quality, halfDiag = this.size * 0.71;
       this._queue.length = 0;
       let visible = 0;
-      for (const c of this.chunks) {
-        const dx = c.x - cam.x, dz = c.z - cam.z;
+      for (let i = 0, cs = this.chunks; i < cs.length; i++) {
+        const c = cs[i], dx = c.x - cam.x, dz = c.z - cam.z;
         // Most of the map lies far out of range with nothing built: such a chunk stays as it is (an axis test is
         // enough to tell, before the distance itself).
         const far = q.chunkDist + halfDiag;

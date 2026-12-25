@@ -75,7 +75,7 @@ try {
       B.needsUpdate = true; S.use(); G.instanceCount = 1;
       project(p.x, p.y + H * 0.45, p.z, dir, H * 0.75);
       const o = shoot(S[model], black, H * 0.75, -H * 0.1);
-      F.dirty = true; F._was = ''; F._wide.dirty = true;
+      F.dirty = true; F._wide.dirty = true;
       return o;
     };
     // (the wind held still for a measurement)

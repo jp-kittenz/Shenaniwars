@@ -1,3 +1,4 @@
+import { stateOf } from '../systems/body-reads.js';
 import * as THREE from 'three';
 import { clamp, damp, hypot3 } from '../core/math.js';
 import { tailSpinRate } from './air-crash.js';
@@ -7,7 +8,6 @@ const _qC = new THREE.Quaternion();
 const _e = new THREE.Euler(0, 0, 0, 'YXZ');
 const _up = new THREE.Vector3();
 const _imp = { x: 0, y: 0, z: 0 };
-const _bT = { x: 0, y: 0, z: 0 }, _bQ = { x: 0, y: 0, z: 0, w: 1 }, _bV = { x: 0, y: 0, z: 0 }, _bW = { x: 0, y: 0, z: 0 };
 
 const MAX_TILT = 0.5;      // rad at full stick
 const CLIMB_RATE = 10;     // m/s at full collective
@@ -41,11 +41,11 @@ export function stepHelicopter(v, dt) {
   if (c.pitch !== null && !Number.isFinite(c.pitch)) c.pitch = 0;
   if (c.roll !== null && !Number.isFinite(c.roll)) c.roll = 0;
 
-  const t = body.translation(_bT), q = body.rotation(_bQ), lv = body.linvel(_bV), av = body.angvel(_bW);
-  _qC.set(q.x, q.y, q.z, q.w);
+  const S = stateOf(body), tx = S[0], ty = S[1], tz = S[2], lvx = S[7], lvy = S[8], lvz = S[9], avx = S[10], avy = S[11], avz = S[12], Q = /** @type {any} */ (_qC);
+  Q._x = S[3]; Q._y = S[4]; Q._z = S[5]; Q._w = S[6];
   _up.set(0, 1, 0).applyQuaternion(_qC);
   const mass = v.mass;
-  const agl = t.y - def.ride - Math.max(v.terrain.height(t.x, t.z), 0);
+  const agl = ty - def.ride - Math.max(v.terrain.height(tx, tz), 0);
   const airborne = agl > 0.6;
 
   // --- Attitude servo -----------------------------------------------------
@@ -69,24 +69,24 @@ export function stepHelicopter(v, dt) {
       wx = _qT.x * k; wy = _qT.y * k; wz = _qT.z * k;
     }
     const blend = 1 - Math.exp(-12 * dt);
-    _imp.x = av.x + (wx - av.x) * blend; _imp.y = av.y + (wy - av.y) * blend; _imp.z = av.z + (wz - av.z) * blend;
-    if (tailSpin) _imp.y = av.y + (tailSpinRate(v) - av.y) * (1 - Math.exp(-1.2 * dt));
+    _imp.x = avx + (wx - avx) * blend; _imp.y = avy + (wy - avy) * blend; _imp.z = avz + (wz - avz) * blend;
+    if (tailSpin) _imp.y = avy + (tailSpinRate(v) - avy) * (1 - Math.exp(-1.2 * dt));
     body.setAngvel(_imp, true);
   }
 
   // --- Rotor thrust (solved for commanded climb rate) -----------------------
   let climb = c.collective * CLIMB_RATE;
-  if (t.y > CEILING) climb = Math.min(climb, (CEILING - t.y) * 0.5);
+  if (ty > CEILING) climb = Math.min(climb, (CEILING - ty) * 0.5);
   if (!piloted) climb = -CLIMB_RATE;
   // Milestone 5: a shot-out main rotor or engine cannot hold the aircraft up (autorotation).
   if (v.thrustMul < 1) climb = Math.min(climb * v.thrustMul, -CLIMB_RATE * (1 - v.thrustMul) * 0.6);
-  const accel = (9.81 + clamp((climb - lv.y) * 3, -8.5, 9)) / Math.max(0.55, _up.y);
+  const accel = (9.81 + clamp((climb - lvy) * 3, -8.5, 9)) / Math.max(0.55, _up.y);
   const j = mass * accel * dt * v.rotorSpeed;
   _imp.x = _up.x * j; _imp.y = _up.y * j; _imp.z = _up.z * j;
   body.applyImpulse(_imp, true);
 
   // --- Parasitic drag (sets top speed) ------------------------------------------
   const drag = mass * 0.13 * dt;
-  _imp.x = -lv.x * drag; _imp.y = 0; _imp.z = -lv.z * drag;
+  _imp.x = -lvx * drag; _imp.y = 0; _imp.z = -lvz * drag;
   body.applyImpulse(_imp, true);
 }

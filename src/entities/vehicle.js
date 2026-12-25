@@ -12,6 +12,7 @@ import { setupTrackAnim, stepTrackAnim } from './track-anim.js';
 import { stepJet } from './aircraft.js';
 import { batchable, finish } from './vehicle-batch.js';
 import { telLocked, telPitch } from './tel-launch.js';
+import { stateOf } from '../systems/body-reads.js';
 import { stockFor, fuelBurn, kitsFor } from '../ai/logistics.ts';
 
 const _q = new THREE.Quaternion();
@@ -283,8 +284,6 @@ const _imp = { x: 0, y: 0, z: 0 };
 /** Summed wheel impulses of one step: linear (_J) and angular about the centre of mass (_L). */
 const _J = new THREE.Vector3(), _L = new THREE.Vector3(), _com = { x: 0, y: 0, z: 0 };
 /** The body's state as stepWheels and capture read it (the engine fills these in place instead of making new objects). */
-const _bT = { x: 0, y: 0, z: 0 }, _bQ = { x: 0, y: 0, z: 0, w: 1 }, _bV = { x: 0, y: 0, z: 0 }, _bW = { x: 0, y: 0, z: 0 };
-const _cT = { x: 0, y: 0, z: 0 }, _cQ = { x: 0, y: 0, z: 0, w: 1 }, _cV = { x: 0, y: 0, z: 0 };
 const _pt = { x: 0, y: 0, z: 0 };
 
 /**
@@ -1052,12 +1051,13 @@ export class Vehicle {
       if ((!this.driver || idle) && !this._towed) return;
       body.wakeUp();
     }
-    const t = body.translation(_bT), q = body.rotation(_bQ), lv = body.linvel(_bV), av = body.angvel(_bW);
-    _q.set(q.x, q.y, q.z, q.w);
+    // (plain numbers throughout: see stateOf)
+    const S = stateOf(body), tx = S[0], ty = S[1], tz = S[2], lvx = S[7], lvy = S[8], lvz = S[9], avx = S[10], avy = S[11], avz = S[12], Q = /** @type {any} */ (_q);
+    Q._x = S[3]; Q._y = S[4]; Q._z = S[5]; Q._w = S[6];
     _up.set(0, 1, 0).applyQuaternion(_q);
     _fwd.set(0, 0, 1).applyQuaternion(_q);
     const skid = def.maxSteer === 0;
-    const fwdSpeed = lv.x * _fwd.x + lv.y * _fwd.y + lv.z * _fwd.z;
+    const fwdSpeed = lvx * _fwd.x + lvy * _fwd.y + lvz * _fwd.z;
     this.speed = fwdSpeed;
     const steerAngle = skid ? 0 : steer * def.maxSteer / (1 + Math.abs(fwdSpeed) * 0.07);
     const nW = def.wheels.length;
@@ -1079,9 +1079,9 @@ export class Vehicle {
     if (_up.y > 0.25) {
       for (let i = 0; i < nW; i++) {
         const w = def.wheels[i];
-        _wp.set(w.pos[0], w.pos[1], w.pos[2]).applyQuaternion(_q);
+        _wp.x = w.pos[0]; _wp.y = w.pos[1]; _wp.z = w.pos[2]; _wp.applyQuaternion(_q);
         _r.copy(_wp);
-        _wp.x += t.x; _wp.y += t.y; _wp.z += t.z;
+        _wp.x += tx; _wp.y += ty; _wp.z += tz;
         // Ray along -up against the heightfield (two fixed-point refinements).
         // (a deck well above the wheel is a deckhead: a vehicle in a ship's dock under her flight deck)
         IO[2] = _wp.y + 1.2;
@@ -1096,9 +1096,10 @@ export class Vehicle {
         if (gs) { gx = gs.vel.x + gs.yawRate * (_wp.z - gs.pos.z); gz = gs.vel.z - gs.yawRate * (_wp.x - gs.pos.x); gw = gs.yawRate; this._groundShip = gs; }
         grounded++;
         this.wheelDist[i] = Math.max(dist, def.wheelRadius * 0.6);
-        _cp.copy(_wp).addScaledVector(_up, -dist);
+        const back = -dist;
+        _cp.x = _wp.x + _up.x * back; _cp.y = _wp.y + _up.y * back; _cp.z = _wp.z + _up.z * back;
         // Velocity of the anchor point: v + w x r.
-        _vp.set(lv.x + av.y * _r.z - av.z * _r.y - gx, lv.y + av.z * _r.x - av.x * _r.z, lv.z + av.x * _r.y - av.y * _r.x - gz);
+        _vp.x = lvx + avy * _r.z - avz * _r.y - gx; _vp.y = lvy + avz * _r.x - avx * _r.z; _vp.z = lvz + avx * _r.y - avy * _r.x - gz;
         const comp = Math.min(maxLen - dist, def.suspRest + 0.25);
         let load = this._k * comp - this._c * _vp.dot(_up);
         load = clamp(load, 0, this.mass * 9.81 * 2.2);
@@ -1110,7 +1111,7 @@ export class Vehicle {
         Lx += ry * iz - rz * iy; Ly += rz * ix - rx * iz; Lz += rx * iy - ry * ix;
 
         // Tyre frame on the ground plane.
-        if (coast && slope[i * 3 + 1] > 0 && ((this._wheelStep + i) & 3)) _n.set(slope[i * 3], slope[i * 3 + 1], slope[i * 3 + 2]);
+        if (coast && slope[i * 3 + 1] > 0 && ((this._wheelStep + i) & 3)) { _n.x = slope[i * 3]; _n.y = slope[i * 3 + 1]; _n.z = slope[i * 3 + 2]; }
         else {
           IO[4] = _cp.x; IO[5] = _cp.z; T._normal(_n, false, true);
           if (coast) { slope[i * 3] = _n.x; slope[i * 3 + 1] = _n.y; slope[i * 3 + 2] = _n.z; }
@@ -1122,7 +1123,7 @@ export class Vehicle {
         _ws.crossVectors(_n, _wf);
         const vF = _vp.dot(_wf);
         // Skid-steer hulls resist side slip at the hull, not per bogie, so they can pivot.
-        const vS = skid ? (lv.x - gx) * _ws.x + lv.y * _ws.y + (lv.z - gz) * _ws.z : _vp.dot(_ws);
+        const vS = skid ? (lvx - gx) * _ws.x + lvy * _ws.y + (lvz - gz) * _ws.z : _vp.dot(_ws);
 
         let thr = throttle;
         if (skid) thr = clamp(throttle + (w.pos[0] > 0 ? -steer : steer) * 0.9, -1, 1);
@@ -1143,7 +1144,7 @@ export class Vehicle {
         if (want > budget) { const k = budget / want; jF *= k; jS *= k; }
         ix = _wf.x * jF + _ws.x * jS; iy = _wf.y * jF + _ws.y * jS; iz = _wf.z * jF + _ws.z * jS;
         // Apply most of the way up toward the CoM plane: keeps some body roll without flipping.
-        const lift = ((t.x - _cp.x) * _up.x + (t.y - _cp.y) * _up.y + (t.z - _cp.z) * _up.z) * 0.72;
+        const lift = ((tx - _cp.x) * _up.x + (ty - _cp.y) * _up.y + (tz - _cp.z) * _up.z) * 0.72;
         rx = _cp.x + _up.x * lift - com.x; ry = _cp.y + _up.y * lift - com.y; rz = _cp.z + _up.z * lift - com.z;
         Jx += ix; Jy += iy; Jz += iz;
         Lx += ry * iz - rz * iy; Ly += rz * ix - rx * iz; Lz += rx * iy - ry * ix;
@@ -1156,21 +1157,21 @@ export class Vehicle {
       if (this._flipTimer > 4) { this._flipTimer = 0; this._selfRight(); }
     }
     this.grounded = grounded;
-    if (gx || gz) this.speed = (lv.x - gx) * _fwd.x + lv.y * _fwd.y + (lv.z - gz) * _fwd.z;
+    if (gx || gz) this.speed = (lvx - gx) * _fwd.x + lvy * _fwd.y + (lvz - gz) * _fwd.z;
     this.wheelSpin += (this.speed / Math.max(def.wheelRadius, 0.1)) * dt;
     this.steerAngle = steerAngle;
     // Amphibious hulls float and swim: buoyancy up to the waterline, track / water-jet thrust and drag in water.
     if (def.amphibious) {
-      const depth = CONFIG.world.waterLevel - (t.y - def.ride + 0.3);
+      const depth = CONFIG.world.waterLevel - (ty - def.ride + 0.3);
       if (depth > 0) {
         const m = this.mass;
-        _imp.x = 0; _imp.y = m * (9.81 * Math.min(1.25, depth / 0.9) - lv.y * 1.2) * dt; _imp.z = 0;
+        _imp.x = 0; _imp.y = m * (9.81 * Math.min(1.25, depth / 0.9) - lvy * 1.2) * dt; _imp.z = 0;
         body.applyImpulse(_imp, true);
         _fwd.set(0, 0, 1).applyQuaternion(_q);
         const thrust = m * 2.2 * throttle * dt, drag = m * 0.6 * dt;
-        _imp.x = _fwd.x * thrust - lv.x * drag; _imp.y = 0; _imp.z = _fwd.z * thrust - lv.z * drag;
+        _imp.x = _fwd.x * thrust - lvx * drag; _imp.y = 0; _imp.z = _fwd.z * thrust - lvz * drag;
         body.applyImpulse(_imp, true);
-        const yawRate = av.x * _up.x + av.y * _up.y + av.z * _up.z;
+        const yawRate = avx * _up.x + avy * _up.y + avz * _up.z;
         const j = (steer * 0.5 - yawRate) * this._yawInertia * Math.min(1, 6 * dt);
         _imp.x = _up.x * j; _imp.y = _up.y * j; _imp.z = _up.z * j;
         body.applyTorqueImpulse(_imp, true);
@@ -1178,7 +1179,7 @@ export class Vehicle {
     }
 
     if (skid && grounded >= 3) {
-      const yawRate = av.x * _up.x + av.y * _up.y + av.z * _up.z;
+      const yawRate = avx * _up.x + avy * _up.y + avz * _up.z;
       const target = steer * def.turnRate * (throttle < -0.1 ? -1 : 1) + gw;
       const j = (target - yawRate) * this._yawInertia * Math.min(1, 9 * dt);
       _imp.x = _up.x * j; _imp.y = _up.y * j; _imp.z = _up.z * j;
@@ -1187,7 +1188,7 @@ export class Vehicle {
     // Parked and settled: put the body to sleep (no suspension rays, no solver work) until its driver gives an input
     // or something hits it. The suspension impulses above wake it every step otherwise, and most of the fleet stands
     // empty in its garages for most of the match.
-    if ((!this.driver || (idle && !this._groundShip)) && !this._towed && grounded === nW && Math.abs(lv.x) + Math.abs(lv.y) + Math.abs(lv.z) < 0.1 && Math.abs(av.x) + Math.abs(av.y) + Math.abs(av.z) < 0.06) {
+    if ((!this.driver || (idle && !this._groundShip)) && !this._towed && grounded === nW && Math.abs(lvx) + Math.abs(lvy) + Math.abs(lvz) < 0.1 && Math.abs(avx) + Math.abs(avy) + Math.abs(avz) < 0.06) {
       if ((this._settle = (this._settle || 0) + dt) > 1) { this._settle = 0; body.sleep(); }
     } else this._settle = 0;
   }
@@ -1293,14 +1294,12 @@ export class Vehicle {
     const asleep = this.enabled && this.body.isSleeping();
     if (asleep && this._read) return;
     this._read = asleep;
-    const t = this.body.translation(_cT), q = this.body.rotation(_cQ), lv = this.body.linvel(_cV);
-    // (as numbers: a crash below may read other bodies)
-    const tx = t.x, ty = t.y, tz = t.z, lx = lv.x, ly = lv.y, lz = lv.z;
+    const S = stateOf(this.body), tx = S[0], ty = S[1], tz = S[2], lx = S[7], ly = S[8], lz = S[9];
     // (written in place: each fraction handed to a function that the compiler does not take in is a boxed number)
     const P = this.curPos, V = this.vel, last = this._lastVel;
     P.x = tx; P.y = ty; P.z = tz;
     const Q = /** @type {any} */ (this.curQuat);
-    Q._x = q.x; Q._y = q.y; Q._z = q.z; Q._w = q.w; Q._onChangeCallback();
+    Q._x = S[3]; Q._y = S[4]; Q._z = S[5]; Q._w = S[6]; Q._onChangeCallback();
     V.x = lx; V.y = ly; V.z = lz;
     this.airspeed = V.length();
     if (this.alive && this.enabled) {
@@ -1559,7 +1558,7 @@ export class Vehicle {
     if (this.def.magazineMount !== undefined && vis.mounts[this.def.magazineMount]) {
       const w = this.weapons[this.def.magazineMount], mv = /** @type {any} */ (vis.mounts[this.def.magazineMount]);
       // Separate rounds: each leaves the rails when its missile launches.
-      if (mv.rounds) mv.rounds.forEach((r, k) => { r.visible = this.tel ? !this.tel.gone[k] : !w || w.ammo > k; });
+      if (mv.rounds) for (let k = 0; k < mv.rounds.length; k++) mv.rounds[k].visible = this.tel ? !this.tel.gone[k] : !w || w.ammo > k;
       else mv.pitch.visible = !w || w.ammo > 0;
     }
     if (vis.spinners.length && this.alive && this.occupied) for (let n = 0, ss = vis.spinners; n < ss.length; n++) { const s = ss[n]; s.node.rotation.y += s.rate * dt; }

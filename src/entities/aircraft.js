@@ -1,3 +1,4 @@
+import { stateOf } from '../systems/body-reads.js';
 import * as THREE from 'three';
 import { clamp, hypot2, hypot3 } from '../core/math.js';
 
@@ -8,7 +9,6 @@ const _l = new THREE.Vector3();
 const _w = new THREE.Vector3();
 const _imp = { x: 0, y: 0, z: 0 };
 const _av = { x: 0, y: 0, z: 0 };
-const _bQ = { x: 0, y: 0, z: 0, w: 1 }, _bV = { x: 0, y: 0, z: 0 }, _bW = { x: 0, y: 0, z: 0 };
 const _e = new THREE.Euler(0, 0, 0, 'YXZ');
 const _qa = new THREE.Quaternion();
 
@@ -118,13 +118,13 @@ export function stepJet(v, dt) {
     if (hs > 1) { const dv = Math.min(hs, 8 * dt) / hs, m0 = v.mass; body.applyImpulse({ x: -rx * dv * m0, y: 0, z: -rz * dv * m0 }, true); }
   }
 
-  const q = body.rotation(_bQ), lv = body.linvel(_bV), av = body.angvel(_bW);
-  _q.set(q.x, q.y, q.z, q.w);
+  const S = stateOf(body), lvx = S[7], lvy = S[8], lvz = S[9], avx = S[10], avy = S[11], avz = S[12], Q = /** @type {any} */ (_q);
+  Q._x = S[3]; Q._y = S[4]; Q._z = S[5]; Q._w = S[6];
   _f.set(0, 0, 1).applyQuaternion(_q);
   _u.set(0, 1, 0).applyQuaternion(_q);
   _l.set(1, 0, 0).applyQuaternion(_q);
-  const speed = hypot3(lv.x, lv.y, lv.z);
-  const fs = lv.x * _f.x + lv.y * _f.y + lv.z * _f.z;
+  const speed = hypot3(lvx, lvy, lvz);
+  const fs = lvx * _f.x + lvy * _f.y + lvz * _f.z;
   const ratio = clamp(fs / fl.stall, 0, 1.7);
   const onGround = v.grounded > 0;
   const m = v.mass;
@@ -132,7 +132,7 @@ export function stepJet(v, dt) {
   // Thrust and drag.
   const thrust = fl.thrust * throttle * (v.thrustMul ?? 1);
   const k = fl.thrust / (def.maxSpeed * def.maxSpeed);
-  let ix = _f.x * thrust - lv.x * speed * k, iy = _f.y * thrust - lv.y * speed * k, iz = _f.z * thrust - lv.z * speed * k;
+  let ix = _f.x * thrust - lvx * speed * k, iy = _f.y * thrust - lvy * speed * k, iz = _f.z * thrust - lvz * speed * k;
   // Lift along the wing's up vector.
   // (an assisted transport rolling on its gear at low power makes no lift: it stays down after touchdown)
   // Lift balances the weight (1 g) in steady flight at or above the stall speed; pulling (nose-up stick) loads
@@ -147,7 +147,7 @@ export function stepJet(v, dt) {
 
   // Flight-path alignment: bleed off velocity that is not along the nose.
   if (speed > 4 && !onGround) {
-    const px = lv.x - _f.x * fs, py = lv.y - _f.y * fs, pz = lv.z - _f.z * fs;
+    const px = lvx - _f.x * fs, py = lvy - _f.y * fs, pz = lvz - _f.z * fs;
     const frac = 1 - Math.exp(-2.4 * Math.min(ratio, 1) * dt);
     _imp.x = -px * frac * m; _imp.y = -py * frac * m; _imp.z = -pz * frac * m;
     body.applyImpulse(_imp, true);
@@ -170,9 +170,9 @@ export function stepJet(v, dt) {
       // Rolling on the gear: only the rotation (pitch) is commanded; the nose wheel steers.
       if (auth > 0) {
         const wl = -(pitchRate - stallDrop);
-        const pc = av.x * _l.x + av.y * _l.y + av.z * _l.z;
+        const pc = avx * _l.x + avy * _l.y + avz * _l.z;
         const d = (wl - pc) * blend;
-        _av.x = av.x + _l.x * d; _av.y = av.y + _l.y * d; _av.z = av.z + _l.z * d;
+        _av.x = avx + _l.x * d; _av.y = avy + _l.y * d; _av.z = avz + _l.z * d;
         body.setAngvel(_av, true);
       }
       // Taxiing slowly: differential braking and power pivot the aircraft on its gear (turning round on a strip).
@@ -184,7 +184,7 @@ export function stepJet(v, dt) {
         body.setAngvel(_av, true);
       }
     } else {
-      _av.x = av.x + (_w.x - av.x) * blend; _av.y = av.y + (_w.y - av.y) * blend; _av.z = av.z + (_w.z - av.z) * blend;
+      _av.x = avx + (_w.x - avx) * blend; _av.y = avy + (_w.y - avy) * blend; _av.z = avz + (_w.z - avz) * blend;
       body.setAngvel(_av, true);
     }
   }

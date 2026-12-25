@@ -1023,7 +1023,7 @@ export class VehicleOrchestrator implements ConvoyHooks, RadioListener {
     const clear = (px: number, pz: number) => {
       if (!T.inBounds(px, pz, 30) || T.height(px, pz) < 0.5 || this.foliage.at(px, pz) > 0.25) return false;
       if (Math.abs(T.height(px + 6, pz) - T.height(px - 6, pz)) + Math.abs(T.height(px, pz + 6) - T.height(px, pz - 6)) > 3) return false;
-      for (const b of B) { const r = Math.max(b.w || 0, b.d || 0) / 2 + 12; if (Math.abs(b.x - px) < r && Math.abs(b.z - pz) < r) return false; }
+      for (let i = 0; i < B.length; i++) { const b = B[i], r = Math.max(b.w || 0, b.d || 0) / 2 + 12; if (Math.abs(b.x - px) < r && Math.abs(b.z - pz) < r) return false; }
       for (let k = 0; k < bad.length; k += 2) if (Math.hypot(bad[k] - px, bad[k + 1] - pz) < 24) return false;
       // Nothing standing under the rotor disc (lamp posts, masts, tents, parked vehicles): it came to rest on top of
       // them, metres up, and never got its skids down.
