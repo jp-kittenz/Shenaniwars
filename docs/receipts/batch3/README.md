@@ -5,8 +5,8 @@ No APK was built and the Batch 2 APK (`4a1d4df`) is untouched. Everything here w
 **Result**
 
 - The safe part (`batch3-cpu`) plays the same battle to the last bit and is **not measurably faster**. The leftover garbage and deopts are a long flat tail.
-- The one real find is in the physics step: moving ships make Rapier rebuild its whole search tree. The fix takes about **-28 % off `physics.step` over a 20-minute match, -65 % in the worst stretches**. It is on a branch of its own, `batch3-ship-colliders`, because it is not bit-identical: **your decision**.
-- SIMD: -5 to -14 % of the step by itself, changes the battle from second 5 on, needs a second bundle. Not landed.
+- The one real find is in the physics step: moving ships make Rapier rebuild its whole search tree. The fix takes about **-28 % off `physics.step` over a 20-minute match, -65 % in the worst stretches**. It is not bit-identical to Batch 2. Approved on 25 December 2026 and merged into `batch3-cpu` after the two gates in section 6.
+- SIMD: -5 to -14 % of the step by itself, changes the battle from second 5 on. Parked for that reason, not for WebView support.
 
 | Branch | What | Battle against Batch 2, 6 minutes |
 |---|---|---|
@@ -17,7 +17,7 @@ No APK was built and the Batch 2 APK (`4a1d4df`) is untouched. Everything here w
 
 - Installed: `@dimforge/rapier3d-compat` 0.21.0, the plain build. It is the newest on npm. The dynamic BVH and the persistent islands are already in it: **no upgrade to be had**.
 - `rapier3d-simd-compat` 0.21.0 has the same API. WASM 3.29 MB against 3.08 MB, bundle chunk 4.61 MB against 4.34 MB.
-- It needs a WebView of Chromium 91 or later. The app allows Android 6 (`minSdkVersion` 23), so it needs a check at start and the plain bundle as a fallback. Not tried on a phone.
+- Android System WebView has WASM SIMD since version 91, so support is no argument against it. Not tried on a phone; to be judged there once the phone's WebView version is known.
 - `npm test` with SIMD: 14 of 14 scripts pass, as with the plain build.
 - Determinism: the battle differs from the plain build from second 5 on, on **both** seeds. `rapier3d-deterministic-compat` matches the plain build bit for bit, but is 5 to 7 % slower and has no SIMD.
 
@@ -44,7 +44,7 @@ The same recorded steps of a real match played back, ms a step, mean of 12 round
 | Seed 4 | 1.71 | 1.20 | -30 % | 2.25 | 1.40 |
 
 - The median step stays at 0.9: the fix removes the expensive steps, not the ordinary ones.
-- At two steps a frame that is about **1 ms of `game` on average and up to 3 ms in bad stretches** on the desktop. The phone is some 9 to 10 times slower in `game`, so perhaps 9 to 10 ms on average there. That is arithmetic, not a measurement.
+- At two steps a frame that is about **1 ms of `game` on average and up to 3 ms in bad stretches** on the desktop. **What it gives on the Snapdragon 685 is not known.** Refitting a tree of 46,000 colliders walks a lot of memory, so the A73's caches and the LPDDR4X could make it matter more or less than here (desktop hypothesis).
 
 **Why it is not bit-identical.** The constant removals also shuffle the tree. Without them, pairs that begin to touch in the same step come up in another order. On seed 4 an APC driving onto a landing craft settles 0.1 mm differently at second 322, and from there the battle takes another course. Checked on seed 4 with two control builds: the rewritten code that still switches the pieces off again in every step is the same as Batch 2 to the last bit; the one that only leaves out that repeated switching differs from the same second on. So it is the engine's tree order and nothing in the game's rules. The fixed build repeats itself exactly: two builds with the fix, both seeds, the same to the last bit.
 
@@ -80,13 +80,49 @@ See [worker.md](worker.md). In short: `navigation.js` alone gives about 1.2 ms o
 |---|---|---|
 | Typecheck | clean | clean |
 | `npm test` | 14 of 14 scripts | 14 of 14 scripts |
-| Whole browser run (`e2e`) | 36 of 36 | not run |
+| Whole browser run (`e2e`) | 36 of 36 | 36 of 36 |
 | step-rate, picture, late-shader | 21, 10, 63: all pass | not run |
 | transport | 6 of 6 | 6 of 6 |
 | moored-ship | 18 of 18 in one run, 17 of 18 in four | 17 of 18 in four runs, 18 of 18 in one |
-| vehicle-occupants | 21 of 23, the same two as before | not run |
+| vehicle-occupants | 21 of 23, the same two as before | see section 6 |
 | Soak, 600 s | seed 1 passes, seed 2 one stuck vehicle, seed 3 one stuck man | the same three results |
 
 - **The moored-ship miss is the test, not the hull.** Two of its 400 rays graze the corner of a building on the pier. The ship drifts a few centimetres between the two rounds, and the corner gets in the way. The same two rays also differ when her boxes are compared with her boxes, on both branches. The test was left as it is.
 - The soak failures on seeds 2 and 3 are the known ones from Batch 1 and 2.
-- The option branch still needs the full browser run before it goes into an APK.
+
+## 6. Gates before the merge (25 December 2026)
+
+Desktop harness only. Nothing here is a phone figure.
+
+**Garbage on seed 3: no leak, and not the ships.** Eight windows of 120 frames each, one after another from minute 16, tank view, sampled KB a frame:
+
+| | Eight windows | Mean | ships.js + craft-ops.js |
+|---|---|---|---|
+| Seed 3, Batch 2 | 681 636 489 487 519 541 513 493, later 954 | 545 | 26 |
+| Seed 3, ship fix | 761 625 560 544 684 797 833 712, later 661 | 690 | 18 |
+| Seed 4, Batch 2 | 743 803 978 754 771 572 528 519, later 456 | 709 | 22 |
+| Seed 4, ship fix | 682 587 622 467 597 478 488 435, later 404 | 544 | 12 |
+
+- The Batch 2 build reaches 954 and 978 by itself. One window, as the 1,055 was, says little.
+- The two seeds point opposite ways: +27 % and -23 %. The mean of both is 627 and 617.
+- The ship code makes less garbage than before in both.
+- On seed 3 the surplus of 145 is 59 of wreck, vehicle and building baking (other things were blown up) and 93 of ordinary functions such as `_captureTick` and `symbology`, less 8 from the ships.
+- Those functions are not called more often (`_captureTick` 2.1 and `symbology` 1.0 times a frame in both builds). They make more garbage while V8 has not optimised them. Proof: with eight functions held at V8's slow tier, one and the same Batch 2 build goes from 954 to 1,597 (seed 3) and from 456 to 1,171 (seed 4).
+
+**Colliders stay flat.** Counted every minute, minutes 1 to 20:
+
+| | Minute 1 | Minute 10 | Minute 20 | Placeholders at 20 | Orphans | WASM memory |
+|---|---|---|---|---|---|---|
+| Seed 3, Batch 2 | 46,304 | 45,804 | 44,907 | none | none | 74.3 MB throughout |
+| Seed 3, ship fix | 46,304 | 45,486 | 44,879 | 2,202 | 0 | 74.3 MB throughout |
+| Seed 4, ship fix | 46,305 | 45,786 | 45,158 | 2,474 | 0 | 74.3 MB throughout |
+
+- A placeholder takes the place of a piece, it does not come on top. Sinking removes hers with her.
+- 200 forced rounds of switching every ship over, 545,000 and 620,000 switches: at most 10 colliders more (compound shapes made for the first time, one per ship, as before), WASM memory unchanged, JS heap within 1 MB.
+- JS heap with typed arrays, after a forced collection: 1,016 MB at minute 1, 1,067 (Batch 2) and 1,091 (fix) at minute 20. The forced switching adds nothing, so the difference is the battle. **About 1 GB in the renderer process is the RAM figure to check on the phone** (`dumpsys meminfo`).
+
+**Suites on `batch3-ship-colliders`**
+
+- `e2e`: 36 of 36.
+- `vehicle-occupants`: 20, 21 and 21 of 23. The known two fail each time. The third miss, "riders are thrown clear", is chance: a destroyed tank does 70 damage to a random part of each rider, and a hit to the head kills. Repeated 24 times on each build: 3 scenes with one man lost, 3 of 120 men, on both.
+- `craft-sim`, 300 s of landing craft at work: no errors. `transport` 6 of 6 and `npm test` 14 of 14 as in section 5.

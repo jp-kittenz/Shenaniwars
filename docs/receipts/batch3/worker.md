@@ -51,7 +51,7 @@ Both would have to become requests with a waiting state.
 
 | | Layers | Size |
 |---|---|---|
-| Needed on both sides | `terrainI/V`, `propI/V`, `dynI/V`, `deck`, `carve`, `clrV`, `trench`, `land` | **about 75 MB more memory** |
+| Needed on both sides | `terrainI/V`, `propI/V`, `dynI/V`, `deck`, `carve`, `clrV`, `trench`, `land` | **about 75 MB more memory** in the renderer process (LMK risk) |
 | Only the search needs them, would move | `cost`, `costV`, `regLab` x2, `dangerV` x2, `mineCost` x2, `_g`, `_from`, `_stamp` | about 144 MB, no extra |
 
 Sending whole grids back and forth is out of the question at that size: send the calls of table 4 and let both sides stamp their own copy. Only requests (about 40 bytes) and paths (at most 48 points, 384 bytes) cross each frame, so the ping-pong buffer is one small `ArrayBuffer` in each direction.
@@ -91,4 +91,4 @@ Sending whole grids back and forth is out of the question at that size: send the
 
 Steps 1 to 4 gain nothing in frame rate. Only step 5 does.
 
-**For the phone**, from your Batch 1 numbers (tank, `game` 110, `draw` 34, wait 7) and the desktop's shares: about 95 ms would leave the main thread and about 15 stay. The picture could then run at roughly 15 + 34 + 7 = 56 ms, **about 18 fps with the battle at some 10 ticks a second**. That is arithmetic from shares, not a measurement. It says: drawing and `game` both have to come down further before a Worker gives 30.
+**For the phone (desktop hypothesis, not measured)**, from your Batch 1 numbers (tank, `game` 110, `draw` 34, wait 7) and the desktop's shares: about 95 ms would leave the main thread and about 15 stay. The picture could then run at roughly 15 + 34 + 7 = 56 ms, **about 18 fps with the battle at some 10 ticks a second**. That is arithmetic from desktop shares; it leaves out caches, memory bandwidth and heat. It suggests: drawing and `game` both have to come down further before a Worker gives 30.
