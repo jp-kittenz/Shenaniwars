@@ -313,6 +313,7 @@ export function buildVehicleVisual(def, team, setupMaterial) {
   const hullB = def.mounts.some((m) => m.parent === undefined && !m.trailer) ? boundsOf(spec.hull) : null;
   const v = {
     root, hull: mesh(spec.hull, root, true, dy), mounts: [], wheels: null, rotors: [], spinners: [], detail: [], casters: [], material,
+    glass: undefined, track: undefined,
   };
   v.casters.push(v.hull);
   // Articulated trailer: its own node about the hitch (the vehicle turns it by the trailer's relative attitude).

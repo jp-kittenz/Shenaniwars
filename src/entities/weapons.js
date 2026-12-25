@@ -366,6 +366,10 @@ export class WeaponState {
     this.jammed = false;
     /** Reload time multiplier (the grip the hands hold the gun with). */
     this.reloadMul = 1;
+    /** Finite stowage (limit): rounds loaded and in reserve when full. @type {number|undefined} */
+    this.stockLoaded = undefined;
+    /** @type {number|undefined} */
+    this.stockReserve = undefined;
   }
   refill() {
     this.ammo = this.stockLoaded ?? this.def.mag;

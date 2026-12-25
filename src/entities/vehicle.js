@@ -491,6 +491,19 @@ export class Vehicle {
     this._jlState = undefined; this.logisticsRoute = undefined; this._padUp = undefined; this.crewBB = undefined; this.crates = undefined; this.idleStandby = undefined;
     this.cratesMax = undefined; this.prepWanted = NaN; this.hazard = NaN; this.dockDrive = undefined; this.craftDrive = undefined; this.chained = undefined; this._rearming = undefined; this._pennant = undefined;
     this._rearmedAt = NaN; this.crashes = NaN; this._clock = NaN; this._ashore = undefined; this.crashT = NaN; this._vb = null;
+    // (its own driving, crashing and mounts)
+    this._slopes = new Float32Array(Math.max(1, def.wheels.length) * 3); this._onDeck = false; this._read = false; this._rest = id; this._jolt = NaN; this._treeSpeed = NaN;
+    /** Traversing speed of each mount. */
+    this.slew = new Float32Array(def.mounts.length);
+    this._hitT = NaN; this._doorQueue = NaN; this._slT = NaN; this._agile = NaN; this._trailT = NaN; this._tailSpin = NaN; this.tailLost = undefined; this._trapped = undefined;
+    /** @type {any} dead hand on the controls */ this.deadman = null; /** @type {any} */ this.crashing = null; /** @type {any} */ this.spin = undefined;
+    // (orders, loading and the deck of a ship)
+    this.loadSpot = undefined; this.stickAt = undefined; this.cargoPending = undefined; this.jumpLight = undefined; this.csar = undefined; this.supplyHover = undefined; this.hoverBy = undefined; this.sfDrive = undefined;
+    this.oppFlag = undefined; this.oppUntil = NaN; this.craftLift = undefined; this.craftSlot = undefined; this.navLaunch = undefined; this.deckTaxi = undefined; this._deckParked = undefined; this._dockDead = undefined;
+    // (fighting, and what is left of it)
+    this._lockT = undefined; this._guiding = NaN; this._armInbound = NaN; this._armBy = undefined; this._lastFireT = NaN; this._killedBy = undefined; this.exposedUntil = NaN; this.lampManual = undefined;
+    this.bodies = undefined; this._scars = undefined; this._scarSys = undefined; this._gear = undefined; this._wheelGone = undefined; this._chuteMesh = undefined;
+    /** Trunks it leans on (tree-motion.js). @type {any} */ this._trunks = null;
     if (ctx.scene) ctx.scene.add(this.visual.root);
     this._syncVisual();
   }

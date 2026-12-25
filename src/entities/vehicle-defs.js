@@ -1155,3 +1155,9 @@ function normalize(def) {
 // armour on the recon class (rooftop drops, fast rope). Display names come from src/data/naming-registry.ts.
 VEHICLE_DEFS.mi8r = { ...VEHICLE_DEFS.transportheli, type: 'reconheli', label: 'Mali 17', observer: true };
 for (const k in VEHICLE_DEFS) { VEHICLE_DEFS[k].key = k; normalize(VEHICLE_DEFS[k]); }
+// (every definition with the same fields in the same order, the ones it lacks undefined: the game reads them for every
+// vehicle at every step, and 30 different shapes among 206 vehicles made each of those reads a slow, generic one)
+{
+  const names = new Set(); for (const k in VEHICLE_DEFS) for (const n in VEHICLE_DEFS[k]) names.add(n);
+  for (const k in VEHICLE_DEFS) { const from = VEHICLE_DEFS[k], def = /** @type {any} */ ({}); for (const n of names) def[n] = from[n]; VEHICLE_DEFS[k] = def; }
+}

@@ -179,6 +179,10 @@ export class Soldier {
     this._wLoad = null; this._wCode = 0; this._gShip = null; this._gMat = null;
     this.nextUtil = 0; this.mortarTarget = undefined; this.signalUntil = 0; this.signalYaw = 0; this.lootT = 0;
     this.exitSlot = 0; this.bodyYaw = undefined; this._knockHit = false; this._flew = false; this.bailT = undefined;
+    this.attach = undefined; this.enrollT = NaN; this.craft = undefined; this.lcm = undefined; this.climbIn = undefined; this.lastShotT = NaN; this.surrT = NaN; this.tripped = NaN;
+    this.vengeTarget = undefined; this.feignUntil = NaN; this._ambush = undefined; this._ropeT = NaN; this.downFireT = NaN; this._dfT = NaN; this.patT = NaN; this._inFire = NaN;
+    this._litterT = undefined; this._litterV = undefined; this._litterHold = undefined;
+    this.dragCover = undefined; this._dragFor = undefined; this.dragStyle = undefined;
   }
 
   /** @param {string[]} loadout */

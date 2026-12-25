@@ -144,6 +144,16 @@ export class SquadBlackboard {
   planX = 1e9; planZ = 1e9; planMode = -1; planTime = -100; planYaw = 0;
   /** Movement progress check (stuck detection while advancing). */
   progX = 0; progZ = 0; progT = 0;
+  // What the other systems keep on a squad, declared here so that all squads have the same shape (hidden class): added on
+  // the fly, 107 squads had 63 shapes. Times start as NaN, which every use reads as it read the field being absent; the
+  // rest stays undefined until it is set.
+  /** Commander, battalion and naval planner. */
+  battalionId: any = undefined; reserveHeld: any = undefined; held: any = undefined; oppFlag: any = undefined; oppNext = NaN; oppUntil = NaN; pmcIndex: any = undefined;
+  navalLanding: any = undefined; navalRaid: any = undefined; embarkedIn: any = undefined; landedAt: any = undefined;
+  /** Field operations (field-ops.js): class, close quarters, bait, feint, digging in; its grudge (social.js). */
+  squadClass: any = undefined; classTag: any = undefined; cqb = NaN; laneT = NaN; feintT = NaN; baitT = NaN; buildT = NaN; holdFireUntil = NaN; _sigPosture: any = undefined; nemesis: any = undefined;
+  /** Special forces (special-ops.js). */
+  sf: any = undefined; sfName: any = undefined; sfStatus: any = undefined; sfOp: any = undefined; sfWaitT = NaN; sfWaitAt: any = undefined; sfT = NaN; quiet: any = undefined;
 
   constructor(id: number, team: number, kind: number) { this.id = id; this.team = team; this.kind = kind; }
 

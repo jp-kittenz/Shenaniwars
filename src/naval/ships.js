@@ -135,6 +135,23 @@ export class Ship {
     this.moored = true;
     /** The ship whose well deck she has just backed out of, until she is clear of her (no hull contact with her). */
     this.launchHost = null;
+    // What the other systems keep on a ship, declared here so that all have the same shape (hidden class): added on the
+    // fly, 34 ships had 31 shapes. Numbers start as NaN, which every use reads as it read the field being absent;
+    // those whose absence is tested stay undefined.
+    /** @type {any} her berth line */ this.berth = null; this.atBerth = false; /** @type {any} */ this.visual = undefined; this._doorMoved = undefined;
+    /** @type {any} */ this.body = undefined; /** @type {any[]} */ this.colliders = undefined; this.shell = undefined; this.binX = NaN; this.binZ = NaN;
+    this.crew = undefined; this.boatsLeft = undefined; this._posts = undefined; this.crewmen = undefined; this.sig = undefined; this.fireVeh = undefined;
+    this.chaffUntil = NaN; this.wpnNext = NaN; this.ashmNext = NaN; this.track = undefined; this.fireMission = undefined; this.net = undefined; this.wing = undefined;
+    this.home = undefined; this.task = undefined; this.leg = 0; this.leg2 = 0; this.op = undefined; this.taskUntil = NaN; this.station = undefined; this.foe = undefined;
+    this._doorAt = undefined; this._doorMat = undefined; this.distant = undefined; this._crewFar = undefined; this._crewDt = NaN; this._crewDirty = undefined; this._crewGone = undefined;
+    this._mustered = undefined; this._abandonAt = NaN; this.boatLoad = undefined; this._mSlot = undefined; this._aviators = undefined; this._avT = NaN; this.padVel = undefined; this.exposedUntil = NaN;
+    this.tug = undefined; this.tugYaw = NaN; this.tugVx = NaN; this.tugVz = NaN; this.tvx = NaN; this.tvz = NaN; this.depart = undefined; this.shelled = undefined; this._sent = undefined; this._loose = undefined;
+    this._clearT = NaN; this._fxT = NaN; this._swell = undefined; this._shoalTurn = 0; this.foilLift = NaN; this.listDir = undefined; this._magGone = undefined; this.respawnAt = undefined; this.respawns = undefined;
+    this._outline = undefined; this._outlineYaw = NaN; this._outlineX = NaN; this._outlineZ = NaN;
+    // (a gate and what goes through it; the small craft)
+    this.gateCol = undefined; this.rampDeck = undefined; this.apron = undefined; this.ballast = NaN; this.gateT = NaN; this._gateShown = NaN; this._ballastShown = NaN; this.quayY = undefined; this.dockBusy = undefined;
+    this.cargo = undefined; this.vcargo = undefined; this.stowedIn = undefined; this.stowSlot = undefined; this.rampWant = undefined; this.beached = undefined; this.lane = NaN; this._homing = undefined;
+    this.backOff = undefined; this.backOffFrom = undefined; this._bp = undefined; this._top = undefined; this._lp = undefined; this._stages = undefined;
     this._updateMatrix();
     this.prev.copy(this.mat); this.frame0.copy(this.mat);
   }

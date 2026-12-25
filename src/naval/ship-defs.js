@@ -591,6 +591,12 @@ for (const [key, spec] of Object.entries(CRAFT_SPECS)) {
   }
 }
 
+// (all with the same fields in the same order, like the vehicles': 18 shapes among 34 ships made every read a slow one)
+{
+  const names = new Set(); for (const k in SHIP_DEFS) for (const n in SHIP_DEFS[k]) names.add(n);
+  for (const k in SHIP_DEFS) { const from = SHIP_DEFS[k], def = /** @type {any} */ ({}); for (const n of names) def[n] = from[n]; SHIP_DEFS[k] = def; }
+}
+
 /** Is this def a respawnable small craft? */
 export const isCraft = (def) => !!(def && def.small);
 

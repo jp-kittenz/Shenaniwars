@@ -62,6 +62,10 @@ export class AIAgent {
     this.lastStuckCause = undefined; this.orbits = NaN; this.sepNext = NaN; this.shipT = undefined; this.stuckEvents = NaN; this.sepWith = undefined;
     this.shipPass = NaN; this.stuckAt = NaN; this.detour = undefined; this.jDx = undefined; this.airSepT = NaN; this.jDy = NaN;
     this.jDz = NaN; this.jRollErr = undefined; this.jPitchErr = undefined; this.jdR = NaN; this.jdP = NaN; this.climbOut = undefined;
+    this.aaTarget = undefined; this.aaStart = NaN; this.aaVX = NaN; this.aaVY = NaN; this.aaVZ = NaN; this.aaAX = NaN; this.aaAY = NaN; this.aaAZ = NaN;
+    this.aaPX = NaN; this.aaPY = NaN; this.aaPZ = NaN; this.aaAcquisitions = 0; this.aaBarrage = 0; this.noRevUntil = NaN; this.revGiveUps = 0;
+    this.rampBest = undefined; this.rampT = undefined; this.boardAt = undefined; this._roofT = NaN; this._roof = NaN; this.noChase = NaN; this.capModAt = undefined; this.wingEngT = NaN;
+    this.bfmMode = undefined; this.bfmRevAt = NaN; this.bfmSide = 0; this.evadeUntil = NaN; this.evadeYaw = NaN; this.mdef = undefined; this.mdefSeen = NaN; this.cas = undefined; this.casRelease = undefined; this.gateAlt = undefined;
   }
 
   reset() {
