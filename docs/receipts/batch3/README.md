@@ -126,3 +126,18 @@ Desktop harness only. Nothing here is a phone figure.
 - `e2e`: 36 of 36.
 - `vehicle-occupants`: 20, 21 and 21 of 23. The known two fail each time. The third miss, "riders are thrown clear", is chance: a destroyed tank does 70 damage to a random part of each rider, and a hit to the head kills. Repeated 24 times on each build: 3 scenes with one man lost, 3 of 120 men, on both.
 - `craft-sim`, 300 s of landing craft at work: no errors. `transport` 6 of 6 and `npm test` 14 of 14 as in section 5.
+
+## 7. For the next pass (ordered 25 December 2026, nothing of it done yet)
+
+Starts when the Snapdragon 685 figures of the Batch 2 APK are in. No Batch 3 APK before it is approved.
+
+1. **USB `chrome://inspect`, debug APKs only**, together with the approved Batch 3 APK build.
+   - Delete the line `"webContentsDebuggingEnabled": false` from `capacitor.config.json`. Do not set it to `true`: that would switch it on in release builds too.
+   - Without the line Capacitor 7.6.11 takes `ApplicationInfo.FLAG_DEBUGGABLE` itself (`CapConfig.java:247, 288`, handed to the WebView in `Bridge.java:641`), so no Java is needed.
+   - Check before sending: the packed `capacitor.config.json` holds no such key, the debug APK is debuggable, a release build is not.
+2. **What holds the 1.0 to 1.1 GB JS and typed-array heap?** (desktop figure, medium, after a forced collection, the same in Batch 2 and Batch 3)
+   - A real LMK risk on the Snapdragon 685: it stands in the sandboxed renderer process, next to the GPU buffers and textures in the app process. Weigh both.
+   - Take a heap snapshot at minute 1 and at minute 20, sorted by owner: typed arrays against objects, and what is loaded at the start against what grows (some 50 to 75 MB in 20 minutes).
+   - Known so far: the navigation grids are about 220 MB by their dimensions (`worker.md`); Rapier's WASM memory is 74 MB. Whether the heap figure includes the latter has to be checked. The rest has not been traced.
+   - On the phone: `adb shell dumpsys meminfo com.shenaniwars.game` and the same for the `sandboxed_process` of the WebView.
+3. **`CLAUDE.md` goes to `port-v14-features`** with the merge of `batch3-cpu`, so that branches made from it inherit it. Check that it is there after the merge.
