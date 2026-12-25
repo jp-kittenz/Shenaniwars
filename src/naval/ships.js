@@ -39,6 +39,8 @@ import { Deck, deckY } from '../world/terrain.js';
 const BALLAST_RISE = 3.0;
 /** How far a hull lying still may sway from its physics body before that is put right (m at the hull's ends). */
 const STILL_TOL = 0.01;
+// (the hull as one compound collider, among her pieces: `_piece`)
+const SHELL = -1;
 /** Metres from the player beyond which a ship's helm and the swell under her are looked at every fourth step. */
 const DISTANT = 400;
 /** A vehicle or aircraft on the move this near a ship has her body follow her every step (m). */
@@ -207,6 +209,8 @@ export class ShipSystem {
     this._navGrid();
     /** @type {Ship[]} */
     this.list = [];
+    // pieces of hulls just switched off, and the step it was done in (`_switch`)
+    /** @type {{ s: any, i: number, step: number }[]} */ this._off = [];
     let id = 0;
     for (let team = 0; team < 2; team++) {
       const placed = [], defs = shipsOfTeam(team);
@@ -706,22 +710,63 @@ export class ShipSystem {
 
   /** The hull's collision boxes (and the gate / bow ramp leaf) on her kinematic body. */
   _colliders(s) {
-    const ph = this.game.physics, world = ph.world, R = ph.R, body = s.body;
     s.colliders = [];
-    for (const c of s.L.colliders) {
-      const col = world.createCollider(R.ColliderDesc.cuboid(Math.max(0.05, c.hx), Math.max(0.05, c.hy), Math.max(0.05, c.hz)).setTranslation(c.x, c.y, c.z)
-        .setCollisionGroups(groups(GROUP.WORLD, 0xffff)).setFriction(0.9), body);
-      ph.userData.set(col.handle, { kind: 'ship', ref: s, part: c });
-      s.colliders.push(col);
-    }
-    if (s.L.gate) {
-      const Gt = s.L.gate;
-      s.gateCol = world.createCollider(R.ColliderDesc.cuboid(Gt.w / 2, Gt.len / 2, 0.25).setTranslation(0, Gt.y + Gt.len / 2, Gt.z + 0.2 * (Gt.dir || -1))
-        .setCollisionGroups(groups(GROUP.WORLD, 0xffff)).setFriction(0.9), body);
-      ph.userData.set(s.gateCol.handle, { kind: 'ship', ref: s, part: null });
-      s.colliders.push(s.gateCol);
-    }
+    for (let i = 0; i < s.L.colliders.length; i++) s.colliders.push(this._piece(s, i));
+    if (s.L.gate) s.colliders.push(s.gateCol = this._piece(s, s.L.colliders.length));
     s.shell = null;
+  }
+
+  /** One solid piece of her: hull box `i`, the gate leaf after the last box, or all the boxes as one for SHELL. */
+  _piece(s, i) {
+    const ph = this.game.physics, R = ph.R, C = s.L.colliders, size = (c) => [Math.max(0.05, c.hx), Math.max(0.05, c.hy), Math.max(0.05, c.hz)];
+    let desc, part = null;
+    if (i === SHELL) {
+      const still = { x: 0, y: 0, z: 0, w: 1 };
+      desc = R.ColliderDesc.compound(C.map((c) => new R.Cuboid(...size(c))), C.map((c) => ({ x: c.x, y: c.y, z: c.z })), C.map(() => still));
+    } else if (i < C.length) {
+      part = C[i];
+      desc = R.ColliderDesc.cuboid(...size(part)).setTranslation(part.x, part.y, part.z);
+    } else {
+      const Gt = s.L.gate;
+      desc = R.ColliderDesc.cuboid(Gt.w / 2, Gt.len / 2, 0.25).setTranslation(0, Gt.y + Gt.len / 2, Gt.z + 0.2 * (Gt.dir || -1));
+    }
+    const col = ph.world.createCollider(desc.setCollisionGroups(groups(GROUP.WORLD, 0xffff)).setFriction(0.9), s.body);
+    ph.userData.set(col.handle, { kind: 'ship', ref: s, part });
+    return col;
+  }
+
+  /**
+   * Switches one piece of her on or off. A piece that is off must not stay on her body: whenever the body moves, the
+   * engine counts such a collider as one more removal, and any removal has it rebuild its whole search tree, all 46 000
+   * colliders of the map, in every step (2-3 ms in place of 0.2). So once a step has been made with it off
+   * (`_dropPieces`) a tiny loose collider, switched off too, takes its place in the world's list. The place is held
+   * because the engine goes through what touches in the order of that list: with another order a helicopter standing on
+   * her deck would settle a hair differently, and the battle would take another course.
+   */
+  _switch(s, i, on) {
+    const col = i === SHELL ? s.shell : s.colliders[i];
+    if (!on) {
+      if (col.isEnabled()) { col.setEnabled(false); this._off.push({ s, i, step: this._step || 0 }); }
+    } else if (col.parent()) col.setEnabled(true);
+    else { this.game.physics.world.removeCollider(col, false); this._setPiece(s, i, this._piece(s, i)); }
+  }
+
+  _setPiece(s, i, col) {
+    if (i === SHELL) { s.shell = col; return; }
+    if (s.colliders[i] === s.gateCol) s.gateCol = col;
+    s.colliders[i] = col;
+  }
+
+  _dropPieces() {
+    const ph = this.game.physics, Q = this._off, now = this._step || 0; let n = 0;
+    for (; n < Q.length && Q[n].step < now; n++) {
+      const { s, i } = Q[n], col = i === SHELL ? s.shell : s.colliders[i];
+      // (on again meanwhile, sunk, or gone already)
+      if (!col || col.isEnabled() || !col.parent()) continue;
+      ph.userData.delete(col.handle); ph.world.removeCollider(col, false);
+      this._setPiece(s, i, ph.world.createCollider(ph.R.ColliderDesc.ball(0.05).setEnabled(false)));
+    }
+    if (n) Q.splice(0, n);
   }
 
   /**
@@ -731,17 +776,11 @@ export class ShipSystem {
    */
   _shell(s, on) {
     if (on === !!s.shelled) return;
-    const ph = this.game.physics, R = ph.R;
-    if (on && !s.shell) {
-      const C = s.L.colliders, still = { x: 0, y: 0, z: 0, w: 1 };
-      const desc = R.ColliderDesc.compound(C.map((c) => new R.Cuboid(Math.max(0.05, c.hx), Math.max(0.05, c.hy), Math.max(0.05, c.hz))), C.map((c) => ({ x: c.x, y: c.y, z: c.z })), C.map(() => still));
-      s.shell = ph.world.createCollider(desc.setCollisionGroups(groups(GROUP.WORLD, 0xffff)).setFriction(0.9), s.body);
-      ph.userData.set(s.shell.handle, { kind: 'ship', ref: s, part: null });
-    }
     s.shelled = on;
-    if (s.shell) s.shell.setEnabled(on);
+    if (on && !s.shell) s.shell = this._piece(s, SHELL);
+    else if (s.shell) this._switch(s, SHELL, on);
     // (aboard her mother's dock none of them are on: craft-ops.js)
-    if (!s.stowedIn) for (const c of s.colliders) if (c !== s.gateCol) c.setEnabled(!on);
+    if (!s.stowedIn) for (let i = 0; i < s.L.colliders.length; i++) this._switch(s, i, !on);
   }
 
   /** Sea room a ship needs for routing (m). */
@@ -1169,7 +1208,7 @@ export class ShipSystem {
     const c = Math.max(-0.9, Math.min(0.9, (s.quayY + 0.08 - hingeY) / Gt.len));
     const aOpen = dir * Math.acos(c), e = s.gateT * s.gateT * (3 - 2 * s.gateT);
     if (s.visual && s.visual.gate) s.visual.gate.rotation.x = aOpen * e;
-    if (s.gateCol) s.gateCol.setEnabled(s.gateT < 0.5);
+    if (s.gateCol) this._switch(s, s.L.colliders.length, s.gateT < 0.5);
     // the ramp deck along the lowered leaf
     const R = s.rampDeck;
     if (R) {
@@ -1207,6 +1246,7 @@ export class ShipSystem {
 
   /** Fixed physics step: helm, engines, sea-keeping; the kinematic hull and its decks; vehicles parked aboard ride. */
   fixedUpdate(h) {
+    if (this._off.length) this._dropPieces();
     // every hull steers and moves first, then those in contact are pushed apart, then they are placed
     for (const s of this.list) {
       if (s.sunk) continue;

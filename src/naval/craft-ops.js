@@ -733,7 +733,7 @@ export class CraftOps {
     c.speed = 0; c.order = { kind: 'hold', x: c.pos.x, z: c.pos.z, t: this.sys.time }; c.route = null;
     c.visual.root.visible = true;
     // (her colliders off while in the dock: the ship's own vehicles stow there too; lashed cargo rides her pose)
-    for (const col of c.colliders || []) col.setEnabled(false);
+    for (let i = 0, n = c.colliders ? c.colliders.length : 0; i < n; i++) this.sys._switch(c, i, false);
     if (c.task) { c.task.phase = 'stowed'; c.task.t0 = this.time; }
     this.stats.bayStowed++;
     this._radio(c.team, callsign(c), `In ${a.def.name}'s well deck (${k + 1} aboard).`);
@@ -753,7 +753,7 @@ export class CraftOps {
     c.backOffFrom = this.sys.time + 18; c.backOff = c.backOffFrom + run / 2;
     c._updateMatrix(); c.prev.copy(c.mat); c.frame0.copy(c.mat);
     c.visual.root.visible = true;
-    for (const col of c.colliders || []) col.setEnabled(true);
+    for (let i = 0, n = c.colliders ? c.colliders.length : 0; i < n; i++) this.sys._switch(c, i, true);
     this.sys._placeDecks(c);
   }
 
