@@ -9,40 +9,87 @@ const list = [], pool = /** @type {typeof list} */ ([]);
 const nearFirst = (a, b) => (a.z < b.z ? -1 : a.z > b.z ? 1 : 0), farFirst = (a, b) => (b.z < a.z ? -1 : b.z > a.z ? 1 : 0);
 
 /**
- * Which instances of a BatchedMesh a pass draws: those shown and in sight of its camera. Does what three's own
- * `_updateDrawParameters` does, for batches that stand at the origin, at a third of the cost: matrices and spheres are
- * read where they lie, and the list goes to the GPU only when it is not the one already there (three sends it with every
- * pass of every batch: some sixty small uploads a frame).
- * @param {any} mesh @param {THREE.Camera} camera @param {boolean} sort  the picture (a shadow does not care for the order)
- * @param {{at: (number[]|null)[], level: Uint8Array, least: number, cast: Uint8Array|null}} [pick]  per instance the versions
- *   of its model (first corner, corners, ...) and the one it is at, no finer than `least`; `cast`: only those it marks
+ * What a batch holds, laid out to be looked through: its shown instances in order, their bounding spheres in the world and
+ * where their models lie in the index. A batch is looked through once for the picture and once for every shadow map, and
+ * most hold things that never move: worked out again only when a matrix, or what is shown, has changed. Spheres stand by
+ * the instance's own number. A batch that notes which instances it moved (`mesh._moved`, a list of numbers) has only those
+ * worked out again.
+ * @typedef {{tex: any, version: number, size: number, n: number, cap: number, id: Int32Array, geo: Int32Array, start: Int32Array, count: Int32Array, ball: Float64Array, known: boolean}} Shown
  */
-export function cullBatch(mesh, camera, sort, pick) {
-  const I = mesh._instanceInfo, G = mesh._geometryInfo, tex = mesh._indirectTexture, ids = tex.image.data, M = mesh._matricesTexture.image.data;
-  const S = mesh._multiDrawStarts, N = mesh._multiDrawCounts, bytes = mesh.geometry.index.array.BYTES_PER_ELEMENT;
-  const cast = pick ? pick.cast : null, cull = mesh.perObjectFrustumCulled, clear = mesh.material.transparent, e = camera.matrixWorld.elements;
-  let ready = false, changed = false, n = 0;
-  list.length = 0;
+
+/** @param {any} mesh @returns {Shown} */
+function layOut(mesh) {
+  const I = mesh._instanceInfo, G = mesh._geometryInfo;
+  let C = /** @type {Shown} */ (mesh._shown);
+  if (!C || C.cap < I.length) {
+    const cap = Math.max(16, I.length, mesh.maxInstanceCount);
+    C = mesh._shown = { tex: null, version: -1, size: 0, n: 0, cap, id: new Int32Array(cap), geo: new Int32Array(cap), start: new Int32Array(cap), count: new Int32Array(cap), ball: new Float64Array(cap * 4), known: false };
+  }
+  let n = 0;
   for (let i = 0; i < I.length; i++) {
     const it = I[i];
-    if (!it.visible || !it.active || (cast && !cast[i])) continue;
+    if (!it.visible || !it.active) continue;
     const g = G[it.geometryIndex];
+    C.id[n] = i; C.geo[i] = it.geometryIndex; C.start[n] = g.start; C.count[n++] = g.count;
+  }
+  C.n = n; C.size = I.length; C.known = false;
+  return C;
+}
+
+/** The sphere of one instance. @param {any} mesh @param {Shown} C @param {Float32Array} M @param {number} i */
+function placeBall(mesh, C, M, i) {
+  const g = mesh._geometryInfo[C.geo[i]], B = C.ball;
+  if (!g.boundingSphere) mesh.getBoundingSphereAt(C.geo[i], _sphere);
+  const c = g.boundingSphere.center, cx = c.x, cy = c.y, cz = c.z, o = i * 16, b = i * 4;
+  const a0 = M[o], a1 = M[o + 1], a2 = M[o + 2], b0 = M[o + 4], b1 = M[o + 5], b2 = M[o + 6], c0 = M[o + 8], c1 = M[o + 9], c2 = M[o + 10];
+  B[b] = a0 * cx + b0 * cy + c0 * cz + M[o + 12]; B[b + 1] = a1 * cx + b1 * cy + c1 * cz + M[o + 13]; B[b + 2] = a2 * cx + b2 * cy + c2 * cz + M[o + 14];
+  B[b + 3] = -g.boundingSphere.radius * Math.sqrt(Math.max(a0 * a0 + a1 * a1 + a2 * a2, b0 * b0 + b1 * b1 + b2 * b2, c0 * c0 + c1 * c1 + c2 * c2));
+}
+
+/** @param {any} mesh @param {Shown} C @param {any} tex  the batch's matrices */
+function placeBalls(mesh, C, tex) {
+  const M = tex.image.data, moved = /** @type {number[]|undefined} */ (mesh._moved);
+  if (moved && C.known && C.tex === tex) for (let k = 0; k < moved.length; k++) placeBall(mesh, C, M, moved[k]);
+  else for (let k = 0; k < C.n; k++) placeBall(mesh, C, M, C.id[k]);
+  if (moved) moved.length = 0;
+  C.tex = tex; C.version = tex.version; C.known = true;
+}
+
+/**
+ * Which instances of a BatchedMesh a pass draws: those shown and in sight of its camera. Does what three's own
+ * `_updateDrawParameters` does, for batches that stand at the origin, at a fraction of the cost: spheres are kept from
+ * pass to pass, and the list goes to the GPU only when it is not the one already there (three sends it with every
+ * pass of every batch: some sixty small uploads a frame).
+ * @param {any} mesh @param {THREE.Camera} camera @param {boolean} sort  the picture (a shadow does not care for the order)
+ * @param {{at: (number[]|null)[], level: Uint8Array, least: number, cast: Uint8Array|null, on?: Uint8Array}} [pick]  per instance the versions
+ *   of its model (first corner, corners, ...) and the one it is at, no finer than `least`; `cast`, `on`: only those both mark
+ */
+export function cullBatch(mesh, camera, sort, pick) {
+  let C = /** @type {Shown} */ (mesh._shown);
+  if (!C || mesh._visibilityChanged || C.size !== mesh._instanceInfo.length) C = layOut(mesh);
+  const tex = mesh._indirectTexture, ids = tex.image.data, S = mesh._multiDrawStarts, N = mesh._multiDrawCounts, bytes = mesh.geometry.index.array.BYTES_PER_ELEMENT;
+  const cast = pick ? pick.cast : null, on = pick && pick.on ? pick.on : null, cull = mesh.perObjectFrustumCulled, clear = mesh.material.transparent, e = camera.matrixWorld.elements;
+  if (cull) planes(camera);
+  if (cull || sort) { const T = mesh._matricesTexture; if (!C.known || C.version !== T.version || C.tex !== T) placeBalls(mesh, C, T); }
+  const id = C.id, B = C.ball;
+  let changed = false, n = 0;
+  list.length = 0;
+  for (let k = 0; k < C.n; k++) {
+    const i = id[k];
+    if ((on !== null && on[i] === 0) || (cast !== null && cast[i] === 0)) continue;
     let z = 0;
     if (cull || sort) {
-      if (!ready) { ready = true; if (cull) planes(camera); }
-      if (!g.boundingSphere) mesh.getBoundingSphereAt(it.geometryIndex, _sphere);
-      const c = g.boundingSphere.center, o = i * 16, a0 = M[o], a1 = M[o + 1], a2 = M[o + 2], b0 = M[o + 4], b1 = M[o + 5], b2 = M[o + 6], c0 = M[o + 8], c1 = M[o + 9], c2 = M[o + 10];
-      const x = a0 * c.x + b0 * c.y + c0 * c.z + M[o + 12], y = a1 * c.x + b1 * c.y + c1 * c.z + M[o + 13], w = a2 * c.x + b2 * c.y + c2 * c.z + M[o + 14];
+      const b = i * 4, x = B[b], y = B[b + 1], w = B[b + 2];
       if (cull) {
-        const r = -g.boundingSphere.radius * Math.sqrt(Math.max(a0 * a0 + a1 * a1 + a2 * a2, b0 * b0 + b1 * b1 + b2 * b2, c0 * c0 + c1 * c1 + c2 * c2));
+        const r = B[b + 3];
         if (P[0] * x + P[1] * y + P[2] * w + P[3] < r || P[4] * x + P[5] * y + P[6] * w + P[7] < r || P[8] * x + P[9] * y + P[10] * w + P[11] < r
           || P[12] * x + P[13] * y + P[14] * w + P[15] < r || P[16] * x + P[17] * y + P[18] * w + P[19] < r || P[20] * x + P[21] * y + P[22] * w + P[23] < r) continue;
       }
       if (sort) z = -(e[8] * (x - e[12]) + e[9] * (y - e[13]) + e[10] * (w - e[14]));
     }
-    let start = g.start, count = g.count;
+    let start = C.start[k], count = C.count[k];
     const a = pick ? pick.at[i] : null;
-    if (pick && a) { const k = Math.min(Math.max(pick.level[i], pick.least), a.length / 2 - 1) * 2; start = a[k]; count = a[k + 1]; }
+    if (pick && a) { const q = Math.min(Math.max(pick.level[i], pick.least), a.length / 2 - 1) * 2; start = a[q]; count = a[q + 1]; }
     if (sort) {
       const q = pool[list.length] || (pool[list.length] = { id: 0, z: 0, start: 0, count: 0 });
       q.id = i; q.z = z; q.start = start; q.count = count;

@@ -182,6 +182,11 @@ class Page {
     this.cast = new Uint8Array(64);
     /** Per instance: drawn in the picture (0: only its shadow is). */
     this.main = new Uint8Array(64);
+    /** Per instance: shown at all. Kept here and not with the batch (setVisibleAt): a vehicle goes in and out of sight all the
+     * time, and each time the batch would have to be laid out anew (batch-cull.js). */
+    this.on = new Uint8Array(64);
+    /** Instances given another matrix since the batch was last looked through. @type {number[]} */
+    this.moved = /** @type {any} */ (M)._moved = [];
     /** Per instance: where each version of its model lies in the index (start, count, ...), and which one is drawn. @type {any[]} */
     this.at = [];
     this.level = new Uint8Array(64);
@@ -220,11 +225,12 @@ class Page {
       M.setInstanceCount(M.maxInstanceCount * 2);
       const c = new Uint8Array(M.maxInstanceCount); c.set(this.cast); this.cast = c;
       const d = new Uint8Array(M.maxInstanceCount); d.set(this.main); this.main = d;
+      const o = new Uint8Array(M.maxInstanceCount); o.set(this.on); this.on = o;
       const l = new Uint8Array(M.maxInstanceCount); l.set(this.level); this.level = l;
     }
     const i = M.addInstance(gid);
     M.setColorAt(i, _white);
-    this.who[i] = v; this.cast[i] = 0; this.main[i] = 1; this.level[i] = 0; this.at[i] = null;
+    this.who[i] = v; this.cast[i] = 0; this.main[i] = 1; this.on[i] = 0; this.level[i] = 0; this.at[i] = null;
     this.live++; M.visible = true;
     return i;
   }
@@ -233,8 +239,8 @@ class Page {
 
   /** What cullBatch draws of each instance `cast` marks: the version it is at, no finer than `least`. */
   pick(least, cast) {
-    const p = this._pick || (this._pick = { at: this.at, level: this.level, least, cast });
-    p.level = this.level; p.least = least; p.cast = cast;
+    const p = this._pick || (this._pick = { at: this.at, level: this.level, least, cast, on: this.on });
+    p.level = this.level; p.on = this.on; p.least = least; p.cast = cast;
     return p;
   }
 
@@ -253,7 +259,7 @@ class Page {
       e[k] = f[k] * h; e[k + 4] = f[k + 4] * h; e[k + 8] = f[k + 8] * h;
       e[k + 12] = f[k] * x + f[k + 4] * y + f[k + 8] * z + f[k + 12];
     }
-    for (let k = 0, o = i * 16; k < 15; k++) if (a[o + k] !== Math.fround(e[k])) { a.set(e, o); T.needsUpdate = true; return; }
+    for (let k = 0, o = i * 16; k < 15; k++) if (a[o + k] !== Math.fround(e[k])) { a.set(e, o); T.needsUpdate = true; this.moved.push(i); return; }
   }
 
   sent() {
@@ -447,12 +453,17 @@ export class VehicleBatches {
         if (!x) { R.stale = true; on = false; break; }
         if (!x.visible && !(it.proxy && x === full)) { on = false; break; }
       }
-      if (on !== it.on) { it.on = on; M.setVisibleAt(it.inst, on); }
+      if (on !== it.on) { it.on = on; it.page.on[it.inst] = on ? 1 : 0; }
       if (!on) continue;
-      if (!o) it.page.setMatrix(it.inst, root.matrixWorld, it.box);
-      else if (it.rel) it.page.setMatrix(it.inst, _m.multiplyMatrices(root.matrixWorld, it.rel), it.box);
-      else if (it.sub >= 0) { o.getMatrixAt(it.sub, _m); it.page.setMatrix(it.inst, _m.premultiply(o.matrixWorld), it.box); }
-      else it.page.setMatrix(it.inst, o.matrixWorld, it.box);
+      if (it.sub >= 0 && !it.rel) { o.getMatrixAt(it.sub, _m); it.page.setMatrix(it.inst, _m.premultiply(o.matrixWorld), it.box); }
+      else {
+        // (still-walk.js counts a node's new world matrices: none since the last look, nothing to compare)
+        const src = !o || it.rel ? root : o;
+        if (it.seen !== src._mwV || src._mwV === undefined) {
+          it.seen = src._mwV;
+          it.page.setMatrix(it.inst, it.rel && o ? _m.multiplyMatrices(root.matrixWorld, it.rel) : src.matrixWorld, it.box);
+        }
+      }
       it.page.level[it.inst] = R.level;
       it.page.cast[it.inst] = (o && !it.shade ? o.castShadow : v._shadowOn) ? 1 : 0;
       const c = it.mat.color;
@@ -470,8 +481,7 @@ export class VehicleBatches {
   _item(v, c, slot, part, sub, mat, proxy) {
     const page = slot.page, inst = page.instance(slot.gid, v);
     page.at[inst] = slot.at;
-    const it = { c, slot, page, box: slot.box, inst, part, sub, mat, proxy, shade: false, self: false, on: false, /** @type {THREE.Matrix4|null} */ rel: null, cr: NaN, cg: NaN, cb: NaN };
-    page.mesh.setVisibleAt(inst, false);                  // (shown by _sync once it has its matrix)
+    const it = { c, slot, page, box: slot.box, inst, part, sub, mat, proxy, shade: false, self: false, /** shown (by _sync, once it has its matrix) */ on: false, /** @type {THREE.Matrix4|null} */ rel: null, seen: -1, cr: NaN, cg: NaN, cb: NaN };
     v._vb.items.push(it); v._vb.gen++;
     this.stats.items++;
     return it;

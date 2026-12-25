@@ -11,8 +11,13 @@ import * as THREE from 'three';
 // subtree skipped while hidden is marked stale and recomputed, children included, the frame it shows again. Nothing reads
 // a hidden object's matrixWorld directly; getWorldPosition and friends update their own chain as three's do.
 
+// On its way back up the walk notes of every node whether it or anything under it is there to be drawn (`_any`): most
+// vehicles are drawn by the batches, their own hundred nodes hold nothing for the renderer to find, and it looks through
+// them once for the picture and once more for every shadow map (slimScene).
+
 /** What the walk keeps of a node. `_mwV` counts its new world matrices. @param {any} o */
 function first(o) {
+  o._draws = !!(o.isMesh || o.isLine || o.isPoints || o.isSprite || o.isLight || o.isLOD); o._any = true;
   o._was = [NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN];
   o._under = null; o._underV = -1; o._mwV = 0; o._mwStale = true;
 }
@@ -54,11 +59,13 @@ function walk(force) {
   }
   this.matrixWorldNeedsUpdate = false; this._mwStale = false;
   const ch = this.children;
+  let any = this._draws && (this.layers.mask & 1) !== 0;
   for (let i = 0, l = ch.length; i < l; i++) {
     const c = ch[i];
-    if (c.visible) c.updateMatrixWorld(anew);
+    if (c.visible) { c.updateMatrixWorld(anew); if (c._any) any = true; }
     else { if (c._was === undefined) first(c); c._mwStale = true; }
   }
+  this._any = any;
 }
 THREE.Object3D.prototype.updateMatrixWorld = /** @type {any} */ (walk);
 
@@ -76,4 +83,34 @@ export function hiddenRoot(o) {
     o.updateMatrix();
   }
   o.matrixWorld.copy(o.matrix);
+}
+
+/**
+ * For the length of one render the scene's list holds only the children with something to draw under them; what is left
+ * out has no mesh, line, light or such that is shown and on a layer. Call it once the matrices are walked
+ * (Scene.onBeforeRender); the function it gives back puts the list back, with whatever was added or taken away meanwhile.
+ * @param {any} scene
+ */
+export function slimScene(scene) {
+  const all = scene.children;
+  if (all === _slim) return;
+  let n = 0;
+  for (let i = 0; i < all.length; i++) { const c = all[i]; if (c.visible && c._any !== false) _slim[n++] = c; }
+  _slim.length = n; _had.length = n;
+  for (let i = 0; i < n; i++) _had[i] = _slim[i];
+  _all = all; _of = scene; scene.children = _slim;
+}
+/** @type {any[]} */ const _slim = [], _had = [];
+/** @type {any} */ let _all = null, _of = null;
+
+/** The scene's whole list again. */
+export function wholeScene() {
+  const scene = _of, all = _all;
+  if (!scene) return;
+  _of = _all = null; scene.children = all;
+  let same = _slim.length === _had.length;
+  for (let i = 0; same && i < _had.length; i++) same = _slim[i] === _had[i];
+  if (same) return;
+  for (const o of _had) if (!_slim.includes(o)) { const k = all.indexOf(o); if (k >= 0) all.splice(k, 1); }
+  for (const o of _slim) if (!_had.includes(o) && !all.includes(o)) all.push(o);
 }

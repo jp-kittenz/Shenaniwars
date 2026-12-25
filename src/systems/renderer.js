@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { SharedLights } from './shared-lights.js';
 import { ownShadowMaterial } from './shadow-materials.js';
-import { hiddenRoot } from '../entities/still-walk.js';
+import { spareUniforms, skipEmpty } from './spare-draws.js';
+import { hiddenRoot, slimScene, wholeScene } from '../entities/still-walk.js';
 import { CSM } from 'three/addons/csm/CSM.js';
 import { isMobileDevice, qualityProfile } from '../core/config.js';
 import { clamp } from '../core/math.js';
@@ -85,6 +86,7 @@ export class RenderSystem {
       canvas, antialias: q.antialias, powerPreference: 'high-performance', stencil: false, alpha: false,
     });
     const r = this.renderer;
+    skipEmpty(r);
     r.shadowMap.enabled = q.cascades > 0;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.toneMapping = q.post ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
@@ -92,6 +94,7 @@ export class RenderSystem {
     r.info.autoReset = false;
 
     this.scene = new THREE.Scene();
+    this.scene.onBeforeRender = () => { if (this._slim) slimScene(this.scene); };
     /** Lamps, headlights, flares, flashes and the torch: on phones they take turns with a few real lights. */
     this.shared = new SharedLights(this.scene, this.mobile, this.quality.cascades ? 2 : 1, 1);
     this.scene.fog = new THREE.Fog(HORIZON.getHex(), q.viewDist * 0.3, q.viewDist * 0.98);
@@ -166,6 +169,8 @@ export class RenderSystem {
     this.cpuAvg = 8; this.cpuBound = false;
     /** Model lists culled whole (_cullHide); the game sets them. */
     this.cullLists = null; this._culled = [];
+    /** The scene's short list is in use (still-walk.js slimScene); three's uniform upload is replaced (spare-draws.js). */
+    this._slim = false; this._spare = false;
     /** @type {THREE.Mesh | null} */
     this._plain = null;
     /** Shadow materials compiled already (warmShaders). */
@@ -671,6 +676,8 @@ gl_FragColor.a = HEAT_A;`);
    * bounding sphere neither the camera nor a shadow cascade drawn this frame can see. _cullShow puts them back.
    */
   _cullHide(cam) {
+    this._slim = true;
+    if (!this._spare) this._spare = spareUniforms(this.renderer);
     const H = this._culled, lists = this.cullLists;
     H.length = 0;
     if (!lists || !lists.length) return;
@@ -720,6 +727,7 @@ gl_FragColor.a = HEAT_A;`);
   }
 
   _cullShow() {
+    this._slim = false; wholeScene();
     const H = this._culled;
     for (let i = 0; i < H.length; i++) H[i].visible = true;
     H.length = 0;

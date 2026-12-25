@@ -1,0 +1,56 @@
+// Work three.js does for the picture that changes nothing in it.
+//
+// three hands a program the whole set of lights again whenever it is taken up, and three dozen programs take turns through
+// one picture: a hundred calls of settings the program already holds, each compared or flattened number by number first.
+// Within one render nothing about the lights, their shadow matrices or the cascades changes, so what a program was given
+// once in it is not given again.
+
+/** What is the same for every material of a render, beside the lights three marks itself (`needsUpdate`). */
+const SAME = new Set(['directionalShadowMatrix', 'spotLightMatrix', 'pointShadowMatrix', 'CSM_cascades']);
+
+/**
+ * Takes the place of three's own upload loop. The class is not exported: it is reached through a program once there is one.
+ * @param {any} renderer  @returns {boolean} whether it is in place
+ */
+export function spareUniforms(renderer) {
+  const list = renderer.info.programs, first = list && list[0];
+  if (!first) return false;
+  const Uniforms = first.getUniforms().constructor;
+  if (Uniforms._spare) { Uniforms._spare = renderer; return true; }
+  if (typeof Uniforms.upload !== 'function') return true;
+  Uniforms._spare = renderer;
+  Uniforms.upload = (/** @type {any} */ gl, /** @type {any[]} */ seq, /** @type {any} */ values, /** @type {any} */ textures) => {
+    const frame = Uniforms._spare.info.render.frame;
+    for (let i = 0, n = seq.length; i !== n; ++i) {
+      const u = seq[i], v = values[u.id], state = v.needsUpdate;
+      if (state === false) continue;
+      if (u._same === undefined) u._same = SAME.has(u.id);
+      if (state === true || u._same) {
+        // (the frame counts every render call, so a second scene or camera starts afresh)
+        // (each material has a list of cascades of its own, all with the same numbers in it)
+        if (u._at === frame && (u._of === v.value || u.id === 'CSM_cascades')) continue;
+        u._at = frame; u._of = v.value;
+      }
+      u.setValue(gl, v.value, textures);
+    }
+  };
+  return true;
+}
+
+/** Whether a model has nothing to draw in this pass: a batch with none of its instances in sight, an instanced mesh of none. @param {any} o @param {any} geometry */
+function empty(o, geometry) {
+  if (o.isBatchedMesh) return o._multiDrawCount === 0;
+  return (o.isInstancedMesh && o.count === 0) || geometry.drawRange.count === 0 || (geometry.isInstancedBufferGeometry && geometry.instanceCount === 0);
+}
+
+/**
+ * three sets everything up for such a model (program, lights, textures, buffers) and then draws nothing: some fifty times a
+ * frame, as many as there are real draws, since what a batch shows is only known in its onBeforeRender.
+ * @param {any} renderer
+ */
+export function skipEmpty(renderer) {
+  const draw = renderer.renderBufferDirect;
+  renderer.renderBufferDirect = (/** @type {any} */ camera, /** @type {any} */ scene, /** @type {any} */ geometry, /** @type {any} */ material, /** @type {any} */ object, /** @type {any} */ group) => {
+    if (!empty(object, geometry)) draw(camera, scene, geometry, material, object, group);
+  };
+}

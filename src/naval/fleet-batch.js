@@ -105,6 +105,8 @@ export class FleetBatch {
       if (on !== it.on) { it.on = on; M.setVisibleAt(it.inst, on); }
       if (!on) continue;
       if (it.at) level[it.inst] = it.mesh.userData.level;
+      if (it.seen === it.mesh._mwV && it.seen !== undefined) continue;      // (still-walk.js: no new world matrix since)
+      it.seen = it.mesh._mwV;
       const e = it.mesh.matrixWorld.elements, o = it.inst * 16;
       for (let k = 0; k < 15; k++) if (a[o + k] !== Math.fround(e[k])) { a.set(e, o); T.needsUpdate = true; break; }
     }
