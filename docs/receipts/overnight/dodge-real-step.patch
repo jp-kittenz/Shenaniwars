@@ -1,0 +1,45 @@
+diff --git a/src/systems/game.js b/src/systems/game.js
+index f8d4e38..2736d86 100644
+--- a/src/systems/game.js
++++ b/src/systems/game.js
+@@ -875,7 +875,7 @@ export class Game {
+       this.bipeds.update(dt, cp.x, cp.z);
+     }
+     if (M) M.to(VEH);
+-    this._roadkill();
++    this._roadkill(dt);
+ 
+     // 4) Combat resolution and match rules.
+     if (M) M.to(FX);
+@@ -1034,11 +1034,11 @@ export class Game {
+ 
+   /** Vehicle-vs-infantry contact: fast hulls run enemies over, otherwise soldiers are pushed clear. */
+   /** Soldiers ahead of a moving vehicle (in its corridor, a couple of seconds out) move off its line. */
+-  _dodge(v, ids, n) {
++  _dodge(v, ids, n, dt) {
+     const fx = Math.sin(v.yaw) * Math.sign(v.speed || 1), fz = Math.cos(v.yaw) * Math.sign(v.speed || 1);
+     // An aircraft rolling on the ground sweeps its wingspan (people on the strip clear the whole wing line).
+     const wing = v.isAircraft ? Math.max(v.def.wingHalf || 0, v.def.half[0], v.def.half[2] * 0.75) : v.def.half[0];
+-    const reach = v.def.half[2] + 3 + Math.abs(v.speed) * (v.isAircraft ? 4.5 : 2) + (v.isAircraft ? 20 : 0), half = wing + 1.3, dt = 1 / 60;
++    const reach = v.def.half[2] + 3 + Math.abs(v.speed) * (v.isAircraft ? 4.5 : 2) + (v.isAircraft ? 20 : 0), half = wing + 1.3;
+     for (let j = 0; j < n; j++) {
+       const s = this.soldiers[ids[j]];
+       if (!s.alive || s.vehicle || s.isPlayer || s.transT > 0) continue;
+@@ -1089,7 +1089,7 @@ export class Game {
+     }
+   }
+ 
+-  _roadkill() {
++  _roadkill(dt) {
+     const vehicles = this.vehicles.list, S = this.soldiers.length, grid = this.ai && this.ai.grid;
+     for (let i = 0; i < vehicles.length; i++) {
+       const v = vehicles[i];
+@@ -1113,7 +1113,7 @@ export class Game {
+       else { for (let k = 0; k < S && n < _rk.length; k++) _rk[n++] = k; }
+       // Soldiers in the path of a moving vehicle step aside (they hear and see it coming), sideways away from the
+       // hull's line, unless they are pinned in place by something else (seated, climbing, ragdoll).
+-      if (moving) this._dodge(v, _rk, n);
++      if (moving) this._dodge(v, _rk, n, dt);
+       if (T) {
+         // The trailer is solid too: out through the nearest face of its box.
+         _qi.copy(T.q).invert();
